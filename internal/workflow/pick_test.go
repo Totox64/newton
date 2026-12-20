@@ -106,3 +106,24 @@ func TestPickRoundRobin(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Un ticket pris au Backlog garde l'étape « backlog » pendant que son espace de travail se prépare :
+// il compte déjà dans les tickets en cours de son projet.
+func TestPickCountsTicketBeingPrepared(t *testing.T) {
+	preparing := cand(3, 1, "feature", "backlog", 3)
+	preparing.State = "running"
+	waiting := func(id int64) store.Ticket {
+		x := cand(id, 1, "feature", "specification", id)
+		x.State = "validation"
+		return x
+	}
+	all := []store.Ticket{waiting(1), waiting(2), preparing, cand(4, 1, "feature", "backlog", 4)}
+	if got := workflow.Pick(all, nil, 1); len(got) != 0 {
+		t.Fatal("quatrième ticket mis en cours :", ids(got))
+	}
+	// Un autre projet n'est pas concerné.
+	all = append(all, cand(5, 2, "feature", "backlog", 1))
+	if got := workflow.Pick(all, nil, 1); !slices.Equal(ids(got), []int64{5}) {
+		t.Fatal(ids(got))
+	}
+}

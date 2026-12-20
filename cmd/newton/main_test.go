@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -241,4 +242,134 @@ func TestRunFailsOnBusyAddress(t *testing.T) {
 	if err == nil {
 		t.Fatal("erreur attendue quand l'adresse est déjà prise")
 	}
+}
+
+// Une seconde instance sur le même dossier de données est refusée avant d'avoir touché à quoi que ce soit.
+func TestSecondInstanceIsRefused(t *testing.T) {
+	data := t.TempDir()
+	fake := buildFake(t)
+	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
+	t.Setenv("FAKECLAUDE_SLEEP_MS", "60000")
+	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: fake})
+	setup(t, base)
+	post(t, base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Filtre"}, "description": {"d"}})
+	waitState(t, base, `"state":"running"`)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	err := run(ctx, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: fake}, make(chan string, 1))
+	if err == nil || !strings.Contains(err.Error(), "déjà") {
+		t.Fatal("seconde instance acceptée sur le même dossier de données :", err)
+	}
+	// L'agent de la première instance n'a pas été rendu relançable.
+	if b := get(t, base+"/tickets/1/etat"); !strings.Contains(b, `"state":"running"`) {
+		t.Fatal(b)
+	}
+}
+
+func buildNewton(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "newton")
+	if out, err := exec.Command("go", "build", "-o", bin, "newton/cmd/newton").CombinedOutput(); err != nil {
+		t.Fatalf("%s", out)
+	}
+	return bin
+}
+
+// startBinary lance le vrai exécutable avec un agent factice qui dure, et attend qu'il réponde.
+func startBinary(t *testing.T, data, rec string) (cmd *exec.Cmd, base string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	cmd = exec.Command(buildNewton(t), "serve", "--data", data, "--addr", addr)
+	cmd.Env = append(os.Environ(), "NEWTON_CLAUDE_BIN="+buildFake(t), "FAKECLAUDE_SCRIPT_DIR="+scripts(t),
+		"FAKECLAUDE_SLEEP_MS=60000", "FAKECLAUDE_RECORD="+rec)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill() })
+	base = "http://" + addr
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if r, err := http.Get(base + "/healthz"); err == nil {
+			r.Body.Close()
+			return cmd, base
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("l'exécutable n'a pas démarré")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// agentPid crée un ticket et attend le pid de son agent.
+func agentPid(t *testing.T, base, rec string) int {
+	t.Helper()
+	setup(t, base)
+	post(t, base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Filtre"}, "description": {"d"}})
+	var got struct{ Pid int }
+	deadline := time.Now().Add(10 * time.Second)
+	for got.Pid == 0 {
+		if b, err := os.ReadFile(rec); err == nil {
+			json.Unmarshal(b, &got)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("l'agent n'a pas démarré")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Cleanup(func() { syscall.Kill(-got.Pid, syscall.SIGKILL) })
+	return got.Pid
+}
+
+// gone attend la fin d'un processus qui n'est pas un enfant du test.
+func gone(pid int, wait time.Duration) bool {
+	deadline := time.Now().Add(wait)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return true
+}
+
+// Fermer le terminal où tourne Newton arrête aussi ses agents.
+func TestHangupStopsAgents(t *testing.T) {
+	rec := filepath.Join(t.TempDir(), "rec.json")
+	cmd, base := startBinary(t, t.TempDir(), rec)
+	pid := agentPid(t, base, rec)
+	cmd.Process.Signal(syscall.SIGHUP)
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	select {
+	case <-exited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Newton ne s'est pas arrêté")
+	}
+	if !gone(pid, 3*time.Second) {
+		t.Fatal("l'agent tourne encore après la fermeture du terminal")
+	}
+}
+
+// Newton tué brutalement laisse son agent derrière lui : le démarrage suivant l'arrête avant de relancer le ticket.
+func TestOrphanAgentIsStoppedAtRestart(t *testing.T) {
+	data, rec := t.TempDir(), filepath.Join(t.TempDir(), "rec.json")
+	cmd, base := startBinary(t, data, rec)
+	pid := agentPid(t, base, rec)
+	cmd.Process.Kill()
+	cmd.Wait()
+	if gone(pid, 300*time.Millisecond) {
+		t.Skip("l'agent n'a pas survécu à l'arrêt brutal : rien à vérifier")
+	}
+	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
+	base = serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
+	if !gone(pid, 3*time.Second) {
+		t.Fatal("l'agent orphelin tourne encore après le redémarrage")
+	}
+	waitState(t, base, `"step":"specification","state":"validation"`) // le ticket est reparti avec un nouvel agent
 }

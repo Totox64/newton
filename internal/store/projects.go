@@ -5,7 +5,7 @@ type Project struct {
 	ID                             int64
 	Name, RemoteURL, DefaultBranch string
 	Autonomous                     bool  // mode autonome par défaut des tickets du projet
-	LastServedAt                   int64 // secondes Unix du dernier lancement d'agent, pour servir les projets à tour de rôle
+	LastServedAt                   int64 // nanosecondes Unix du dernier lancement d'agent, pour servir les projets à tour de rôle
 }
 
 const projectCols = `id, name, remote_url, default_branch, autonomous, last_served_at`

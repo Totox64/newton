@@ -203,7 +203,13 @@ func (e *Engine) launch(ctx context.Context, ticketID int64, sub store.Subscript
 }
 
 // Recover remet en attente les tickets dont l'exécution a été coupée par un arrêt de Newton.
+// Après un arrêt brutal, des agents ont pu survivre : ils sont arrêtés d'abord, pour qu'un ticket
+// ne reparte jamais avec deux agents dans le même espace de travail.
+// À n'appeler qu'au démarrage, en tenant le verrou du dossier de données.
 func (e *Engine) Recover() error {
+	if _, err := runner.KillOrphans(filepath.Join(e.d.DataDir, "subs")); err != nil {
+		return err
+	}
 	_, err := e.d.Store.InterruptRunning()
 	return err
 }

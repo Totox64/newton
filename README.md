@@ -53,7 +53,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   du Relecteur ou du Testeur vers le Développeur.
 - **Échec** : une exécution qui échoue est relancée une fois. Au second échec, le ticket s'arrête et attend que tu le relances.
 - **Quota atteint** : plus rien ne démarre jusqu'à la réinitialisation, puis tout reprend seul.
-- **Arrêt de Newton** : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
+- **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
+  Après un arrêt brutal, les agents restés seuls sont arrêtés au démarrage suivant.
+- **Une seule instance** par dossier de données : une seconde refuse de démarrer.
 
 ## Données
 

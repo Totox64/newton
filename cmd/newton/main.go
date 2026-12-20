@@ -31,7 +31,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, "newton :", err)
 		os.Exit(2)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	// SIGHUP compris : fermer le terminal doit arrêter les agents, pas les laisser tourner seuls.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	ready := make(chan string, 1)
 	go func() {
@@ -54,6 +55,13 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	if err := os.Chmod(cfg.DataDir, 0o700); err != nil {
 		return fmt.Errorf("dossier de données : %w", err)
 	}
+	// Une seule instance par dossier de données : une seconde rendrait relançables des tickets
+	// dont les agents tournent encore, et les ferait partir en double.
+	unlock, err := lockDataDir(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	st, err := store.Open(filepath.Join(cfg.DataDir, "newton.db"))
 	if err != nil {
 		return err
@@ -61,7 +69,8 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	defer st.Close()
 
 	eng := engine.New(engine.Deps{Store: st, DataDir: cfg.DataDir, ClaudeBin: cfg.ClaudeBin, Run: runner.Run})
-	// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables.
+	// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
+	// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
 	if err := eng.Recover(); err != nil {
 		return fmt.Errorf("reprise au démarrage : %w", err)
 	}
@@ -103,4 +112,18 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		return err
 	}
 	return nil
+}
+
+// lockDataDir prend le verrou exclusif du dossier de données et renvoie de quoi le rendre.
+// Le verrou tombe tout seul si Newton meurt, et les agents n'en héritent pas.
+func lockDataDir(dir string) (unlock func(), err error) {
+	f, err := os.OpenFile(filepath.Join(dir, "newton.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("verrou du dossier de données : %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("Newton tourne déjà sur le dossier de données %s", dir)
+	}
+	return func() { f.Close() }, nil
 }

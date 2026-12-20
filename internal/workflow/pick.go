@@ -10,8 +10,12 @@ import (
 var stepRank = map[string]int{"recette": 4, "revue": 3, "developpement": 2, "specification": 1, "backlog": 0}
 
 // inProgress dit si un ticket compte dans les tickets en cours de son projet.
+// Un ticket pris au Backlog compte dès cet instant : il garde l'étape « backlog » tant que son espace de travail se prépare.
 func inProgress(t store.Ticket) bool {
-	return !t.Archived && t.Step != "backlog" && stepRank[t.Step] > 0
+	if t.Archived {
+		return false
+	}
+	return stepRank[t.Step] > 0 || (t.Step == "backlog" && t.State == "running")
 }
 
 // Pick choisit les tickets à lancer maintenant, dans l'ordre.
