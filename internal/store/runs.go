@@ -1,6 +1,9 @@
 package store
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 // Run est une exécution d'agent sur un ticket.
 type Run struct {
@@ -8,6 +11,7 @@ type Run struct {
 	Agent, Model, SessionID, Status, Error                                      string
 	DurationMS, InputTokens, OutputTokens, CacheReadTokens, CacheCreationTokens int64
 	CostUSD                                                                     float64
+	StartedAt, EndedAt                                                          time.Time // EndedAt est nul tant que l'exécution tourne
 }
 
 // RunOutcome est ce qu'une exécution terminée rapporte.
@@ -18,12 +22,17 @@ type RunOutcome struct {
 }
 
 const runCols = `id, ticket_id, subscription_id, agent, model, session_id, status, error,
-	duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd`
+	duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, started_at, ended_at`
 
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var r Run
+	var started, ended string
 	err := row.Scan(&r.ID, &r.TicketID, &r.SubscriptionID, &r.Agent, &r.Model, &r.SessionID, &r.Status, &r.Error,
-		&r.DurationMS, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.CostUSD)
+		&r.DurationMS, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.CostUSD,
+		&started, &ended)
+	// Une date illisible reste nulle : elle ne doit pas empêcher de lire l'exécution.
+	r.StartedAt, _ = time.Parse(time.RFC3339, started)
+	r.EndedAt, _ = time.Parse(time.RFC3339, ended)
 	return r, mapErr(err)
 }
 
