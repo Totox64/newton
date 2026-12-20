@@ -187,7 +187,7 @@ th { color: var(--muted); font-weight: 500; font-size: .82rem; white-space: nowr
 
 /* Intégration : marque « sans CI » et choix de la méthode de fusion. */
 .badge { display: inline-block; font-size: .72rem; font-weight: 600; padding: .1rem .45rem; border-radius: 999px;
-  vertical-align: middle; border: 1px solid currentColor; }
+  vertical-align: middle; border: 1px solid currentColor; white-space: nowrap; }
 .badge.warn { color: var(--warn); background: var(--warn-bg); }
 form.inline { display: flex; align-items: center; gap: .4rem; }
 form.inline label { display: flex; align-items: center; gap: .35rem; margin: 0; }
