@@ -1,38 +1,58 @@
 // Commande fakeclaude : faux CLI Claude pour les tests de Newton.
 //
+// Il lit la consigne sur l'entrée standard, puis joue un script.
+//
 // Variables d'environnement :
 //
-//	FAKECLAUDE_SCRIPT    fichier recopié sur la sortie standard
-//	FAKECLAUDE_RECORD    fichier où écrire les arguments, le dossier courant, l'environnement reçus et le pid
-//	FAKECLAUDE_SLEEP_MS  attente avant d'écrire
-//	FAKECLAUDE_STDERR    texte écrit sur la sortie d'erreur
-//	FAKECLAUDE_EXIT      code de sortie
+//	FAKECLAUDE_SCRIPT      fichier recopié sur la sortie standard (prioritaire)
+//	FAKECLAUDE_SCRIPT_DIR  dossier de scripts par agent : <NEWTON_AGENT>.<n>.jsonl pour le n-ième appel
+//	                       de cet agent s'il existe, sinon <NEWTON_AGENT>.jsonl
+//	FAKECLAUDE_RECORD      fichier où écrire arguments, dossier courant, environnement, consigne et pid
+//	FAKECLAUDE_RECORD_DIR  dossier où écrire un enregistrement par appel : <agent>.<n>.json
+//	FAKECLAUDE_SLEEP_MS    attente avant d'écrire
+//	FAKECLAUDE_STDERR      texte écrit sur la sortie d'erreur
+//	FAKECLAUDE_EXIT        code de sortie
 package main
 
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 )
 
 func main() {
-	if path := os.Getenv("FAKECLAUDE_RECORD"); path != "" {
-		cwd, _ := os.Getwd()
-		env := map[string]string{}
-		for _, k := range []string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"} {
-			if v, ok := os.LookupEnv(k); ok {
-				env[k] = v
-			}
-		}
-		b, _ := json.Marshal(map[string]any{"args": os.Args[1:], "cwd": cwd, "env": env, "pid": os.Getpid()})
-		os.WriteFile(path, b, 0o600)
+	stdin, _ := io.ReadAll(os.Stdin)
+	agent := os.Getenv("NEWTON_AGENT")
+	call := 0
+	if dir := firstSet("FAKECLAUDE_SCRIPT_DIR", "FAKECLAUDE_RECORD_DIR"); dir != "" && agent != "" {
+		call = nextCall(dir, agent)
 	}
+
+	cwd, _ := os.Getwd()
+	env := map[string]string{}
+	for _, k := range []string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "NEWTON_AGENT", "NEWTON_TICKET"} {
+		if v, ok := os.LookupEnv(k); ok {
+			env[k] = v
+		}
+	}
+	record, _ := json.Marshal(map[string]any{"args": os.Args[1:], "cwd": cwd, "env": env, "stdin": string(stdin), "pid": os.Getpid()})
+	if path := os.Getenv("FAKECLAUDE_RECORD"); path != "" {
+		os.WriteFile(path, record, 0o600)
+	}
+	if dir := os.Getenv("FAKECLAUDE_RECORD_DIR"); dir != "" && agent != "" {
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s.%d.json", agent, call)), record, 0o600)
+	}
+
 	if ms, _ := strconv.Atoi(os.Getenv("FAKECLAUDE_SLEEP_MS")); ms > 0 {
 		time.Sleep(time.Duration(ms) * time.Millisecond)
 	}
-	if path := os.Getenv("FAKECLAUDE_SCRIPT"); path != "" {
+	if path := scriptPath(agent, call); path != "" {
 		b, err := os.ReadFile(path)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "fakeclaude :", err)
@@ -45,4 +65,48 @@ func main() {
 	}
 	code, _ := strconv.Atoi(os.Getenv("FAKECLAUDE_EXIT"))
 	os.Exit(code)
+}
+
+func firstSet(keys ...string) string {
+	for _, k := range keys {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// scriptPath choisit le script à jouer, ou rien.
+func scriptPath(agent string, call int) string {
+	if path := os.Getenv("FAKECLAUDE_SCRIPT"); path != "" {
+		return path
+	}
+	dir := os.Getenv("FAKECLAUDE_SCRIPT_DIR")
+	if dir == "" || agent == "" {
+		return ""
+	}
+	numbered := filepath.Join(dir, fmt.Sprintf("%s.%d.jsonl", agent, call))
+	if _, err := os.Stat(numbered); err == nil {
+		return numbered
+	}
+	return filepath.Join(dir, agent+".jsonl")
+}
+
+// nextCall compte les appels par agent dans un fichier du dossier, sous verrou :
+// plusieurs faux CLI peuvent tourner en même temps.
+func nextCall(dir, agent string) int {
+	f, err := os.OpenFile(filepath.Join(dir, ".compte-"+agent), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return 1
+	}
+	defer f.Close()
+	syscall.Flock(int(f.Fd()), syscall.LOCK_EX)
+	defer syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	b, _ := io.ReadAll(f)
+	n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	n++
+	f.Truncate(0)
+	f.Seek(0, 0)
+	fmt.Fprint(f, n)
+	return n
 }

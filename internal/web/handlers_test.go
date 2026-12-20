@@ -3,35 +3,74 @@ package web_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"newton/internal/runner"
 	"newton/internal/store"
 	"newton/internal/web"
+	"newton/internal/workflow"
 )
 
+// fakeEngine enregistre chaque appel et rend l'erreur next si elle est définie.
 type fakeEngine struct {
-	started, answered chan int64
-	answers           chan string
-	test              runner.Result
-	testErr           error
+	mu      sync.Mutex
+	calls   []string
+	next    error
+	test    runner.Result
+	testErr error
+	data    string
 }
 
-func (f *fakeEngine) Start(_ context.Context, id int64) error { f.started <- id; return nil }
-func (f *fakeEngine) Answer(_ context.Context, id int64, a string) error {
-	f.answers <- a
-	f.answered <- id
-	return nil
+func (f *fakeEngine) log(format string, args ...any) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fmt.Sprintf(format, args...))
+	return f.next
+}
+func (f *fakeEngine) reset() {
+	f.mu.Lock()
+	f.calls = nil
+	f.mu.Unlock()
+}
+func (f *fakeEngine) got() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
+}
+
+func (f *fakeEngine) Wake()                                    { f.log("Wake") }
+func (f *fakeEngine) Answer(id int64, a string) error          { return f.log("Answer %d %s", id, a) }
+func (f *fakeEngine) Validate(id int64) error                  { return f.log("Validate %d", id) }
+func (f *fakeEngine) Retry(id int64) error                     { return f.log("Retry %d", id) }
+func (f *fakeEngine) MoveFirst(id int64) error                 { return f.log("MoveFirst %d", id) }
+func (f *fakeEngine) SendBack(id int64, c string) error        { return f.log("SendBack %d %s", id, c) }
+func (f *fakeEngine) SetPaused(id int64, on bool) error        { return f.log("SetPaused %d %t", id, on) }
+func (f *fakeEngine) Cancel(_ context.Context, id int64) error { return f.log("Cancel %d", id) }
+func (f *fakeEngine) RequestChange(id int64, part, c string) error {
+	return f.log("RequestChange %d %s %s", id, part, c)
+}
+func (f *fakeEngine) SetTicketAutonomous(id int64, mode string) error {
+	return f.log("SetTicketAutonomous %d %s", id, mode)
+}
+func (f *fakeEngine) SetProjectAutonomous(id int64, on bool) error {
+	return f.log("SetProjectAutonomous %d %t", id, on)
 }
 func (f *fakeEngine) TestSubscription(context.Context, int64) (runner.Result, error) {
 	return f.test, f.testErr
+}
+func (f *fakeEngine) PiecesDir(id int64) string {
+	return filepath.Join(f.data, "pieces", strconv.FormatInt(id, 10))
 }
 
 func app(t *testing.T) (http.Handler, *store.Store, *fakeEngine, string) {
@@ -42,7 +81,7 @@ func app(t *testing.T) (http.Handler, *store.Store, *fakeEngine, string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	fe := &fakeEngine{started: make(chan int64, 1), answered: make(chan int64, 1), answers: make(chan string, 1)}
+	fe := &fakeEngine{data: data}
 	clone := func(_ context.Context, url, dir string) (string, error) {
 		if strings.Contains(url, "mauvais") {
 			return "", errors.New("dépôt introuvable")
@@ -79,27 +118,253 @@ func TestProjectAndTicketFlow(t *testing.T) {
 	if home := do(h, "GET", "/", nil).Body.String(); !strings.Contains(home, "boutique") || !strings.Contains(home, "/tickets/1") {
 		t.Fatal(home)
 	}
-	s.PutSection(1, "spec", "## Besoin\nFiltrer.")
 	body := do(h, "GET", "/tickets/1", nil).Body.String()
 	if !strings.Contains(body, "&lt;b&gt;Filtre&lt;/b&gt;") || strings.Contains(body, "<b>Filtre</b>") {
 		t.Fatal("titre non échappé")
 	}
-	if !strings.Contains(body, "## Besoin") || !strings.Contains(body, "Démarrer") {
-		t.Fatal(body)
+	if strings.Contains(body, "Démarrer") {
+		t.Fatal("le bouton Démarrer ne doit plus exister : un ticket part tout seul")
 	}
-	if rec := do(h, "POST", "/tickets/1/demarrer", nil); rec.Code != 303 {
+	if rec := do(h, "POST", "/tickets/1/demarrer", nil); rec.Code != 404 && rec.Code != 405 {
+		t.Fatal("route de démarrage encore servie :", rec.Code)
+	}
+	_ = fe
+}
+
+func TestCreatingTicketWakesEngine(t *testing.T) {
+	h, s, fe, _ := app(t)
+	s.CreateProject("p", "u", "main")
+	do(h, "POST", "/projets/1/tickets", url.Values{"kind": {"bug"}, "title": {"t"}, "description": {"d"}})
+	if !slices.Contains(fe.got(), "Wake") {
+		t.Fatal("moteur non réveillé")
+	}
+}
+
+func TestWorkflowActionsReachEngine(t *testing.T) {
+	h, s, fe, _ := app(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	s.CreateTicket(p.ID, "feature", "t", "d")
+	cases := []struct {
+		path string
+		form url.Values
+		call string
+		to   string
+	}{
+		{"/tickets/1/repondre", url.Values{"answer": {" oui "}}, "Answer 1 oui", "/tickets/1"},
+		{"/tickets/1/valider", nil, "Validate 1", "/tickets/1"},
+		{"/tickets/1/modifier", url.Values{"part": {"spec"}, "comment": {"plus court"}}, "RequestChange 1 spec plus court", "/tickets/1"},
+		{"/tickets/1/renvoyer", url.Values{"comment": {"total faux"}}, "SendBack 1 total faux", "/tickets/1"},
+		{"/tickets/1/relancer", nil, "Retry 1", "/tickets/1"},
+		{"/tickets/1/pause", url.Values{"on": {"1"}}, "SetPaused 1 true", "/tickets/1"},
+		{"/tickets/1/pause", url.Values{"on": {"0"}}, "SetPaused 1 false", "/tickets/1"},
+		{"/tickets/1/autonome", url.Values{"mode": {"oui"}}, "SetTicketAutonomous 1 oui", "/tickets/1"},
+		{"/tickets/1/premier", nil, "MoveFirst 1", "/tickets/1"},
+		{"/tickets/1/annuler", nil, "Cancel 1", "/"},
+		{"/projets/1/autonome", url.Values{"on": {"1"}}, "SetProjectAutonomous 1 true", "/"},
+		{"/projets/1/autonome", url.Values{"on": {"0"}}, "SetProjectAutonomous 1 false", "/"},
+	}
+	for _, c := range cases {
+		fe.reset()
+		rec := do(h, "POST", c.path, c.form)
+		if rec.Code != 303 || rec.Header().Get("Location") != c.to {
+			t.Errorf("%s: %d vers %q", c.path, rec.Code, rec.Header().Get("Location"))
+		}
+		if !slices.Equal(fe.got(), []string{c.call}) {
+			t.Errorf("%s: %q", c.path, fe.got())
+		}
+	}
+}
+
+func TestRefusedActionsAndLimits(t *testing.T) {
+	h, s, fe, _ := app(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	s.CreateTicket(p.ID, "feature", "t", "d")
+	fe.next = workflow.ErrNotWaiting
+	if rec := do(h, "POST", "/tickets/1/valider", nil); rec.Code != 422 || !strings.Contains(rec.Body.String(), "pas en attente") {
 		t.Fatal(rec.Code)
 	}
-	select {
-	case id := <-fe.started:
-		if id != 1 {
-			t.Fatal(id)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("moteur non appelé")
+	fe.next = fmt.Errorf("%w : ce ticket n'a pas de design", workflow.ErrBadPart)
+	if rec := do(h, "POST", "/tickets/1/modifier", url.Values{"part": {"design"}, "comment": {"c"}}); rec.Code != 422 || !strings.Contains(rec.Body.String(), "pas de design") {
+		t.Fatal(rec.Code)
 	}
-	if got := do(h, "GET", "/tickets/1/etat", nil).Body.String(); strings.TrimSpace(got) != `{"step":"backlog","state":"idle"}` {
+	fe.next = store.ErrNotFound
+	if rec := do(h, "POST", "/tickets/1/valider", nil); rec.Code != 404 {
+		t.Fatal(rec.Code)
+	}
+	fe.next = nil
+	big := strings.Repeat("x", 10_001)
+	for _, c := range []struct {
+		path string
+		form url.Values
+	}{
+		{"/tickets/1/repondre", url.Values{"answer": {big}}}, {"/tickets/1/repondre", url.Values{"answer": {"  "}}},
+		{"/tickets/1/modifier", url.Values{"part": {"spec"}, "comment": {big}}}, {"/tickets/1/modifier", url.Values{"part": {"spec"}, "comment": {" "}}},
+		{"/tickets/1/renvoyer", url.Values{"comment": {""}}},
+		{"/tickets/1/autonome", url.Values{"mode": {"peut-être"}}},
+		{"/tickets/1/pause", url.Values{"on": {"oui"}}},
+		{"/projets/1/tickets", url.Values{"kind": {"bug"}, "title": {"t"}, "description": {strings.Repeat("x", 20_001)}}},
+	} {
+		fe.reset()
+		if rec := do(h, "POST", c.path, c.form); rec.Code != 422 || len(fe.got()) != 0 {
+			t.Errorf("%s %v: %d %q", c.path, c.form.Encode()[:min(30, len(c.form.Encode()))], rec.Code, fe.got())
+		}
+	}
+	for _, path := range []string{"/tickets/999/valider", "/tickets/abc/valider", "/projets/999/tickets"} {
+		if rec := do(h, "POST", path, url.Values{"kind": {"bug"}, "title": {"t"}}); rec.Code != 404 {
+			t.Errorf("%s: %d", path, rec.Code)
+		}
+	}
+	// Un ticket annulé n'est plus consultable.
+	s.UpdateTicket(1, func(x *store.Ticket) { x.Archived = true })
+	if rec := do(h, "GET", "/tickets/1", nil); rec.Code != 404 {
+		t.Fatal(rec.Code)
+	}
+}
+
+func TestTicketPageShowsWhatIsExpected(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	tk, _ := s.CreateTicket(p.ID, "feature", "t", "d")
+	page := func() string { return do(h, "GET", "/tickets/1", nil).Body.String() }
+	set := func(step, state, agent string) {
+		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = step, state, agent })
+	}
+	for _, part := range []string{"spec", "design", "architecture", "developpement", "revue", "recette"} {
+		s.PutSection(tk.ID, part, "CONTENU-"+part)
+	}
+	set("specification", "validation", "")
+	if b := page(); !strings.Contains(b, "Valider et lancer le développement") || !strings.Contains(b, "Demander une modification") || strings.Contains(b, "Renvoyer au développement") {
+		t.Fatal("point d'arrêt 1")
+	}
+	set("recette", "validation", "")
+	if b := page(); !strings.Contains(b, "Valider la recette") || !strings.Contains(b, "Renvoyer au développement") || strings.Contains(b, "Demander une modification") {
+		t.Fatal("point d'arrêt 2")
+	}
+	set("developpement", "failed", "developpeur")
+	if b := page(); !strings.Contains(b, "Relancer") {
+		t.Fatal("relance")
+	}
+	set("revue", "running", "relecteur")
+	b := page()
+	for _, part := range []string{"spec", "design", "architecture", "developpement", "revue", "recette"} {
+		if !strings.Contains(b, "CONTENU-"+part) {
+			t.Errorf("partie %s absente", part)
+		}
+	}
+	for _, s := range []string{"Relecteur", "Revue", "Mettre en pause", "Annuler le ticket", "Autonome"} {
+		if !strings.Contains(b, s) {
+			t.Errorf("%q absent", s)
+		}
+	}
+	if strings.Contains(b, "Valider") || strings.Contains(b, "Relancer") {
+		t.Fatal("bouton hors de propos")
+	}
+	if got := do(h, "GET", "/tickets/1/etat", nil).Body.String(); strings.TrimSpace(got) != `{"step":"revue","state":"running","agent":"relecteur"}` {
 		t.Fatal(got)
+	}
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = true })
+	if b := page(); !strings.Contains(b, "Reprendre") || strings.Contains(b, "Mettre en pause") {
+		t.Fatal("ticket en pause : bouton de reprise attendu")
+	}
+}
+
+func TestQuestionForm(t *testing.T) {
+	h, s, fe, _ := app(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	sub, _ := s.CreateSubscription("a", "tok")
+	r, _ := s.StartRun(tk.ID, sub.ID, "analyste", "opus")
+	s.AskQuestion(tk.ID, r.ID, "15 minutes ?")
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "specification", "question", "analyste" })
+	if body := do(h, "GET", "/tickets/1", nil).Body.String(); !strings.Contains(body, "15 minutes ?") || !strings.Contains(body, "Répondre") {
+		t.Fatal(body)
+	}
+	do(h, "POST", "/tickets/1/repondre", url.Values{"answer": {"oui"}})
+	if !slices.Equal(fe.got(), []string{"Answer 1 oui"}) {
+		t.Fatal(fe.got())
+	}
+}
+
+func TestTicketPageShowsErrorAndRuns(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	sub, _ := s.CreateSubscription("a", "tok")
+	r, _ := s.StartRun(tk.ID, sub.ID, "analyste", "opus")
+	s.FinishRun(r.ID, "failed", store.RunOutcome{DurationMS: 65000, InputTokens: 6, CacheReadTokens: 900, CacheCreationTokens: 94, OutputTokens: 234, CostUSD: 0.1234})
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) {
+		x.Step, x.State, x.Agent, x.Error = "specification", "failed", "analyste", "Not logged in · Please run /login"
+	})
+	body := do(h, "GET", "/tickets/1", nil).Body.String()
+	// Les tokens d'entrée comptent le cache : 6 + 900 + 94.
+	for _, want := range []string{"Not logged in", "Relancer", "Analyste", "opus", "1 min 05 s", "0,12 $", "1000 / 234"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("%q absent de la fiche", want)
+		}
+	}
+}
+
+func TestHomeShowsStatesAndWarnings(t *testing.T) {
+	h, s, _, _ := app(t)
+	if b := do(h, "GET", "/", nil).Body.String(); !strings.Contains(b, "Aucun abonnement") {
+		t.Fatal("avertissement absent")
+	}
+	s.CreateSubscription("a", "tok")
+	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
+	if b := do(h, "GET", "/", nil).Body.String(); !strings.Contains(b, "Quota atteint") || strings.Contains(b, "Aucun abonnement") {
+		t.Fatal(b)
+	}
+	s.SetExhaustedUntil(1, time.Now().Add(-time.Hour).Unix())
+	if b := do(h, "GET", "/", nil).Body.String(); strings.Contains(b, "Quota atteint") {
+		t.Fatal("pause de quota passée encore affichée")
+	}
+	p, _ := s.CreateProject("p", "u", "main")
+	states := map[string]func(*store.Ticket){
+		"attend ta validation":   func(x *store.Ticket) { x.Step, x.State = "specification", "validation" },
+		"en cours — Développeur": func(x *store.Ticket) { x.Step, x.State, x.Agent = "developpement", "running", "developpeur" },
+		"arrêté":                 func(x *store.Ticket) { x.Step, x.State, x.Agent = "revue", "failed", "relecteur" },
+		"en pause":               func(x *store.Ticket) { x.Paused = true },
+		"question":               func(x *store.Ticket) { x.Step, x.State, x.Agent = "specification", "question", "analyste" },
+	}
+	for _, fn := range states {
+		tk, _ := s.CreateTicket(p.ID, "feature", "t", "")
+		s.UpdateTicket(tk.ID, fn)
+	}
+	b := do(h, "GET", "/", nil).Body.String()
+	for label := range states {
+		if !strings.Contains(b, label) {
+			t.Errorf("état %q absent de l'accueil", label)
+		}
+	}
+}
+
+func TestPiecesAreServedSafely(t *testing.T) {
+	h, s, fe, data := app(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	s.CreateTicket(p.ID, "feature", "t", "d")
+	dir := fe.PiecesDir(1)
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "maquette.html"), []byte("<script>x</script>"), 0o644)
+	os.WriteFile(filepath.Join(data, "secret.txt"), []byte("non"), 0o644)
+	rec := do(h, "GET", "/tickets/1/pieces/maquette.html", nil)
+	// Une maquette écrite par un agent ne doit pas pouvoir agir sur Newton.
+	if rec.Code != 200 || rec.Header().Get("Content-Security-Policy") != "sandbox" || !strings.Contains(rec.Body.String(), "<script>x</script>") {
+		t.Fatal(rec.Code, rec.Header())
+	}
+	for _, f := range []string{"..%2F..%2Fsecret.txt", "%2E%2E%2F%2E%2E%2Fsecret.txt", "absent.png", ".cache"} {
+		if rec := do(h, "GET", "/tickets/1/pieces/"+f, nil); rec.Code == 200 || strings.Contains(rec.Body.String(), "non") {
+			t.Errorf("%s: %d", f, rec.Code)
+		}
+	}
+	if b := do(h, "GET", "/tickets/1", nil).Body.String(); !strings.Contains(b, "/tickets/1/pieces/maquette.html") {
+		t.Fatal("pièce non listée dans la fiche")
+	}
+}
+
+func TestNoFraming(t *testing.T) {
+	h, _, _, _ := app(t)
+	if rec := do(h, "GET", "/", nil); rec.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatal("X-Frame-Options absent")
 	}
 }
 
@@ -143,9 +408,6 @@ func TestInvalidInputs(t *testing.T) {
 			t.Errorf("%s: %d", path, rec.Code)
 		}
 	}
-	if rec := do(h, "POST", "/projets/999/tickets", url.Values{"kind": {"bug"}, "title": {"t"}, "description": {"d"}}); rec.Code != 404 {
-		t.Fatal(rec.Code)
-	}
 }
 
 func TestSettingsNeverShowsToken(t *testing.T) {
@@ -175,47 +437,6 @@ func TestSettingsNeverShowsToken(t *testing.T) {
 	fe.test, fe.testErr = runner.Result{Text: "OK"}, nil
 	if b := do(h, "POST", "/reglages/abonnements/1/tester", nil).Body.String(); !strings.Contains(b, "Abonnement fonctionnel") {
 		t.Fatal(b)
-	}
-}
-
-func TestQuestionForm(t *testing.T) {
-	h, s, fe, _ := app(t)
-	p, _ := s.CreateProject("p", "u", "main")
-	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
-	sub, _ := s.CreateSubscription("a", "tok")
-	r, _ := s.StartRun(tk.ID, sub.ID, "analyste", "opus")
-	s.AskQuestion(tk.ID, r.ID, "15 minutes ?")
-	s.SetTicket(tk.ID, "specification", "question", "b", "")
-	if body := do(h, "GET", "/tickets/1", nil).Body.String(); !strings.Contains(body, "15 minutes ?") || strings.Contains(body, "Démarrer") {
-		t.Fatal(body)
-	}
-	if rec := do(h, "POST", "/tickets/1/repondre", url.Values{"answer": {"  "}}); rec.Code != 422 {
-		t.Fatal("réponse vide acceptée :", rec.Code)
-	}
-	do(h, "POST", "/tickets/1/repondre", url.Values{"answer": {"oui"}})
-	select {
-	case a := <-fe.answers:
-		if a != "oui" {
-			t.Fatal(a)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("moteur non appelé")
-	}
-}
-
-func TestTicketPageShowsErrorAndRuns(t *testing.T) {
-	h, s, _, _ := app(t)
-	p, _ := s.CreateProject("p", "u", "main")
-	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
-	sub, _ := s.CreateSubscription("a", "tok")
-	r, _ := s.StartRun(tk.ID, sub.ID, "analyste", "opus")
-	s.FinishRun(r.ID, "failed", store.RunOutcome{DurationMS: 65000, InputTokens: 1000, OutputTokens: 234, CostUSD: 0.1234})
-	s.SetTicket(tk.ID, "specification", "failed", "b", "Not logged in · Please run /login")
-	body := do(h, "GET", "/tickets/1", nil).Body.String()
-	for _, want := range []string{"Not logged in", "Démarrer", "analyste", "opus", "1 min 05 s", "0,12 $"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("%q absent de la fiche", want)
-		}
 	}
 }
 

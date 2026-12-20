@@ -44,7 +44,7 @@ func TestRunWithFake(t *testing.T) {
 	if got.Cwd != wd || got.Env["CLAUDE_CODE_OAUTH_TOKEN"] != "tok" || got.Env["CLAUDE_CONFIG_DIR"] != "/data/subs/1" {
 		t.Fatalf("%+v", got)
 	}
-	if len(got.Args) < 2 || got.Args[0] != "-p" || got.Args[1] != "consigne" {
+	if len(got.Args) < 2 || got.Args[0] != "-p" || got.Args[1] != "--model" {
 		t.Fatalf("%q", got.Args)
 	}
 }
@@ -89,5 +89,48 @@ func TestRunMissingBinary(t *testing.T) {
 	s.Binary, s.WorkDir = "/nexiste/pas", t.TempDir()
 	if _, err := runner.Run(context.Background(), s); err == nil {
 		t.Fatal("erreur attendue")
+	}
+}
+
+func TestRunFeedsPromptOnStdin(t *testing.T) {
+	rec := filepath.Join(t.TempDir(), "rec.json")
+	script, _ := filepath.Abs("testdata/ok.jsonl")
+	t.Setenv("FAKECLAUDE_SCRIPT", script)
+	t.Setenv("FAKECLAUDE_RECORD", rec)
+	s := spec
+	s.Binary, s.WorkDir, s.Prompt, s.Env = buildFake(t), t.TempDir(), "- consigne\nsur deux lignes", []string{"NEWTON_AGENT=analyste", "NEWTON_TICKET=7"}
+	if _, err := runner.Run(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Stdin string
+		Env   map[string]string
+	}
+	b, _ := os.ReadFile(rec)
+	json.Unmarshal(b, &got)
+	if got.Stdin != "- consigne\nsur deux lignes" || got.Env["NEWTON_AGENT"] != "analyste" || got.Env["NEWTON_TICKET"] != "7" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestFakeScriptPerAgentAndCall(t *testing.T) {
+	dir, recs := t.TempDir(), t.TempDir()
+	ok, _ := os.ReadFile("testdata/ok.jsonl")
+	nl, _ := os.ReadFile("testdata/not-logged-in.jsonl")
+	os.WriteFile(filepath.Join(dir, "relecteur.jsonl"), ok, 0o644)
+	os.WriteFile(filepath.Join(dir, "relecteur.2.jsonl"), nl, 0o644)
+	t.Setenv("FAKECLAUDE_SCRIPT_DIR", dir)
+	t.Setenv("FAKECLAUDE_RECORD_DIR", recs)
+	s := spec
+	s.Binary, s.WorkDir, s.Env = buildFake(t), t.TempDir(), []string{"NEWTON_AGENT=relecteur"}
+	want := []bool{false, true, false} // 1er appel : défaut ; 2e : script numéroté ; 3e : défaut
+	for i, isErr := range want {
+		r, err := runner.Run(context.Background(), s)
+		if err != nil || r.IsError != isErr {
+			t.Fatalf("appel %d: %+v %v", i+1, r, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(recs, "relecteur.3.json")); err != nil {
+		t.Fatal("enregistrement du 3e appel absent")
 	}
 }

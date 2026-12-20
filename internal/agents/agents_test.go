@@ -1,6 +1,7 @@
 package agents_test
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -67,5 +68,52 @@ func TestGetAnalyste(t *testing.T) {
 		if _, err := agents.Get(name); !errors.Is(err, agents.ErrUnknownAgent) {
 			t.Errorf("%q: %v", name, err)
 		}
+	}
+}
+
+func TestSixAgents(t *testing.T) {
+	want := map[string]struct {
+		part  string
+		tools []string
+		must  []string
+	}{
+		"analyste":    {"spec", []string{"Read", "Glob", "Grep", "Bash"}, []string{"Critères d'acceptation", "Hors périmètre", "Ne tranche pas"}},
+		"designer":    {"design", []string{"Read", "Glob", "Grep", "Bash", "Write", "Edit"}, []string{"maquette", "composants", "dossier des pièces"}},
+		"architecte":  {"architecture", []string{"Read", "Glob", "Grep", "Bash"}, []string{"la plus simple", "Étapes", "Fichiers"}},
+		"developpeur": {"developpement", []string{"Read", "Glob", "Grep", "Bash", "Write", "Edit"}, []string{"TDD", "Un commit par étape", "test qui le reproduit", "lint"}},
+		"relecteur":   {"revue", []string{"Read", "Glob", "Grep", "Bash"}, []string{"bloquante", "verdict", "testent vraiment"}},
+		"testeur":     {"recette", []string{"Read", "Glob", "Grep", "Bash", "Write"}, []string{"Playwright", "capture", "Ne corrige jamais", "verdict"}},
+	}
+	if !slices.Equal(agents.Names(), []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"}) {
+		t.Fatal(agents.Names())
+	}
+	for name, w := range want {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if d.Name != name || d.Part != w.part || !slices.Equal(d.Tools, w.tools) {
+			t.Errorf("%s: %+v", name, d)
+		}
+		for _, s := range append(w.must, "Interdit de modifier ou supprimer un test", "status", "travail déjà commencé") {
+			if !strings.Contains(d.Prompt, s) {
+				t.Errorf("%s: consigne absente : %s", name, s)
+			}
+		}
+	}
+	var schema struct {
+		Properties map[string]any
+		Required   []string
+	}
+	if err := json.Unmarshal([]byte(agents.Schema), &schema); err != nil {
+		t.Fatal("schéma illisible :", err)
+	}
+	for _, k := range []string{"status", "section", "question", "touches_ui", "verdict"} {
+		if _, ok := schema.Properties[k]; !ok {
+			t.Errorf("propriété %s absente du schéma", k)
+		}
+	}
+	if !slices.Equal(schema.Required, []string{"status"}) {
+		t.Fatal(schema.Required)
 	}
 }

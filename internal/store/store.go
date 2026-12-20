@@ -26,7 +26,7 @@ var schema string
 // Store donne accès à la base.
 type Store struct{ db *sql.DB }
 
-// Open ouvre la base, la crée au besoin (lisible par l'utilisateur seul) et applique le schéma.
+// Open ouvre la base, la crée au besoin (lisible par l'utilisateur seul) et applique les migrations manquantes.
 func Open(path string) (*Store, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -43,7 +43,7 @@ func Open(path string) (*Store, error) {
 	}
 	// Une seule connexion : SQLite n'accepte qu'un écrivain, et cela évite les verrous entre goroutines.
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
+	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("schéma de la base : %w", err)
 	}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
 )
 
 // ErrNoResult : le flux s'est terminé sans événement de résultat.
@@ -20,7 +21,9 @@ type Window struct {
 
 // Quota est l'état de quota de l'abonnement, rapporté par le CLI.
 type Quota struct {
-	Status             string
+	Status             string // "allowed", "allowed_warning" ou "rejected"
+	Type               string // fenêtre concernée par le statut, par exemple "five_hour"
+	ResetsAt           int64  // réinitialisation de cette fenêtre, secondes Unix, 0 si inconnue
 	FiveHour, SevenDay Window
 }
 
@@ -63,8 +66,10 @@ type event struct {
 
 	// Événement "rate_limit_event".
 	RateLimit struct {
-		Status  string `json:"status"`
-		Windows struct {
+		Status   string `json:"status"`
+		Type     string `json:"rateLimitType"`
+		ResetsAt int64  `json:"resetsAt"`
+		Windows  struct {
 			FiveHour window `json:"five_hour"`
 			SevenDay window `json:"seven_day"`
 		} `json:"unifiedWindows"`
@@ -89,6 +94,8 @@ func ParseStream(r io.Reader) (Result, error) {
 				case "rate_limit_event":
 					res.Quota = &Quota{
 						Status:   ev.RateLimit.Status,
+						Type:     ev.RateLimit.Type,
+						ResetsAt: ev.RateLimit.ResetsAt,
 						FiveHour: Window(ev.RateLimit.Windows.FiveHour),
 						SevenDay: Window(ev.RateLimit.Windows.SevenDay),
 					}
@@ -121,4 +128,17 @@ func ParseStream(r io.Reader) (Result, error) {
 		return res, ErrNoResult
 	}
 	return res, nil
+}
+
+// QuotaExhausted dit si l'exécution n'a pas pu se faire parce que le quota de l'abonnement est atteint.
+// Le statut vient de l'événement de quota ; à défaut, le message d'erreur du CLI suffit.
+func (r Result) QuotaExhausted() bool {
+	if !r.IsError {
+		return false
+	}
+	if r.Quota != nil && r.Quota.Status == "rejected" {
+		return true
+	}
+	text := strings.ToLower(r.Text)
+	return strings.Contains(text, "hit your") && strings.Contains(text, "limit")
 }

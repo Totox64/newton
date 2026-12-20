@@ -1,0 +1,212 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"newton/internal/store"
+	"newton/internal/workflow"
+)
+
+// activeTicket renvoie un ticket non annulé.
+func (e *Engine) activeTicket(id int64) (store.Ticket, error) {
+	t, err := e.d.Store.Ticket(id)
+	if err != nil {
+		return t, err
+	}
+	if t.Archived {
+		return t, store.ErrNotFound
+	}
+	return t, nil
+}
+
+// transition applique une règle du workflow à un ticket non annulé, puis réveille la boucle.
+func (e *Engine) transition(id int64, rule func(store.Ticket) (store.Ticket, error)) error {
+	var refused error
+	_, err := e.d.Store.UpdateTicket(id, func(x *store.Ticket) {
+		if x.Archived {
+			refused = store.ErrNotFound
+			return
+		}
+		next, err := rule(*x)
+		if err != nil {
+			refused = err
+			return
+		}
+		*x = next
+	})
+	if err != nil {
+		return err
+	}
+	if refused != nil {
+		return refused
+	}
+	e.Wake()
+	return nil
+}
+
+// Answer enregistre la réponse de l'utilisateur à la question d'un agent.
+// L'agent reprendra sa session avec cette réponse au prochain passage d'ordonnancement.
+func (e *Engine) Answer(ticketID int64, answer string) error {
+	t, err := e.activeTicket(ticketID)
+	if err != nil {
+		return err
+	}
+	if t.State != "question" {
+		return workflow.ErrNotWaiting
+	}
+	answer = strings.TrimSpace(answer)
+	if answer == "" {
+		return errors.New("la réponse est vide")
+	}
+	q, open, err := e.d.Store.OpenQuestion(ticketID)
+	if err != nil {
+		return err
+	}
+	if !open {
+		return workflow.ErrNotWaiting
+	}
+	// La réponse est enregistrée avant de libérer le ticket : l'agent ne peut pas repartir sans elle.
+	if err := e.d.Store.AnswerQuestion(q.ID, answer); err != nil {
+		return err
+	}
+	return e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) {
+		if t.State != "question" {
+			return t, workflow.ErrNotWaiting
+		}
+		t.State = "idle"
+		return t, nil
+	})
+}
+
+// Validate valide le point d'arrêt où le ticket attend.
+func (e *Engine) Validate(ticketID int64) error {
+	return e.transition(ticketID, workflow.Validate)
+}
+
+// RequestChange demande, au premier point d'arrêt, de refaire une partie de la fiche avec un commentaire.
+// Les parties en aval sont effacées : elles seront refaites.
+func (e *Engine) RequestChange(ticketID int64, part, comment string) error {
+	t, err := e.activeTicket(ticketID)
+	if err != nil {
+		return err
+	}
+	sections, err := e.d.Store.Sections(ticketID)
+	if err != nil {
+		return err
+	}
+	hasDesign := sections["design"] != ""
+	// Essai à blanc : rien n'est effacé si la demande est refusée.
+	_, stale, err := workflow.RequestChange(t, part, comment, hasDesign)
+	if err != nil {
+		return err
+	}
+	// Les parties en aval sont effacées avant de libérer le ticket, pour ne jamais effacer une partie refaite.
+	if err := e.d.Store.DeleteSections(ticketID, stale...); err != nil {
+		return err
+	}
+	return e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) {
+		next, _, err := workflow.RequestChange(t, part, comment, hasDesign)
+		return next, err
+	})
+}
+
+// SendBack renvoie le ticket au Développeur depuis le second point d'arrêt, avec un commentaire.
+func (e *Engine) SendBack(ticketID int64, comment string) error {
+	return e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) { return workflow.SendBack(t, comment) })
+}
+
+// Retry relance un ticket arrêté.
+func (e *Engine) Retry(ticketID int64) error {
+	return e.transition(ticketID, workflow.Retry)
+}
+
+// SetPaused met un ticket en pause ou le reprend. L'exécution en cours, s'il y en a une, se termine.
+func (e *Engine) SetPaused(ticketID int64, paused bool) error {
+	return e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) {
+		t.Paused = paused
+		return t, nil
+	})
+}
+
+// SetTicketAutonomous règle le mode autonome d'un ticket : "oui", "non", ou "projet" pour suivre son projet.
+func (e *Engine) SetTicketAutonomous(ticketID int64, mode string) error {
+	var value *bool
+	switch mode {
+	case "oui":
+		yes := true
+		value = &yes
+	case "non":
+		no := false
+		value = &no
+	case "projet":
+	default:
+		return fmt.Errorf("mode autonome %q inconnu", mode)
+	}
+	return e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) {
+		t.Autonomous = value
+		return t, nil
+	})
+}
+
+// SetProjectAutonomous règle le mode autonome par défaut des tickets d'un projet.
+func (e *Engine) SetProjectAutonomous(projectID int64, on bool) error {
+	if _, err := e.d.Store.Project(projectID); err != nil {
+		return err
+	}
+	if err := e.d.Store.SetProjectAutonomous(projectID, on); err != nil {
+		return err
+	}
+	e.Wake()
+	return nil
+}
+
+// MoveFirst fait passer un ticket devant les autres tickets de son projet.
+func (e *Engine) MoveFirst(ticketID int64) error {
+	if _, err := e.activeTicket(ticketID); err != nil {
+		return err
+	}
+	if err := e.d.Store.MoveFirst(ticketID); err != nil {
+		return err
+	}
+	e.Wake()
+	return nil
+}
+
+// Cancel annule un ticket : son exécution en cours est arrêtée, son worktree et sa branche sont supprimés,
+// et il est archivé. ctx borne l'attente de l'arrêt de l'agent.
+func (e *Engine) Cancel(ctx context.Context, ticketID int64) error {
+	t, err := e.activeTicket(ticketID)
+	if err != nil {
+		return err
+	}
+	p, err := e.d.Store.Project(t.ProjectID)
+	if err != nil {
+		return err
+	}
+	// Archivé d'abord : dès cet instant, plus rien n'est lancé ni écrit pour ce ticket.
+	if _, err := e.d.Store.UpdateTicket(ticketID, func(x *store.Ticket) { x.Archived = true }); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	r, running := e.runs[ticketID]
+	e.mu.Unlock()
+	if running {
+		r.cancel()
+		select {
+		case <-r.done:
+		case <-ctx.Done():
+			return fmt.Errorf("l'agent ne s'est pas arrêté à temps : %w", ctx.Err())
+		}
+	}
+	t, err = e.d.Store.UpdateTicket(ticketID, func(x *store.Ticket) { x.State = "idle" })
+	if err != nil {
+		return err
+	}
+	if err := e.removeWorkspace(p, t); err != nil {
+		return fmt.Errorf("ticket annulé, mais son espace de travail n'a pas pu être supprimé : %w", err)
+	}
+	return nil
+}

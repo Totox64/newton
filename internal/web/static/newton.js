@@ -1,23 +1,30 @@
-// Fiche d'un ticket : tant qu'une exécution est attendue ou en cours, on interroge l'état
-// toutes les 2 secondes et on recharge la page quand il change.
+// Fiche d'un ticket : on interroge son état toutes les 3 secondes et on recharge la page quand il change.
 (function () {
   var el = document.getElementById("ticket");
-  if (!el || !el.hasAttribute("data-poll")) return;
-  var shown = el.getAttribute("data-state");
-  var settled = ["question", "failed", "done"];
-  // État final déjà affiché : on retire le suivi de l'adresse et on s'arrête.
-  if (settled.indexOf(shown) >= 0) {
-    history.replaceState(null, "", location.pathname);
-    return;
+  if (!el) return;
+  var url = "/tickets/" + el.getAttribute("data-id") + "/etat";
+  var shown = null;
+
+  // On ne recharge pas sous les doigts de l'utilisateur : ni pendant une saisie, ni si un texte est commencé.
+  function typing() {
+    var fields = el.querySelectorAll("textarea, input[type=text], input:not([type])");
+    for (var i = 0; i < fields.length; i++) {
+      if (fields[i] === document.activeElement || fields[i].value !== "") return true;
+    }
+    return false;
   }
-  var tries = 0;
-  var timer = setInterval(function () {
-    tries += 1;
-    // Un ticket resté « en attente » après 30 secondes n'a pas démarré : inutile d'insister.
-    if (shown === "idle" && tries > 15) { clearInterval(timer); return; }
-    fetch("/tickets/" + el.getAttribute("data-id") + "/etat")
-      .then(function (r) { return r.json(); })
-      .then(function (s) { if (s.state !== shown) location.reload(); })
+
+  function check() {
+    fetch(url)
+      .then(function (r) { return r.ok ? r.text() : null; })
+      .then(function (state) {
+        if (state === null) return;
+        if (shown === null) { shown = state; return; }
+        if (state !== shown && !typing()) location.reload();
+      })
       .catch(function () {});
-  }, 2000);
+  }
+
+  check();
+  setInterval(check, 3000);
 })();

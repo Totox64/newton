@@ -1,7 +1,6 @@
 package store
 
-// InterruptedMessage est l'erreur portée par un ticket dont l'exécution a été coupée par un redémarrage.
-const InterruptedMessage = "interrompu par un redémarrage de Newton"
+import "errors"
 
 // Run est une exécution d'agent sur un ticket.
 type Run struct {
@@ -72,14 +71,14 @@ func (s *Store) RunsByTicket(ticketID int64) ([]Run, error) {
 }
 
 // InterruptRunning marque interrompues les exécutions restées "running" après un arrêt de Newton,
-// et rend leurs tickets relançables. Renvoie le nombre d'exécutions concernées.
+// et remet leurs tickets en attente : ils repartiront seuls. Renvoie le nombre d'exécutions concernées.
 func (s *Store) InterruptRunning() (int, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE tickets SET state = 'failed', error = ? WHERE state = 'running'`, InterruptedMessage); err != nil {
+	if _, err := tx.Exec(`UPDATE tickets SET state = 'idle' WHERE state = 'running'`); err != nil {
 		return 0, err
 	}
 	res, err := tx.Exec(`UPDATE runs SET status = 'interrupted', ended_at = ? WHERE status = 'running'`, now())
@@ -88,4 +87,13 @@ func (s *Store) InterruptRunning() (int, error) {
 	}
 	n, _ := res.RowsAffected()
 	return int(n), tx.Commit()
+}
+
+// LastRun renvoie la dernière exécution lancée sur un ticket, s'il y en a une.
+func (s *Store) LastRun(ticketID int64) (Run, bool, error) {
+	r, err := scanRun(s.db.QueryRow(`SELECT `+runCols+` FROM runs WHERE ticket_id = ? ORDER BY id DESC LIMIT 1`, ticketID))
+	if errors.Is(err, ErrNotFound) {
+		return Run{}, false, nil
+	}
+	return r, err == nil, err
 }

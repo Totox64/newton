@@ -6,6 +6,8 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"newton/internal/store"
 )
 
 var funcs = template.FuncMap{
@@ -13,14 +15,16 @@ var funcs = template.FuncMap{
 	"duration": duration,
 	"cost":     cost,
 	"clock":    clock,
-	"state":    func(s string) string { return label(stateLabels, s) },
 	"step":     func(s string) string { return label(stepLabels, s) },
-	"tokens":   func(in, out int64) string { return fmt.Sprintf("%d / %d", in, out) },
+	"runState": func(s string) string { return label(runLabels, s) },
+	"agent":    agentName,
+	"status":   ticketStatus,
+	"tokens":   tokens,
 }
 
-var stateLabels = map[string]string{
-	"idle": "en attente", "running": "en cours", "question": "question", "failed": "échec", "done": "terminé",
-	"interrupted": "interrompu",
+var runLabels = map[string]string{
+	"running": "en cours", "done": "terminé", "question": "question", "failed": "échec",
+	"interrupted": "interrompu", "quota": "quota atteint",
 }
 
 var stepLabels = map[string]string{
@@ -28,11 +32,37 @@ var stepLabels = map[string]string{
 	"revue": "Revue", "recette": "Recette", "integration": "Intégration", "termine": "Terminé",
 }
 
+var agentNames = map[string]string{
+	"analyste": "Analyste", "designer": "Designer", "architecte": "Architecte",
+	"developpeur": "Développeur", "relecteur": "Relecteur", "testeur": "Testeur",
+}
+
 func label(m map[string]string, key string) string {
 	if v, ok := m[key]; ok {
 		return v
 	}
 	return key
+}
+
+func agentName(key string) string { return label(agentNames, key) }
+
+// ticketStatus dit en clair où en est un ticket.
+func ticketStatus(t store.Ticket) string {
+	switch {
+	case t.State == "running":
+		return "en cours — " + agentName(t.Agent)
+	case t.Paused:
+		return "en pause"
+	case t.State == "question":
+		return "question"
+	case t.State == "validation":
+		return "attend ta validation"
+	case t.State == "failed":
+		return "arrêté"
+	case t.Step == "integration":
+		return "prêt pour l'intégration"
+	}
+	return "en attente"
 }
 
 // percent affiche une part de 0 à 1 en pourcentage entier : 0.05 → "5 %".
@@ -50,6 +80,11 @@ func duration(ms int64) string {
 // cost affiche un coût en dollars à la française : 0.1234 → "0,12 $".
 func cost(usd float64) string {
 	return strings.Replace(fmt.Sprintf("%.2f $", usd), ".", ",", 1)
+}
+
+// tokens affiche les tokens d'une exécution : entrée (cache compris) / sortie.
+func tokens(r store.Run) string {
+	return fmt.Sprintf("%d / %d", r.InputTokens+r.CacheReadTokens+r.CacheCreationTokens, r.OutputTokens)
 }
 
 // clock affiche une heure de réinitialisation, ou un tiret si elle est inconnue.

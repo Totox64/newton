@@ -3,21 +3,17 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
-	"newton/internal/agents"
-	"newton/internal/gitops"
 	"newton/internal/runner"
 	"newton/internal/store"
+	"newton/internal/workflow"
 )
-
-// ErrBusy : le ticket n'est pas dans un état qui permet l'action demandée.
-var ErrBusy = errors.New("ticket déjà en cours ou non disponible")
 
 // RunFunc lance une exécution du CLI et attend son résultat.
 type RunFunc func(context.Context, runner.Spec) (runner.Result, error)
@@ -28,13 +24,42 @@ type Deps struct {
 	DataDir   string
 	ClaudeBin string
 	Run       RunFunc
+	Now       func() time.Time // nil = time.Now
 }
 
-// Engine lance les agents et applique leurs résultats.
-type Engine struct{ d Deps }
+// tickInterval est le délai entre deux passages quand rien ne réveille la boucle :
+// c'est lui qui fait repartir les tickets à la fin d'une pause de quota.
+const tickInterval = 5 * time.Second
+
+// quotaRetry est l'attente avant de réessayer quand le quota est atteint sans heure de réinitialisation connue.
+const quotaRetry = 15 * time.Minute
+
+// Engine choisit les tickets à faire avancer, lance leurs agents et applique leurs résultats.
+type Engine struct {
+	d    Deps
+	wake chan struct{}
+	wg   sync.WaitGroup // exécutions en cours
+
+	tick sync.Mutex // un seul passage d'ordonnancement à la fois
+
+	mu    sync.Mutex
+	runs  map[int64]running // exécution en cours, par ticket
+	stamp int64             // dernier horodatage de service donné à un projet
+}
+
+// running permet d'arrêter l'exécution en cours d'un ticket et d'attendre sa fin.
+type running struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
 
 // New construit le moteur.
-func New(d Deps) *Engine { return &Engine{d: d} }
+func New(d Deps) *Engine {
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	return &Engine{d: d, wake: make(chan struct{}, 1), runs: map[int64]running{}}
+}
 
 func (e *Engine) subDir(id int64) string {
 	return filepath.Join(e.d.DataDir, "subs", strconv.FormatInt(id, 10))
@@ -42,6 +67,11 @@ func (e *Engine) subDir(id int64) string {
 func (e *Engine) repoDir(p store.Project) string { return filepath.Join(e.d.DataDir, "repos", p.Name) }
 func (e *Engine) worktreeDir(p store.Project, ticketID int64) string {
 	return filepath.Join(e.d.DataDir, "worktrees", p.Name, strconv.FormatInt(ticketID, 10))
+}
+
+// PiecesDir renvoie le dossier des pièces jointes d'un ticket (maquettes, captures).
+func (e *Engine) PiecesDir(ticketID int64) string {
+	return filepath.Join(e.d.DataDir, "pieces", strconv.FormatInt(ticketID, 10))
 }
 
 // ensureSubDir crée le dossier de configuration de l'abonnement, lisible par l'utilisateur seul.
@@ -53,177 +83,133 @@ func (e *Engine) ensureSubDir(id int64) (string, error) {
 	return dir, os.Chmod(dir, 0o700)
 }
 
-// fail met le ticket en échec avec un message, en gardant son étape et sa branche.
-func (e *Engine) fail(t store.Ticket, msg string) error {
-	return e.d.Store.SetTicket(t.ID, t.Step, "failed", t.Branch, msg)
+// Run fait tourner la boucle d'ordonnancement : un passage à chaque réveil et à intervalle régulier.
+// Rend la main après l'annulation de ctx et la fin des exécutions en cours.
+func (e *Engine) Run(ctx context.Context) {
+	for ctx.Err() == nil {
+		e.Tick(ctx)
+		select {
+		case <-ctx.Done():
+		case <-e.wake:
+		case <-time.After(tickInterval):
+		}
+	}
+	e.Wait()
 }
 
-// Start lance l'Analyste sur un ticket et attend la fin de l'exécution.
-// Renvoie ErrBusy si le ticket n'est ni en attente ni en échec.
-func (e *Engine) Start(ctx context.Context, ticketID int64) error {
+// Wake demande un passage d'ordonnancement. Ne bloque jamais.
+func (e *Engine) Wake() {
+	select {
+	case e.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Wait attend la fin des exécutions lancées.
+func (e *Engine) Wait() { e.wg.Wait() }
+
+// Tick fait un passage d'ordonnancement et renvoie le nombre d'exécutions lancées.
+func (e *Engine) Tick(ctx context.Context) int {
+	e.tick.Lock()
+	defer e.tick.Unlock()
 	st := e.d.Store
-	ok, err := st.Claim(ticketID, "idle", "failed")
+
+	tickets, err := st.ActiveTickets()
 	if err != nil {
-		return err
+		return 0
 	}
-	if !ok {
-		return ErrBusy
-	}
-	t, err := st.Ticket(ticketID)
+	projects, err := st.Projects()
 	if err != nil {
-		return err
+		return 0
 	}
-	p, err := st.Project(t.ProjectID)
-	if err != nil {
-		return e.fail(t, "projet introuvable")
+	byID := map[int64]store.Project{}
+	lastServed := map[int64]int64{}
+	for _, p := range projects {
+		byID[p.ID] = p
+		lastServed[p.ID] = p.LastServedAt
 	}
+
+	// Les tickets en attente à un point d'arrêt repartent dès qu'ils sont devenus autonomes.
+	running := 0
+	for i, t := range tickets {
+		if t.State == "validation" && workflow.Autonomous(t, byID[t.ProjectID]) {
+			p := byID[t.ProjectID]
+			if next, err := st.UpdateTicket(t.ID, func(x *store.Ticket) {
+				if !workflow.Autonomous(*x, p) {
+					return
+				}
+				if v, err := workflow.Validate(*x); err == nil {
+					*x = v
+				}
+			}); err == nil {
+				tickets[i] = next
+			}
+		}
+		if tickets[i].State == "running" {
+			running++
+		}
+	}
+
 	subs, err := st.Subscriptions()
-	if err != nil {
-		return e.fail(t, err.Error())
-	}
-	if len(subs) == 0 {
-		return e.fail(t, "aucun abonnement configuré")
+	if err != nil || len(subs) == 0 {
+		return 0
 	}
 	sub := subs[0]
-	configDir, err := e.ensureSubDir(sub.ID)
-	if err != nil {
-		return e.fail(t, err.Error())
+	if sub.ExhaustedUntil > e.d.Now().Unix() {
+		return 0 // quota atteint : rien ne démarre avant la réinitialisation
 	}
 
-	branch, wt := gitops.BranchName(t.ID, t.Title), e.worktreeDir(p, t.ID)
-	if err := gitops.Fetch(ctx, e.repoDir(p)); err != nil {
-		return e.fail(t, err.Error())
-	}
-	if err := gitops.AddWorktree(ctx, e.repoDir(p), wt, branch, p.DefaultBranch); err != nil {
-		return e.fail(t, err.Error())
-	}
-	t.Step, t.Branch = "specification", branch
-	if err := st.SetTicket(t.ID, t.Step, "running", t.Branch, ""); err != nil {
-		return err
-	}
-
-	def, err := agents.Get("analyste")
-	if err != nil {
-		return e.fail(t, err.Error())
-	}
-	model := agents.DefaultModel(def.Name, t.Kind)
-	run, err := st.StartRun(t.ID, sub.ID, def.Name, model)
-	if err != nil {
-		return e.fail(t, err.Error())
-	}
-	res, runErr := e.d.Run(ctx, runner.Spec{
-		Binary: e.d.ClaudeBin, WorkDir: wt, ConfigDir: configDir, Token: sub.Token,
-		Model: model, Prompt: BuildPrompt(p, t), SystemPrompt: def.Prompt, Schema: AnalystSchema, Tools: def.Tools,
-	})
-	return e.apply(t, run, def, res, runErr)
-}
-
-// Answer transmet la réponse de l'utilisateur à l'agent qui a posé la question, en reprenant sa session.
-// Renvoie ErrBusy si le ticket n'attend pas de réponse.
-func (e *Engine) Answer(ctx context.Context, ticketID int64, answer string) error {
-	st := e.d.Store
-	ok, err := st.Claim(ticketID, "question")
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return ErrBusy
-	}
-	t, err := st.Ticket(ticketID)
-	if err != nil {
-		return err
-	}
-	q, open, err := st.OpenQuestion(ticketID)
-	if err != nil || !open {
-		return e.fail(t, "aucune question ouverte sur ce ticket")
-	}
-	prev, err := st.Run(q.RunID)
-	if err != nil || prev.SessionID == "" {
-		return e.fail(t, "session de l'agent introuvable, relance le ticket")
-	}
-	p, err := st.Project(t.ProjectID)
-	if err != nil {
-		return e.fail(t, "projet introuvable")
-	}
-	sub, err := st.Subscription(prev.SubscriptionID)
-	if err != nil {
-		return e.fail(t, "abonnement de la session introuvable")
-	}
-	configDir, err := e.ensureSubDir(sub.ID)
-	if err != nil {
-		return e.fail(t, err.Error())
-	}
-	def, err := agents.Get(prev.Agent)
-	if err != nil {
-		return e.fail(t, err.Error())
-	}
-	if err := st.AnswerQuestion(q.ID, answer); err != nil {
-		return e.fail(t, err.Error())
-	}
-	run, err := st.StartRun(t.ID, sub.ID, prev.Agent, prev.Model)
-	if err != nil {
-		return e.fail(t, err.Error())
-	}
-	res, runErr := e.d.Run(ctx, runner.Spec{
-		Binary: e.d.ClaudeBin, WorkDir: e.worktreeDir(p, t.ID), ConfigDir: configDir, Token: sub.Token,
-		Model: prev.Model, Prompt: answer, SystemPrompt: def.Prompt, Schema: AnalystSchema, Tools: def.Tools,
-		Resume: prev.SessionID,
-	})
-	return e.apply(t, run, def, res, runErr)
-}
-
-// apply enregistre ce qu'une exécution a rendu : quota, mesures, puis fiche ou question ou échec.
-func (e *Engine) apply(t store.Ticket, run store.Run, def agents.Def, res runner.Result, runErr error) error {
-	st := e.d.Store
-	e.recordQuota(run.SubscriptionID, res)
-	out := store.RunOutcome{
-		SessionID: res.SessionID, DurationMS: res.DurationMS, CostUSD: res.CostUSD,
-		InputTokens: res.Usage.Input, OutputTokens: res.Usage.Output,
-		CacheReadTokens: res.Usage.CacheRead, CacheCreationTokens: res.Usage.CacheCreation,
-	}
-	failRun := func(msg string) error {
-		out.Error = msg
-		return errors.Join(st.FinishRun(run.ID, "failed", out), e.fail(t, msg))
-	}
-	if runErr != nil {
-		return failRun(runErr.Error())
-	}
-	if res.IsError {
-		msg := res.Text
-		if msg == "" {
-			msg = "le CLI a signalé une erreur sans message"
+	launched := 0
+	for _, t := range workflow.Pick(tickets, lastServed, running) {
+		if ok, err := st.Claim(t.ID, "idle"); err != nil || !ok {
+			continue
 		}
-		return failRun(msg)
+		st.TouchProject(t.ProjectID, e.nextStamp())
+		e.launch(ctx, t.ID, sub)
+		launched++
 	}
-	o, err := parseOutcome(res.Structured)
-	if err != nil {
-		return failRun("résultat de l'agent invalide : " + err.Error())
-	}
-	if o.Status == "question" {
-		if _, err := st.AskQuestion(t.ID, run.ID, o.Question); err != nil {
-			return failRun(err.Error())
-		}
-		return errors.Join(st.FinishRun(run.ID, "question", out), st.SetTicket(t.ID, t.Step, "question", t.Branch, ""))
-	}
-	if err := st.PutSection(t.ID, def.Part, o.Section); err != nil {
-		return failRun(err.Error())
-	}
-	return errors.Join(st.FinishRun(run.ID, "done", out), st.SetTicket(t.ID, t.Step, "done", t.Branch, ""))
+	return launched
 }
 
-func (e *Engine) recordQuota(subscriptionID int64, res runner.Result) {
-	if res.Quota == nil {
-		return
-	}
-	e.d.Store.UpdateQuota(subscriptionID, store.QuotaUpdate{
-		Status:       res.Quota.Status,
-		FiveHourUtil: res.Quota.FiveHour.Utilization, FiveHourResetsAt: res.Quota.FiveHour.ResetsAt,
-		SevenDayUtil: res.Quota.SevenDay.Utilization, SevenDayResetsAt: res.Quota.SevenDay.ResetsAt,
-	})
+// nextStamp rend un horodatage strictement croissant, pour servir les projets à tour de rôle
+// même quand plusieurs lancements tombent au même instant.
+func (e *Engine) nextStamp() int64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.stamp = max(e.stamp+1, e.d.Now().UnixNano())
+	return e.stamp
 }
 
-// Recover remet en état les tickets dont l'exécution a été coupée par un arrêt de Newton.
+// launch démarre l'exécution d'un ticket déjà pris, dans une goroutine suivie.
+func (e *Engine) launch(ctx context.Context, ticketID int64, sub store.Subscription) {
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	e.mu.Lock()
+	e.runs[ticketID] = running{cancel: cancel, done: done}
+	e.mu.Unlock()
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		defer e.Wake()
+		defer func() {
+			e.mu.Lock()
+			delete(e.runs, ticketID)
+			e.mu.Unlock()
+			cancel()
+			close(done)
+		}()
+		e.execute(runCtx, ticketID, sub)
+	}()
+}
+
+// Recover remet en attente les tickets dont l'exécution a été coupée par un arrêt de Newton.
+// Après un arrêt brutal, des agents ont pu survivre : ils sont arrêtés d'abord, pour qu'un ticket
+// ne reparte jamais avec deux agents dans le même espace de travail.
+// À n'appeler qu'au démarrage, en tenant le verrou du dossier de données.
 func (e *Engine) Recover() error {
+	if _, err := runner.KillOrphans(filepath.Join(e.d.DataDir, "subs")); err != nil {
+		return err
+	}
 	_, err := e.d.Store.InterruptRunning()
 	return err
 }
@@ -248,5 +234,21 @@ func (e *Engine) TestSubscription(ctx context.Context, subscriptionID int64) (ru
 		Model: "haiku", Prompt: "Réponds seulement OK", Timeout: 2 * time.Minute,
 	})
 	e.recordQuota(sub.ID, res)
+	if err == nil && !res.IsError {
+		// Un essai réussi prouve que le quota est de nouveau disponible.
+		e.d.Store.SetExhaustedUntil(sub.ID, 0)
+		e.Wake()
+	}
 	return res, err
+}
+
+func (e *Engine) recordQuota(subscriptionID int64, res runner.Result) {
+	if res.Quota == nil {
+		return
+	}
+	e.d.Store.UpdateQuota(subscriptionID, store.QuotaUpdate{
+		Status:       res.Quota.Status,
+		FiveHourUtil: res.Quota.FiveHour.Utilization, FiveHourResetsAt: res.Quota.FiveHour.ResetsAt,
+		SevenDayUtil: res.Quota.SevenDay.Utilization, SevenDayResetsAt: res.Quota.SevenDay.ResetsAt,
+	})
 }

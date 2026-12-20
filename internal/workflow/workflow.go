@@ -1,0 +1,221 @@
+// Package workflow porte les règles qui font avancer un ticket.
+// Ce sont des fonctions pures : elles prennent un ticket et un événement et rendent le ticket suivant.
+package workflow
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"newton/internal/store"
+)
+
+const (
+	// MaxReturns : retours du Relecteur ou du Testeur vers le Développeur, par ticket.
+	MaxReturns = 3
+	// MaxRetries : relances automatiques d'une exécution qui échoue.
+	MaxRetries = 1
+	// MaxWIP : tickets en cours par projet, de la spécification à la recette.
+	MaxWIP = 3
+	// MaxAgents : agents en même temps, tous projets confondus.
+	MaxAgents = 2
+)
+
+var (
+	// ErrNotWaiting : le ticket n'est pas dans l'état qui permet l'action demandée.
+	ErrNotWaiting = errors.New("le ticket n'est pas en attente de cette action")
+	// ErrBadPart : la partie de fiche désignée ne peut pas être modifiée ici.
+	ErrBadPart = errors.New("partie de fiche invalide pour cette action")
+	// ErrBadOutcome : le résultat rendu par l'agent n'est pas utilisable.
+	ErrBadOutcome = errors.New("résultat de l'agent invalide")
+)
+
+// Outcome est le résultat structuré rendu par un agent.
+type Outcome struct {
+	Status    string // "done" ou "question"
+	Section   string
+	Question  string
+	TouchesUI bool   // Analyste : le ticket change quelque chose de visible
+	Verdict   string // Relecteur et Testeur : "ok" ou "retour"
+}
+
+type role struct{ step, part string }
+
+var roles = map[string]role{
+	"analyste":    {"specification", "spec"},
+	"designer":    {"specification", "design"},
+	"architecte":  {"specification", "architecture"},
+	"developpeur": {"developpement", "developpement"},
+	"relecteur":   {"revue", "revue"},
+	"testeur":     {"recette", "recette"},
+}
+
+// StepOf renvoie la colonne dans laquelle un agent travaille.
+func StepOf(agent string) string { return roles[agent].step }
+
+// PartOf renvoie la partie de fiche qu'un agent écrit.
+func PartOf(agent string) string { return roles[agent].part }
+
+// Autonomous dit si le ticket saute les points d'arrêt : son propre réglage, sinon celui du projet.
+func Autonomous(t store.Ticket, p store.Project) bool {
+	if t.Autonomous != nil {
+		return *t.Autonomous
+	}
+	return p.Autonomous
+}
+
+// Check dit si le résultat rendu par un agent est utilisable.
+func Check(agent string, o Outcome) error {
+	switch o.Status {
+	case "question":
+		if strings.TrimSpace(o.Question) == "" {
+			return fmt.Errorf("%w : statut question sans question", ErrBadOutcome)
+		}
+		return nil
+	case "done":
+		if strings.TrimSpace(o.Section) == "" {
+			return fmt.Errorf("%w : statut done sans contenu", ErrBadOutcome)
+		}
+		if (agent == "relecteur" || agent == "testeur") && o.Verdict != "ok" && o.Verdict != "retour" {
+			return fmt.Errorf("%w : verdict %q, « ok » ou « retour » attendu", ErrBadOutcome, o.Verdict)
+		}
+		return nil
+	}
+	return fmt.Errorf("%w : statut %q inconnu", ErrBadOutcome, o.Status)
+}
+
+// to place le ticket devant un agent, prêt à être lancé.
+func to(t store.Ticket, agent string) store.Ticket {
+	t.Agent, t.Step, t.State = agent, StepOf(agent), "idle"
+	return t
+}
+
+// Start fait entrer un ticket du Backlog dans le workflow.
+func Start(t store.Ticket) store.Ticket {
+	t.Agent, t.Step = "analyste", StepOf("analyste")
+	return t
+}
+
+// Done applique le résultat réussi d'un agent. autonomous dit si le ticket saute les points d'arrêt.
+func Done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
+	agent := t.Agent
+	t.Retries, t.Error, t.Feedback = 0, "", ""
+	switch agent {
+	case "analyste":
+		t.TouchesUI = o.TouchesUI
+		if o.TouchesUI && t.Kind == "feature" {
+			return to(t, "designer")
+		}
+		return to(t, "architecte")
+	case "designer":
+		return to(t, "architecte")
+	case "architecte":
+		if autonomous {
+			return to(t, "developpeur")
+		}
+		t.Agent, t.State = "", "validation"
+		return t
+	case "developpeur":
+		return to(t, "relecteur")
+	case "relecteur", "testeur":
+		if o.Verdict == "retour" {
+			t = to(t, "developpeur")
+			if t.Returns >= MaxReturns {
+				t.State = "failed"
+				t.Error = fmt.Sprintf("Plafond de %d allers-retours atteint entre le développement, la revue et la recette.", MaxReturns)
+				return t
+			}
+			t.Returns++
+			return t
+		}
+		if agent == "relecteur" {
+			return to(t, "testeur")
+		}
+		if autonomous {
+			t.Agent, t.Step, t.State = "", "integration", "idle"
+			return t
+		}
+		t.Agent, t.State = "", "validation"
+		return t
+	}
+	return t
+}
+
+// Failed applique l'échec d'une exécution : une relance automatique, puis l'arrêt.
+func Failed(t store.Ticket, msg string) store.Ticket {
+	t.Error = msg
+	if t.Retries < MaxRetries {
+		t.Retries++
+		t.State = "idle"
+		return t
+	}
+	t.State = "failed"
+	return t
+}
+
+// Validate applique la validation de l'utilisateur à un point d'arrêt.
+func Validate(t store.Ticket) (store.Ticket, error) {
+	if t.State != "validation" {
+		return t, ErrNotWaiting
+	}
+	switch t.Step {
+	case "specification":
+		return to(t, "developpeur"), nil
+	case "recette":
+		t.Agent, t.Step, t.State = "", "integration", "idle"
+		return t, nil
+	}
+	return t, ErrNotWaiting
+}
+
+// RequestChange applique une demande de modification au premier point d'arrêt.
+// hasDesign dit si la fiche a une partie design. stale liste les parties en aval, à effacer puis refaire.
+func RequestChange(t store.Ticket, part, comment string, hasDesign bool) (next store.Ticket, stale []string, err error) {
+	if t.Step != "specification" || t.State != "validation" {
+		return t, nil, ErrNotWaiting
+	}
+	comment = strings.TrimSpace(comment)
+	if comment == "" {
+		return t, nil, errors.New("le commentaire est obligatoire")
+	}
+	var agent string
+	switch part {
+	case "spec":
+		agent, stale = "analyste", []string{"design", "architecture"}
+	case "design":
+		if !hasDesign {
+			return t, nil, fmt.Errorf("%w : ce ticket n'a pas de design", ErrBadPart)
+		}
+		agent, stale = "designer", []string{"architecture"}
+	case "architecture":
+		agent = "architecte"
+	default:
+		return t, nil, fmt.Errorf("%w : %q", ErrBadPart, part)
+	}
+	t = to(t, agent)
+	t.Feedback = comment
+	return t, stale, nil
+}
+
+// SendBack renvoie le ticket au Développeur depuis le second point d'arrêt.
+func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
+	if t.Step != "recette" || t.State != "validation" {
+		return t, ErrNotWaiting
+	}
+	comment = strings.TrimSpace(comment)
+	if comment == "" {
+		return t, errors.New("le commentaire est obligatoire")
+	}
+	t = to(t, "developpeur")
+	t.Feedback = comment
+	return t, nil
+}
+
+// Retry relance un ticket arrêté, compteurs remis à zéro.
+func Retry(t store.Ticket) (store.Ticket, error) {
+	if t.State != "failed" {
+		return t, ErrNotWaiting
+	}
+	t.State, t.Error, t.Returns, t.Retries = "idle", "", 0, 0
+	return t, nil
+}

@@ -1,11 +1,12 @@
 {{define "content"}}
+{{if .Warning}}<p class="msg warn" role="status">{{.Warning}}</p>{{end}}
 {{range .Projects}}
 <section class="project">
   <h2>{{.Name}}</h2>
   {{if .Tickets}}
   <ul class="tickets">
     {{range .Tickets}}
-    <li><a href="/tickets/{{.ID}}"><span class="kind {{.Kind}}">{{.Kind}}</span> {{.Title}}</a> <span class="state {{.State}}">{{state .State}}</span></li>
+    <li><a href="/tickets/{{.ID}}"><span class="kind {{.Kind}}">{{.Kind}}</span> {{.Title}}</a> <span class="state {{.State}}">{{step .Step}} · {{status .}}</span></li>
     {{end}}
   </ul>
   {{else}}<p class="muted">Aucun ticket.</p>{{end}}
@@ -14,10 +15,19 @@
     <form method="post" action="/projets/{{.ID}}/tickets">
       <label>Type <select name="kind"><option value="feature">Feature</option><option value="bug">Bug</option></select></label>
       <label>Titre <input name="title" required maxlength="200"></label>
-      <label>Description <textarea name="description" rows="5"></textarea></label>
+      <label>Description <textarea name="description" rows="5" maxlength="20000"></textarea></label>
       <button>Créer le ticket</button>
     </form>
   </details>
+  <form class="inline" method="post" action="/projets/{{.ID}}/autonome">
+    {{if .Autonomous}}
+    <span class="muted">Mode autonome par défaut : activé.</span>
+    <input type="hidden" name="on" value="0"><button class="quiet">Désactiver</button>
+    {{else}}
+    <span class="muted">Mode autonome par défaut : désactivé.</span>
+    <input type="hidden" name="on" value="1"><button class="quiet">Activer</button>
+    {{end}}
+  </form>
 </section>
 {{else}}
 <p class="muted">Aucun projet pour l'instant.</p>
