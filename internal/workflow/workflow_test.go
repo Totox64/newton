@@ -1,0 +1,227 @@
+package workflow_test
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"newton/internal/store"
+	"newton/internal/workflow"
+)
+
+func tk(step, state, agent string) store.Ticket {
+	return store.Ticket{ID: 1, ProjectID: 1, Kind: "feature", Step: step, State: state, Agent: agent}
+}
+func done(v string) workflow.Outcome {
+	return workflow.Outcome{Status: "done", Section: "x", Verdict: v}
+}
+
+func TestDoneTransitions(t *testing.T) {
+	cases := []struct {
+		name               string
+		in                 store.Ticket
+		o                  workflow.Outcome
+		auto               bool
+		step, state, agent string
+	}{
+		{"analyste sans interface", tk("specification", "running", "analyste"), done(""), false, "specification", "idle", "architecte"},
+		{"analyste avec interface", tk("specification", "running", "analyste"), workflow.Outcome{Status: "done", Section: "x", TouchesUI: true}, false, "specification", "idle", "designer"},
+		{"designer", tk("specification", "running", "designer"), done(""), false, "specification", "idle", "architecte"},
+		{"architecte, point d'arrêt", tk("specification", "running", "architecte"), done(""), false, "specification", "validation", ""},
+		{"architecte, autonome", tk("specification", "running", "architecte"), done(""), true, "developpement", "idle", "developpeur"},
+		{"développeur", tk("developpement", "running", "developpeur"), done(""), false, "revue", "idle", "relecteur"},
+		{"relecteur ok", tk("revue", "running", "relecteur"), done("ok"), false, "recette", "idle", "testeur"},
+		{"relecteur retour", tk("revue", "running", "relecteur"), done("retour"), false, "developpement", "idle", "developpeur"},
+		{"testeur retour", tk("recette", "running", "testeur"), done("retour"), true, "developpement", "idle", "developpeur"},
+		{"testeur ok, point d'arrêt", tk("recette", "running", "testeur"), done("ok"), false, "recette", "validation", ""},
+		{"testeur ok, autonome", tk("recette", "running", "testeur"), done("ok"), true, "integration", "idle", ""},
+	}
+	for _, c := range cases {
+		c.in.Retries, c.in.Error, c.in.Feedback = 1, "ancienne erreur", "ancien commentaire"
+		got := workflow.Done(c.in, c.o, c.auto)
+		if got.Step != c.step || got.State != c.state || got.Agent != c.agent {
+			t.Errorf("%s: %+v", c.name, got)
+		}
+		if got.Retries != 0 || got.Error != "" || got.Feedback != "" {
+			t.Errorf("%s: compteurs non remis à zéro %+v", c.name, got)
+		}
+	}
+}
+
+func TestAnalystRecordsTouchesUI(t *testing.T) {
+	got := workflow.Done(tk("specification", "running", "analyste"), workflow.Outcome{Status: "done", Section: "x", TouchesUI: true}, false)
+	if !got.TouchesUI {
+		t.Fatal("touches_ui non enregistré")
+	}
+	// Une spec refaite qui ne touche plus l'interface efface l'ancienne valeur.
+	got = workflow.Done(got, done(""), false)
+	got.Agent = "analyste"
+	if got = workflow.Done(got, done(""), false); got.TouchesUI || got.Agent != "architecte" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestBugNeverGetsDesigner(t *testing.T) {
+	in := tk("specification", "running", "analyste")
+	in.Kind = "bug"
+	if got := workflow.Done(in, workflow.Outcome{Status: "done", Section: "x", TouchesUI: true}, false); got.Agent != "architecte" {
+		t.Fatal(got.Agent)
+	}
+}
+
+// Review Focus 4 : boucle revue/recette.
+func TestReturnCap(t *testing.T) {
+	x := tk("revue", "running", "relecteur")
+	for i := 1; i <= 3; i++ {
+		x = workflow.Done(x, done("retour"), false)
+		if x.State != "idle" || x.Returns != i {
+			t.Fatalf("retour %d: %+v", i, x)
+		}
+		x.Step, x.Agent = "recette", "testeur" // le développeur a corrigé, la revue est passée
+	}
+	x = workflow.Done(x, done("retour"), false)
+	if x.State != "failed" || x.Agent != "developpeur" || x.Step != "developpement" || !strings.Contains(x.Error, "Plafond de 3 allers-retours") {
+		t.Fatalf("%+v", x)
+	}
+	y, err := workflow.Retry(x)
+	if err != nil || y.State != "idle" || y.Returns != 0 || y.Retries != 0 || y.Error != "" || y.Agent != "developpeur" {
+		t.Fatalf("%+v %v", y, err)
+	}
+	if _, err := workflow.Retry(tk("revue", "idle", "relecteur")); !errors.Is(err, workflow.ErrNotWaiting) {
+		t.Fatal(err)
+	}
+}
+
+func TestFailedRetriesOnce(t *testing.T) {
+	x := workflow.Failed(tk("developpement", "running", "developpeur"), "boum")
+	if x.State != "idle" || x.Retries != 1 || x.Error != "boum" || x.Agent != "developpeur" {
+		t.Fatalf("%+v", x)
+	}
+	x = workflow.Failed(x, "boum encore")
+	if x.State != "failed" || x.Error != "boum encore" {
+		t.Fatalf("%+v", x)
+	}
+}
+
+func TestStartAndGates(t *testing.T) {
+	s := workflow.Start(tk("backlog", "running", ""))
+	if s.Step != "specification" || s.Agent != "analyste" {
+		t.Fatalf("%+v", s)
+	}
+	g1, err := workflow.Validate(tk("specification", "validation", ""))
+	if err != nil || g1.Step != "developpement" || g1.Agent != "developpeur" || g1.State != "idle" {
+		t.Fatalf("%+v %v", g1, err)
+	}
+	g2, err := workflow.Validate(tk("recette", "validation", ""))
+	if err != nil || g2.Step != "integration" || g2.Agent != "" || g2.State != "idle" {
+		t.Fatalf("%+v %v", g2, err)
+	}
+	if _, err := workflow.Validate(tk("revue", "idle", "relecteur")); !errors.Is(err, workflow.ErrNotWaiting) {
+		t.Fatal(err)
+	}
+}
+
+func TestRequestChange(t *testing.T) {
+	gate := tk("specification", "validation", "")
+	cases := []struct {
+		part      string
+		hasDesign bool
+		agent     string
+		stale     []string
+		err       error
+	}{
+		{"spec", true, "analyste", []string{"design", "architecture"}, nil},
+		{"design", true, "designer", []string{"architecture"}, nil},
+		{"architecture", false, "architecte", nil, nil},
+		{"design", false, "", nil, workflow.ErrBadPart},
+		{"recette", true, "", nil, workflow.ErrBadPart},
+	}
+	for _, c := range cases {
+		got, stale, err := workflow.RequestChange(gate, c.part, " plus court ", c.hasDesign)
+		if !errors.Is(err, c.err) {
+			t.Errorf("%s: %v", c.part, err)
+			continue
+		}
+		if c.err == nil && (got.Agent != c.agent || got.State != "idle" || got.Step != "specification" || got.Feedback != "plus court" || !slices.Equal(stale, c.stale)) {
+			t.Errorf("%s: %+v %v", c.part, got, stale)
+		}
+	}
+	if _, _, err := workflow.RequestChange(tk("recette", "validation", ""), "spec", "c", true); !errors.Is(err, workflow.ErrNotWaiting) {
+		t.Fatal(err)
+	}
+	if _, _, err := workflow.RequestChange(gate, "spec", "  ", true); err == nil {
+		t.Fatal("commentaire vide accepté")
+	}
+}
+
+func TestSendBack(t *testing.T) {
+	in := tk("recette", "validation", "")
+	in.Returns = 2
+	got, err := workflow.SendBack(in, "le total est faux")
+	if err != nil || got.Step != "developpement" || got.Agent != "developpeur" || got.State != "idle" || got.Feedback != "le total est faux" || got.Returns != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := workflow.SendBack(tk("specification", "validation", ""), "c"); !errors.Is(err, workflow.ErrNotWaiting) {
+		t.Fatal(err)
+	}
+	if _, err := workflow.SendBack(in, " "); err == nil {
+		t.Fatal("commentaire vide accepté")
+	}
+}
+
+func TestCheck(t *testing.T) {
+	bad := []struct {
+		agent string
+		o     workflow.Outcome
+	}{
+		{"analyste", workflow.Outcome{Status: "autre"}}, {"analyste", workflow.Outcome{Status: "done", Section: "  "}},
+		{"analyste", workflow.Outcome{Status: "question"}}, {"relecteur", workflow.Outcome{Status: "done", Section: "x"}},
+		{"testeur", workflow.Outcome{Status: "done", Section: "x", Verdict: "bof"}},
+	}
+	for _, c := range bad {
+		if err := workflow.Check(c.agent, c.o); !errors.Is(err, workflow.ErrBadOutcome) {
+			t.Errorf("%s %+v: %v", c.agent, c.o, err)
+		}
+	}
+	for _, c := range []struct {
+		agent string
+		o     workflow.Outcome
+	}{
+		{"analyste", done("")}, {"relecteur", done("ok")}, {"testeur", done("retour")},
+		{"developpeur", workflow.Outcome{Status: "question", Question: "?"}},
+		{"relecteur", workflow.Outcome{Status: "question", Question: "?"}},
+	} {
+		if err := workflow.Check(c.agent, c.o); err != nil {
+			t.Errorf("%s: %v", c.agent, err)
+		}
+	}
+}
+
+// Review Focus 2 : mode autonome par projet, surchargé par ticket.
+func TestAutonomous(t *testing.T) {
+	yes, no := true, false
+	if workflow.Autonomous(store.Ticket{}, store.Project{}) {
+		t.Fatal("défaut")
+	}
+	if !workflow.Autonomous(store.Ticket{}, store.Project{Autonomous: true}) {
+		t.Fatal("projet")
+	}
+	if !workflow.Autonomous(store.Ticket{Autonomous: &yes}, store.Project{}) {
+		t.Fatal("ticket oui")
+	}
+	if workflow.Autonomous(store.Ticket{Autonomous: &no}, store.Project{Autonomous: true}) {
+		t.Fatal("ticket non")
+	}
+}
+
+func TestStepAndPart(t *testing.T) {
+	for agent, want := range map[string][2]string{
+		"analyste": {"specification", "spec"}, "designer": {"specification", "design"}, "architecte": {"specification", "architecture"},
+		"developpeur": {"developpement", "developpement"}, "relecteur": {"revue", "revue"}, "testeur": {"recette", "recette"},
+	} {
+		if workflow.StepOf(agent) != want[0] || workflow.PartOf(agent) != want[1] {
+			t.Errorf("%s", agent)
+		}
+	}
+}
