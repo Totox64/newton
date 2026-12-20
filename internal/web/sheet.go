@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"newton/internal/forge"
 	"newton/internal/store"
 	"newton/internal/workflow"
 )
@@ -47,6 +48,8 @@ type ticketData struct {
 	Verdict     string
 	VerdictOK   bool
 	Action      actionView
+	PRLink      string // adresse de la PR, seulement si elle est en https
+	Local       bool   // dépôt distant local : intégration sans plateforme
 }
 
 // loadTicket renvoie le ticket désigné par la requête, s'il existe et n'est pas annulé.
@@ -131,6 +134,10 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 			data.Mode = "oui"
 		}
 	}
+	if t.PRNumber != 0 && strings.HasPrefix(t.PRURL, "https://") {
+		data.PRLink = t.PRURL
+	}
+	_, data.Local = forge.For(data.Project.RemoteURL, "").(forge.Local)
 	until := quotaUntil(subs, time.Now())
 	data.Status = ticketStatus(t)
 	_, data.StatusClass = cardState(t, until)

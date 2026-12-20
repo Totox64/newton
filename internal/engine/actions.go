@@ -168,6 +168,18 @@ func (e *Engine) SetProjectAutonomous(projectID int64, on bool) error {
 	return nil
 }
 
+// SetMergeMethod règle la méthode de fusion des PR d'un projet : "squash", "merge" ou "rebase".
+func (e *Engine) SetMergeMethod(projectID int64, method string) error {
+	if _, err := e.d.Store.Project(projectID); err != nil {
+		return err
+	}
+	if err := e.d.Store.SetMergeMethod(projectID, method); err != nil {
+		return err
+	}
+	e.Wake()
+	return nil
+}
+
 // MoveFirst fait passer un ticket devant les autres tickets de son projet.
 func (e *Engine) MoveFirst(ticketID int64) error {
 	if _, err := e.activeTicket(ticketID); err != nil {

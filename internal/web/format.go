@@ -16,6 +16,7 @@ var funcs = template.FuncMap{
 	"cost":         cost,
 	"clock":        clock,
 	"step":         func(s string) string { return label(stepLabels, s) },
+	"mergeMethods": func() []string { return store.MergeMethods },
 	"runState":     func(s string) string { return label(runLabels, s) },
 	"agent":        agentName,
 	"status":       ticketStatus,
@@ -66,16 +67,24 @@ func agentDe(key string) string {
 // ticketStatus dit en clair où en est un ticket.
 func ticketStatus(t store.Ticket) string {
 	switch {
+	case t.State == "running" && t.Step == "integration":
+		return "intégration en cours"
 	case t.State == "running":
 		return "en cours — " + agentName(t.Agent)
 	case t.Paused:
 		return "en pause"
 	case t.State == "question":
 		return "question"
+	case t.State == "cifiles":
+		return "fichiers de CI à autoriser"
 	case t.State == "validation":
 		return "attend ta validation"
 	case t.State == "failed":
 		return "arrêté"
+	case t.Step == "termine":
+		return "fusionné"
+	case t.Step == "integration" && t.State == "ci":
+		return "CI en cours"
 	case t.Step == "integration":
 		return "prêt pour l'intégration"
 	}
