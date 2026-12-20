@@ -56,9 +56,9 @@ type server struct {
 // New construit le routeur HTTP.
 func New(d Deps) http.Handler {
 	s := &server{d: d, pages: map[string]*template.Template{}}
-	for _, page := range []string{"accueil", "ticket", "reglages"} {
+	for _, page := range []string{"a-traiter", "accueil", "ticket", "reglages"} {
 		s.pages[page] = template.Must(template.New("layout.html").Funcs(funcs).
-			ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html"))
+			ParseFS(templateFS, "templates/layout.html", "templates/actions.html", "templates/"+page+".html"))
 	}
 	static, _ := fs.Sub(staticFS, "static")
 
@@ -67,6 +67,7 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc("GET /version", s.version)
+	mux.HandleFunc("GET /a-traiter", s.inbox)
 	mux.HandleFunc("GET /projets", s.projects)
 	mux.HandleFunc("POST /projets", s.addProject)
 	mux.HandleFunc("POST /projets/{id}/tickets", s.addTicket)

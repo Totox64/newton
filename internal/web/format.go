@@ -11,16 +11,18 @@ import (
 )
 
 var funcs = template.FuncMap{
-	"percent":  percent,
-	"duration": duration,
-	"cost":     cost,
-	"clock":    clock,
-	"step":     func(s string) string { return label(stepLabels, s) },
-	"runState": func(s string) string { return label(runLabels, s) },
-	"agent":    agentName,
-	"status":   ticketStatus,
-	"tokens":   tokens,
-	"markdown": markdown,
+	"percent":      percent,
+	"duration":     duration,
+	"cost":         cost,
+	"clock":        clock,
+	"step":         func(s string) string { return label(stepLabels, s) },
+	"runState":     func(s string) string { return label(runLabels, s) },
+	"agent":        agentName,
+	"status":       ticketStatus,
+	"tokens":       tokens,
+	"markdown":     markdown,
+	"pendingLabel": func(kind string) string { return label(pendingLabels, kind) },
+	"agentDe":      agentDe,
 }
 
 var runLabels = map[string]string{
@@ -46,6 +48,18 @@ func label(m map[string]string, key string) string {
 }
 
 func agentName(key string) string { return label(agentNames, key) }
+
+// agentDe écrit « de l'Analyste », « du Développeur »…
+func agentDe(key string) string {
+	name := agentName(key)
+	switch {
+	case name == "":
+		return "de l'agent"
+	case strings.ContainsRune("AEIOUYaeiouy", rune(name[0])):
+		return "de l'" + name
+	}
+	return "du " + name
+}
 
 // ticketStatus dit en clair où en est un ticket.
 func ticketStatus(t store.Ticket) string {

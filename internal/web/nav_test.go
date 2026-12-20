@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -103,3 +104,5 @@ func TestBarShowsPendingAndSubscription(t *testing.T) {
 		t.Fatal("token affiché")
 	}
 }
+
+func itoa(id int64) string { return strconv.FormatInt(id, 10) }

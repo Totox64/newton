@@ -370,6 +370,10 @@ func (s *server) act(w http.ResponseWriter, r *http.Request, redirect string, ac
 	if redirect == "" {
 		redirect = "/tickets/" + strconv.FormatInt(t.ID, 10)
 	}
+	// Une action lancée depuis une autre page y ramène.
+	if back := safeReturn(r.FormValue("retour")); back != "" {
+		redirect = back
+	}
 	http.Redirect(w, r, redirect, http.StatusSeeOther)
 }
 

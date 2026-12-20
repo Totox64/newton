@@ -1,0 +1,75 @@
+package web
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+
+	"newton/internal/store"
+)
+
+// actionView est ce dont un bloc d'action a besoin.
+type actionView struct {
+	Ticket    store.Ticket
+	Kind      string // ce que le ticket attend : "question", "spec", "recette", "arrete" ou rien
+	Question  *store.Question
+	HasDesign bool
+	Retour    string // page où revenir après l'action ; vide = la fiche du ticket
+}
+
+// actionFor prépare le bloc d'action d'un ticket.
+func (s *server) actionFor(t store.Ticket, sections map[string]string, retour string) actionView {
+	v := actionView{Ticket: t, Kind: pendingKind(t), HasDesign: sections["design"] != "", Retour: retour}
+	if v.Kind == "question" {
+		if q, open, _ := s.d.Store.OpenQuestion(t.ID); open {
+			v.Question = &q
+		}
+	}
+	return v
+}
+
+// safeReturn rend l'adresse de retour si elle désigne une page de Newton, sinon rien.
+func safeReturn(v string) string {
+	if !strings.HasPrefix(v, "/") || strings.HasPrefix(v, "//") || strings.ContainsAny(v, "\\\r\n") {
+		return ""
+	}
+	return v
+}
+
+type inboxData struct {
+	chrome
+	Items    []pendingItem
+	Selected *pendingItem
+	Body     string // partie de fiche à lire avant de décider, en Markdown
+	Action   actionView
+}
+
+// inbox affiche ce qui bloque sur l'utilisateur : la liste, et le détail d'un élément.
+func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
+	frame, items, err := s.frame("À traiter", "a-traiter", "")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	data := inboxData{chrome: frame, Items: items}
+	if len(items) > 0 {
+		// Le ticket demandé peut ne plus rien attendre : on montre alors le premier.
+		selected := items[0]
+		if id, err := strconv.ParseInt(r.URL.Query().Get("ticket"), 10, 64); err == nil {
+			for _, it := range items {
+				if it.Ticket.ID == id {
+					selected = it
+				}
+			}
+		}
+		sections, err := s.d.Store.Sections(selected.Ticket.ID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		data.Selected = &selected
+		data.Body = sections[selected.Kind] // "spec" et "recette" sont aussi des noms de partie
+		data.Action = s.actionFor(selected.Ticket, sections, "/a-traiter")
+	}
+	s.render(w, http.StatusOK, "a-traiter", data)
+}

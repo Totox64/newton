@@ -1,0 +1,29 @@
+{{define "content"}}
+{{if .Items}}
+<div class="inbox">
+  <ul class="inbox-list" aria-label="Ce qui attend ta décision">
+    {{range .Items}}
+    <li><a class="item{{if eq .Ticket.ID $.Selected.Ticket.ID}} on{{end}}" href="/a-traiter?ticket={{.Ticket.ID}}"{{if eq .Ticket.ID $.Selected.Ticket.ID}} aria-current="true"{{end}}>
+      <span class="k {{.Kind}}">{{pendingLabel .Kind}} · {{.Project.Name}}</span>
+      <b>{{.Ticket.Title}}</b>
+    </a></li>
+    {{end}}
+  </ul>
+  <section class="inbox-detail">
+    {{with .Selected}}
+    <h1><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</h1>
+    <p class="muted">{{.Project.Name}} · #{{.Ticket.ID}} · {{step .Ticket.Step}}{{if .Ticket.Agent}} · {{agent .Ticket.Agent}}{{end}}</p>
+    {{end}}
+    {{if .Body}}<div class="prose">{{markdown .Body}}</div>{{end}}
+    {{template "action" .Action}}
+    <p><a href="/tickets/{{.Selected.Ticket.ID}}">Ouvrir la fiche</a></p>
+  </section>
+</div>
+{{else}}
+<div class="empty">
+  <h1>Rien ne bloque sur toi</h1>
+  <p class="muted">Aucune question, aucune validation en attente, aucun ticket arrêté.</p>
+  <p><a href="/projets">Voir les projets</a></p>
+</div>
+{{end}}
+{{end}}
