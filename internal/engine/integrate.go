@@ -167,6 +167,16 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 		e.logErr("lecture du ticket à intégrer", err)
 		return
 	}
+	if t.Archived {
+		// Annulé entre la prise et le départ : on ne touche à rien (comme le chemin des agents).
+		_, err := e.d.Store.UpdateTicket(id, func(x *store.Ticket) {
+			if x.State == "running" {
+				x.State = "idle"
+			}
+		})
+		e.logErr("ticket annulé avant son intégration", err)
+		return
+	}
 	p, err := e.d.Store.Project(t.ProjectID)
 	if err != nil {
 		fail("projet introuvable")

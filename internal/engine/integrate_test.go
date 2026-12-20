@@ -486,3 +486,22 @@ func TestConflictFetchesMainFirst(t *testing.T) {
 		t.Fatal("origin/main pas à jour quand le Développeur reprend le conflit")
 	}
 }
+
+// Un ticket annulé entre la lecture des tickets par la boucle et le lancement de son intégration n'est pas intégré.
+func TestCancelledBeforeIntegrationIsNotIntegrated(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	repo := filepath.Join(b.data, "repos", "boutique")
+	git(t, repo, "push", "-q", "origin", "--delete", tk.Branch)
+	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.State, x.PRNumber, x.PRURL = "idle", 0, "" })
+	opens := b.ff.count("OpenPR")
+	stale, _ := b.s.ActiveTickets()
+	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = true })
+	b.e.IntegrationJobsForTest(context.Background(), stale)
+	b.e.Wait()
+	got, _ := b.s.Ticket(tk.ID)
+	if b.ff.count("OpenPR") != opens || remoteHas(t, b, tk.Branch) || got.State == "running" {
+		t.Fatalf("ticket annulé intégré : %+v %v", got, b.ff.calls)
+	}
+}
