@@ -21,6 +21,7 @@ h2 { font-size: 1.05rem; margin: 1.75rem 0 .5rem; }
 .msg { padding: .6rem .9rem; border-radius: 8px; border: 1px solid var(--line); background: var(--card); }
 .msg.error { border-color: var(--error); color: var(--error); }
 .msg.ok { border-color: var(--ok); color: var(--ok); }
+.msg.warn { border-color: var(--warn); color: var(--warn); }
 .tickets { list-style: none; padding: 0; margin: 0 0 .75rem; }
 .tickets li { display: flex; justify-content: space-between; gap: 1rem; padding: .45rem 0; border-bottom: 1px solid var(--line); }
 .kind { font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: var(--accent); }
@@ -41,5 +42,10 @@ pre.text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin
 table { width: 100%; border-collapse: collapse; font-size: .9rem; margin-top: .5rem; }
 th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-weight: 500; }
-.question { border-left: 3px solid var(--warn); padding-left: 1rem; }
+.callout { border-left: 3px solid var(--warn); padding-left: 1rem; margin: 1.25rem 0; }
+.callout h2 { margin-top: 0; }
+form.inline { display: flex; align-items: center; gap: .75rem; margin: .5rem 0 0; max-width: none; }
+button.danger { color: var(--error); }
+.pieces { margin: .5rem 0; padding-left: 1.2rem; }
+.state.validation { color: var(--warn); }
 code { font-size: .9em; }

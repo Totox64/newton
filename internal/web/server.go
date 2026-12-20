@@ -10,17 +10,27 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"sync"
 
 	"newton/internal/runner"
 	"newton/internal/store"
 )
 
-// Engine est ce que les pages demandent au moteur.
+// Engine est ce que les pages demandent au moteur. Les actions sont courtes : elles changent
+// l'état d'un ticket et réveillent la boucle d'ordonnancement.
 type Engine interface {
-	Start(ctx context.Context, ticketID int64) error
-	Answer(ctx context.Context, ticketID int64, answer string) error
+	Wake()
+	Answer(ticketID int64, answer string) error
+	Validate(ticketID int64) error
+	RequestChange(ticketID int64, part, comment string) error
+	SendBack(ticketID int64, comment string) error
+	Retry(ticketID int64) error
+	SetPaused(ticketID int64, paused bool) error
+	SetTicketAutonomous(ticketID int64, mode string) error
+	SetProjectAutonomous(projectID int64, on bool) error
+	MoveFirst(ticketID int64) error
+	Cancel(ctx context.Context, ticketID int64) error
 	TestSubscription(ctx context.Context, subscriptionID int64) (runner.Result, error)
+	PiecesDir(ticketID int64) string
 }
 
 // Deps regroupe ce dont les pages ont besoin.
@@ -30,32 +40,7 @@ type Deps struct {
 	DataDir string
 	// Clone clone un dépôt dans dir et renvoie sa branche par défaut.
 	Clone func(ctx context.Context, remoteURL, dir string) (defaultBranch string, err error)
-	// Tasks suit les actions du moteur lancées en arrière-plan. Nil : tâches sans arrêt groupé.
-	Tasks *Tasks
 }
-
-// Tasks suit les actions du moteur lancées en arrière-plan, pour les arrêter avec Newton.
-type Tasks struct {
-	ctx context.Context
-	wg  sync.WaitGroup
-}
-
-// NewTasks crée un suivi dont les actions s'arrêtent quand ctx est annulé.
-func NewTasks(ctx context.Context) *Tasks { return &Tasks{ctx: ctx} }
-
-// Go lance f sans la lier à la requête HTTP, qui se termine avant elle.
-func (t *Tasks) Go(what string, ticketID int64, f func(context.Context) error) {
-	t.wg.Add(1)
-	go func() {
-		defer t.wg.Done()
-		if err := f(t.ctx); err != nil {
-			slog.Warn(what, "ticket", ticketID, "erreur", err)
-		}
-	}()
-}
-
-// Wait attend la fin de toutes les actions lancées.
-func (t *Tasks) Wait() { t.wg.Wait() }
 
 //go:embed templates/*.html
 var templateFS embed.FS
@@ -70,9 +55,6 @@ type server struct {
 
 // New construit le routeur HTTP.
 func New(d Deps) http.Handler {
-	if d.Tasks == nil {
-		d.Tasks = NewTasks(context.Background())
-	}
 	s := &server{d: d, pages: map[string]*template.Template{}}
 	for _, page := range []string{"accueil", "ticket", "reglages"} {
 		s.pages[page] = template.Must(template.New("layout.html").Funcs(funcs).
@@ -86,18 +68,27 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc("POST /projets", s.addProject)
 	mux.HandleFunc("POST /projets/{id}/tickets", s.addTicket)
+	mux.HandleFunc("POST /projets/{id}/autonome", s.projectAutonomous)
 	mux.HandleFunc("GET /tickets/{id}", s.ticket)
 	mux.HandleFunc("GET /tickets/{id}/etat", s.ticketState)
-	mux.HandleFunc("POST /tickets/{id}/demarrer", s.start)
+	mux.HandleFunc("GET /tickets/{id}/pieces/{fichier}", s.piece)
 	mux.HandleFunc("POST /tickets/{id}/repondre", s.answer)
+	mux.HandleFunc("POST /tickets/{id}/valider", s.validate)
+	mux.HandleFunc("POST /tickets/{id}/modifier", s.requestChange)
+	mux.HandleFunc("POST /tickets/{id}/renvoyer", s.sendBack)
+	mux.HandleFunc("POST /tickets/{id}/relancer", s.retry)
+	mux.HandleFunc("POST /tickets/{id}/pause", s.pause)
+	mux.HandleFunc("POST /tickets/{id}/autonome", s.ticketAutonomous)
+	mux.HandleFunc("POST /tickets/{id}/premier", s.moveFirst)
+	mux.HandleFunc("POST /tickets/{id}/annuler", s.cancel)
 	mux.HandleFunc("GET /reglages", s.settings)
 	mux.HandleFunc("POST /reglages/abonnements", s.addSubscription)
 	mux.HandleFunc("POST /reglages/abonnements/{id}/tester", s.testSubscription)
 
 	// Newton lance des agents qui exécutent des commandes : une page web ouverte ailleurs
-	// ne doit pas pouvoir le piloter, ni par une requête intersite ni par un nom de domaine
-	// qui pointerait vers 127.0.0.1.
-	return localOnly(http.NewCrossOriginProtection().Handler(mux))
+	// ne doit pas pouvoir le piloter, ni par une requête intersite, ni par un nom de domaine
+	// qui pointerait vers 127.0.0.1, ni en l'affichant dans un cadre.
+	return localOnly(noFraming(http.NewCrossOriginProtection().Handler(mux)))
 }
 
 // localOnly refuse les requêtes dont l'hôte demandé n'est pas la machine locale.
@@ -111,6 +102,14 @@ func localOnly(next http.Handler) http.Handler {
 			http.Error(w, "Newton ne répond qu'en local", http.StatusForbidden)
 			return
 		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// noFraming interdit l'affichage de Newton dans un cadre d'une autre page.
+func noFraming(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "DENY")
 		next.ServeHTTP(w, r)
 	})
 }

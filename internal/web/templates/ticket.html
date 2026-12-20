@@ -1,35 +1,79 @@
 {{define "content"}}
-<article id="ticket" data-id="{{.Ticket.ID}}" data-state="{{.Ticket.State}}" {{if .Poll}}data-poll{{end}}>
+<article id="ticket" data-id="{{.Ticket.ID}}">
   <h1><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</h1>
-  <p class="muted">{{.Project.Name}} · #{{.Ticket.ID}} · {{step .Ticket.Step}} · <span class="state {{.Ticket.State}}">{{state .Ticket.State}}</span></p>
+  <p class="muted">{{.Project.Name}} · #{{.Ticket.ID}} · {{step .Ticket.Step}} · <span class="state {{.Ticket.State}}">{{status .Ticket}}</span>{{if .Autonomous}} · autonome{{end}}</p>
 
   {{if .Ticket.Error}}<p class="msg error">{{.Ticket.Error}}</p>{{end}}
 
   {{if .Question}}
-  <section class="question">
+  <section class="callout">
     <h2>Question de l'agent</h2>
     <p>{{.Question.Text}}</p>
     <form method="post" action="/tickets/{{.Ticket.ID}}/repondre">
-      <label>Ta réponse <textarea name="answer" rows="3" required></textarea></label>
+      <label>Ta réponse <textarea name="answer" rows="3" required maxlength="10000"></textarea></label>
       <button>Répondre et relancer</button>
     </form>
   </section>
   {{end}}
 
-  {{if .CanStart}}
-  <form method="post" action="/tickets/{{.Ticket.ID}}/demarrer"><button>Démarrer</button></form>
+  {{if .Gate1}}
+  <section class="callout">
+    <h2>À toi : la spécification est prête</h2>
+    <form method="post" action="/tickets/{{.Ticket.ID}}/valider"><button>Valider et lancer le développement</button></form>
+    <details>
+      <summary>Demander une modification</summary>
+      <form method="post" action="/tickets/{{.Ticket.ID}}/modifier">
+        <label>Partie à refaire
+          <select name="part">
+            <option value="spec">Spec</option>
+            {{if .HasDesign}}<option value="design">Design</option>{{end}}
+            <option value="architecture">Architecture</option>
+          </select>
+        </label>
+        <label>Ce qu'il faut changer <textarea name="comment" rows="3" required maxlength="10000"></textarea></label>
+        <button class="quiet">Envoyer la demande</button>
+      </form>
+    </details>
+  </section>
   {{end}}
 
-  <section>
-    <h2>Demande</h2>
-    <pre class="text">{{.Ticket.Description}}</pre>
+  {{if .Gate2}}
+  <section class="callout">
+    <h2>À toi : la recette est prête</h2>
+    <form method="post" action="/tickets/{{.Ticket.ID}}/valider"><button>Valider la recette</button></form>
+    <details>
+      <summary>Renvoyer au développement</summary>
+      <form method="post" action="/tickets/{{.Ticket.ID}}/renvoyer">
+        <label>Ce qui ne va pas <textarea name="comment" rows="3" required maxlength="10000"></textarea></label>
+        <button class="quiet">Renvoyer</button>
+      </form>
+    </details>
   </section>
+  {{end}}
 
-  {{if .Spec}}
-  <section>
-    <h2>Spec</h2>
-    <pre class="text">{{.Spec}}</pre>
-  </section>
+  {{if .CanRetry}}
+  <form method="post" action="/tickets/{{.Ticket.ID}}/relancer"><button>Relancer</button></form>
+  {{end}}
+
+  <details>
+    <summary>Demande</summary>
+    <pre class="text">{{.Ticket.Description}}</pre>
+  </details>
+
+  {{range .Sections}}
+  <details {{if .Open}}open{{end}}>
+    <summary>{{.Title}}</summary>
+    <pre class="text">{{.Content}}</pre>
+  </details>
+  {{end}}
+
+  {{if .Pieces}}
+  <details open>
+    <summary>Pièces ({{len .Pieces}})</summary>
+    <ul class="pieces">
+      {{range .Pieces}}<li><a href="/tickets/{{$.Ticket.ID}}/pieces/{{.}}" target="_blank" rel="noopener">{{.}}</a></li>{{end}}
+    </ul>
+  </details>
   {{end}}
 
   {{if .Runs}}
@@ -39,11 +83,34 @@
       <thead><tr><th>Agent</th><th>Modèle</th><th>État</th><th>Durée</th><th>Tokens entrée / sortie</th><th>Coût</th></tr></thead>
       <tbody>
       {{range .Runs}}
-      <tr><td>{{.Agent}}</td><td>{{.Model}}</td><td>{{state .Status}}</td><td>{{duration .DurationMS}}</td><td>{{tokens .InputTokens .OutputTokens}}</td><td>{{cost .CostUSD}}</td></tr>
+      <tr><td>{{agent .Agent}}</td><td>{{.Model}}</td><td>{{runState .Status}}</td><td>{{duration .DurationMS}}</td><td>{{tokens .}}</td><td>{{cost .CostUSD}}</td></tr>
       {{end}}
       </tbody>
     </table>
   </details>
   {{end}}
+
+  <details>
+    <summary>Réglages du ticket</summary>
+    <form method="post" action="/tickets/{{.Ticket.ID}}/autonome">
+      <label>Autonome
+        <select name="mode">
+          <option value="projet" {{if eq .Mode "projet"}}selected{{end}}>Suivre le projet</option>
+          <option value="oui" {{if eq .Mode "oui"}}selected{{end}}>Oui</option>
+          <option value="non" {{if eq .Mode "non"}}selected{{end}}>Non</option>
+        </select>
+      </label>
+      <button class="quiet">Enregistrer</button>
+    </form>
+    <form method="post" action="/tickets/{{.Ticket.ID}}/pause">
+      {{if .Ticket.Paused}}
+      <input type="hidden" name="on" value="0"><button class="quiet">Reprendre</button>
+      {{else}}
+      <input type="hidden" name="on" value="1"><button class="quiet">Mettre en pause</button>
+      {{end}}
+    </form>
+    <form method="post" action="/tickets/{{.Ticket.ID}}/premier"><button class="quiet">Passer en premier</button></form>
+    <form method="post" action="/tickets/{{.Ticket.ID}}/annuler"><button class="quiet danger">Annuler le ticket</button></form>
+  </details>
 </article>
 {{end}}
