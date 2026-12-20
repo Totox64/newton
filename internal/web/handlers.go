@@ -1,13 +1,9 @@
 package web
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -33,149 +29,6 @@ func onOff(v string) (on, valid bool) {
 	return false, false
 }
 
-type sectionView struct {
-	Title, Content string
-	Open           bool
-}
-
-type ticketData struct {
-	chrome
-	Ticket     store.Ticket
-	Project    store.Project
-	Sections   []sectionView
-	Pieces     []string
-	Question   *store.Question
-	Runs       []store.Run
-	Gate1      bool // attend la validation de la spec, du design et de l'architecture
-	Gate2      bool // attend la validation de la recette
-	HasDesign  bool
-	CanRetry   bool
-	Mode       string // "oui", "non" ou "projet"
-	Autonomous bool   // mode effectif
-}
-
-var sectionOrder = []struct{ key, title string }{
-	{"spec", "Spec"}, {"design", "Design"}, {"architecture", "Architecture"},
-	{"developpement", "Développement"}, {"revue", "Revue"}, {"recette", "Recette"},
-}
-
-// loadTicket renvoie le ticket désigné par la requête, s'il existe et n'est pas annulé.
-func (s *server) loadTicket(r *http.Request) (store.Ticket, bool) {
-	id, ok := pathID(r)
-	if !ok {
-		return store.Ticket{}, false
-	}
-	t, err := s.d.Store.Ticket(id)
-	return t, err == nil && !t.Archived
-}
-
-func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket, errMsg string) {
-	st := s.d.Store
-	frame, _, err := s.frame(t.Title, "", errMsg)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	data := ticketData{chrome: frame, Ticket: t,
-		Gate1:    t.State == "validation" && t.Step == "specification",
-		Gate2:    t.State == "validation" && t.Step == "recette",
-		CanRetry: t.State == "failed",
-		Mode:     "projet",
-	}
-	data.Project, _ = st.Project(t.ProjectID)
-	data.Autonomous = workflow.Autonomous(t, data.Project)
-	if t.Autonomous != nil {
-		data.Mode = "non"
-		if *t.Autonomous {
-			data.Mode = "oui"
-		}
-	}
-	sections, err := st.Sections(t.ID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	data.HasDesign = sections["design"] != ""
-	current := workflow.PartOf(t.Agent)
-	for _, p := range sectionOrder {
-		content := sections[p.key]
-		if content == "" {
-			continue
-		}
-		open := p.key == current ||
-			(data.Gate1 && (p.key == "spec" || p.key == "design" || p.key == "architecture")) ||
-			(data.Gate2 && p.key == "recette")
-		data.Sections = append(data.Sections, sectionView{Title: p.title, Content: content, Open: open})
-	}
-	if entries, err := os.ReadDir(s.d.Engine.PiecesDir(t.ID)); err == nil {
-		for _, e := range entries {
-			if !e.IsDir() && safePiece(e.Name()) {
-				data.Pieces = append(data.Pieces, e.Name())
-			}
-		}
-	}
-	if t.State == "question" {
-		if q, open, _ := st.OpenQuestion(t.ID); open {
-			data.Question = &q
-		}
-	}
-	data.Runs, _ = st.RunsByTicket(t.ID)
-	s.render(w, status, "ticket", data)
-}
-
-func (s *server) ticket(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.loadTicket(r)
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	s.renderTicket(w, http.StatusOK, t, "")
-}
-
-func (s *server) ticketState(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.loadTicket(r)
-	if !ok {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(struct {
-		Step  string `json:"step"`
-		State string `json:"state"`
-		Agent string `json:"agent"`
-	}{t.Step, t.State, t.Agent})
-}
-
-// safePiece dit si un nom de pièce jointe est un simple nom de fichier visible.
-func safePiece(name string) bool {
-	return name != "" && name == filepath.Base(name) && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, `/\`)
-}
-
-// piece sert une pièce jointe du ticket. Elle est écrite par un agent : elle est donc servie
-// dans un bac à sable, sans pouvoir exécuter de script ni agir sur Newton.
-func (s *server) piece(w http.ResponseWriter, r *http.Request) {
-	t, ok := s.loadTicket(r)
-	name := r.PathValue("fichier")
-	if !ok || !safePiece(name) {
-		http.NotFound(w, r)
-		return
-	}
-	f, err := os.Open(filepath.Join(s.d.Engine.PiecesDir(t.ID), name))
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.IsDir() {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Security-Policy", "sandbox")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	http.ServeContent(w, r, name, info.ModTime(), f)
-}
-
 // act applique une action du moteur à un ticket puis redirige. Une action refusée réaffiche la fiche avec le motif.
 func (s *server) act(w http.ResponseWriter, r *http.Request, redirect string, action func(t store.Ticket) error) {
 	t, ok := s.loadTicket(r)
@@ -188,14 +41,14 @@ func (s *server) act(w http.ResponseWriter, r *http.Request, redirect string, ac
 		case errors.Is(err, store.ErrNotFound):
 			http.NotFound(w, r)
 		case errors.Is(err, workflow.ErrNotWaiting):
-			s.renderTicket(w, http.StatusUnprocessableEntity, t, "Ce ticket n'est pas en attente de cette action. Son état a peut-être changé entre-temps.")
+			s.renderTicket(w, http.StatusUnprocessableEntity, t, "", "Ce ticket n'est pas en attente de cette action. Son état a peut-être changé entre-temps.")
 		default:
-			s.renderTicket(w, http.StatusUnprocessableEntity, t, err.Error())
+			s.renderTicket(w, http.StatusUnprocessableEntity, t, "", err.Error())
 		}
 		return
 	}
 	if redirect == "" {
-		redirect = "/tickets/" + strconv.FormatInt(t.ID, 10)
+		redirect = ticketPath(t.ID)
 	}
 	// Une action lancée depuis une autre page y ramène.
 	if back := safeReturn(r.FormValue("retour")); back != "" {

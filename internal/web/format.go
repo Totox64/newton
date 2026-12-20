@@ -23,6 +23,8 @@ var funcs = template.FuncMap{
 	"markdown":     markdown,
 	"pendingLabel": func(kind string) string { return label(pendingLabels, kind) },
 	"agentDe":      agentDe,
+	"articleLe":    articleLe,
+	"when":         when,
 }
 
 var runLabels = map[string]string{
@@ -100,6 +102,22 @@ func cost(usd float64) string {
 // tokens affiche les tokens d'une exécution : entrée (cache compris) / sortie.
 func tokens(r store.Run) string {
 	return fmt.Sprintf("%d / %d", r.InputTokens+r.CacheReadTokens+r.CacheCreationTokens, r.OutputTokens)
+}
+
+// articleLe écrit « L'Analyste », « Le Développeur »…
+func articleLe(name string) string {
+	if name != "" && strings.ContainsRune("AEIOUYaeiouy", rune(name[0])) {
+		return "L'" + name
+	}
+	return "Le " + name
+}
+
+// when affiche un instant : "20/12 22:07", ou un tiret s'il est inconnu.
+func when(t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return t.Local().Format("02/01 15:04")
 }
 
 // hour affiche l'heure d'un instant : "14:05".
