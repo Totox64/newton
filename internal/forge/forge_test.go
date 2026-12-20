@@ -111,8 +111,8 @@ func TestOpenPRCreates(t *testing.T) {
 
 func TestStatusReadsChecks(t *testing.T) {
 	g, _ := gh(t, map[string]string{
-		"pr-view.out":   `{"state":"OPEN","mergeable":"MERGEABLE","headRefOid":"abc"}`,
-		"pr-checks.out": `[{"name":"test","bucket":"pending","link":"https://github.com/a/b/actions/runs/9/job/1"}]`,
+		"pr-view.out":    `{"state":"OPEN","mergeable":"MERGEABLE","headRefOid":"abc"}`,
+		"pr-checks.out":  `[{"name":"test","bucket":"pending","link":"https://github.com/a/b/actions/runs/9/job/1"}]`,
 		"pr-checks.code": "8",
 	})
 	s, err := g.Status(bg, t.TempDir(), forge.PR{Number: 7}, "b", "main")
