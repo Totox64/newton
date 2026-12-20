@@ -1,0 +1,124 @@
+// Package runner lance le CLI Claude et lit ce qu'il renvoie.
+package runner
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+)
+
+// ErrNoResult : le flux s'est terminé sans événement de résultat.
+var ErrNoResult = errors.New("le CLI n'a pas rendu de résultat")
+
+// Window est l'état d'une fenêtre de quota.
+type Window struct {
+	Utilization float64 // part consommée, de 0 à 1
+	ResetsAt    int64   // secondes Unix
+}
+
+// Quota est l'état de quota de l'abonnement, rapporté par le CLI.
+type Quota struct {
+	Status             string
+	FiveHour, SevenDay Window
+}
+
+// Usage compte les tokens d'une exécution.
+type Usage struct{ Input, Output, CacheRead, CacheCreation int64 }
+
+// Result est ce qu'une exécution du CLI a rendu.
+type Result struct {
+	SessionID  string
+	IsError    bool
+	Text       string
+	Structured json.RawMessage // vide si le CLI n'a pas rendu de partie structurée
+	DurationMS int64
+	CostUSD    float64
+	Usage      Usage
+	Quota      *Quota // nil si aucun événement de quota
+}
+
+type window struct {
+	Utilization float64 `json:"utilization"`
+	ResetsAt    int64   `json:"resetsAt"`
+}
+
+type event struct {
+	Type      string `json:"type"`
+	SessionID string `json:"session_id"`
+
+	// Événement "result".
+	IsError    bool            `json:"is_error"`
+	Result     string          `json:"result"`
+	Structured json.RawMessage `json:"structured_output"`
+	DurationMS int64           `json:"duration_ms"`
+	CostUSD    float64         `json:"total_cost_usd"`
+	Usage      struct {
+		Input         int64 `json:"input_tokens"`
+		Output        int64 `json:"output_tokens"`
+		CacheRead     int64 `json:"cache_read_input_tokens"`
+		CacheCreation int64 `json:"cache_creation_input_tokens"`
+	} `json:"usage"`
+
+	// Événement "rate_limit_event".
+	RateLimit struct {
+		Status  string `json:"status"`
+		Windows struct {
+			FiveHour window `json:"five_hour"`
+			SevenDay window `json:"seven_day"`
+		} `json:"unifiedWindows"`
+	} `json:"rate_limit_info"`
+}
+
+// ParseStream lit le flux stream-json du CLI jusqu'au bout. Le dernier événement de résultat
+// et le dernier événement de quota font foi. Les lignes illisibles ou inconnues sont ignorées.
+func ParseStream(r io.Reader) (Result, error) {
+	var (
+		res   Result
+		found bool
+	)
+	br := bufio.NewReader(r)
+	for {
+		// ReadBytes n'a pas de limite de longueur, contrairement à bufio.Scanner.
+		line, err := br.ReadBytes('\n')
+		if line = bytes.TrimSpace(line); len(line) > 0 {
+			var ev event
+			if json.Unmarshal(line, &ev) == nil {
+				switch ev.Type {
+				case "rate_limit_event":
+					res.Quota = &Quota{
+						Status:   ev.RateLimit.Status,
+						FiveHour: Window(ev.RateLimit.Windows.FiveHour),
+						SevenDay: Window(ev.RateLimit.Windows.SevenDay),
+					}
+				case "result":
+					found = true
+					res.IsError = ev.IsError
+					res.Text = ev.Result
+					res.Structured = nil
+					if len(ev.Structured) > 0 && string(ev.Structured) != "null" {
+						res.Structured = ev.Structured
+					}
+					res.DurationMS = ev.DurationMS
+					res.CostUSD = ev.CostUSD
+					res.Usage = Usage{Input: ev.Usage.Input, Output: ev.Usage.Output,
+						CacheRead: ev.Usage.CacheRead, CacheCreation: ev.Usage.CacheCreation}
+				}
+				if ev.SessionID != "" {
+					res.SessionID = ev.SessionID
+				}
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return res, err
+		}
+	}
+	if !found {
+		return res, ErrNoResult
+	}
+	return res, nil
+}
