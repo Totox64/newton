@@ -177,6 +177,18 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 		return
 	}
 	repo, wt := e.repoDir(p), e.worktreeDir(p, t.ID)
+	if t.PRNumber != 0 {
+		// La PR a pu être fusionnée sans que Newton ait pu le noter (arrêt pendant la fusion, erreur réseau).
+		s, err := e.prStatus(ctx, p, t)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
+		if s.State == "MERGED" {
+			e.finish(ctx, p, t)
+			return
+		}
+	}
 	unlock := e.lockRepo(p)
 	err = gitops.Fetch(ctx, repo)
 	unlock()
@@ -242,9 +254,7 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 		return
 	}
 	f, repo := e.forgeOf(p), e.repoDir(p)
-	unlock := e.lockRepo(p) // une plateforme locale lit l'état par git
-	s, err := f.Status(ctx, repo, prOf(t), t.Branch, p.DefaultBranch)
-	unlock()
+	s, err := e.prStatus(ctx, p, t)
 	if err != nil {
 		if ctx.Err() != nil {
 			return
@@ -300,6 +310,13 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 	}
 }
 
+// prStatus lit l'état de la PR d'un ticket. Une plateforme locale le lit par git : le clone est réservé.
+func (e *Engine) prStatus(ctx context.Context, p store.Project, t store.Ticket) (forge.Status, error) {
+	unlock := e.lockRepo(p)
+	defer unlock()
+	return e.forgeOf(p).Status(ctx, e.repoDir(p), prOf(t), t.Branch, p.DefaultBranch)
+}
+
 // merge fusionne la PR d'un ticket dont la CI est verte (ou absente), puis le termine.
 func (e *Engine) merge(ctx context.Context, p store.Project, t store.Ticket, s forge.Status, noCI bool) {
 	claimed := false
@@ -316,6 +333,12 @@ func (e *Engine) merge(ctx context.Context, p store.Project, t store.Ticket, s f
 	unlock := e.lockRepo(p) // une plateforme locale fusionne par git
 	err := e.forgeOf(p).Merge(ctx, e.repoDir(p), prOf(t), t.Branch, p.DefaultBranch, p.MergeMethod, s.HeadSHA, prTitle(t))
 	unlock()
+	if err != nil && ctx.Err() == nil {
+		// Une erreur rendue ne prouve pas que la fusion n'a pas eu lieu (délai dépassé, coupure réseau) : on relit.
+		if after, serr := e.prStatus(ctx, p, t); serr == nil && after.State == "MERGED" {
+			err = nil
+		}
+	}
 	if err != nil {
 		e.setTicket(t.ID, func(x store.Ticket) (store.Ticket, bool) {
 			if x.State != "running" {

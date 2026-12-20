@@ -302,7 +302,8 @@ func TestRestartDuringIntegration(t *testing.T) {
 	b.drain()
 	b.poll()
 	got, _ := b.s.Ticket(tk.ID)
-	if got.Step != "termine" || b.ff.count("OpenPR reprise") != 1 || b.ff.count("OpenPR création") != 1 {
+	// La PR déjà fusionnée est reconnue : aucune PR n'est reprise ni recréée.
+	if got.Step != "termine" || b.ff.count("OpenPR") != 1 {
 		t.Fatalf("%+v %v", got, b.ff.calls)
 	}
 }
@@ -378,5 +379,49 @@ func TestCancelCleanupRetried(t *testing.T) {
 	b.drain()
 	if got, _ := b.s.Ticket(tk.ID); got.Branch != "" || b.ff.count("Close") != 2 {
 		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+}
+
+// Review Focus 1 : la PR a été fusionnée, mais Newton n'a pas pu le noter (arrêt brutal pendant la fusion).
+func TestRestartAfterMergeDoesNotReopen(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.State = "running" })
+	b.ff.set(forge.Status{State: "MERGED"})
+	b.e = engine.New(b.deps())
+	b.e.Recover()
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.Step != "termine" || b.ff.count("OpenPR") != 1 || got.Branch != "" {
+		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+}
+
+// gh rend une erreur alors que la fusion a eu lieu (coupure réseau, délai dépassé).
+func TestMergeErrorButMerged(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pass"), forge.Status{State: "MERGED"})
+	tk := b.toCI(t, "Filtre")
+	b.ff.mergeErr = errors.New("gh pr merge : délai de 2m0s dépassé")
+	b.poll()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.Step != "termine" || b.ff.count("OpenPR") != 1 || got.Error != "" {
+		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+}
+
+// Méthode « merge » : après une fusion non notée, la branche n'a plus d'avance sur main ; ce n'est pas « aucun commit ».
+func TestRestartAfterMergeWithMergeMethod(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	repo := filepath.Join(b.data, "repos", "boutique")
+	git(t, repo, "push", "origin", tk.Branch+":main") // la fusion a eu lieu sur le dépôt distant
+	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.State = "idle" })
+	b.ff.set(forge.Status{State: "MERGED"})
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.Step != "termine" {
+		t.Fatalf("%+v", got)
 	}
 }

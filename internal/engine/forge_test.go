@@ -53,7 +53,8 @@ func (f *fakeForge) OpenPR(_ context.Context, _, branch, base, title, body strin
 		f.record("OpenPR erreur")
 		return forge.PR{}, f.openErr
 	}
-	if f.existing != nil {
+	// Comme « gh pr list --state open » : une PR fusionnée ou fermée n'est pas reprise.
+	if f.existing != nil && (len(f.statuses) == 0 || f.statuses[0].State == "" || f.statuses[0].State == "OPEN") {
 		f.record("OpenPR reprise %d", f.existing.Number)
 		return *f.existing, nil
 	}
