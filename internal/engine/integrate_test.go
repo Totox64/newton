@@ -1,0 +1,382 @@
+package engine_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"newton/internal/engine"
+	"newton/internal/forge"
+	"newton/internal/store"
+)
+
+// toCI amène un ticket autonome jusqu'à l'attente de sa CI, avec un Développeur qui commite un fichier.
+func (b *bench) toCI(t *testing.T, title string) store.Ticket {
+	t.Helper()
+	gitIdentity(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	n := 0
+	b.f.do("developpeur", func(dir string) { n++; commitFile(t, dir, "code.txt", fmt.Sprintf("%s %d\n", title, n)) })
+	tk := b.ticket(t, "feature", title)
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.Step != "integration" || got.State != "ci" {
+		t.Fatalf("ticket pas en attente de CI : %+v", got)
+	}
+	return got
+}
+
+// poll avance l'horloge d'un délai de lecture de la CI puis fait tourner le moteur.
+func (b *bench) poll() {
+	b.advance(30 * time.Second)
+	b.drain()
+}
+
+func remoteHas(t *testing.T, b *bench, branch string) bool {
+	t.Helper()
+	out, err := exec.Command("git", "-C", filepath.Join(b.data, "repos", "boutique"), "ls-remote", "--heads", "origin", branch).CombinedOutput()
+	if err != nil {
+		t.Fatal(string(out))
+	}
+	return strings.TrimSpace(string(out)) != ""
+}
+
+func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func TestIntegrationGreenMerges(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"), open("pass"))
+	tk := b.toCI(t, "Filtre")
+	if b.ff.count("OpenPR création newton/1-filtre main #1 Filtre") != 1 {
+		t.Fatalf("%v", b.ff.calls)
+	}
+	if body := b.ff.bodies[0]; !strings.Contains(body, "PARTIE") || !strings.Contains(body, "Ticket Newton #1") {
+		t.Fatal(body)
+	}
+	if !remoteHas(t, b, tk.Branch) {
+		t.Fatal("branche non poussée")
+	}
+	if got, _ := b.s.Ticket(tk.ID); got.PRNumber != 1 || got.PRURL != "https://github.com/a/b/pull/1" || got.CISince != b.clock().Unix() {
+		t.Fatalf("%+v", got)
+	}
+	b.poll()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || b.ff.count("Merge") != 0 {
+		t.Fatalf("fusion avant la fin de la CI : %+v", got)
+	}
+	b.poll()
+	if b.ff.count("Merge 1 squash h1") != 1 {
+		t.Fatalf("%v", b.ff.calls)
+	}
+	got, _ := b.s.Ticket(tk.ID)
+	if got.Step != "termine" || got.Branch != "" || got.State != "idle" {
+		t.Fatalf("%+v", got)
+	}
+	if exists(filepath.Join(b.data, "worktrees", "boutique", "1")) || remoteHas(t, b, tk.Branch) {
+		t.Fatal("worktree ou branche distante restés")
+	}
+	if out, _ := exec.Command("git", "-C", filepath.Join(b.data, "repos", "boutique"), "branch", "--list", tk.Branch).Output(); len(out) != 0 {
+		t.Fatal("branche locale restée")
+	}
+	if p, _ := b.s.Project(1); p.NoCI {
+		t.Fatal("projet marqué sans CI")
+	}
+}
+
+func TestIntegrationUsesProjectMergeMethod(t *testing.T) {
+	b := newBench(t)
+	b.s.SetMergeMethod(1, "rebase")
+	b.ff.set(open("pass"))
+	b.toCI(t, "Filtre")
+	b.poll()
+	if b.ff.count("Merge 1 rebase") != 1 {
+		t.Fatalf("%v", b.ff.calls)
+	}
+}
+
+func TestIntegrationDoesNotUseAgentSlots(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	for _, title := range []string{"a", "b"} {
+		tk := b.ticket(t, "feature", title)
+		// Deux intégrations en train de pousser ou de fusionner.
+		b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Paused = "integration", "running", true })
+	}
+	b.ticket(t, "feature", "c")
+	b.ticket(t, "feature", "d")
+	b.e.Tick(context.Background())
+	b.e.Wait()
+	if n := len(b.f.callsOf("analyste")); n != 2 {
+		t.Fatalf("%d analystes lancés au lieu de 2", n)
+	}
+}
+
+func TestPollingIsThrottled(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	b.toCI(t, "Filtre")
+	b.poll()
+	before, _ := b.s.Changes()
+	calls := b.ff.count("Status")
+	for i := 0; i < 3; i++ {
+		b.advance(5 * time.Second)
+		b.drain()
+	}
+	if n := b.ff.count("Status"); n != calls {
+		t.Fatalf("%d lectures en moins de 30 s", n-calls)
+	}
+	b.poll()
+	if n := b.ff.count("Status"); n != calls+1 {
+		t.Fatal("pas de lecture après 30 s")
+	}
+	if after, _ := b.s.Changes(); after != before {
+		t.Fatalf("la base change pendant l'attente de la CI (%d → %d)", before, after)
+	}
+}
+
+func TestRedCIGoesBackThenReturns(t *testing.T) {
+	b := newBench(t)
+	b.ff.logs = "JOURNAL-CI : test cassé"
+	b.ff.set(forge.Status{State: "OPEN", Mergeable: "MERGEABLE", HeadSHA: "sha-rouge",
+		Checks: []forge.Check{{Name: "test", Bucket: "fail"}}}, open("pass"))
+	tk := b.toCI(t, "Filtre")
+	b.poll()
+	dev := b.f.callsOf("developpeur")
+	if len(dev) != 2 || !strings.Contains(dev[1].Prompt, "JOURNAL-CI : test cassé") || !strings.Contains(dev[1].Prompt, "Échec de la CI") {
+		t.Fatalf("%d appels du développeur, journaux absents", len(dev))
+	}
+	rev := b.f.callsOf("relecteur")
+	if len(rev) != 2 || !strings.Contains(rev[1].Prompt, "git diff sha-rouge..HEAD") {
+		t.Fatal("le relecteur ne relit pas le correctif seul")
+	}
+	if n := len(b.f.callsOf("testeur")); n != 1 {
+		t.Fatal("recette refaite", n)
+	}
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "ci" || got.Returns != 0 || got.CIFix || b.ff.count("OpenPR création") != 1 || b.ff.count("OpenPR reprise") != 1 {
+		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+	b.poll()
+	if got, _ := b.s.Ticket(tk.ID); got.Step != "termine" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestRedCIThreeTimesStops(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("fail"))
+	tk := b.toCI(t, "Filtre")
+	for i := 0; i < 5; i++ {
+		b.poll()
+	}
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "failed" || !strings.Contains(got.Error, "3 fois de suite") || len(b.f.callsOf("developpeur")) != 3 {
+		t.Fatalf("%+v, %d développeurs", got, len(b.f.callsOf("developpeur")))
+	}
+}
+
+func TestConflictGoesBack(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(forge.Status{State: "OPEN", Mergeable: "CONFLICTING"}, open("pass"))
+	tk := b.toCI(t, "Filtre")
+	b.poll()
+	dev := b.f.callsOf("developpeur")
+	if len(dev) != 2 || !strings.Contains(dev[1].Prompt, "en conflit avec origin/main") {
+		t.Fatal("consigne de conflit absente")
+	}
+	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || got.Returns != 0 || got.CIFailures != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestNoChecksMergesAfterGrace(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open())
+	tk := b.toCI(t, "Filtre")
+	b.poll()
+	if b.ff.count("Merge") != 0 {
+		t.Fatal("fusion sans attendre le délai")
+	}
+	b.advance(3 * time.Minute)
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.Step != "termine" {
+		t.Fatalf("%+v", got)
+	}
+	if p, _ := b.s.Project(1); !p.NoCI {
+		t.Fatal("projet non marqué sans CI")
+	}
+	// Une PR suivante avec des contrôles enlève la marque.
+	b.ff.existing = nil
+	b.ff.set(open("pass"))
+	b.f.do("developpeur", func(dir string) { commitFile(t, dir, "autre.txt", "x\n") })
+	b.ticket(t, "feature", "Suivant")
+	b.drain()
+	b.poll()
+	if p, _ := b.s.Project(1); p.NoCI {
+		t.Fatal("marque « sans CI » gardée")
+	}
+}
+
+func TestNoCommitStops(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	tk := b.ticket(t, "feature", "Rien")
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "failed" || !strings.Contains(got.Error, "aucun commit") || b.ff.count("OpenPR") != 0 {
+		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+}
+
+func TestPausedDuringCIDoesNotMerge(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pass"))
+	tk := b.toCI(t, "Filtre")
+	b.e.SetPaused(tk.ID, true)
+	b.poll()
+	if b.ff.count("Merge") != 0 {
+		t.Fatal("fusion d'un ticket en pause")
+	}
+	b.e.SetPaused(tk.ID, false)
+	b.poll()
+	if got, _ := b.s.Ticket(tk.ID); got.Step != "termine" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestMergedOutside(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(forge.Status{State: "MERGED"})
+	tk := b.toCI(t, "Filtre")
+	b.poll()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.Step != "termine" || got.Branch != "" || b.ff.count("Merge") != 0 || remoteHas(t, b, tk.Branch) {
+		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+}
+
+func TestClosedOutsideThenRetry(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(forge.Status{State: "CLOSED"})
+	tk := b.toCI(t, "Filtre")
+	b.poll()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "failed" || !strings.Contains(got.Error, "fermée hors de Newton") {
+		t.Fatalf("%+v", got)
+	}
+	b.ff.existing = nil
+	b.ff.set(open("pending"))
+	if err := b.e.Retry(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || got.PRNumber != 2 || b.ff.count("OpenPR création") != 2 {
+		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+}
+
+func TestRestartDuringIntegration(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	// Nouveau moteur pendant la CI : il reprend la lecture sans rouvrir de PR.
+	b.e = engine.New(b.deps())
+	b.drain()
+	if b.ff.count("OpenPR") != 1 || b.ff.count("Status") != 1 {
+		t.Fatalf("%v", b.ff.calls)
+	}
+	// Arrêt brutal au milieu d'une fusion : le ticket est resté « en cours ».
+	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.State = "running" })
+	b.ff.set(forge.Status{State: "MERGED"})
+	b.e = engine.New(b.deps())
+	if err := b.e.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	b.poll()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.Step != "termine" || b.ff.count("OpenPR reprise") != 1 || b.ff.count("OpenPR création") != 1 {
+		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+}
+
+func TestOpenPRErrorStops(t *testing.T) {
+	gitIdentity(t)
+	b := newBench(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	b.f.do("developpeur", func(dir string) { commitFile(t, dir, "code.txt", "x\n") })
+	b.ff.openErr = errors.New("gh pr list : HTTP 401: Bad credentials")
+	tk := b.ticket(t, "feature", "Filtre")
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "failed" || !strings.Contains(got.Error, "Bad credentials") || b.ff.count("OpenPR erreur") != 2 {
+		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+}
+
+func TestStatusErrorsStop(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	b.ff.statusErr = errors.New("réseau coupé")
+	for i := 0; i < 9; i++ {
+		b.poll()
+	}
+	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" {
+		t.Fatalf("arrêté avant 10 erreurs : %+v", got)
+	}
+	for i := 0; i < 30; i++ {
+		b.poll()
+		if got, _ := b.s.Ticket(tk.ID); got.State == "failed" {
+			if !strings.Contains(got.Error, "réseau coupé") {
+				t.Fatal(got.Error)
+			}
+			return
+		}
+	}
+	t.Fatal("jamais arrêté malgré les erreurs")
+}
+
+func TestCancelClosesPR(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	if err := b.e.Cancel(context.Background(), tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := b.s.Ticket(tk.ID)
+	if b.ff.count("Close 1") != 1 || got.Branch != "" || remoteHas(t, b, tk.Branch) || exists(filepath.Join(b.data, "worktrees", "boutique", "1")) {
+		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+}
+
+func TestCancelCleanupRetried(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	b.ff.closeErr = errors.New("gh pr close : réseau coupé")
+	if err := b.e.Cancel(context.Background(), tk.ID); err == nil {
+		t.Fatal("erreur de nettoyage non signalée")
+	}
+	if got, _ := b.s.Ticket(tk.ID); got.Branch == "" || !got.Archived {
+		t.Fatalf("%+v", got)
+	}
+	b.ff.closeErr = nil
+	b.poll()
+	if b.ff.count("Close") != 1 {
+		t.Fatal("nouvel essai avant 10 minutes")
+	}
+	b.advance(10 * time.Minute)
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.Branch != "" || b.ff.count("Close") != 2 {
+		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+}

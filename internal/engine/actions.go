@@ -210,8 +210,10 @@ func (e *Engine) Cancel(ctx context.Context, ticketID int64) error {
 	if err != nil {
 		return err
 	}
-	if err := e.removeWorkspace(p, t); err != nil {
-		return fmt.Errorf("ticket annulé, mais son espace de travail n'a pas pu être supprimé : %w", err)
+	// Le nettoyage différé de la boucle attend le délai normal avant de retenter un nettoyage raté ici.
+	e.cleanupDue(ticketID, e.d.Now())
+	if err := e.cleanup(ctx, p, t); err != nil {
+		return fmt.Errorf("ticket annulé, mais son nettoyage n'a pas abouti (nouvel essai dans 10 minutes) : %w", err)
 	}
 	return nil
 }

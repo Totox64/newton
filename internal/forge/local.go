@@ -26,7 +26,7 @@ func (Local) Status(ctx context.Context, repoDir string, _ PR, branch, base stri
 	if err != nil {
 		return Status{}, err
 	}
-	s := Status{State: "OPEN", Mergeable: "MERGEABLE", HeadSHA: head}
+	s := Status{State: "OPEN", Mergeable: "MERGEABLE", HeadSHA: head, NoCI: true}
 	if conflict {
 		s.Mergeable = "CONFLICTING"
 	}

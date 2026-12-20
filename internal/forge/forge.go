@@ -27,6 +27,7 @@ type Status struct {
 	Mergeable string // MERGEABLE, CONFLICTING ou UNKNOWN
 	HeadSHA   string // commit de tête lu en même temps que les contrôles
 	Checks    []Check
+	NoCI      bool // la plateforme n'a aucune CI (dépôt local) : inutile d'attendre des contrôles
 }
 
 // Forge cache la plateforme qui héberge le dépôt.

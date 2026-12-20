@@ -121,6 +121,10 @@ func scripts(t *testing.T) string {
 	for _, a := range []string{"relecteur", "testeur"} {
 		os.WriteFile(filepath.Join(dir, a+".jsonl"), line(`,"verdict":"ok"`), 0o644)
 	}
+	// Le faux Développeur commite un fichier : sans commit, l'intégration s'arrêterait.
+	os.WriteFile(filepath.Join(dir, "developpeur.sh"), []byte(`echo "ticket $NEWTON_TICKET $(date +%s%N)" >> livre.txt
+git add livre.txt && git -c user.name=dev -c user.email=dev@newton.invalid commit -qm "dev du ticket $NEWTON_TICKET"
+`), 0o644)
 	return dir
 }
 
@@ -156,7 +160,7 @@ func TestWorkflowEndToEnd(t *testing.T) {
 	post(t, base, "/tickets/1/valider", nil)
 	waitState(t, base, `"step":"recette","state":"validation"`)
 	post(t, base, "/tickets/1/valider", nil)
-	waitState(t, base, `"step":"integration","state":"idle"`)
+	waitState(t, base, `"step":"termine"`)
 	b := get(t, base+"/tickets/1")
 	for _, s := range []string{"Spec", "Architecture", "Développement", "Revue", "Recette", "PARTIE"} {
 		if !strings.Contains(b, s) {
@@ -174,7 +178,38 @@ func TestAutonomousEndToEnd(t *testing.T) {
 	setup(t, base)
 	post(t, base, "/projets/1/autonome", url.Values{"on": {"1"}})
 	post(t, base, "/projets/1/tickets", url.Values{"kind": {"bug"}, "title": {"Total faux"}, "description": {"d"}})
-	waitState(t, base, `"step":"integration","state":"idle"`) // aucune validation demandée
+	waitState(t, base, `"step":"termine"`) // aucune validation demandée
+}
+
+// Un ticket autonome va jusqu'à la fusion dans le dépôt distant (local : sans plateforme ni CI).
+func TestE2EToTermine(t *testing.T) {
+	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
+	data, bare := t.TempDir(), remote(t)
+	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t), GhBin: "gh-absent"})
+	post(t, base, "/reglages/abonnements", url.Values{"name": {"perso"}, "token": {"tok"}})
+	post(t, base, "/projets", url.Values{"name": {"boutique"}, "remote_url": {bare}})
+	post(t, base, "/projets/1/autonome", url.Values{"on": {"1"}})
+	post(t, base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Livre"}, "description": {"d"}})
+	waitState(t, base, `"step":"termine"`)
+	git := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", bare}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %s", args, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if msg := git("log", "-1", "--format=%s", "main"); msg != "#1 Livre" {
+		t.Fatal(msg)
+	}
+	if got := git("show", "main:livre.txt"); !strings.HasPrefix(got, "ticket 1") {
+		t.Fatal(got)
+	}
+	if branches := git("branch", "--list", "newton/*"); branches != "" {
+		t.Fatal("branche du ticket restée sur le dépôt distant :", branches)
+	}
+	if _, err := os.Stat(filepath.Join(data, "worktrees", "boutique", "1")); err == nil {
+		t.Fatal("worktree resté")
+	}
 }
 
 // L'arrêt de Newton arrête l'agent en cours ; au redémarrage, le ticket repart tout seul.

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"newton/internal/forge"
 	"newton/internal/runner"
 	"newton/internal/store"
 	"newton/internal/workflow"
@@ -27,6 +28,8 @@ type Deps struct {
 	Run       RunFunc
 	Now       func() time.Time // nil = time.Now
 	Log       *slog.Logger     // nil = slog.Default()
+	// Forge rend la plateforme d'un dépôt distant. nil = forge.For(remoteURL, "gh").
+	Forge func(remoteURL string) forge.Forge
 }
 
 // tickInterval est le délai entre deux passages quand rien ne réveille la boucle :
@@ -45,8 +48,14 @@ type Engine struct {
 	tick sync.Mutex // un seul passage d'ordonnancement à la fois
 
 	mu    sync.Mutex
-	runs  map[int64]running // exécution en cours, par ticket
+	runs  map[int64]running // exécution ou travail d'intégration en cours, par ticket
 	stamp int64             // dernier horodatage de service donné à un projet
+
+	polled     map[int64]time.Time // dernière lecture de la CI, par ticket
+	pollErrors map[int64]int       // lectures ratées de suite de l'état d'une PR, par ticket
+	cleaned    map[int64]time.Time // dernière tentative de nettoyage, par ticket
+
+	repoLocks map[string]*sync.Mutex // opérations git qui modifient un clone, une à la fois par clone
 }
 
 // running permet d'arrêter l'exécution en cours d'un ticket et d'attendre sa fin.
@@ -63,13 +72,33 @@ func New(d Deps) *Engine {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	return &Engine{d: d, wake: make(chan struct{}, 1), runs: map[int64]running{}}
+	if d.Forge == nil {
+		d.Forge = func(remoteURL string) forge.Forge { return forge.For(remoteURL, "gh") }
+	}
+	return &Engine{d: d, wake: make(chan struct{}, 1), runs: map[int64]running{},
+		polled: map[int64]time.Time{}, pollErrors: map[int64]int{}, cleaned: map[int64]time.Time{},
+		repoLocks: map[string]*sync.Mutex{}}
 }
 
 func (e *Engine) subDir(id int64) string {
 	return filepath.Join(e.d.DataDir, "subs", strconv.FormatInt(id, 10))
 }
 func (e *Engine) repoDir(p store.Project) string { return filepath.Join(e.d.DataDir, "repos", p.Name) }
+
+// lockRepo réserve le clone d'un projet pour une opération git qui le modifie (worktree, fetch, push, branches) :
+// deux opérations simultanées se disputeraient ses verrous (.git/config). Rend de quoi le libérer.
+func (e *Engine) lockRepo(p store.Project) (unlock func()) {
+	e.mu.Lock()
+	m, ok := e.repoLocks[p.Name]
+	if !ok {
+		m = &sync.Mutex{}
+		e.repoLocks[p.Name] = m
+	}
+	e.mu.Unlock()
+	m.Lock()
+	return m.Unlock
+}
+
 func (e *Engine) worktreeDir(p store.Project, ticketID int64) string {
 	return filepath.Join(e.d.DataDir, "worktrees", p.Name, strconv.FormatInt(ticketID, 10))
 }
@@ -113,7 +142,7 @@ func (e *Engine) Wake() {
 // Wait attend la fin des exécutions lancées.
 func (e *Engine) Wait() { e.wg.Wait() }
 
-// Tick fait un passage d'ordonnancement et renvoie le nombre d'exécutions lancées.
+// Tick fait un passage d'ordonnancement et renvoie le nombre d'exécutions et de travaux d'intégration lancés.
 func (e *Engine) Tick(ctx context.Context) int {
 	e.tick.Lock()
 	defer e.tick.Unlock()
@@ -154,25 +183,26 @@ func (e *Engine) Tick(ctx context.Context) int {
 				e.logErr("reprise d'un ticket devenu autonome", err)
 			}
 		}
-		if tickets[i].State == "running" {
+		// L'intégration n'est pas un agent : elle ne prend pas de place dans la limite.
+		if tickets[i].State == "running" && tickets[i].Step != "integration" {
 			running++
 		}
 	}
+	launched := e.integrationJobs(ctx, tickets)
 
 	subs, err := st.Subscriptions()
 	if err != nil {
 		e.logErr("lecture des abonnements", err)
-		return 0
+		return launched
 	}
 	if len(subs) == 0 {
-		return 0
+		return launched
 	}
 	sub := subs[0]
 	if sub.ExhaustedUntil > e.d.Now().Unix() {
-		return 0 // quota atteint : rien ne démarre avant la réinitialisation
+		return launched // quota atteint : aucun agent ne démarre avant la réinitialisation
 	}
 
-	launched := 0
 	for _, t := range workflow.Pick(tickets, lastServed, running) {
 		if ok, err := st.Claim(t.ID, "idle"); err != nil || !ok {
 			e.logErr("prise d'un ticket", err)

@@ -1,0 +1,387 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"newton/internal/forge"
+	"newton/internal/gitops"
+	"newton/internal/store"
+	"newton/internal/workflow"
+)
+
+const (
+	// maxPollErrors : lectures ratées de suite de l'état d'une PR avant d'arrêter le ticket.
+	maxPollErrors = 10
+	// cleanupRetry : délai entre deux tentatives de nettoyage d'un ticket annulé ou terminé.
+	cleanupRetry = 10 * time.Minute
+)
+
+func (e *Engine) forgeOf(p store.Project) forge.Forge { return e.d.Forge(p.RemoteURL) }
+
+func prOf(t store.Ticket) forge.PR { return forge.PR{Number: t.PRNumber, URL: t.PRURL} }
+
+func prTitle(t store.Ticket) string { return fmt.Sprintf("#%d %s", t.ID, t.Title) }
+
+// integrationJobs lance les travaux d'intégration dus : préparer et ouvrir les PR, lire la CI, nettoyer.
+// Rend le nombre de travaux lancés. Ces travaux ne sont pas des agents : ils ne comptent pas dans la limite.
+func (e *Engine) integrationJobs(ctx context.Context, tickets []store.Ticket) int {
+	now := e.d.Now()
+	launched := 0
+	for _, t := range tickets {
+		if t.Step != "integration" || t.Paused || e.busy(t.ID) {
+			continue
+		}
+		switch t.State {
+		case "idle":
+			if ok, err := e.d.Store.Claim(t.ID, "idle"); err != nil || !ok {
+				e.logErr("prise d'un ticket à intégrer", err)
+				continue
+			}
+			e.job(ctx, t.ID, func(ctx context.Context) { e.integrate(ctx, t.ID) })
+			launched++
+		case "ci":
+			e.mu.Lock()
+			due := now.Sub(e.polled[t.ID]) >= workflow.CIPoll
+			if due {
+				e.polled[t.ID] = now
+			}
+			e.mu.Unlock()
+			if due {
+				e.job(ctx, t.ID, func(ctx context.Context) { e.poll(ctx, t.ID) })
+				launched++
+			}
+		}
+	}
+	// Nettoyage différé : tickets annulés ou terminés dont l'espace de travail n'a pas pu être supprimé.
+	archived, err := e.d.Store.ArchivedWithBranch()
+	e.logErr("lecture des tickets à nettoyer", err)
+	for _, t := range tickets {
+		if t.Step == "termine" && t.Branch != "" {
+			archived = append(archived, t)
+		}
+	}
+	for _, t := range archived {
+		if e.busy(t.ID) || !e.cleanupDue(t.ID, now) {
+			continue
+		}
+		e.job(ctx, t.ID, func(ctx context.Context) {
+			if p, err := e.d.Store.Project(t.ProjectID); err == nil {
+				e.logErr("nettoyage différé du ticket", e.cleanup(ctx, p, t))
+			}
+		})
+		launched++
+	}
+	return launched
+}
+
+// cleanupDue dit si une tentative de nettoyage est permise maintenant, et la note.
+func (e *Engine) cleanupDue(id int64, now time.Time) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if last, ok := e.cleaned[id]; ok && now.Sub(last) < cleanupRetry {
+		return false
+	}
+	e.cleaned[id] = now
+	return true
+}
+
+// busy dit si un travail (agent ou intégration) tourne pour ce ticket.
+func (e *Engine) busy(id int64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, ok := e.runs[id]
+	return ok
+}
+
+// job lance un travail sur un ticket dans une goroutine suivie, arrêtable par Cancel.
+func (e *Engine) job(ctx context.Context, ticketID int64, fn func(context.Context)) {
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	e.mu.Lock()
+	e.runs[ticketID] = running{cancel: cancel, done: done}
+	e.mu.Unlock()
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		defer e.Wake()
+		defer func() {
+			e.mu.Lock()
+			delete(e.runs, ticketID)
+			e.mu.Unlock()
+			cancel()
+			close(done)
+		}()
+		defer func() {
+			if r := recover(); r != nil {
+				e.setTicket(ticketID, func(t store.Ticket) (store.Ticket, bool) {
+					if t.State != "running" {
+						return t, false
+					}
+					return workflow.Failed(t, fmt.Sprintf("erreur interne : %v", r)), true
+				})
+			}
+		}()
+		fn(runCtx)
+	}()
+}
+
+// setTicket applique fn au ticket s'il n'est pas annulé ; fn dit si elle a changé quelque chose.
+func (e *Engine) setTicket(id int64, fn func(store.Ticket) (store.Ticket, bool)) {
+	_, err := e.d.Store.UpdateTicket(id, func(x *store.Ticket) {
+		if x.Archived {
+			return
+		}
+		if next, ok := fn(*x); ok {
+			*x = next
+		}
+	})
+	e.logErr("mise à jour d'un ticket en intégration", err)
+}
+
+// integrate prépare un ticket pris à l'étape d'intégration : contrôle des fichiers de CI, push, ouverture de la PR.
+func (e *Engine) integrate(ctx context.Context, id int64) {
+	fail := func(msg string) {
+		e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
+			if t.State != "running" {
+				return t, false
+			}
+			if ctx.Err() != nil {
+				t.State = "idle" // Newton s'arrête : l'intégration reprendra au démarrage
+				return t, true
+			}
+			return workflow.Failed(t, msg), true
+		})
+	}
+	running := func(apply func(store.Ticket) store.Ticket) {
+		e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
+			if t.State != "running" {
+				return t, false
+			}
+			return apply(t), true
+		})
+	}
+	t, err := e.d.Store.Ticket(id)
+	if err != nil {
+		e.logErr("lecture du ticket à intégrer", err)
+		return
+	}
+	p, err := e.d.Store.Project(t.ProjectID)
+	if err != nil {
+		fail("projet introuvable")
+		return
+	}
+	if t.Branch == "" {
+		fail("le ticket n'a pas de branche")
+		return
+	}
+	repo, wt := e.repoDir(p), e.worktreeDir(p, t.ID)
+	unlock := e.lockRepo(p)
+	err = gitops.Fetch(ctx, repo)
+	unlock()
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	hash, files, err := e.ciCheck(ctx, p, t)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	if files != "" && hash != t.CIApproved {
+		running(func(t store.Ticket) store.Ticket { return workflow.StopForCIFiles(t, hash, files) })
+		return
+	}
+	if n, err := gitops.Ahead(ctx, wt, "origin/"+p.DefaultBranch); err != nil {
+		fail(err.Error())
+		return
+	} else if n == 0 {
+		running(func(t store.Ticket) store.Ticket { return workflow.NoCommit(t, p.DefaultBranch) })
+		return
+	}
+	unlock = e.lockRepo(p)
+	err = gitops.Push(ctx, wt, t.Branch)
+	unlock()
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	sections, err := e.d.Store.Sections(t.ID)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	body := fmt.Sprintf("%s\n\n---\nTicket Newton #%d", sections["spec"], t.ID)
+	pr, err := e.forgeOf(p).OpenPR(ctx, repo, t.Branch, p.DefaultBranch, prTitle(t), body)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	now := e.d.Now()
+	if pr.Number != 0 {
+		// La CI démarre à peine : première lecture après le délai. Une intégration locale est lue tout de suite.
+		e.mu.Lock()
+		e.polled[id] = now
+		e.mu.Unlock()
+	}
+	running(func(t store.Ticket) store.Ticket { return workflow.OpenedPR(t, pr, now.Unix()) })
+}
+
+// poll lit l'état de la PR d'un ticket en attente de CI et en tire la suite. Une lecture qui ne change rien
+// n'écrit rien en base.
+func (e *Engine) poll(ctx context.Context, id int64) {
+	t, err := e.d.Store.Ticket(id)
+	if err != nil || t.Archived || t.State != "ci" {
+		e.logErr("lecture du ticket en attente de CI", err)
+		return
+	}
+	p, err := e.d.Store.Project(t.ProjectID)
+	if err != nil {
+		e.logErr("lecture du projet en attente de CI", err)
+		return
+	}
+	f, repo := e.forgeOf(p), e.repoDir(p)
+	unlock := e.lockRepo(p) // une plateforme locale lit l'état par git
+	s, err := f.Status(ctx, repo, prOf(t), t.Branch, p.DefaultBranch)
+	unlock()
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		e.logErr("lecture de l'état de la PR", err)
+		e.mu.Lock()
+		e.pollErrors[id]++
+		stop := e.pollErrors[id] >= maxPollErrors
+		if stop {
+			delete(e.pollErrors, id)
+		}
+		e.mu.Unlock()
+		if stop {
+			e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
+				if t.State != "ci" {
+					return t, false
+				}
+				return workflow.Failed(t, fmt.Sprintf("État de la PR illisible %d fois de suite : %v", maxPollErrors, err)), true
+			})
+		}
+		return
+	}
+	e.mu.Lock()
+	delete(e.pollErrors, id)
+	e.mu.Unlock()
+	inCI := func(apply func(store.Ticket) store.Ticket) {
+		e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
+			if t.State != "ci" {
+				return t, false
+			}
+			return apply(t), true
+		})
+	}
+	since := e.d.Now().Sub(time.Unix(t.CISince, 0))
+	switch d := workflow.Decide(s, since); d {
+	case workflow.Wait:
+	case workflow.Merge, workflow.MergeNoCI:
+		e.merge(ctx, p, t, s, d == workflow.MergeNoCI)
+	case workflow.Red:
+		logs, err := f.FailedLogs(ctx, repo, s.Checks)
+		if err != nil {
+			logs = "Journaux indisponibles : " + err.Error()
+		}
+		inCI(func(t store.Ticket) store.Ticket {
+			return workflow.CIRed(t, logs, workflow.CISignature(s.Checks), s.HeadSHA)
+		})
+	case workflow.Conflicting:
+		inCI(func(t store.Ticket) store.Ticket { return workflow.Conflict(t, p.DefaultBranch, s.HeadSHA) })
+	case workflow.MergedOutside:
+		e.finish(ctx, p, t)
+	case workflow.Closed:
+		inCI(workflow.ClosedOutside)
+	}
+}
+
+// merge fusionne la PR d'un ticket dont la CI est verte (ou absente), puis le termine.
+func (e *Engine) merge(ctx context.Context, p store.Project, t store.Ticket, s forge.Status, noCI bool) {
+	claimed := false
+	e.setTicket(t.ID, func(x store.Ticket) (store.Ticket, bool) {
+		if x.State != "ci" || x.Paused {
+			return x, false
+		}
+		x.State, claimed = "running", true
+		return x, true
+	})
+	if !claimed {
+		return
+	}
+	unlock := e.lockRepo(p) // une plateforme locale fusionne par git
+	err := e.forgeOf(p).Merge(ctx, e.repoDir(p), prOf(t), t.Branch, p.DefaultBranch, p.MergeMethod, s.HeadSHA, prTitle(t))
+	unlock()
+	if err != nil {
+		e.setTicket(t.ID, func(x store.Ticket) (store.Ticket, bool) {
+			if x.State != "running" {
+				return x, false
+			}
+			if ctx.Err() != nil {
+				x.State = "idle"
+				return x, true
+			}
+			return workflow.Failed(x, err.Error()), true
+		})
+		return
+	}
+	e.logErr("marque « sans CI » du projet", e.d.Store.SetNoCI(p.ID, noCI))
+	e.finish(ctx, p, t)
+}
+
+// finish termine un ticket dont la PR est fusionnée, après avoir nettoyé son espace de travail.
+// Un nettoyage raté laisse la branche notée sur le ticket : il sera retenté plus tard.
+func (e *Engine) finish(ctx context.Context, p store.Project, t store.Ticket) {
+	err := e.dropBranch(ctx, p, t)
+	e.logErr("nettoyage après fusion", err)
+	e.setTicket(t.ID, func(x store.Ticket) (store.Ticket, bool) {
+		branch := x.Branch
+		x = workflow.Merged(x)
+		if err != nil {
+			x.Branch = branch
+		}
+		return x, true
+	})
+}
+
+// cleanup ferme la PR encore ouverte d'un ticket annulé, puis supprime sa branche distante, son worktree et
+// sa branche locale. Chaque étape est sans effet si elle a déjà été faite ; la première ratée arrête la suite.
+func (e *Engine) cleanup(ctx context.Context, p store.Project, t store.Ticket) error {
+	if t.Branch == "" {
+		return nil
+	}
+	if t.PRNumber != 0 && t.Step != "termine" {
+		f, repo := e.forgeOf(p), e.repoDir(p)
+		s, err := f.Status(ctx, repo, prOf(t), t.Branch, p.DefaultBranch)
+		if err != nil {
+			return fmt.Errorf("état de la PR #%d : %w", t.PRNumber, err)
+		}
+		if s.State == "OPEN" {
+			if err := f.Close(ctx, repo, prOf(t)); err != nil {
+				return fmt.Errorf("fermeture de la PR #%d : %w", t.PRNumber, err)
+			}
+		}
+	}
+	return e.dropBranch(ctx, p, t)
+}
+
+// dropBranch supprime la branche distante, le worktree et la branche locale d'un ticket, puis l'oublie.
+func (e *Engine) dropBranch(ctx context.Context, p store.Project, t store.Ticket) error {
+	if t.Branch == "" {
+		return nil
+	}
+	unlock := e.lockRepo(p)
+	defer unlock()
+	if err := gitops.DeleteRemoteBranch(ctx, e.repoDir(p), t.Branch); err != nil {
+		return fmt.Errorf("suppression de la branche distante : %w", err)
+	}
+	if err := e.removeWorkspace(p, t); err != nil {
+		return fmt.Errorf("suppression du worktree : %w", err)
+	}
+	_, err := e.d.Store.UpdateTicket(t.ID, func(x *store.Ticket) { x.Branch = "" })
+	return err
+}

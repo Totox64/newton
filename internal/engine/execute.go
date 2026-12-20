@@ -66,11 +66,13 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 
 	if t.Step == "backlog" {
 		branch := gitops.BranchName(t.ID, t.Title)
-		if err := gitops.Fetch(ctx, e.repoDir(p)); err != nil {
-			fail(err.Error())
-			return
+		unlock := e.lockRepo(p)
+		err := gitops.Fetch(ctx, e.repoDir(p))
+		if err == nil {
+			err = gitops.AddWorktree(ctx, e.repoDir(p), wt, branch, p.DefaultBranch)
 		}
-		if err := gitops.AddWorktree(ctx, e.repoDir(p), wt, branch, p.DefaultBranch); err != nil {
+		unlock()
+		if err != nil {
 			fail(err.Error())
 			return
 		}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"newton/internal/engine"
+	"newton/internal/forge"
 	"newton/internal/gitops"
 	"newton/internal/runner"
 	"newton/internal/store"
@@ -140,6 +141,7 @@ type bench struct {
 	e    *engine.Engine
 	s    *store.Store
 	f    *fake
+	ff   *fakeForge
 	data string
 	mu   sync.Mutex
 	now  time.Time
@@ -166,14 +168,20 @@ func newBench(t *testing.T) *bench {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	b := &bench{s: s, data: data, f: &fake{queue: map[string][]runner.Result{}}, now: time.Unix(1797800000, 0)}
-	b.e = engine.New(engine.Deps{Store: s, DataDir: data, ClaudeBin: "claude", Run: b.f.run, Now: b.clock})
+	b := &bench{s: s, data: data, f: &fake{queue: map[string][]runner.Result{}}, ff: &fakeForge{}, now: time.Unix(1797800000, 0)}
+	b.e = engine.New(b.deps())
 	if _, err := gitops.Clone(context.Background(), remote(t), filepath.Join(data, "repos", "boutique")); err != nil {
 		t.Fatal(err)
 	}
 	s.CreateProject("boutique", "inutile", "main")
 	s.CreateSubscription("perso", "tok")
 	return b
+}
+
+// deps rend les dépendances du moteur du banc : en construire un second simule un redémarrage de Newton.
+func (b *bench) deps() engine.Deps {
+	return engine.Deps{Store: b.s, DataDir: b.data, ClaudeBin: "claude", Run: b.f.run, Now: b.clock,
+		Forge: func(string) forge.Forge { return b.ff }}
 }
 
 func (b *bench) ticket(t *testing.T, kind, title string) store.Ticket {

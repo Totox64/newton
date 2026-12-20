@@ -256,7 +256,7 @@ func TestLocalForge(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := f.Status(bg, repo, pr, "newton/1-x", "main")
-	if err != nil || s.State != "OPEN" || s.Mergeable != "MERGEABLE" || len(s.Checks) != 0 || s.HeadSHA != git(t, wt, "rev-parse", "HEAD") {
+	if err != nil || s.State != "OPEN" || s.Mergeable != "MERGEABLE" || len(s.Checks) != 0 || !s.NoCI || s.HeadSHA != git(t, wt, "rev-parse", "HEAD") {
 		t.Fatalf("%+v %v", s, err)
 	}
 	// Conflit : main distant change a.txt pendant que la branche le change aussi.

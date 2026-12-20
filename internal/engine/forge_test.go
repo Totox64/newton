@@ -1,0 +1,116 @@
+package engine_test
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+
+	"newton/internal/forge"
+)
+
+// fakeForge joue une plateforme en mémoire : les états de PR sont rendus dans l'ordre, le dernier est rejoué.
+type fakeForge struct {
+	mu        sync.Mutex
+	statuses  []forge.Status
+	existing  *forge.PR // PR ouverte pour la branche, rendue par OpenPR
+	next      int
+	logs      string
+	openErr   error
+	statusErr error
+	closeErr  error
+	mergeErr  error
+	calls     []string
+	bodies    []string
+}
+
+func (f *fakeForge) record(format string, a ...any) {
+	f.calls = append(f.calls, fmt.Sprintf(format, a...))
+}
+
+func (f *fakeForge) count(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+func (f *fakeForge) set(s ...forge.Status) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.statuses = s
+}
+
+func (f *fakeForge) OpenPR(_ context.Context, _, branch, base, title, body string) (forge.PR, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.openErr != nil {
+		f.record("OpenPR erreur")
+		return forge.PR{}, f.openErr
+	}
+	if f.existing != nil {
+		f.record("OpenPR reprise %d", f.existing.Number)
+		return *f.existing, nil
+	}
+	f.next++
+	pr := forge.PR{Number: f.next, URL: fmt.Sprintf("https://github.com/a/b/pull/%d", f.next)}
+	f.existing = &pr
+	f.record("OpenPR création %s %s %s", branch, base, title)
+	f.bodies = append(f.bodies, body)
+	return pr, nil
+}
+
+func (f *fakeForge) Status(_ context.Context, _ string, pr forge.PR, _, _ string) (forge.Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("Status %d", pr.Number)
+	if f.statusErr != nil {
+		return forge.Status{}, f.statusErr
+	}
+	s := forge.Status{State: "OPEN", Mergeable: "MERGEABLE"}
+	if len(f.statuses) > 0 {
+		s = f.statuses[0]
+		if len(f.statuses) > 1 {
+			f.statuses = f.statuses[1:]
+		}
+	}
+	if s.HeadSHA == "" {
+		s.HeadSHA = "h1"
+	}
+	return s, nil
+}
+
+func (f *fakeForge) FailedLogs(context.Context, string, []forge.Check) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("FailedLogs")
+	return f.logs, nil
+}
+
+func (f *fakeForge) Merge(_ context.Context, _ string, pr forge.PR, _, _, method, head, _ string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("Merge %d %s %s", pr.Number, method, head)
+	return f.mergeErr
+}
+
+func (f *fakeForge) Close(_ context.Context, _ string, pr forge.PR) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("Close %d", pr.Number)
+	return f.closeErr
+}
+
+// États de PR courants.
+func open(buckets ...string) forge.Status {
+	s := forge.Status{State: "OPEN", Mergeable: "MERGEABLE"}
+	for _, b := range buckets {
+		s.Checks = append(s.Checks, forge.Check{Name: "test", Bucket: b, Link: "https://github.com/a/b/actions/runs/9/job/1"})
+	}
+	return s
+}

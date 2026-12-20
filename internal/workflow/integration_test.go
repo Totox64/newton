@@ -40,6 +40,8 @@ func TestDecide(t *testing.T) {
 		{"skipping seul", open("MERGEABLE", "skipping"), time.Hour, workflow.Merge},
 		{"aucun contrôle, trop tôt", open("MERGEABLE"), 3*time.Minute - time.Second, workflow.Wait},
 		{"aucun contrôle, délai passé", open("MERGEABLE"), 3 * time.Minute, workflow.MergeNoCI},
+		{"plateforme sans CI : pas d'attente", forge.Status{State: "OPEN", Mergeable: "MERGEABLE", NoCI: true}, 0, workflow.MergeNoCI},
+		{"plateforme sans CI en conflit", forge.Status{State: "OPEN", Mergeable: "CONFLICTING", NoCI: true}, 0, workflow.Conflicting},
 	}
 	for _, c := range cases {
 		if got := workflow.Decide(c.s, c.since); got != c.want {

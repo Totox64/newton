@@ -49,7 +49,7 @@ func Decide(s forge.Status, sinceOpen time.Duration) Decision {
 		return Red
 	case slices.ContainsFunc(s.Checks, func(c forge.Check) bool { return c.Bucket == "pending" }) || s.Mergeable == "UNKNOWN":
 		return Wait
-	case len(s.Checks) == 0 && sinceOpen < NoCIGrace:
+	case len(s.Checks) == 0 && sinceOpen < NoCIGrace && !s.NoCI:
 		return Wait
 	case len(s.Checks) == 0:
 		return MergeNoCI

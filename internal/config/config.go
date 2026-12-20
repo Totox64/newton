@@ -14,6 +14,7 @@ type Config struct {
 	DataDir   string // dossier de données
 	Addr      string // adresse d'écoute, toujours locale
 	ClaudeBin string // exécutable du CLI Claude
+	GhBin     string // exécutable du CLI GitHub
 }
 
 const defaultAddr = "127.0.0.1:7777"
@@ -24,6 +25,7 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 		DataDir:   getenv("NEWTON_DATA"),
 		Addr:      getenv("NEWTON_ADDR"),
 		ClaudeBin: getenv("NEWTON_CLAUDE_BIN"),
+		GhBin:     getenv("NEWTON_GH_BIN"),
 	}
 	fs := flag.NewFlagSet("newton serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -56,6 +58,9 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	}
 	if c.ClaudeBin == "" {
 		c.ClaudeBin = "claude"
+	}
+	if c.GhBin == "" {
+		c.GhBin = "gh"
 	}
 	host, _, err := net.SplitHostPort(c.Addr)
 	if err != nil {
