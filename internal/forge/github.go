@@ -149,7 +149,11 @@ func (g GitHub) FailedLogs(ctx context.Context, repoDir string, checks []Check) 
 		seen[m[1]] = true
 		out, err := g.call(ctx, repoDir, "", "run", "view", m[1], "--log-failed")
 		if err != nil {
-			return "", err
+			if ctx.Err() != nil {
+				return "", err
+			}
+			// Une exécution illisible ne doit pas faire perdre les journaux des autres.
+			out = "Journal illisible : " + err.Error()
 		}
 		fmt.Fprintf(&b, "== %s (exécution %s)\n%s\n", c.Name, m[1], strings.TrimRight(out, "\n"))
 	}

@@ -291,3 +291,14 @@ func TestFailedLogsStripsColors(t *testing.T) {
 		t.Fatalf("%q %v", logs, err)
 	}
 }
+
+func TestFailedLogsKeepsOtherRuns(t *testing.T) {
+	g, _ := gh(t, map[string]string{"run-view.1.err": "run 9 is still in progress\n", "run-view.1.code": "1", "run-view.2.out": "erreur du run 11\n"})
+	logs, err := g.FailedLogs(bg, t.TempDir(), []forge.Check{
+		{Name: "test", Bucket: "fail", Link: "https://github.com/a/b/actions/runs/9/job/1"},
+		{Name: "lint", Bucket: "fail", Link: "https://github.com/a/b/actions/runs/11/job/2"},
+	})
+	if err != nil || !strings.Contains(logs, "erreur du run 11") || !strings.Contains(logs, "still in progress") {
+		t.Fatalf("%q %v", logs, err)
+	}
+}

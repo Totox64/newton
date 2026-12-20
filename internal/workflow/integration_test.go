@@ -33,7 +33,7 @@ func TestDecide(t *testing.T) {
 		{"conflit malgré contrôles verts", open("CONFLICTING", "pass"), time.Hour, workflow.Conflicting},
 		{"un contrôle rouge", open("MERGEABLE", "pass", "fail"), time.Hour, workflow.Red},
 		{"un contrôle annulé", open("MERGEABLE", "cancel"), time.Hour, workflow.Red},
-		{"rouge l'emporte sur en attente", open("MERGEABLE", "pending", "fail"), time.Hour, workflow.Red},
+		{"rouge mais d'autres contrôles tournent : on attend la fin", open("MERGEABLE", "pending", "fail"), time.Hour, workflow.Wait},
 		{"en attente", open("MERGEABLE", "pass", "pending"), time.Hour, workflow.Wait},
 		{"mergeable inconnu", open("UNKNOWN", "pass"), time.Hour, workflow.Wait},
 		{"vert", open("MERGEABLE", "pass", "skipping"), time.Hour, workflow.Merge},

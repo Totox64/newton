@@ -45,9 +45,13 @@ func Decide(s forge.Status, sinceOpen time.Duration) Decision {
 		return Closed
 	case s.Mergeable == "CONFLICTING":
 		return Conflicting
+	// Tant qu'un contrôle tourne, on attend, même si un autre a déjà échoué : les journaux d'une exécution
+	// en cours sont illisibles, et l'échec ne serait connu qu'en partie.
+	case slices.ContainsFunc(s.Checks, func(c forge.Check) bool { return c.Bucket == "pending" }):
+		return Wait
 	case slices.ContainsFunc(s.Checks, failed):
 		return Red
-	case slices.ContainsFunc(s.Checks, func(c forge.Check) bool { return c.Bucket == "pending" }) || s.Mergeable == "UNKNOWN":
+	case s.Mergeable == "UNKNOWN":
 		return Wait
 	case len(s.Checks) == 0 && sinceOpen < NoCIGrace && !s.NoCI:
 		return Wait
