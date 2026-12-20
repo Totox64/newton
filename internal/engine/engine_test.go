@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"newton/internal/agents"
 	"newton/internal/engine"
 	"newton/internal/gitops"
 	"newton/internal/runner"
@@ -93,7 +94,7 @@ func TestStartWritesSpec(t *testing.T) {
 		t.Fatalf("%v", m)
 	}
 	sp := f.calls[0]
-	if sp.Model != "fable" || sp.Schema != engine.AnalystSchema || sp.Token != "tok" || sp.Resume != "" || sp.Binary != "claude" {
+	if sp.Model != "fable" || sp.Schema != agents.Schema || sp.Token != "tok" || sp.Resume != "" || sp.Binary != "claude" {
 		t.Fatalf("%+v", sp)
 	}
 	if sp.ConfigDir != filepath.Join(f.data, "subs", "1") || sp.WorkDir != filepath.Join(f.data, "worktrees", "boutique", "1") {
@@ -245,7 +246,7 @@ func TestQuestionThenAnswer(t *testing.T) {
 	}
 	sp := f.calls[1]
 	if sp.Resume != "s1" || sp.Prompt != "oui, 15 minutes" || sp.ConfigDir != f.calls[0].ConfigDir || sp.Model != "fable" ||
-		sp.WorkDir != f.calls[0].WorkDir || sp.Schema != engine.AnalystSchema {
+		sp.WorkDir != f.calls[0].WorkDir || sp.Schema != agents.Schema {
 		t.Fatalf("%+v", sp)
 	}
 	if got, _ := f.s.Ticket(tk.ID); got.State != "done" {
@@ -296,14 +297,5 @@ func TestSubscriptionTrial(t *testing.T) {
 	}
 	if _, err := f.e.TestSubscription(context.Background(), 99); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal(err)
-	}
-}
-
-func TestBuildPrompt(t *testing.T) {
-	p := engine.BuildPrompt(store.Project{Name: "boutique"}, store.Ticket{ID: 7, Kind: "bug", Title: "Total faux", Description: "La TVA est doublée."})
-	for _, s := range []string{"boutique", "#7", "bug", "Total faux", "La TVA est doublée."} {
-		if !strings.Contains(p, s) {
-			t.Errorf("%q absent de la consigne", s)
-		}
 	}
 }

@@ -7,44 +7,68 @@ import (
 	"strings"
 
 	"newton/internal/store"
+	"newton/internal/workflow"
 )
 
-// AnalystSchema est le schéma JSON du résultat que l'Analyste doit rendre.
-const AnalystSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"question":{"type":"string"},"touches_ui":{"type":"boolean"}},"required":["status"]}`
-
-// BuildPrompt rédige la consigne d'une exécution à partir du ticket.
-func BuildPrompt(p store.Project, t store.Ticket) string {
-	return fmt.Sprintf("Projet : %s\nTicket #%d (%s) : %s\n\nDemande de l'utilisateur :\n%s\n",
-		p.Name, t.ID, t.Kind, t.Title, t.Description)
+// Brief réunit ce qu'un agent doit savoir avant de travailler. La fiche est sa seule mémoire.
+type Brief struct {
+	Project   store.Project
+	Ticket    store.Ticket
+	Agent     string
+	Sections  map[string]string // parties déjà écrites de la fiche
+	QA        []store.Question  // questions auxquelles l'utilisateur a déjà répondu
+	PiecesDir string            // dossier des pièces jointes du ticket
 }
 
-// outcome est le résultat structuré rendu par un agent.
-type outcome struct {
-	Status   string `json:"status"`
-	Section  string `json:"section"`
-	Question string `json:"question"`
+// parts donne l'ordre des parties de la fiche, avec leur titre.
+var parts = []struct{ key, title string }{
+	{"spec", "Spec"}, {"design", "Design"}, {"architecture", "Architecture"},
+	{"developpement", "Développement"}, {"revue", "Revue"}, {"recette", "Recette"},
 }
 
-// parseOutcome lit et valide le résultat structuré d'un agent.
-func parseOutcome(raw json.RawMessage) (outcome, error) {
-	var o outcome
-	if len(raw) == 0 {
-		return o, errors.New("aucun résultat structuré")
+// BuildPrompt rédige la consigne d'une exécution à partir de la fiche du ticket.
+func BuildPrompt(b Brief) string {
+	var s strings.Builder
+	t := b.Ticket
+	fmt.Fprintf(&s, "Projet : %s (branche principale : %s)\n", b.Project.Name, b.Project.DefaultBranch)
+	fmt.Fprintf(&s, "Ticket #%d (%s) : %s\n", t.ID, t.Kind, t.Title)
+	if t.Branch != "" {
+		fmt.Fprintf(&s, "Branche du ticket : %s\n", t.Branch)
+	}
+	fmt.Fprintf(&s, "\n# Demande de l'utilisateur\n\n%s\n", t.Description)
+	if len(b.QA) > 0 {
+		s.WriteString("\n# Questions déjà posées à l'utilisateur, avec ses réponses\n\n")
+		for _, q := range b.QA {
+			fmt.Fprintf(&s, "- Question : %s\n  Réponse : %s\n", q.Text, q.Answer)
+		}
+	}
+	for _, p := range parts {
+		if content := b.Sections[p.key]; content != "" {
+			fmt.Fprintf(&s, "\n# Fiche — %s\n\n%s\n", p.title, content)
+		}
+	}
+	if t.Feedback != "" {
+		fmt.Fprintf(&s, "\n# Commentaire de l'utilisateur, à prendre en compte\n\n%s\n", t.Feedback)
+	}
+	fmt.Fprintf(&s, "\nDossier des pièces du ticket (maquettes, captures) : %s\n", b.PiecesDir)
+	fmt.Fprintf(&s, "Ta partie à rendre : « %s »\n", workflow.PartOf(b.Agent))
+	return s.String()
+}
+
+// parseOutcome lit le résultat structuré d'un agent. Sa validité est jugée par workflow.Check.
+func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
+	var o struct {
+		Status    string `json:"status"`
+		Section   string `json:"section"`
+		Question  string `json:"question"`
+		TouchesUI bool   `json:"touches_ui"`
+		Verdict   string `json:"verdict"`
+	}
+	if len(raw) == 0 || string(raw) == "null" {
+		return workflow.Outcome{}, errors.New("aucun résultat structuré")
 	}
 	if err := json.Unmarshal(raw, &o); err != nil {
-		return o, errors.New("résultat structuré illisible")
+		return workflow.Outcome{}, errors.New("résultat structuré illisible")
 	}
-	switch o.Status {
-	case "done":
-		if strings.TrimSpace(o.Section) == "" {
-			return o, errors.New("statut done sans contenu")
-		}
-	case "question":
-		if strings.TrimSpace(o.Question) == "" {
-			return o, errors.New("statut question sans question")
-		}
-	default:
-		return o, fmt.Errorf("statut %q inconnu", o.Status)
-	}
-	return o, nil
+	return workflow.Outcome{Status: o.Status, Section: o.Section, Question: o.Question, TouchesUI: o.TouchesUI, Verdict: o.Verdict}, nil
 }

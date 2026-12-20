@@ -14,6 +14,7 @@ import (
 	"newton/internal/gitops"
 	"newton/internal/runner"
 	"newton/internal/store"
+	"newton/internal/workflow"
 )
 
 // ErrBusy : le ticket n'est pas dans un état qui permet l'action demandée.
@@ -113,7 +114,7 @@ func (e *Engine) Start(ctx context.Context, ticketID int64) error {
 	}
 	res, runErr := e.d.Run(ctx, runner.Spec{
 		Binary: e.d.ClaudeBin, WorkDir: wt, ConfigDir: configDir, Token: sub.Token,
-		Model: model, Prompt: BuildPrompt(p, t), SystemPrompt: def.Prompt, Schema: AnalystSchema, Tools: def.Tools,
+		Model: model, Prompt: BuildPrompt(Brief{Project: p, Ticket: t, Agent: def.Name}), SystemPrompt: def.Prompt, Schema: agents.Schema, Tools: def.Tools,
 	})
 	return e.apply(t, run, def, res, runErr)
 }
@@ -166,7 +167,7 @@ func (e *Engine) Answer(ctx context.Context, ticketID int64, answer string) erro
 	}
 	res, runErr := e.d.Run(ctx, runner.Spec{
 		Binary: e.d.ClaudeBin, WorkDir: e.worktreeDir(p, t.ID), ConfigDir: configDir, Token: sub.Token,
-		Model: prev.Model, Prompt: answer, SystemPrompt: def.Prompt, Schema: AnalystSchema, Tools: def.Tools,
+		Model: prev.Model, Prompt: answer, SystemPrompt: def.Prompt, Schema: agents.Schema, Tools: def.Tools,
 		Resume: prev.SessionID,
 	})
 	return e.apply(t, run, def, res, runErr)
@@ -198,6 +199,9 @@ func (e *Engine) apply(t store.Ticket, run store.Run, def agents.Def, res runner
 	o, err := parseOutcome(res.Structured)
 	if err != nil {
 		return failRun("résultat de l'agent invalide : " + err.Error())
+	}
+	if err := workflow.Check(def.Name, o); err != nil {
+		return failRun(err.Error())
 	}
 	if o.Status == "question" {
 		if _, err := st.AskQuestion(t.ID, run.ID, o.Question); err != nil {

@@ -1,0 +1,83 @@
+package engine_test
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"newton/internal/engine"
+	"newton/internal/store"
+)
+
+func brief(agent string) engine.Brief {
+	return engine.Brief{
+		Project: store.Project{Name: "boutique", DefaultBranch: "main"},
+		Ticket:  store.Ticket{ID: 7, Kind: "bug", Title: "Total faux", Description: "La TVA est doublée.", Branch: "newton/7-total-faux"},
+		Agent:   agent, PiecesDir: "/data/pieces/7",
+		Sections: map[string]string{"spec": "SPEC-TEXTE", "architecture": "ARCHI-TEXTE", "revue": "REVUE-TEXTE"},
+		QA:       []store.Question{{Text: "Arrondi au centime ?", Answer: "Oui, au centime."}},
+	}
+}
+
+func TestBuildPromptCarriesTheFiche(t *testing.T) {
+	p := engine.BuildPrompt(brief("developpeur"))
+	for _, s := range []string{"boutique", "#7", "bug", "Total faux", "La TVA est doublée.", "SPEC-TEXTE", "ARCHI-TEXTE", "REVUE-TEXTE",
+		"Arrondi au centime ?", "Oui, au centime.", "/data/pieces/7", "newton/7-total-faux", "main"} {
+		if !strings.Contains(p, s) {
+			t.Errorf("%q absent de la consigne", s)
+		}
+	}
+	// L'ordre suit le workflow : la spec avant l'architecture, avant la revue.
+	if !(strings.Index(p, "SPEC-TEXTE") < strings.Index(p, "ARCHI-TEXTE") && strings.Index(p, "ARCHI-TEXTE") < strings.Index(p, "REVUE-TEXTE")) {
+		t.Fatal("ordre des parties")
+	}
+}
+
+func TestBuildPromptFeedback(t *testing.T) {
+	b := brief("analyste")
+	b.Ticket.Feedback = "Ajoute le cas des remises."
+	p := engine.BuildPrompt(b)
+	if !strings.Contains(p, "Ajoute le cas des remises.") || !strings.Contains(p, "Commentaire de l'utilisateur") {
+		t.Fatal(p)
+	}
+	// Une modification demandée : l'agent reçoit sa propre partie actuelle pour la corriger.
+	if !strings.Contains(p, "SPEC-TEXTE") {
+		t.Fatal("la partie à corriger est absente")
+	}
+	if strings.Contains(engine.BuildPrompt(brief("analyste")), "Commentaire de l'utilisateur") {
+		t.Fatal("commentaire fantôme")
+	}
+}
+
+func TestBuildPromptSaysWhatToProduce(t *testing.T) {
+	for agent, part := range map[string]string{"analyste": "spec", "architecte": "architecture", "testeur": "recette"} {
+		if p := engine.BuildPrompt(brief(agent)); !strings.Contains(p, "« "+part+" »") {
+			t.Errorf("%s: partie attendue non nommée", agent)
+		}
+	}
+}
+
+func TestBuildPromptWithEmptyFiche(t *testing.T) {
+	b := brief("analyste")
+	b.Sections, b.QA = nil, nil
+	p := engine.BuildPrompt(b)
+	if strings.Contains(p, "Questions déjà posées") || !strings.Contains(p, "La TVA est doublée.") {
+		t.Fatal(p)
+	}
+}
+
+func TestParseOutcome(t *testing.T) {
+	o, err := engine.ParseOutcomeForTest(json.RawMessage(`{"status":"done","section":"x","touches_ui":true,"verdict":"retour"}`))
+	if err != nil || o.Status != "done" || o.Section != "x" || !o.TouchesUI || o.Verdict != "retour" {
+		t.Fatalf("%+v %v", o, err)
+	}
+	q, err := engine.ParseOutcomeForTest(json.RawMessage(`{"status":"question","question":"15 minutes ?"}`))
+	if err != nil || q.Question != "15 minutes ?" {
+		t.Fatalf("%+v %v", q, err)
+	}
+	for _, raw := range []string{``, `pas du json`, `null`} {
+		if _, err := engine.ParseOutcomeForTest(json.RawMessage(raw)); err == nil {
+			t.Errorf("%q accepté", raw)
+		}
+	}
+}
