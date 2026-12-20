@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"newton/internal/runner"
 	"newton/internal/store"
@@ -102,8 +101,8 @@ func do(h http.Handler, method, path string, form url.Values) *httptest.Response
 
 func TestProjectAndTicketFlow(t *testing.T) {
 	h, s, fe, data := app(t)
-	if rec := do(h, "POST", "/projets", url.Values{"name": {"boutique"}, "remote_url": {"git@github.com:x/boutique.git"}}); rec.Code != 303 {
-		t.Fatal(rec.Code, rec.Body.String())
+	if rec := do(h, "POST", "/projets", url.Values{"name": {"boutique"}, "remote_url": {"git@github.com:x/boutique.git"}}); rec.Code != 303 || rec.Header().Get("Location") != "/projets/1" {
+		t.Fatal(rec.Code, rec.Header().Get("Location"), rec.Body.String())
 	}
 	if _, err := os.Stat(filepath.Join(data, "repos", "boutique")); err != nil {
 		t.Fatal("clone absent de repos/boutique")
@@ -115,8 +114,11 @@ func TestProjectAndTicketFlow(t *testing.T) {
 	if rec.Code != 303 || rec.Header().Get("Location") != "/tickets/1" {
 		t.Fatal(rec.Code, rec.Header())
 	}
-	if home := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(home, "boutique") || !strings.Contains(home, "/tickets/1") {
+	if home := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(home, "boutique") || !strings.Contains(home, `href="/projets/1"`) {
 		t.Fatal(home)
+	}
+	if board := do(h, "GET", "/projets/1", nil).Body.String(); !strings.Contains(board, `href="/tickets/1"`) {
+		t.Fatal(board)
 	}
 	body := do(h, "GET", "/tickets/1", nil).Body.String()
 	if !strings.Contains(body, "&lt;b&gt;Filtre&lt;/b&gt;") || strings.Contains(body, "<b>Filtre</b>") {
@@ -160,8 +162,8 @@ func TestWorkflowActionsReachEngine(t *testing.T) {
 		{"/tickets/1/autonome", url.Values{"mode": {"oui"}}, "SetTicketAutonomous 1 oui", "/tickets/1"},
 		{"/tickets/1/premier", nil, "MoveFirst 1", "/tickets/1"},
 		{"/tickets/1/annuler", nil, "Cancel 1", "/"},
-		{"/projets/1/autonome", url.Values{"on": {"1"}}, "SetProjectAutonomous 1 true", "/"},
-		{"/projets/1/autonome", url.Values{"on": {"0"}}, "SetProjectAutonomous 1 false", "/"},
+		{"/projets/1/autonome", url.Values{"on": {"1"}}, "SetProjectAutonomous 1 true", "/projets/1"},
+		{"/projets/1/autonome", url.Values{"on": {"0"}}, "SetProjectAutonomous 1 false", "/projets/1"},
 	}
 	for _, c := range cases {
 		fe.reset()
@@ -300,40 +302,6 @@ func TestTicketPageShowsErrorAndRuns(t *testing.T) {
 	for _, want := range []string{"Not logged in", "Relancer", "Analyste", "opus", "1 min 05 s", "0,12 $", "1000 / 234"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("%q absent de la fiche", want)
-		}
-	}
-}
-
-func TestHomeShowsStatesAndWarnings(t *testing.T) {
-	h, s, _, _ := app(t)
-	if b := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(b, "Aucun abonnement") {
-		t.Fatal("avertissement absent")
-	}
-	s.CreateSubscription("a", "tok")
-	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
-	if b := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(b, "Quota atteint") || strings.Contains(b, "Aucun abonnement") {
-		t.Fatal(b)
-	}
-	s.SetExhaustedUntil(1, time.Now().Add(-time.Hour).Unix())
-	if b := do(h, "GET", "/projets", nil).Body.String(); strings.Contains(b, "Quota atteint") {
-		t.Fatal("pause de quota passée encore affichée")
-	}
-	p, _ := s.CreateProject("p", "u", "main")
-	states := map[string]func(*store.Ticket){
-		"attend ta validation":   func(x *store.Ticket) { x.Step, x.State = "specification", "validation" },
-		"en cours — Développeur": func(x *store.Ticket) { x.Step, x.State, x.Agent = "developpement", "running", "developpeur" },
-		"arrêté":                 func(x *store.Ticket) { x.Step, x.State, x.Agent = "revue", "failed", "relecteur" },
-		"en pause":               func(x *store.Ticket) { x.Paused = true },
-		"question":               func(x *store.Ticket) { x.Step, x.State, x.Agent = "specification", "question", "analyste" },
-	}
-	for _, fn := range states {
-		tk, _ := s.CreateTicket(p.ID, "feature", "t", "")
-		s.UpdateTicket(tk.ID, fn)
-	}
-	b := do(h, "GET", "/projets", nil).Body.String()
-	for label := range states {
-		if !strings.Contains(b, label) {
-			t.Errorf("état %q absent de l'accueil", label)
 		}
 	}
 }

@@ -1,0 +1,31 @@
+{{define "content"}}
+{{if .Warning}}<p class="msg warn" role="status">{{.Warning}} <a href="/reglages">Ouvrir les réglages</a></p>{{end}}
+<h1>Projets</h1>
+{{if .Rows}}
+<div class="scroll">
+<table class="overview">
+  <thead><tr><th>Projet</th><th class="n">Backlog</th><th class="n">Spec</th><th class="n">Dév</th><th class="n">Revue</th><th class="n">Recette</th><th class="n">Intégr.</th><th>En ce moment</th></tr></thead>
+  <tbody>
+  {{range .Rows}}
+  <tr>
+    <td><a href="/projets/{{.Project.ID}}"><b>{{.Project.Name}}</b></a></td>
+    {{range .Counts}}<td class="n{{if not .}} z{{end}}">{{.}}</td>{{end}}
+    <td class="{{.NowClass}}">{{.Now}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<p class="muted">Aucun projet pour l'instant. Ajoute le premier ci-dessous.</p>
+{{end}}
+<details id="ajouter-projet"{{if or (not .Rows) .Form.Name .Form.RemoteURL}} open{{end}}>
+  <summary>Ajouter un projet</summary>
+  <form method="post" action="/projets">
+    <label>Nom <input name="name" required pattern="[a-z0-9][a-z0-9-]{0,39}" placeholder="boutique" value="{{.Form.Name}}"></label>
+    <label>Adresse du dépôt GitHub <input name="remote_url" required placeholder="git@github.com:moi/boutique.git" value="{{.Form.RemoteURL}}"></label>
+    <p class="muted">Newton clone le dépôt dans son propre dossier : ton clone habituel n'est pas touché.</p>
+    <button>Cloner et ajouter</button>
+  </form>
+</details>
+{{end}}

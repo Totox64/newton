@@ -1,0 +1,37 @@
+{{define "content"}}
+<div class="head">
+  <div>
+    <p class="crumb"><a href="/projets">Projets</a> ›</p>
+    <h1>{{.Project.Name}}</h1>
+  </div>
+  <span class="grow"></span>
+  <form class="switch" method="post" action="/projets/{{.Project.ID}}/autonome">
+    <input type="hidden" name="on" value="{{if .Project.Autonomous}}0{{else}}1{{end}}">
+    <button class="toggle{{if .Project.Autonomous}} on{{end}}" role="switch" aria-checked="{{if .Project.Autonomous}}true{{else}}false{{end}}"
+      title="Un ticket autonome ne s'arrête pas aux deux validations. Il s'arrête toujours pour une question."><i aria-hidden="true"></i>Autonome par défaut</button>
+  </form>
+</div>
+<details id="nouveau-ticket"{{if or .Form.Title .Form.Description}} open{{end}}>
+  <summary>Nouveau ticket</summary>
+  <form method="post" action="/projets/{{.Project.ID}}/tickets">
+    <label>Type <select name="kind"><option value="feature">Feature</option><option value="bug"{{if eq .Form.Kind "bug"}} selected{{end}}>Bug</option></select></label>
+    <label>Titre <input name="title" required maxlength="200" value="{{.Form.Title}}"></label>
+    <label>Description <textarea name="description" rows="5" maxlength="20000">{{.Form.Description}}</textarea></label>
+    <button>Créer le ticket</button>
+  </form>
+</details>
+{{if not .Total}}<p class="muted">Aucun ticket. Crée le premier : il partira tout seul.</p>{{end}}
+<div class="board">
+  {{range .Columns}}
+  <section class="col" data-step="{{.Step}}">
+    <h2><span>{{step .Step}}</span>{{if .Cards}} <span class="count">{{len .Cards}}</span>{{end}}</h2>
+    {{range .Cards}}
+    <a class="card" href="/tickets/{{.Ticket.ID}}">
+      <span class="t"><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</span>
+      {{if .State}}<span class="s {{.Class}}">{{.State}}</span>{{end}}
+    </a>
+    {{end}}
+  </section>
+  {{end}}
+</div>
+{{end}}
