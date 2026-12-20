@@ -1,30 +1,81 @@
-// Fiche d'un ticket : on interroge son état toutes les 3 secondes et on recharge la page quand il change.
+// Mise à jour en direct. La page lit le compteur de changements du serveur toutes les 2 secondes ;
+// s'il a bougé, elle recharge son contenu en place. Une saisie en cours n'est jamais écrasée.
 (function () {
-  var el = document.getElementById("ticket");
-  if (!el) return;
-  var url = "/tickets/" + el.getAttribute("data-id") + "/etat";
-  var shown = null;
+  "use strict";
 
-  // On ne recharge pas sous les doigts de l'utilisateur : ni pendant une saisie, ni si un texte est commencé.
+  var PERIOD = 2000;
+  var seen = Number(document.body.getAttribute("data-version")); // version affichée
+  var stale = false; // un changement attend d'être affiché
+  var busy = false;  // un rechargement est en cours
+
+  // Vrai si l'utilisateur est en train d'écrire ou de choisir : on ne touche alors à rien.
   function typing() {
-    var fields = el.querySelectorAll("textarea, input[type=text], input:not([type])");
+    var active = document.activeElement;
+    if (active && active.matches && active.matches("input:not([type=hidden]), textarea, select")) return true;
+    var fields = document.querySelectorAll("main input:not([type=hidden]), main textarea");
     for (var i = 0; i < fields.length; i++) {
-      if (fields[i] === document.activeElement || fields[i].value !== "") return true;
+      if (fields[i].value !== fields[i].defaultValue) return true;
+    }
+    var options = document.querySelectorAll("main option");
+    for (var j = 0; j < options.length; j++) {
+      if (options[j].selected !== options[j].defaultSelected) return true;
     }
     return false;
   }
 
+  function refresh() {
+    busy = true;
+    fetch(location.href, { cache: "no-store" })
+      .then(function (r) {
+        if (r.status === 404) { location.href = "/"; return null; } // la page n'existe plus (ticket annulé)
+        return r.ok ? r.text() : null;
+      })
+      .then(function (html) {
+        if (html === null || typing()) return;
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        var main = doc.querySelector("main");
+        var bar = doc.querySelector("header.bar");
+        if (!main || !bar) return;
+
+        // Ce que l'utilisateur a déplié ou fait défiler reste en place.
+        var open = [];
+        document.querySelectorAll("details[open][id]").forEach(function (d) { open.push(d.id); });
+        var board = document.querySelector(".board");
+        var left = board ? board.scrollLeft : 0;
+        var top = window.scrollY;
+
+        document.querySelector("header.bar").innerHTML = bar.innerHTML;
+        document.querySelector("main").innerHTML = main.innerHTML;
+        document.title = doc.title;
+
+        open.forEach(function (id) {
+          var d = document.getElementById(id);
+          if (d) d.open = true;
+        });
+        board = document.querySelector(".board");
+        if (board) board.scrollLeft = left;
+        window.scrollTo(0, top);
+
+        var version = Number(doc.body.getAttribute("data-version"));
+        if (version > seen) seen = version;
+        stale = false;
+      })
+      .catch(function () {})
+      .then(function () { busy = false; });
+  }
+
   function check() {
-    fetch(url)
-      .then(function (r) { return r.ok ? r.text() : null; })
-      .then(function (state) {
-        if (state === null) return;
-        if (shown === null) { shown = state; return; }
-        if (state !== shown && !typing()) location.reload();
+    if (document.hidden || busy) return;
+    fetch("/version", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data) return;
+        if (data.v !== seen) { seen = data.v; stale = true; }
+        if (stale && !typing()) refresh();
       })
       .catch(function () {});
   }
 
-  check();
-  setInterval(check, 3000);
+  setInterval(check, PERIOD);
+  document.addEventListener("visibilitychange", check);
 })();

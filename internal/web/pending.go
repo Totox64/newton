@@ -13,6 +13,7 @@ type chrome struct {
 	Title, Error string
 	Active       string // onglet actif : "a-traiter", "projets", "reglages" ou rien
 	Pending      int    // nombre de tickets qui attendent l'utilisateur
+	Version      int64  // compteur de changements de la base au moment du rendu
 	Sub          subView
 }
 
@@ -82,6 +83,12 @@ func (s *server) pending() ([]pendingItem, error) {
 // frame prépare la barre du haut d'une page et rend aussi la liste de ce qui attend l'utilisateur.
 func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, error) {
 	c := chrome{Title: title, Error: errMsg, Active: active}
+	// Lue avant le reste : au pire la page se rafraîchit une fois de trop, jamais une fois de moins.
+	version, err := s.d.Store.Changes()
+	if err != nil {
+		return c, nil, err
+	}
+	c.Version = version
 	items, err := s.pending()
 	if err != nil {
 		return c, nil, err
