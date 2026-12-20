@@ -46,7 +46,7 @@ func git(ctx context.Context, dir string, args ...string) (string, error) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", fmt.Errorf("git %s : délai de %s dépassé", args[0], Timeout)
 		}
-		return "", fmt.Errorf("git %s : %w : %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return strings.TrimSpace(stdout.String()), fmt.Errorf("git %s : %w : %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }
@@ -89,10 +89,17 @@ func AddWorktree(ctx context.Context, repoDir, worktreeDir, branch, baseBranch s
 	return err
 }
 
-// RemoveWorktree supprime le worktree puis sa branche locale.
+// RemoveWorktree supprime le worktree puis sa branche locale. Ce qui est déjà supprimé n'est pas une erreur.
 func RemoveWorktree(ctx context.Context, repoDir, worktreeDir, branch string) error {
-	if _, err := git(ctx, repoDir, "worktree", "remove", "--force", worktreeDir); err != nil {
+	if _, err := os.Stat(worktreeDir); err == nil {
+		if _, err := git(ctx, repoDir, "worktree", "remove", "--force", worktreeDir); err != nil {
+			return err
+		}
+	} else if _, err := git(ctx, repoDir, "worktree", "prune"); err != nil {
 		return err
+	}
+	if _, err := git(ctx, repoDir, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err != nil {
+		return nil // branche déjà supprimée
 	}
 	_, err := git(ctx, repoDir, "branch", "-D", branch)
 	return err
