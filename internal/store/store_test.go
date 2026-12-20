@@ -85,6 +85,19 @@ func TestTicketLifecycleAndClaim(t *testing.T) {
 	}
 }
 
+func TestClaimIgnoresArchivedTickets(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	tk, _ := s.CreateTicket(p.ID, "feature", "t", "d")
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = true })
+	if ok, err := s.Claim(tk.ID, "idle"); err != nil || ok {
+		t.Fatalf("ticket annulé pris : %v %v", ok, err)
+	}
+	if got, _ := s.Ticket(tk.ID); got.State != "idle" {
+		t.Fatal(got.State)
+	}
+}
+
 func TestSectionsUpsert(t *testing.T) {
 	s := open(t)
 	p, _ := s.CreateProject("p", "u", "main")

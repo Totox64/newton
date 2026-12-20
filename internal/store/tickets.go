@@ -118,7 +118,7 @@ func (s *Store) Claim(id int64, from ...string) (bool, error) {
 		args = append(args, f)
 	}
 	marks := strings.TrimSuffix(strings.Repeat("?,", len(from)), ",")
-	res, err := s.db.Exec(`UPDATE tickets SET state = 'running', error = '' WHERE id = ? AND state IN (`+marks+`)`, args...)
+	res, err := s.db.Exec(`UPDATE tickets SET state = 'running', error = '' WHERE id = ? AND archived = 0 AND state IN (`+marks+`)`, args...)
 	if err != nil {
 		return false, err
 	}
