@@ -584,3 +584,29 @@ func TestShutdownDuringRedCIApplyingNothing(t *testing.T) {
 		t.Fatal("la CI n'est pas relue au redémarrage")
 	}
 }
+
+// Une CI « en attente » depuis plus de 2 heures arrête le ticket, sans relance automatique ; « Relancer » repart à zéro.
+func TestCIPendingForeverStops(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	b.advance(2*time.Hour + time.Minute)
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "failed" || got.Retries != 0 || !strings.Contains(got.Error, "2 heures") || !strings.Contains(got.Error, "runner") {
+		t.Fatalf("%+v", got)
+	}
+	if err := b.e.Retry(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	got, _ = b.s.Ticket(tk.ID)
+	if got.State != "ci" || got.CISince != b.clock().Unix() {
+		t.Fatalf("%+v", got)
+	}
+	b.advance(time.Hour)
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" {
+		t.Fatalf("arrêté trop tôt : %+v", got)
+	}
+}

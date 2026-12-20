@@ -17,6 +17,8 @@ const (
 	CIPoll = 30 * time.Second
 	// MaxCIFailures : échecs de CI de suite sur la même erreur avant d'arrêter le ticket.
 	MaxCIFailures = 3
+	// CIStuck : une CI « en attente » plus longtemps que ce délai arrête le ticket.
+	CIStuck = 2 * time.Hour
 )
 
 // Decision est ce que Newton fait d'une PR après avoir lu son état.
@@ -30,10 +32,11 @@ const (
 	Conflicting                   // conflit avec la branche principale : retour au Développeur
 	MergedOutside                 // fusionnée hors de Newton : nettoyer
 	Closed                        // fermée hors de Newton : arrêter le ticket
+	Stuck                         // la CI attend depuis trop longtemps : arrêter le ticket
 )
 
 func (d Decision) String() string {
-	return [...]string{"Wait", "Merge", "MergeNoCI", "Red", "Conflicting", "MergedOutside", "Closed"}[d]
+	return [...]string{"Wait", "Merge", "MergeNoCI", "Red", "Conflicting", "MergedOutside", "Closed", "Stuck"}[d]
 }
 
 // Decide choisit quoi faire d'une PR. sinceOpen est le temps écoulé depuis l'ouverture ou la mise à jour de la PR.
@@ -48,17 +51,25 @@ func Decide(s forge.Status, sinceOpen time.Duration) Decision {
 	// Tant qu'un contrôle tourne, on attend, même si un autre a déjà échoué : les journaux d'une exécution
 	// en cours sont illisibles, et l'échec ne serait connu qu'en partie.
 	case slices.ContainsFunc(s.Checks, func(c forge.Check) bool { return c.Bucket == "pending" }):
-		return Wait
+		return waitOrStuck(sinceOpen)
 	case slices.ContainsFunc(s.Checks, failed):
 		return Red
 	case s.Mergeable == "UNKNOWN":
-		return Wait
+		return waitOrStuck(sinceOpen)
 	case len(s.Checks) == 0 && sinceOpen < NoCIGrace && !s.NoCI:
 		return Wait
 	case len(s.Checks) == 0:
 		return MergeNoCI
 	}
 	return Merge
+}
+
+// waitOrStuck attend la CI, mais pas indéfiniment.
+func waitOrStuck(sinceOpen time.Duration) Decision {
+	if sinceOpen >= CIStuck {
+		return Stuck
+	}
+	return Wait
 }
 
 func failed(c forge.Check) bool { return c.Bucket == "fail" || c.Bucket == "cancel" }
@@ -145,5 +156,14 @@ func ClosedOutside(t store.Ticket) store.Ticket {
 func NoCommit(t store.Ticket, base string) store.Ticket {
 	t.State = "failed"
 	t.Error = fmt.Sprintf("Le ticket n'a produit aucun commit par rapport à %s.", base)
+	return t
+}
+
+// StuckCI arrête le ticket dont la CI attend depuis plus de CIStuck, sans relance automatique.
+func StuckCI(t store.Ticket) store.Ticket {
+	t.State = "failed"
+	t.Error = fmt.Sprintf("La CI attend depuis plus de %d heures sans résultat. Causes probables : aucun runner disponible "+
+		"(runner auto-hébergé absent) ou un environnement qui attend une approbation. Vérifie la PR %s, puis relance.",
+		int(CIStuck.Hours()), t.PRURL)
 	return t
 }

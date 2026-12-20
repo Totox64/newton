@@ -352,6 +352,8 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 		e.finish(ctx, p, t)
 	case workflow.Closed:
 		inCI(workflow.ClosedOutside)
+	case workflow.Stuck:
+		inCI(workflow.StuckCI)
 	}
 }
 

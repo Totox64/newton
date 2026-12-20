@@ -35,6 +35,11 @@ func TestDecide(t *testing.T) {
 		{"un contrôle annulé", open("MERGEABLE", "cancel"), time.Hour, workflow.Red},
 		{"rouge mais d'autres contrôles tournent : on attend la fin", open("MERGEABLE", "pending", "fail"), time.Hour, workflow.Wait},
 		{"en attente", open("MERGEABLE", "pass", "pending"), time.Hour, workflow.Wait},
+		{"en attente depuis 2 h 1 s", open("MERGEABLE", "pending"), 2*time.Hour + time.Second, workflow.Stuck},
+		{"mergeable inconnu depuis 2 h 1 s", open("UNKNOWN", "pass"), 2*time.Hour + time.Second, workflow.Stuck},
+		{"en attente depuis 1 h 59", open("MERGEABLE", "pending"), 119 * time.Minute, workflow.Wait},
+		{"vert après 3 h", open("MERGEABLE", "pass"), 3 * time.Hour, workflow.Merge},
+		{"rouge après 3 h", open("MERGEABLE", "fail"), 3 * time.Hour, workflow.Red},
 		{"mergeable inconnu", open("UNKNOWN", "pass"), time.Hour, workflow.Wait},
 		{"vert", open("MERGEABLE", "pass", "skipping"), time.Hour, workflow.Merge},
 		{"skipping seul", open("MERGEABLE", "skipping"), time.Hour, workflow.Merge},
@@ -176,6 +181,14 @@ func TestOpenedPRResetsRetries(t *testing.T) {
 func TestOpenedPRSamePRKeepsRetries(t *testing.T) {
 	got := workflow.OpenedPR(store.Ticket{Retries: 1, PRNumber: 3}, forge.PR{Number: 3, URL: "u"}, 10)
 	if got.Retries != 1 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestStuckCIStopsWithoutRetry(t *testing.T) {
+	got := workflow.StuckCI(store.Ticket{State: "ci", Retries: 0, PRURL: "https://x/pull/1"})
+	if got.State != "failed" || got.Retries != 0 || !strings.Contains(got.Error, "2 heures") ||
+		!strings.Contains(got.Error, "runner") || !strings.Contains(got.Error, "https://x/pull/1") {
 		t.Fatalf("%+v", got)
 	}
 }
