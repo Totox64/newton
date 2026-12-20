@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
 )
 
 // gitIdentity donne une identité aux commits faits par les tests et par Newton.
