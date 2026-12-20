@@ -42,9 +42,15 @@ type Engine struct {
 
 	tick sync.Mutex // un seul passage d'ordonnancement à la fois
 
-	mu      sync.Mutex
-	cancels map[int64]context.CancelFunc // arrêt de l'exécution en cours, par ticket
-	stamp   int64                        // dernier horodatage de service donné à un projet
+	mu    sync.Mutex
+	runs  map[int64]running // exécution en cours, par ticket
+	stamp int64             // dernier horodatage de service donné à un projet
+}
+
+// running permet d'arrêter l'exécution en cours d'un ticket et d'attendre sa fin.
+type running struct {
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // New construit le moteur.
@@ -52,7 +58,7 @@ func New(d Deps) *Engine {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Engine{d: d, wake: make(chan struct{}, 1), cancels: map[int64]context.CancelFunc{}}
+	return &Engine{d: d, wake: make(chan struct{}, 1), runs: map[int64]running{}}
 }
 
 func (e *Engine) subDir(id int64) string {
@@ -177,8 +183,9 @@ func (e *Engine) nextStamp() int64 {
 // launch démarre l'exécution d'un ticket déjà pris, dans une goroutine suivie.
 func (e *Engine) launch(ctx context.Context, ticketID int64, sub store.Subscription) {
 	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
 	e.mu.Lock()
-	e.cancels[ticketID] = cancel
+	e.runs[ticketID] = running{cancel: cancel, done: done}
 	e.mu.Unlock()
 	e.wg.Add(1)
 	go func() {
@@ -186,9 +193,10 @@ func (e *Engine) launch(ctx context.Context, ticketID int64, sub store.Subscript
 		defer e.Wake()
 		defer func() {
 			e.mu.Lock()
-			delete(e.cancels, ticketID)
+			delete(e.runs, ticketID)
 			e.mu.Unlock()
 			cancel()
+			close(done)
 		}()
 		e.execute(runCtx, ticketID, sub)
 	}()

@@ -50,6 +50,10 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 	if err != nil {
 		return
 	}
+	if t.Archived { // annulé entre le choix du ticket et son lancement
+		st.UpdateTicket(ticketID, func(x *store.Ticket) { x.State = "idle" })
+		return
+	}
 	p, err := st.Project(t.ProjectID)
 	if err != nil {
 		fail("projet introuvable")
@@ -124,10 +128,9 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		return t
 	}
 
-	// Ticket annulé pendant l'exécution : rien n'est écrit dans la fiche, et son espace de travail est supprimé.
+	// Ticket annulé pendant l'exécution : rien n'est écrit dans la fiche. L'annulation supprime son espace de travail.
 	if cur, err := st.Ticket(ticketID); err == nil && cur.Archived {
 		finish("interrupted", "")
-		e.removeWorkspace(p, cur)
 		update(idle)
 		return
 	}
