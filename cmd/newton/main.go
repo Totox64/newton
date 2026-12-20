@@ -70,17 +70,24 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	if err != nil {
 		return fmt.Errorf("écoute sur %s : %w", cfg.Addr, err)
 	}
-	// Les agents en cours s'arrêtent avec Newton, et la base n'est fermée qu'après leur dernier enregistrement.
-	taskCtx, stopTasks := context.WithCancel(context.Background())
-	tasks := web.NewTasks(taskCtx)
-	defer func() {
-		stopTasks()
-		tasks.Wait()
-	}()
 	srv := &http.Server{
-		Handler:           web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, Tasks: tasks}),
+		Handler:           web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+
+	// La boucle du moteur fait avancer les tickets. À l'arrêt, les agents en cours sont arrêtés
+	// et la base n'est fermée qu'après leur dernier enregistrement.
+	engineCtx, stopEngine := context.WithCancel(context.Background())
+	engineDone := make(chan struct{})
+	go func() {
+		eng.Run(engineCtx)
+		close(engineDone)
+	}()
+	defer func() {
+		stopEngine()
+		<-engineDone
+	}()
+
 	ready <- ln.Addr().String()
 
 	served := make(chan error, 1)
