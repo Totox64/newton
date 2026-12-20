@@ -505,3 +505,56 @@ func TestCancelledBeforeIntegrationIsNotIntegrated(t *testing.T) {
 		t.Fatalf("ticket annulé intégré : %+v %v", got, b.ff.calls)
 	}
 }
+
+// toCIAfterOneFailure amène un ticket à sa CI après un premier push raté : Retries vaut 1 avant l'ouverture.
+func (b *bench) toCIAfterOneFailure(t *testing.T) store.Ticket {
+	t.Helper()
+	gitIdentity(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	b.f.do("developpeur", func(dir string) { commitFile(t, dir, "code.txt", "x\n") })
+	b.ff.openFails = 1
+	b.ff.set(open("pass"))
+	tk := b.ticket(t, "feature", "Filtre")
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.Step != "integration" || got.State != "ci" || b.ff.count("OpenPR erreur") != 1 {
+		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+	return got
+}
+
+// Un push raté puis réussi ne laisse pas de relance consommée : un échec de fusion est relancé une fois.
+func TestRetriesResetOnOpenedPRMerge(t *testing.T) {
+	b := newBench(t)
+	tk := b.toCIAfterOneFailure(t)
+	if tk.Retries != 0 {
+		t.Fatalf("Retries = %d après l'ouverture", tk.Retries)
+	}
+	b.ff.mergeErr = errors.New("gh pr merge : refusé")
+	b.advance(30 * time.Second)
+	b.e.Tick(context.Background())
+	b.e.Wait()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "idle" || got.Retries != 1 {
+		t.Fatalf("pas de relance après le premier échec de fusion : %+v", got)
+	}
+	b.drain()
+	b.poll()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "failed" {
+		t.Fatalf("pas arrêté au second échec : %+v", got)
+	}
+}
+
+func TestRetriesResetOnOpenedPRStatusErrors(t *testing.T) {
+	b := newBench(t)
+	tk := b.toCIAfterOneFailure(t)
+	b.ff.statusErr = errors.New("réseau coupé")
+	for i := 0; i < 10; i++ {
+		b.advance(30 * time.Second)
+		b.e.Tick(context.Background())
+		b.e.Wait()
+	}
+	if got, _ := b.s.Ticket(tk.ID); got.State != "idle" || got.Retries != 1 {
+		t.Fatalf("arrêt immédiat au lieu d'une relance : %+v", got)
+	}
+}

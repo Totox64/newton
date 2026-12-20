@@ -165,3 +165,17 @@ func TestOpenedPR(t *testing.T) {
 		t.Fatalf("%+v", x)
 	}
 }
+
+func TestOpenedPRResetsRetries(t *testing.T) {
+	got := workflow.OpenedPR(store.Ticket{Retries: 1, State: "running"}, forge.PR{Number: 3, URL: "u"}, 10)
+	if got.Retries != 0 || got.State != "ci" || got.PRNumber != 3 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestOpenedPRSamePRKeepsRetries(t *testing.T) {
+	got := workflow.OpenedPR(store.Ticket{Retries: 1, PRNumber: 3}, forge.PR{Number: 3, URL: "u"}, 10)
+	if got.Retries != 1 {
+		t.Fatalf("%+v", got)
+	}
+}

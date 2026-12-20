@@ -76,7 +76,12 @@ func CISignature(checks []forge.Check) string {
 }
 
 // OpenedPR note la PR ouverte ou mise à jour : Newton attend maintenant sa CI.
+// Une PR nouvelle remet les relances à zéro (une par étape réussie) ; la reprise de la même PR après un
+// échec de fusion ou de lecture ne le fait pas, sinon l'échec se répéterait sans fin.
 func OpenedPR(t store.Ticket, pr forge.PR, now int64) store.Ticket {
+	if pr.Number != t.PRNumber {
+		t.Retries = 0
+	}
 	t.PRNumber, t.PRURL, t.CISince, t.State = pr.Number, pr.URL, now, "ci"
 	return t
 }

@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ type fakeForge struct {
 	next      int
 	logs      string
 	openErr   error
+	openFails int // nombre d'appels d'OpenPR qui échouent avant de réussir
 	statusErr error
 	closeErr  error
 	mergeErr  error
@@ -52,6 +54,11 @@ func (f *fakeForge) OpenPR(_ context.Context, _, branch, base, title, body strin
 	if f.openErr != nil {
 		f.record("OpenPR erreur")
 		return forge.PR{}, f.openErr
+	}
+	if f.openFails > 0 {
+		f.openFails--
+		f.record("OpenPR erreur")
+		return forge.PR{}, errors.New("gh pr create : réseau coupé")
 	}
 	// Comme « gh pr list --state open » : une PR fusionnée ou fermée n'est pas reprise.
 	if f.existing != nil && (len(f.statuses) == 0 || f.statuses[0].State == "" || f.statuses[0].State == "OPEN") {
