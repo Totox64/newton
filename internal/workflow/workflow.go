@@ -137,6 +137,11 @@ func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 			t.Returns++
 			return t
 		}
+		if agent == "relecteur" && t.CIFix {
+			// Correctif de CI ou de conflit relu : retour à la CI, sans refaire la recette.
+			t.Agent, t.Step, t.State, t.CIFix, t.FixBase = "", "integration", "idle", false, ""
+			return t
+		}
 		if agent == "relecteur" {
 			return to(t, "testeur")
 		}
@@ -250,5 +255,6 @@ func Retry(t store.Ticket) (store.Ticket, error) {
 		return t, ErrNotWaiting
 	}
 	t.State, t.Error, t.Returns, t.Retries = "idle", "", 0, 0
+	t.CIFailures, t.CISignature = 0, ""
 	return t, nil
 }

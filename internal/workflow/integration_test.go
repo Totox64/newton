@@ -1,0 +1,151 @@
+package workflow_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"newton/internal/forge"
+	"newton/internal/store"
+	"newton/internal/workflow"
+)
+
+func checks(buckets ...string) []forge.Check {
+	var out []forge.Check
+	for i, b := range buckets {
+		out = append(out, forge.Check{Name: string(rune('a' + i)), Bucket: b})
+	}
+	return out
+}
+
+func TestDecide(t *testing.T) {
+	open := func(m string, c ...string) forge.Status {
+		return forge.Status{State: "OPEN", Mergeable: m, Checks: checks(c...)}
+	}
+	cases := []struct {
+		name  string
+		s     forge.Status
+		since time.Duration
+		want  workflow.Decision
+	}{
+		{"fusionnée dehors, même rouge", forge.Status{State: "MERGED", Checks: checks("fail")}, time.Hour, workflow.MergedOutside},
+		{"fermée dehors", forge.Status{State: "CLOSED"}, time.Hour, workflow.Closed},
+		{"conflit malgré contrôles verts", open("CONFLICTING", "pass"), time.Hour, workflow.Conflicting},
+		{"un contrôle rouge", open("MERGEABLE", "pass", "fail"), time.Hour, workflow.Red},
+		{"un contrôle annulé", open("MERGEABLE", "cancel"), time.Hour, workflow.Red},
+		{"rouge l'emporte sur en attente", open("MERGEABLE", "pending", "fail"), time.Hour, workflow.Red},
+		{"en attente", open("MERGEABLE", "pass", "pending"), time.Hour, workflow.Wait},
+		{"mergeable inconnu", open("UNKNOWN", "pass"), time.Hour, workflow.Wait},
+		{"vert", open("MERGEABLE", "pass", "skipping"), time.Hour, workflow.Merge},
+		{"skipping seul", open("MERGEABLE", "skipping"), time.Hour, workflow.Merge},
+		{"aucun contrôle, trop tôt", open("MERGEABLE"), 3*time.Minute - time.Second, workflow.Wait},
+		{"aucun contrôle, délai passé", open("MERGEABLE"), 3 * time.Minute, workflow.MergeNoCI},
+	}
+	for _, c := range cases {
+		if got := workflow.Decide(c.s, c.since); got != c.want {
+			t.Errorf("%s : %v, attendu %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestCISignature(t *testing.T) {
+	c := []forge.Check{{Name: "test", Bucket: "fail"}, {Name: "build", Bucket: "cancel"}, {Name: "lint", Bucket: "pass"}}
+	if got := workflow.CISignature(c); got != "build, test" {
+		t.Fatal(got)
+	}
+}
+
+func integ() store.Ticket {
+	t := tk("integration", "running", "")
+	t.PRNumber, t.Returns = 4, 1
+	return t
+}
+
+func TestCIRedCountsSameError(t *testing.T) {
+	x := integ()
+	for i := 1; i <= 3; i++ {
+		x = workflow.CIRed(x, "JOURNAL", "test", "sha")
+		if x.Returns != 1 || x.PRNumber != 4 || !x.CIFix || x.FixBase != "sha" || x.FeedbackFrom != "ci" || x.Feedback != "JOURNAL" {
+			t.Fatalf("%d : %+v", i, x)
+		}
+		if i < 3 && (x.State != "idle" || x.Agent != "developpeur" || x.Step != "developpement") {
+			t.Fatalf("%d : %+v", i, x)
+		}
+		x.Step, x.State, x.Agent = "integration", "ci", ""
+	}
+	x = workflow.CIRed(integ(), "J", "test", "s")
+	x = workflow.CIRed(x, "J", "test", "s")
+	x = workflow.CIRed(x, "J", "test", "s")
+	if x.State != "failed" || !strings.Contains(x.Error, "3 fois de suite") || !strings.Contains(x.Error, "test") {
+		t.Fatalf("%+v", x)
+	}
+	r, err := workflow.Retry(x)
+	if err != nil || r.CIFailures != 0 || r.CISignature != "" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	y := integ()
+	for i := 0; i < 6; i++ {
+		y = workflow.CIRed(y, "J", []string{"test", "lint"}[i%2], "s")
+	}
+	if y.State == "failed" || y.CIFailures != 1 {
+		t.Fatalf("signatures alternées arrêtées : %+v", y)
+	}
+}
+
+func TestConflict(t *testing.T) {
+	x := workflow.Conflict(integ(), "main", "sha")
+	if x.Agent != "developpeur" || x.State != "idle" || !x.CIFix || x.FixBase != "sha" || x.FeedbackFrom != "conflit" ||
+		!strings.Contains(x.Feedback, "origin/main") || x.Returns != 1 || x.CIFailures != 0 {
+		t.Fatalf("%+v", x)
+	}
+}
+
+func TestFixGoesBackToIntegration(t *testing.T) {
+	x := workflow.CIRed(integ(), "J", "test", "sha")
+	x = workflow.Done(x, done(""), false)
+	if x.Agent != "relecteur" {
+		t.Fatalf("%+v", x)
+	}
+	ok := workflow.Done(x, done("ok"), false)
+	if ok.Step != "integration" || ok.State != "idle" || ok.Agent != "" || ok.CIFix || ok.FixBase != "" || ok.Feedback != "" {
+		t.Fatalf("%+v", ok)
+	}
+	back := workflow.Done(x, done("retour"), false)
+	if back.Agent != "developpeur" || back.Returns != 2 || !back.CIFix {
+		t.Fatalf("%+v", back)
+	}
+}
+
+func TestMerged(t *testing.T) {
+	x := integ()
+	x.Branch, x.Agent = "newton/1-x", "x"
+	m := workflow.Merged(x)
+	if m.Step != "termine" || m.State != "idle" || m.Agent != "" || m.Branch != "" || m.PRNumber != 4 {
+		t.Fatalf("%+v", m)
+	}
+}
+
+func TestClosedOutside(t *testing.T) {
+	x := workflow.ClosedOutside(integ())
+	if x.State != "failed" || !strings.Contains(x.Error, "#4") || !strings.Contains(x.Error, "fermée hors de Newton") {
+		t.Fatalf("%+v", x)
+	}
+	r, _ := workflow.Retry(x)
+	if r.PRNumber != 0 || r.State != "idle" || r.Step != "integration" {
+		t.Fatalf("relance sans nouvelle PR : %+v", r)
+	}
+}
+
+func TestNoCommit(t *testing.T) {
+	x := workflow.NoCommit(integ(), "main")
+	if x.State != "failed" || x.Error != "Le ticket n'a produit aucun commit par rapport à main." {
+		t.Fatalf("%+v", x)
+	}
+}
+
+func TestOpenedPR(t *testing.T) {
+	x := workflow.OpenedPR(integ(), forge.PR{Number: 9, URL: "https://github.com/a/b/pull/9"}, 1797800000)
+	if x.State != "ci" || x.PRNumber != 9 || x.PRURL != "https://github.com/a/b/pull/9" || x.CISince != 1797800000 {
+		t.Fatalf("%+v", x)
+	}
+}
