@@ -87,10 +87,13 @@ Tout est dans le dossier de données, lisible par toi seul :
 
 ```bash
 make test   # tests
-make vet    # analyse statique
+make lint   # formatage (gofmt) et analyse statique (go vet)
+make check  # lint, tests et construction : ce que lance la CI
 ```
 
 Les tests n'appellent jamais le vrai CLI : ils utilisent `cmd/fakeclaude`.
+La CI du dépôt (GitHub Actions, `.github/workflows/ci.yml`) lance le lint, les tests avec le détecteur de
+concurrence et la construction, à chaque push sur `main` et sur chaque pull request.
 
 ## Documentation
 
