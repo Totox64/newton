@@ -1,0 +1,31 @@
+{{define "content"}}
+<h1>Réglages</h1>
+{{if .Notice}}<p class="msg ok" role="status">{{.Notice}}</p>{{end}}
+<section>
+  <h2>Abonnements Claude</h2>
+  {{if .Subscriptions}}
+  <table>
+    <thead><tr><th>Nom</th><th>5 heures</th><th>Réinitialisation</th><th>7 jours</th><th>Réinitialisation</th><th></th></tr></thead>
+    <tbody>
+    {{range .Subscriptions}}
+    <tr>
+      <td>{{.Name}}</td>
+      <td>{{percent .FiveHourUtil}}</td><td>{{clock .FiveHourResetsAt}}</td>
+      <td>{{percent .SevenDayUtil}}</td><td>{{clock .SevenDayResetsAt}}</td>
+      <td><form method="post" action="/reglages/abonnements/{{.ID}}/tester"><button class="quiet">Tester</button></form></td>
+    </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{else}}<p class="muted">Aucun abonnement. Les agents ne peuvent pas démarrer.</p>{{end}}
+  <details {{if not .Subscriptions}}open{{end}}>
+    <summary>Ajouter un abonnement</summary>
+    <form method="post" action="/reglages/abonnements">
+      <label>Nom <input name="name" required placeholder="perso"></label>
+      <label>Token <input name="token" type="password" required autocomplete="off"></label>
+      <p class="muted">Le token s'obtient avec <code>claude setup-token</code>. Il est valable un an et n'est jamais réaffiché.</p>
+      <button>Enregistrer</button>
+    </form>
+  </details>
+</section>
+{{end}}

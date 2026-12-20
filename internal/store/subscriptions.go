@@ -1,0 +1,65 @@
+package store
+
+// Subscription est un abonnement Claude avec son dernier état de quota connu.
+type Subscription struct {
+	ID                                 int64
+	Name, Token, QuotaStatus           string
+	FiveHourUtil, SevenDayUtil         float64
+	FiveHourResetsAt, SevenDayResetsAt int64 // secondes Unix, 0 si inconnu
+}
+
+// QuotaUpdate est l'état de quota rapporté par une exécution.
+type QuotaUpdate struct {
+	Status                             string
+	FiveHourUtil, SevenDayUtil         float64
+	FiveHourResetsAt, SevenDayResetsAt int64
+}
+
+const subCols = `id, name, token, quota_status, five_hour_util, seven_day_util, five_hour_resets_at, seven_day_resets_at`
+
+func scanSub(row interface{ Scan(...any) error }) (Subscription, error) {
+	var s Subscription
+	err := row.Scan(&s.ID, &s.Name, &s.Token, &s.QuotaStatus, &s.FiveHourUtil, &s.SevenDayUtil, &s.FiveHourResetsAt, &s.SevenDayResetsAt)
+	return s, mapErr(err)
+}
+
+// CreateSubscription enregistre un abonnement.
+func (s *Store) CreateSubscription(name, token string) (Subscription, error) {
+	res, err := s.db.Exec(`INSERT INTO subscriptions (name, token, created_at) VALUES (?, ?, ?)`, name, token, now())
+	if err != nil {
+		return Subscription{}, mapErr(err)
+	}
+	id, _ := res.LastInsertId()
+	return s.Subscription(id)
+}
+
+// Subscriptions liste les abonnements, du plus ancien au plus récent.
+func (s *Store) Subscriptions() ([]Subscription, error) {
+	rows, err := s.db.Query(`SELECT ` + subCols + ` FROM subscriptions ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Subscription
+	for rows.Next() {
+		sub, err := scanSub(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sub)
+	}
+	return out, rows.Err()
+}
+
+// Subscription renvoie un abonnement.
+func (s *Store) Subscription(id int64) (Subscription, error) {
+	return scanSub(s.db.QueryRow(`SELECT `+subCols+` FROM subscriptions WHERE id = ?`, id))
+}
+
+// UpdateQuota enregistre le dernier état de quota connu d'un abonnement.
+func (s *Store) UpdateQuota(id int64, q QuotaUpdate) error {
+	_, err := s.db.Exec(`UPDATE subscriptions SET quota_status = ?, five_hour_util = ?, seven_day_util = ?,
+		five_hour_resets_at = ?, seven_day_resets_at = ? WHERE id = ?`,
+		q.Status, q.FiveHourUtil, q.SevenDayUtil, q.FiveHourResetsAt, q.SevenDayResetsAt, id)
+	return err
+}

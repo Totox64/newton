@@ -1,0 +1,74 @@
+package runner
+
+import (
+	"context"
+	"os/exec"
+	"strings"
+	"time"
+)
+
+// DefaultTimeout est la durée maximale d'une exécution quand Spec.Timeout vaut zéro.
+const DefaultTimeout = 60 * time.Minute
+
+// Spec décrit une exécution du CLI Claude.
+type Spec struct {
+	Binary    string // exécutable du CLI
+	WorkDir   string // dossier de travail (worktree du ticket)
+	ConfigDir string // dossier de configuration de l'abonnement
+	Token     string // token de l'abonnement
+
+	Model        string
+	Prompt       string
+	SystemPrompt string // consignes de l'agent, ajoutées aux consignes par défaut du CLI
+	Schema       string // schéma JSON du résultat attendu
+	Resume       string // session à reprendre, vide pour une nouvelle session
+
+	Tools   []string      // outils intégrés disponibles ; aucun si vide
+	Timeout time.Duration // 0 = DefaultTimeout
+}
+
+// removedPrefixes liste les variables héritées qui changeraient le compte ou la configuration utilisés.
+var removedPrefixes = []string{"ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "CLAUDECODE=", "CLAUDE_CODE_", "CLAUDE_CONFIG_"}
+
+// Command construit la commande sans la lancer. environ est l'environnement hérité (os.Environ()).
+// L'entrée standard reste fermée.
+func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
+	prompt := s.Prompt
+	if strings.HasPrefix(prompt, "-") {
+		// Sans cela, le CLI lirait la consigne comme une option.
+		prompt = "\n" + prompt
+	}
+	args := []string{"-p", prompt, "--model", s.Model,
+		"--output-format", "stream-json", "--verbose",
+		"--setting-sources", "project", "--strict-mcp-config",
+		"--permission-mode", "acceptEdits", "--permission-prompts", "none",
+		"--allowedTools", "Bash", "--tools", strings.Join(s.Tools, ",")}
+	if s.SystemPrompt != "" {
+		args = append(args, "--append-system-prompt", s.SystemPrompt)
+	}
+	if s.Schema != "" {
+		args = append(args, "--json-schema", s.Schema)
+	}
+	if s.Resume != "" {
+		args = append(args, "--resume", s.Resume)
+	}
+	cmd := exec.CommandContext(ctx, s.Binary, args...)
+	cmd.Dir = s.WorkDir
+	cmd.Env = []string{}
+	for _, kv := range environ {
+		if !hasAnyPrefix(kv, removedPrefixes) {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+s.ConfigDir, "CLAUDE_CODE_OAUTH_TOKEN="+s.Token)
+	return cmd
+}
+
+func hasAnyPrefix(s string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}

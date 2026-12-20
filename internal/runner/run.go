@@ -1,0 +1,79 @@
+package runner
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"syscall"
+	"time"
+)
+
+var (
+	// ErrTimeout : l'exécution a dépassé sa durée maximale et a été arrêtée.
+	ErrTimeout = errors.New("durée maximale de l'exécution dépassée")
+	// ErrCanceled : l'exécution a été arrêtée parce que Newton s'arrête.
+	ErrCanceled = errors.New("exécution interrompue par l'arrêt de Newton")
+)
+
+const stderrTail = 2000
+
+// Run lance le CLI et attend son résultat. Un code de sortie non nul accompagné d'un résultat
+// lisible n'est pas une erreur : le résultat porte IsError.
+func Run(ctx context.Context, s Spec) (Result, error) {
+	timeout := s.Timeout
+	if timeout == 0 {
+		timeout = DefaultTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	cmd := Command(ctx, s, os.Environ())
+	// Groupe de processus propre, pour arrêter aussi ce que l'agent a lancé.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
+	errOut := &tail{max: stderrTail}
+	cmd.Stderr = errOut
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return Result{}, fmt.Errorf("lancement du CLI : %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return Result{}, fmt.Errorf("lancement du CLI %q : %w", s.Binary, err)
+	}
+	res, parseErr := ParseStream(stdout)
+	waitErr := cmd.Wait()
+
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return res, fmt.Errorf("%w (%s)", ErrTimeout, timeout)
+	}
+	if ctx.Err() != nil {
+		return res, ErrCanceled
+	}
+	if parseErr != nil {
+		detail := strings.TrimSpace(errOut.String())
+		if waitErr != nil {
+			detail = strings.TrimSpace(waitErr.Error() + " " + detail)
+		}
+		return res, fmt.Errorf("%w : %s", parseErr, detail)
+	}
+	return res, nil
+}
+
+// tail garde les derniers octets écrits.
+type tail struct {
+	max int
+	buf []byte
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > t.max {
+		t.buf = t.buf[len(t.buf)-t.max:]
+	}
+	return len(p), nil
+}
+
+func (t *tail) String() string { return string(t.buf) }
