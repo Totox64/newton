@@ -4,6 +4,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,6 +26,7 @@ type Deps struct {
 	ClaudeBin string
 	Run       RunFunc
 	Now       func() time.Time // nil = time.Now
+	Log       *slog.Logger     // nil = slog.Default()
 }
 
 // tickInterval est le délai entre deux passages quand rien ne réveille la boucle :
@@ -57,6 +59,9 @@ type running struct {
 func New(d Deps) *Engine {
 	if d.Now == nil {
 		d.Now = time.Now
+	}
+	if d.Log == nil {
+		d.Log = slog.Default()
 	}
 	return &Engine{d: d, wake: make(chan struct{}, 1), runs: map[int64]running{}}
 }
@@ -116,10 +121,12 @@ func (e *Engine) Tick(ctx context.Context) int {
 
 	tickets, err := st.ActiveTickets()
 	if err != nil {
+		e.logErr("lecture des tickets", err)
 		return 0
 	}
 	projects, err := st.Projects()
 	if err != nil {
+		e.logErr("lecture des projets", err)
 		return 0
 	}
 	byID := map[int64]store.Project{}
@@ -143,6 +150,8 @@ func (e *Engine) Tick(ctx context.Context) int {
 				}
 			}); err == nil {
 				tickets[i] = next
+			} else {
+				e.logErr("reprise d'un ticket devenu autonome", err)
 			}
 		}
 		if tickets[i].State == "running" {
@@ -151,7 +160,11 @@ func (e *Engine) Tick(ctx context.Context) int {
 	}
 
 	subs, err := st.Subscriptions()
-	if err != nil || len(subs) == 0 {
+	if err != nil {
+		e.logErr("lecture des abonnements", err)
+		return 0
+	}
+	if len(subs) == 0 {
 		return 0
 	}
 	sub := subs[0]
@@ -162,9 +175,10 @@ func (e *Engine) Tick(ctx context.Context) int {
 	launched := 0
 	for _, t := range workflow.Pick(tickets, lastServed, running) {
 		if ok, err := st.Claim(t.ID, "idle"); err != nil || !ok {
+			e.logErr("prise d'un ticket", err)
 			continue
 		}
-		st.TouchProject(t.ProjectID, e.nextStamp())
+		e.logErr("tour de rôle des projets", st.TouchProject(t.ProjectID, e.nextStamp()))
 		e.launch(ctx, t.ID, sub)
 		launched++
 	}
@@ -236,7 +250,7 @@ func (e *Engine) TestSubscription(ctx context.Context, subscriptionID int64) (ru
 	e.recordQuota(sub.ID, res)
 	if err == nil && !res.IsError {
 		// Un essai réussi prouve que le quota est de nouveau disponible.
-		e.d.Store.SetExhaustedUntil(sub.ID, 0)
+		e.logErr("fin de la pause de quota", e.d.Store.SetExhaustedUntil(sub.ID, 0))
 		e.Wake()
 	}
 	return res, err
@@ -246,9 +260,9 @@ func (e *Engine) recordQuota(subscriptionID int64, res runner.Result) {
 	if res.Quota == nil {
 		return
 	}
-	e.d.Store.UpdateQuota(subscriptionID, store.QuotaUpdate{
+	e.logErr("enregistrement du quota", e.d.Store.UpdateQuota(subscriptionID, store.QuotaUpdate{
 		Status:       res.Quota.Status,
 		FiveHourUtil: res.Quota.FiveHour.Utilization, FiveHourResetsAt: res.Quota.FiveHour.ResetsAt,
 		SevenDayUtil: res.Quota.SevenDay.Utilization, SevenDayResetsAt: res.Quota.SevenDay.ResetsAt,
-	})
+	}))
 }

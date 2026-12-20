@@ -81,3 +81,19 @@ func TestParseOutcome(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPromptFeedbackOrigin(t *testing.T) {
+	for from, title := range map[string]string{
+		"spec":    "demande de modification de la spécification",
+		"recette": "renvoi depuis la recette",
+		"ci":      "Échec de la CI",
+		"conflit": "Conflit avec la branche principale",
+		"cifiles": "fichiers de CI refusés",
+	} {
+		b := brief("developpeur")
+		b.Ticket.Feedback, b.Ticket.FeedbackFrom = "DETAIL", from
+		if p := engine.BuildPrompt(b); !strings.Contains(p, title) || !strings.Contains(p, "DETAIL") {
+			t.Errorf("%s : titre %q absent", from, title)
+		}
+	}
+}

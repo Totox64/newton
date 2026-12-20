@@ -98,8 +98,17 @@ func Start(t store.Ticket) store.Ticket {
 
 // Done applique le résultat réussi d'un agent. autonomous dit si le ticket saute les points d'arrêt.
 func Done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
+	t = done(t, o, autonomous)
+	// Le commentaire de l'utilisateur vaut pour tout le tronçon qu'il a relancé : il tombe au point d'arrêt suivant.
+	if t.State == "validation" || t.Step == "integration" {
+		t.Feedback, t.FeedbackFrom = "", ""
+	}
+	return t
+}
+
+func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 	agent := t.Agent
-	t.Retries, t.Error, t.Feedback = 0, "", ""
+	t.Retries, t.Error = 0, ""
 	switch agent {
 	case "analyste":
 		t.TouchesUI = o.TouchesUI
@@ -193,7 +202,7 @@ func RequestChange(t store.Ticket, part, comment string, hasDesign bool) (next s
 		return t, nil, fmt.Errorf("%w : %q", ErrBadPart, part)
 	}
 	t = to(t, agent)
-	t.Feedback = comment
+	t.Feedback, t.FeedbackFrom = comment, "spec"
 	return t, stale, nil
 }
 
@@ -207,7 +216,7 @@ func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
 		return t, errors.New("le commentaire est obligatoire")
 	}
 	t = to(t, "developpeur")
-	t.Feedback = comment
+	t.Feedback, t.FeedbackFrom = comment, "recette"
 	return t, nil
 }
 

@@ -43,8 +43,12 @@ func TestDoneTransitions(t *testing.T) {
 		if got.Step != c.step || got.State != c.state || got.Agent != c.agent {
 			t.Errorf("%s: %+v", c.name, got)
 		}
-		if got.Retries != 0 || got.Error != "" || got.Feedback != "" {
+		if got.Retries != 0 || got.Error != "" {
 			t.Errorf("%s: compteurs non remis à zéro %+v", c.name, got)
+		}
+		// Le commentaire suit le tronçon qu'il a relancé et tombe au point d'arrêt suivant ou à l'intégration.
+		if atGate := got.State == "validation" || got.Step == "integration"; (got.Feedback == "") != atGate {
+			t.Errorf("%s: commentaire %q", c.name, got.Feedback)
 		}
 	}
 }

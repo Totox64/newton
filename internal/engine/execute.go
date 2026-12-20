@@ -22,7 +22,8 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 	st := e.d.Store
 	// update applique une transition au ticket. fn ne doit pas appeler la base.
 	update := func(fn func(store.Ticket) store.Ticket) {
-		st.UpdateTicket(ticketID, func(x *store.Ticket) { *x = fn(*x) })
+		_, err := st.UpdateTicket(ticketID, func(x *store.Ticket) { *x = fn(*x) })
+		e.logErr("mise à jour du ticket", err)
 	}
 	fail := func(msg string) {
 		update(func(t store.Ticket) store.Ticket {
@@ -48,10 +49,11 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 
 	t, err := st.Ticket(ticketID)
 	if err != nil {
+		e.logErr("lecture du ticket à lancer", err)
 		return
 	}
 	if t.Archived { // annulé entre le choix du ticket et son lancement
-		st.UpdateTicket(ticketID, func(x *store.Ticket) { x.State = "idle" })
+		update(func(t store.Ticket) store.Ticket { t.State = "idle"; return t })
 		return
 	}
 	p, err := st.Project(t.ProjectID)
@@ -75,6 +77,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 			*x = workflow.Start(*x)
 			x.Branch = branch
 		}); err != nil {
+			e.logErr("entrée du ticket en spécification", err)
 			return
 		}
 	}
@@ -121,7 +124,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 	}
 	finish := func(status, msg string) {
 		outcome.Error = msg
-		st.FinishRun(run.ID, status, outcome)
+		e.logErr("clôture de l'exécution", st.FinishRun(run.ID, status, outcome))
 	}
 	idle := func(t store.Ticket) store.Ticket {
 		t.State = "idle"
@@ -146,7 +149,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		if res.Quota != nil && res.Quota.ResetsAt > e.d.Now().Unix() {
 			until = res.Quota.ResetsAt
 		}
-		st.SetExhaustedUntil(sub.ID, until)
+		e.logErr("pause de quota", st.SetExhaustedUntil(sub.ID, until))
 		finish("quota", res.Text)
 		update(idle)
 	case runErr != nil:
@@ -160,13 +163,13 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		finish("failed", msg)
 		fail(msg)
 	default:
-		e.applyOutcome(p, ticketID, agent, run.ID, res, finish, fail, update)
+		e.applyOutcome(p, ticketID, agent, run.ID, res, &outcome, finish, fail, update)
 	}
 }
 
 // applyOutcome applique le résultat structuré rendu par l'agent.
 func (e *Engine) applyOutcome(p store.Project, ticketID int64, agent string, runID int64, res runner.Result,
-	finish func(status, msg string), fail func(string), update func(func(store.Ticket) store.Ticket)) {
+	outcome *store.RunOutcome, finish func(status, msg string), fail func(string), update func(func(store.Ticket) store.Ticket)) {
 	st := e.d.Store
 	o, err := parseOutcome(res.Structured)
 	if err != nil {
@@ -192,6 +195,7 @@ func (e *Engine) applyOutcome(p store.Project, ticketID int64, agent string, run
 		})
 		return
 	}
+	outcome.Verdict = o.Verdict
 	if err := st.PutSection(ticketID, workflow.PartOf(agent), o.Section); err != nil {
 		finish("failed", err.Error())
 		fail(err.Error())
@@ -201,6 +205,8 @@ func (e *Engine) applyOutcome(p store.Project, ticketID int64, agent string, run
 	// Le réglage du projet est relu à cet instant : il a pu changer pendant l'exécution.
 	if fresh, err := st.Project(p.ID); err == nil {
 		p = fresh
+	} else {
+		e.logErr("relecture du projet", err)
 	}
 	update(func(t store.Ticket) store.Ticket { return workflow.Done(t, o, workflow.Autonomous(t, p)) })
 }

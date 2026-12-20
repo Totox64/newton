@@ -126,9 +126,9 @@ func TestRequestChangeRedoesDownstream(t *testing.T) {
 	if got.State != "validation" || got.Feedback != "" {
 		t.Fatalf("%+v", got)
 	}
-	// Le commentaire ne suit pas les agents d'après.
-	if strings.Contains(b.f.callsOf("architecte")[1].Prompt, "Ajoute le cas des remises.") {
-		t.Fatal("le commentaire a fui vers l'agent suivant")
+	// Le commentaire suit les agents qui refont les parties en aval (plan 4a, tâche 3).
+	if !strings.Contains(b.f.callsOf("architecte")[1].Prompt, "Ajoute le cas des remises.") {
+		t.Fatal("le commentaire ne suit pas les parties refaites")
 	}
 }
 

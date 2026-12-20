@@ -72,12 +72,13 @@ func defaultPart(t store.Ticket) string {
 	return workflow.PartOf(t.Agent)
 }
 
-// verdict annonce l'avis du Testeur quand il est certain : un ticket n'attend la validation de sa recette,
-// ou ne va au-delà, que si le Testeur l'a jugé conforme. Un ticket revenu en arrière a pu y être renvoyé
-// par le Testeur ou par l'utilisateur : le verdict n'est pas gardé en base, donc rien n'est affiché.
-func verdict(t store.Ticket) (label string, ok bool) {
-	if stepRank[t.Step] > stepRank["recette"] || (t.Step == "recette" && t.State == "validation") {
+// verdict annonce l'avis du dernier passage réussi du Testeur, gardé en base.
+func verdict(v string) (label string, ok bool) {
+	switch v {
+	case "ok":
 		return "Verdict du Testeur : conforme", true
+	case "retour":
+		return "Verdict du Testeur : non conforme", false
 	}
 	return "", false
 }
@@ -171,7 +172,12 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	case "recette":
 		data.Shots = shots
 		if data.Content != "" {
-			data.Verdict, data.VerdictOK = verdict(t)
+			v, err := st.LastVerdict(t.ID, "testeur")
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			data.Verdict, data.VerdictOK = verdict(v)
 		}
 	}
 	s.render(w, status, "ticket", data)

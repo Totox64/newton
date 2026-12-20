@@ -26,6 +26,23 @@ var parts = []struct{ key, title string }{
 	{"developpement", "Développement"}, {"revue", "Revue"}, {"recette", "Recette"},
 }
 
+// feedbackTitle titre le commentaire transmis à l'agent selon son origine.
+func feedbackTitle(from string) string {
+	switch from {
+	case "spec":
+		return "Commentaire de l'utilisateur — demande de modification de la spécification, à prendre en compte"
+	case "recette":
+		return "Commentaire de l'utilisateur — renvoi depuis la recette, à prendre en compte"
+	case "ci":
+		return "Échec de la CI — journaux des contrôles en échec"
+	case "conflit":
+		return "Conflit avec la branche principale"
+	case "cifiles":
+		return "Commentaire de l'utilisateur — fichiers de CI refusés, à prendre en compte"
+	}
+	return "Commentaire de l'utilisateur, à prendre en compte"
+}
+
 // BuildPrompt rédige la consigne d'une exécution à partir de la fiche du ticket.
 func BuildPrompt(b Brief) string {
 	var s strings.Builder
@@ -48,7 +65,7 @@ func BuildPrompt(b Brief) string {
 		}
 	}
 	if t.Feedback != "" {
-		fmt.Fprintf(&s, "\n# Commentaire de l'utilisateur, à prendre en compte\n\n%s\n", t.Feedback)
+		fmt.Fprintf(&s, "\n# %s\n\n%s\n", feedbackTitle(t.FeedbackFrom), t.Feedback)
 	}
 	fmt.Fprintf(&s, "\nDossier des pièces du ticket (maquettes, captures) : %s\n", b.PiecesDir)
 	fmt.Fprintf(&s, "Ta partie à rendre : « %s »\n", workflow.PartOf(b.Agent))
