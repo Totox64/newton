@@ -97,3 +97,18 @@ func TestBuildPromptFeedbackOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPromptTouchedTestsAndFix(t *testing.T) {
+	b := brief("relecteur")
+	b.TouchedTests = []string{"total_test.go", "tests/x.py"}
+	b.FixBase = "abc123"
+	p := engine.BuildPrompt(b)
+	for _, s := range []string{"Tests existants modifiés ou supprimés", "- total_test.go", "- tests/x.py", "git diff abc123..HEAD"} {
+		if !strings.Contains(p, s) {
+			t.Errorf("%q absent", s)
+		}
+	}
+	if p := engine.BuildPrompt(brief("relecteur")); strings.Contains(p, "Tests existants modifiés") || strings.Contains(p, "git diff") {
+		t.Error("rubriques présentes sans objet")
+	}
+}

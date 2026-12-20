@@ -44,6 +44,7 @@ type fake struct {
 	calls         []runner.Spec
 	block         chan struct{} // non nil : chaque exécution attend sa fermeture ou l'annulation
 	running, peak int
+	act           map[string]func(dir string) // travail fait dans le worktree par un agent, avant son résultat
 }
 
 func agentOf(sp runner.Spec) string {
@@ -69,12 +70,16 @@ func (f *fake) run(ctx context.Context, sp runner.Spec) (runner.Result, error) {
 			f.queue[agent] = q[1:]
 		}
 	}
+	act := f.act[agent]
 	f.mu.Unlock()
 	defer func() {
 		f.mu.Lock()
 		f.running--
 		f.mu.Unlock()
 	}()
+	if act != nil {
+		act(sp.WorkDir)
+	}
 	if block != nil {
 		select {
 		case <-block:
@@ -97,6 +102,16 @@ func (f *fake) hold() (release func()) {
 		f.mu.Unlock()
 		close(ch)
 	}
+}
+
+// do fait faire un travail à un agent dans son dossier de travail, à chaque exécution.
+func (f *fake) do(agent string, fn func(dir string)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.act == nil {
+		f.act = map[string]func(string){}
+	}
+	f.act[agent] = fn
 }
 
 func (f *fake) set(agent string, results ...runner.Result) {
@@ -197,4 +212,16 @@ func (b *bench) happy() {
 	for _, a := range []string{"relecteur", "testeur"} {
 		b.f.set(a, out(`,"verdict":"ok"`))
 	}
+}
+
+// runner_ok fabrique un résultat de revue favorable dont la partie est section.
+func runner_ok(section string) runner.Result {
+	r := out(`,"verdict":"ok"`)
+	r.Structured = json.RawMessage(`{"status":"done","verdict":"ok","section":` + strconvQuote(section) + `}`)
+	return r
+}
+
+func strconvQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

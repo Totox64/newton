@@ -229,3 +229,24 @@ func TestStepAndPart(t *testing.T) {
 		}
 	}
 }
+
+func TestCIFilesGate(t *testing.T) {
+	in := tk("revue", "idle", "relecteur")
+	in.Returns = 1
+	stopped := workflow.StopForCIFiles(in, "h1", ".github/workflows/ci.yml")
+	if stopped.State != "cifiles" || stopped.CIPending != "h1" || !strings.Contains(stopped.Error, ".github/workflows/ci.yml") {
+		t.Fatalf("%+v", stopped)
+	}
+	allowed, err := workflow.AllowCIFiles(stopped)
+	if err != nil || allowed.State != "idle" || allowed.CIApproved != "h1" || allowed.Error != "" || allowed.Agent != "relecteur" {
+		t.Fatalf("%+v %v", allowed, err)
+	}
+	if _, err := workflow.AllowCIFiles(allowed); !errors.Is(err, workflow.ErrNotWaiting) {
+		t.Fatal(err)
+	}
+	back, err := workflow.SendBack(stopped, "remets la CI comme avant")
+	if err != nil || back.Agent != "developpeur" || back.State != "idle" || back.FeedbackFrom != "cifiles" ||
+		back.Feedback != "remets la CI comme avant" || back.Returns != 1 {
+		t.Fatalf("%+v %v", back, err)
+	}
+}

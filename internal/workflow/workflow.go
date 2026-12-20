@@ -206,9 +206,16 @@ func RequestChange(t store.Ticket, part, comment string, hasDesign bool) (next s
 	return t, stale, nil
 }
 
-// SendBack renvoie le ticket au Développeur depuis le second point d'arrêt.
+// SendBack renvoie le ticket au Développeur, depuis le second point d'arrêt ou depuis le point d'arrêt
+// « Fichiers de CI modifiés ». Ce renvoi décidé par l'utilisateur ne compte pas dans le plafond des allers-retours.
 func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
-	if t.Step != "recette" || t.State != "validation" {
+	from := ""
+	switch {
+	case t.Step == "recette" && t.State == "validation":
+		from = "recette"
+	case t.State == "cifiles":
+		from = "cifiles"
+	default:
 		return t, ErrNotWaiting
 	}
 	comment = strings.TrimSpace(comment)
@@ -216,7 +223,24 @@ func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
 		return t, errors.New("le commentaire est obligatoire")
 	}
 	t = to(t, "developpeur")
-	t.Feedback, t.FeedbackFrom = comment, "recette"
+	t.Feedback, t.FeedbackFrom, t.Error = comment, from, ""
+	return t, nil
+}
+
+// StopForCIFiles arrête le ticket parce que ses commits modifient la configuration de la CI.
+// hash est l'empreinte du diff de ces fichiers, files leur liste lisible. Le mode autonome ne saute pas cet arrêt.
+func StopForCIFiles(t store.Ticket, hash, files string) store.Ticket {
+	t.State, t.CIPending = "cifiles", hash
+	t.Error = "Fichiers de CI modifiés : " + files
+	return t
+}
+
+// AllowCIFiles applique l'autorisation de l'utilisateur : ce contenu précis des fichiers de CI est accepté.
+func AllowCIFiles(t store.Ticket) (store.Ticket, error) {
+	if t.State != "cifiles" {
+		return t, ErrNotWaiting
+	}
+	t.CIApproved, t.State, t.Error = t.CIPending, "idle", ""
 	return t, nil
 }
 

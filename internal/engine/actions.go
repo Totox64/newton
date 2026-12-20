@@ -118,6 +118,11 @@ func (e *Engine) SendBack(ticketID int64, comment string) error {
 	return e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) { return workflow.SendBack(t, comment) })
 }
 
+// AllowCIFiles autorise les modifications des fichiers de CI qui ont arrêté le ticket.
+func (e *Engine) AllowCIFiles(ticketID int64) error {
+	return e.transition(ticketID, workflow.AllowCIFiles)
+}
+
 // Retry relance un ticket arrêté.
 func (e *Engine) Retry(ticketID int64) error {
 	return e.transition(ticketID, workflow.Retry)
