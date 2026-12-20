@@ -89,15 +89,20 @@ func fix(t store.Ticket, from, feedback, head string) store.Ticket {
 	return t
 }
 
-// CIRed applique un échec de CI. Ce retour ne compte pas dans le plafond des allers-retours ;
-// le filet est séparé : MaxCIFailures échecs de suite sur la même erreur arrêtent le ticket.
-func CIRed(t store.Ticket, logs, signature, head string) store.Ticket {
+// count tient le filet des retours d'intégration : le même échec de suite est compté, un autre remet à un.
+func count(t store.Ticket, signature string) store.Ticket {
 	if signature == t.CISignature {
 		t.CIFailures++
 	} else {
 		t.CIFailures, t.CISignature = 1, signature
 	}
-	t = fix(t, "ci", logs, head)
+	return t
+}
+
+// CIRed applique un échec de CI. Ce retour ne compte pas dans le plafond des allers-retours ;
+// le filet est séparé : MaxCIFailures échecs de suite sur la même erreur arrêtent le ticket.
+func CIRed(t store.Ticket, logs, signature, head string) store.Ticket {
+	t = fix(count(t, signature), "ci", logs, head)
 	if t.CIFailures >= MaxCIFailures {
 		t.State = "failed"
 		t.Error = fmt.Sprintf("La CI a échoué %d fois de suite sur la même erreur (%s).", MaxCIFailures, signature)
@@ -105,10 +110,16 @@ func CIRed(t store.Ticket, logs, signature, head string) store.Ticket {
 	return t
 }
 
-// Conflict renvoie le ticket au Développeur pour intégrer la branche principale.
+// Conflict renvoie le ticket au Développeur pour intégrer la branche principale. Le même filet s'applique :
+// un conflit que l'agent ne sait pas résoudre arrête le ticket au lieu de consommer des tokens sans fin.
 func Conflict(t store.Ticket, base, head string) store.Ticket {
-	return fix(t, "conflit", fmt.Sprintf("La branche est en conflit avec origin/%[1]s. Intègre origin/%[1]s dans la branche "+
-		"du ticket (fusion ou rebase), résous les conflits, vérifie que les tests passent et commite.", base), head)
+	t = fix(count(t, "conflit avec origin/"+base), "conflit", fmt.Sprintf("La branche est en conflit avec origin/%[1]s. "+
+		"Intègre origin/%[1]s dans la branche du ticket (fusion ou rebase), résous les conflits, vérifie que les tests passent et commite.", base), head)
+	if t.CIFailures >= MaxCIFailures {
+		t.State = "failed"
+		t.Error = fmt.Sprintf("Le ticket est revenu en conflit avec origin/%s %d fois de suite : l'agent n'arrive pas à le résoudre.", base, MaxCIFailures)
+	}
+	return t
 }
 
 // Merged termine le ticket : sa PR est fusionnée et son espace de travail supprimé.

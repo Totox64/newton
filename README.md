@@ -69,7 +69,10 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   locale sont supprimés.
 - **CI rouge ou conflit** : retour au Développeur avec les journaux des contrôles en échec (ou la consigne d'intégrer
   la branche principale), puis le Relecteur relit seulement le correctif, puis retour à la CI, sans refaire la recette.
-  Ces retours ne comptent pas dans les 3 allers-retours. Trois échecs de suite sur les mêmes contrôles arrêtent le ticket.
+  Ces retours ne comptent pas dans les 3 allers-retours. Trois échecs de suite sur les mêmes contrôles, ou trois conflits
+  de suite, arrêtent le ticket. Newton attend la fin de tous les contrôles avant de renvoyer une CI rouge.
+- **Commit étranger** : si quelqu'un a poussé sur la branche du ticket, Newton ne l'écrase pas ; le ticket s'arrête
+  avec un message.
 - **Projet sans CI** : si aucun contrôle n'apparaît 3 minutes après l'ouverture de la PR, Newton fusionne quand même
   et le projet porte la marque « sans CI ».
 - **Ticket sans commit** : il s'arrête à l'intégration, sans PR.

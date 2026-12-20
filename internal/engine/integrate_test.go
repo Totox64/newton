@@ -190,7 +190,8 @@ func TestConflictGoesBack(t *testing.T) {
 	if len(dev) != 2 || !strings.Contains(dev[1].Prompt, "en conflit avec origin/main") {
 		t.Fatal("consigne de conflit absente")
 	}
-	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || got.Returns != 0 || got.CIFailures != 0 {
+	// Le conflit ne compte pas dans les allers-retours, mais dans le filet des retours d'intégration.
+	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || got.Returns != 0 || got.CIFailures != 1 {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -460,5 +461,28 @@ func TestRepushAfterCrashIsAccepted(t *testing.T) {
 	b.drain()
 	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || got.PushedSHA == "" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// Avant de renvoyer un conflit au Développeur, Newton met à jour origin/main : sinon l'agent intègre une version périmée.
+func TestConflictFetchesMainFirst(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	b.toCI(t, "Filtre")
+	other := filepath.Join(t.TempDir(), "autre")
+	remote, _ := exec.Command("git", "-C", filepath.Join(b.data, "repos", "boutique"), "remote", "get-url", "origin").Output()
+	git(t, "", "clone", "-q", strings.TrimSpace(string(remote)), other)
+	commitFile(t, other, "nouveau-main.txt", "x\n")
+	git(t, other, "push", "-q", "origin", "HEAD:main")
+	mainHead, _ := exec.Command("git", "-C", other, "rev-parse", "HEAD").Output()
+	b.ff.set(forge.Status{State: "OPEN", Mergeable: "CONFLICTING"}, open("pending"))
+	var seen []byte
+	b.f.do("developpeur", func(dir string) {
+		seen, _ = exec.Command("git", "-C", dir, "rev-parse", "origin/main").Output()
+		commitFile(t, dir, "correctif.txt", "x\n")
+	})
+	b.poll()
+	if strings.TrimSpace(string(seen)) != strings.TrimSpace(string(mainHead)) {
+		t.Fatal("origin/main pas à jour quand le Développeur reprend le conflit")
 	}
 }

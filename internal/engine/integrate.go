@@ -326,6 +326,14 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 			return workflow.CIRed(t, logs, workflow.CISignature(s.Checks), s.HeadSHA)
 		})
 	case workflow.Conflicting:
+		// La branche principale a avancé : le Développeur doit en voir l'état à jour.
+		unlock := e.lockRepo(p)
+		err := gitops.Fetch(ctx, repo)
+		unlock()
+		if err != nil {
+			e.logErr("mise à jour avant un conflit", err)
+			return // nouvel essai à la lecture suivante
+		}
 		inCI(func(t store.Ticket) store.Ticket { return workflow.Conflict(t, p.DefaultBranch, s.HeadSHA) })
 	case workflow.MergedOutside:
 		e.finish(ctx, p, t)

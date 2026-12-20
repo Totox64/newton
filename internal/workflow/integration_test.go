@@ -97,8 +97,22 @@ func TestCIRedCountsSameError(t *testing.T) {
 func TestConflict(t *testing.T) {
 	x := workflow.Conflict(integ(), "main", "sha")
 	if x.Agent != "developpeur" || x.State != "idle" || !x.CIFix || x.FixBase != "sha" || x.FeedbackFrom != "conflit" ||
-		!strings.Contains(x.Feedback, "origin/main") || x.Returns != 1 || x.CIFailures != 0 {
+		!strings.Contains(x.Feedback, "origin/main") || x.Returns != 1 {
 		t.Fatalf("%+v", x)
+	}
+	// Un conflit que l'agent ne sait pas résoudre ne boucle pas sans fin.
+	x = workflow.Conflict(x, "main", "sha")
+	x = workflow.Conflict(x, "main", "sha")
+	if x.State != "failed" || !strings.Contains(x.Error, "3 fois de suite") || !strings.Contains(x.Error, "conflit") {
+		t.Fatalf("%+v", x)
+	}
+	// Un échec de CI entre deux conflits remet le compte à zéro.
+	y := workflow.Conflict(integ(), "main", "s")
+	y = workflow.CIRed(y, "J", "test", "s")
+	y = workflow.Conflict(y, "main", "s")
+	y = workflow.Conflict(y, "main", "s")
+	if y.State == "failed" {
+		t.Fatalf("%+v", y)
 	}
 }
 
