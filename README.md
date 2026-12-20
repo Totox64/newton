@@ -4,16 +4,17 @@ Newton est un orchestrateur local qui fait développer des applications par des 
 Chaque demande (feature ou bug) est un ticket, que des agents spécialisés font avancer d'étape en étape.
 Tu réponds à leurs questions et tu valides aux points d'arrêt.
 
-État actuel : socle 3/4. Un ticket créé dans le Backlog avance tout seul de la spécification à la recette,
-porté par six agents (Analyste, Designer, Architecte, Développeur, Relecteur, Testeur), et l'interface
-définitive est en place. L'ouverture de la pull request et la CI arrivent avec le socle 4/4 : pour l'instant,
-un ticket dont la recette est validée attend à l'étape « Intégration ».
+État actuel : socle 4a. Un ticket créé dans le Backlog avance tout seul de la spécification jusqu'à la fusion :
+six agents (Analyste, Designer, Architecte, Développeur, Relecteur, Testeur) le portent jusqu'à la recette,
+puis Newton pousse la branche, ouvre la pull request, suit la CI et fusionne. L'Éclaireur, les ports par ticket,
+le Docker réservé aux agents, l'instance de test et l'avis de mise à jour arrivent avec le socle 4b.
 
 ## Prérequis
 
 - Go 1.27
 - git
 - le CLI `claude` (Claude Code)
+- le CLI `gh` (GitHub), connecté au compte qui peut pousser sur les dépôts des projets (`gh auth status`)
 - Linux
 
 ## Lancer
@@ -30,6 +31,7 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 | `--data` | `NEWTON_DATA` | `$XDG_DATA_HOME/newton`, sinon `~/.local/share/newton` |
 | `--addr` | `NEWTON_ADDR` | `127.0.0.1:7777` |
 | | `NEWTON_CLAUDE_BIN` | `claude` |
+| | `NEWTON_GH_BIN` | `gh` |
 
 ## Premier usage
 
@@ -46,6 +48,8 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 | Développement | Développeur | Rien |
 | Revue | Relecteur | Rien |
 | Recette | Testeur | Valider la recette, ou renvoyer au développement |
+| Intégration | Newton | Rien, sauf si un agent a modifié la configuration de la CI |
+| Terminé | | La PR est fusionnée, la branche et le worktree sont supprimés |
 
 - Un agent qui a un doute pose une question : le ticket attend ta réponse, puis l'agent reprend.
 - **Mode autonome** : réglable par projet et par ticket, à tout moment. Il saute les deux validations, jamais les questions.
@@ -57,13 +61,42 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   Après un arrêt brutal, les agents restés seuls sont arrêtés au démarrage suivant.
 - **Une seule instance** par dossier de données : une seconde refuse de démarrer.
 
+### L'intégration
+
+- Newton pousse la branche du ticket, ouvre la pull request avec `gh`, lit l'état de la CI toutes les 30 secondes,
+  et fusionne dès qu'elle est verte, sur le commit exact dont la CI a été lue. Méthode de fusion : squash par défaut,
+  réglable par projet sur le Kanban (squash, merge ou rebase). Ensuite la branche distante, le worktree et la branche
+  locale sont supprimés.
+- **CI rouge ou conflit** : retour au Développeur avec les journaux des contrôles en échec (ou la consigne d'intégrer
+  la branche principale), puis le Relecteur relit seulement le correctif, puis retour à la CI, sans refaire la recette.
+  Ces retours ne comptent pas dans les 3 allers-retours. Trois échecs de suite sur les mêmes contrôles arrêtent le ticket.
+- **Projet sans CI** : si aucun contrôle n'apparaît 3 minutes après l'ouverture de la PR, Newton fusionne quand même
+  et le projet porte la marque « sans CI ».
+- **Ticket sans commit** : il s'arrête à l'intégration, sans PR.
+- **PR fermée ou fusionnée à la main** sur GitHub : fusionnée, le ticket passe à « Terminé » ; fermée, il s'arrête,
+  et « Relancer » ouvre une nouvelle PR.
+- **Annulation** : la PR est fermée, la branche distante et le worktree supprimés. Un nettoyage raté est retenté
+  toutes les 10 minutes.
+- Un dépôt distant local (un chemin ou `file://`) s'intègre sans GitHub : fusion squash directe, sans CI.
+
+### Les deux interdits des agents
+
+Newton contrôle le diff de chaque ticket, en plus des consignes données aux agents :
+
+- **Fichiers de CI modifiés** (`.github/workflows/`, `.gitlab-ci.yml`, `Jenkinsfile`…) : le ticket s'arrête au point
+  d'arrêt « Fichiers de CI modifiés », même en mode autonome. Tu autorises ces changements ou tu renvoies au
+  développement. Une autorisation vaut pour ce contenu précis : une nouvelle modification redemande ton accord.
+  Ce contrôle a lieu après le Développeur et juste avant de pousser.
+- **Tests existants modifiés ou supprimés** : Newton en donne la liste au Relecteur, qui doit justifier chacun par la spec.
+  Une revue qui n'en cite pas un est refusée.
+
 ## Les écrans
 
 | Écran | Ce qu'on y fait |
 |---|---|
-| À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, tickets arrêtés. La liste à gauche, le détail et la réponse à droite. C'est l'accueil dès qu'il y a quelque chose à traiter. |
+| À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, fichiers de CI modifiés à autoriser, tickets arrêtés. La liste à gauche, le détail et la réponse à droite. C'est l'accueil dès qu'il y a quelque chose à traiter. |
 | Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. C'est l'accueil quand rien ne t'attend. |
-| Kanban d'un projet | Une colonne par étape, une carte par ticket avec son état. On y crée les tickets et on y règle le mode autonome par défaut. |
+| Kanban d'un projet | Une colonne par étape, une carte par ticket avec son état. On y crée les tickets et on y règle le mode autonome par défaut et la méthode de fusion. La marque « sans CI » y apparaît si le projet n'a pas de CI. |
 | Fiche d'un ticket | Les six parties en onglets, ouverte sur l'étape en cours. L'interrupteur « Autonome », le journal, et le menu « ⋯ » (pause, passer en premier, annuler). |
 | Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
 | Réglages (icône ⚙) | Les abonnements et leur quota. |
@@ -82,6 +115,8 @@ Tout est dans le dossier de données, lisible par toi seul :
 | `repos/<projet>/` | Clone du dépôt, propre à Newton |
 | `worktrees/<projet>/<ticket>/` | Worktree de chaque ticket |
 | `pieces/<ticket>/` | Maquettes et captures d'écran du ticket |
+
+Newton écrit son journal (erreurs du moteur, échecs de `gh` ou de git) sur la sortie d'erreur.
 
 ## Développement
 
