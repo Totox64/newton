@@ -283,3 +283,11 @@ func TestLocalForge(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestFailedLogsStripsColors(t *testing.T) {
+	g, _ := gh(t, map[string]string{"run-view.out": "test\t\x1b[36;1mgo test ./...\x1b[0m\n--- FAIL: TestAdd\n"})
+	logs, err := g.FailedLogs(bg, t.TempDir(), []forge.Check{{Name: "test", Bucket: "fail", Link: "https://github.com/a/b/actions/runs/9/job/1"}})
+	if err != nil || strings.Contains(logs, "\x1b") || !strings.Contains(logs, "go test ./...") {
+		t.Fatalf("%q %v", logs, err)
+	}
+}

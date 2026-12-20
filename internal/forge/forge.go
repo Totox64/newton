@@ -5,6 +5,7 @@ package forge
 import (
 	"context"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -55,9 +56,12 @@ const (
 	maxLogChars = 20_000
 )
 
-// tailLog garde la fin d'un journal : 200 lignes et 20 000 caractères au plus.
+// ansi repère les séquences de couleur et de mise en forme des terminaux.
+var ansi = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+
+// tailLog garde la fin d'un journal, sans codes de couleur : 200 lignes et 20 000 caractères au plus.
 func tailLog(s string) string {
-	s = strings.TrimRight(s, "\n")
+	s = strings.TrimRight(ansi.ReplaceAllString(s, ""), "\n")
 	lines := strings.Split(s, "\n")
 	if len(lines) > maxLogLines {
 		lines = lines[len(lines)-maxLogLines:]
