@@ -1,0 +1,33 @@
+{{define "content"}}
+{{range .Projects}}
+<section class="project">
+  <h2>{{.Name}}</h2>
+  {{if .Tickets}}
+  <ul class="tickets">
+    {{range .Tickets}}
+    <li><a href="/tickets/{{.ID}}"><span class="kind {{.Kind}}">{{.Kind}}</span> {{.Title}}</a> <span class="state {{.State}}">{{state .State}}</span></li>
+    {{end}}
+  </ul>
+  {{else}}<p class="muted">Aucun ticket.</p>{{end}}
+  <details>
+    <summary>Nouveau ticket</summary>
+    <form method="post" action="/projets/{{.ID}}/tickets">
+      <label>Type <select name="kind"><option value="feature">Feature</option><option value="bug">Bug</option></select></label>
+      <label>Titre <input name="title" required maxlength="200"></label>
+      <label>Description <textarea name="description" rows="5"></textarea></label>
+      <button>Créer le ticket</button>
+    </form>
+  </details>
+</section>
+{{else}}
+<p class="muted">Aucun projet pour l'instant.</p>
+{{end}}
+<details {{if not .Projects}}open{{end}}>
+  <summary>Ajouter un projet</summary>
+  <form method="post" action="/projets">
+    <label>Nom <input name="name" required pattern="[a-z0-9][a-z0-9-]{0,39}" placeholder="boutique"></label>
+    <label>Adresse du dépôt GitHub <input name="remote_url" required placeholder="git@github.com:moi/boutique.git"></label>
+    <button>Cloner et ajouter</button>
+  </form>
+</details>
+{{end}}

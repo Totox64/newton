@@ -1,0 +1,49 @@
+{{define "content"}}
+<article id="ticket" data-id="{{.Ticket.ID}}" data-state="{{.Ticket.State}}" {{if .Poll}}data-poll{{end}}>
+  <h1><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</h1>
+  <p class="muted">{{.Project.Name}} · #{{.Ticket.ID}} · {{step .Ticket.Step}} · <span class="state {{.Ticket.State}}">{{state .Ticket.State}}</span></p>
+
+  {{if .Ticket.Error}}<p class="msg error">{{.Ticket.Error}}</p>{{end}}
+
+  {{if .Question}}
+  <section class="question">
+    <h2>Question de l'agent</h2>
+    <p>{{.Question.Text}}</p>
+    <form method="post" action="/tickets/{{.Ticket.ID}}/repondre">
+      <label>Ta réponse <textarea name="answer" rows="3" required></textarea></label>
+      <button>Répondre et relancer</button>
+    </form>
+  </section>
+  {{end}}
+
+  {{if .CanStart}}
+  <form method="post" action="/tickets/{{.Ticket.ID}}/demarrer"><button>Démarrer</button></form>
+  {{end}}
+
+  <section>
+    <h2>Demande</h2>
+    <pre class="text">{{.Ticket.Description}}</pre>
+  </section>
+
+  {{if .Spec}}
+  <section>
+    <h2>Spec</h2>
+    <pre class="text">{{.Spec}}</pre>
+  </section>
+  {{end}}
+
+  {{if .Runs}}
+  <details>
+    <summary>Exécutions ({{len .Runs}})</summary>
+    <table>
+      <thead><tr><th>Agent</th><th>Modèle</th><th>État</th><th>Durée</th><th>Tokens entrée / sortie</th><th>Coût</th></tr></thead>
+      <tbody>
+      {{range .Runs}}
+      <tr><td>{{.Agent}}</td><td>{{.Model}}</td><td>{{state .Status}}</td><td>{{duration .DurationMS}}</td><td>{{tokens .InputTokens .OutputTokens}}</td><td>{{cost .CostUSD}}</td></tr>
+      {{end}}
+      </tbody>
+    </table>
+  </details>
+  {{end}}
+</article>
+{{end}}
