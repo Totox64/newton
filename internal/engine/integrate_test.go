@@ -558,3 +558,29 @@ func TestRetriesResetOnOpenedPRStatusErrors(t *testing.T) {
 		t.Fatalf("arrêt immédiat au lieu d'une relance : %+v", got)
 	}
 }
+
+// Newton s'arrête pendant la lecture des journaux d'une CI rouge : rien n'est appliqué, la CI est relue au redémarrage.
+func TestShutdownDuringRedCIApplyingNothing(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("fail"))
+	tk := b.toCI(t, "Filtre")
+	b.ff.logsBlock = make(chan struct{})
+	ctx, stop := context.WithCancel(context.Background())
+	b.advance(30 * time.Second)
+	b.e.Tick(ctx)
+	for i := 0; i < 500 && b.ff.count("FailedLogs") == 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop()
+	b.e.Wait()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "ci" || got.CIFailures != 0 || got.Feedback != "" || got.Step != "integration" {
+		t.Fatalf("%+v", got)
+	}
+	reads := b.ff.count("Status")
+	b.ff.logsBlock = nil
+	b.poll()
+	if b.ff.count("Status") <= reads {
+		t.Fatal("la CI n'est pas relue au redémarrage")
+	}
+}

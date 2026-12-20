@@ -22,6 +22,7 @@ type fakeForge struct {
 	statusErr error
 	closeErr  error
 	mergeErr  error
+	logsBlock chan struct{} // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
 	calls     []string
 	bodies    []string
 }
@@ -93,10 +94,20 @@ func (f *fakeForge) Status(_ context.Context, _ string, pr forge.PR, _, _ string
 	return s, nil
 }
 
-func (f *fakeForge) FailedLogs(context.Context, string, []forge.Check) (string, error) {
+func (f *fakeForge) FailedLogs(ctx context.Context, _ string, _ []forge.Check) (string, error) {
+	f.mu.Lock()
+	f.record("FailedLogs")
+	block := f.logsBlock
+	f.mu.Unlock()
+	if block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("FailedLogs")
 	return f.logs, nil
 }
 

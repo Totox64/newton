@@ -329,6 +329,9 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 		e.merge(ctx, p, t, s, d == workflow.MergeNoCI)
 	case workflow.Red:
 		logs, err := f.FailedLogs(ctx, repo, s.Checks)
+		if ctx.Err() != nil {
+			return // Newton s'arrête : la CI sera relue au redémarrage
+		}
 		if err != nil {
 			logs = "Journaux indisponibles : " + err.Error()
 		}
