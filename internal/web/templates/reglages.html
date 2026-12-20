@@ -18,7 +18,7 @@
     </tbody>
   </table>
   {{else}}<p class="muted">Aucun abonnement. Les agents ne peuvent pas démarrer.</p>{{end}}
-  <details {{if not .Subscriptions}}open{{end}}>
+  <details id="ajouter-abonnement"{{if not .Subscriptions}} open{{end}}>
     <summary>Ajouter un abonnement</summary>
     <form method="post" action="/reglages/abonnements">
       <label>Nom <input name="name" required placeholder="perso"></label>

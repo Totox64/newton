@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"newton/internal/store"
 )
@@ -271,5 +272,47 @@ func TestRunsQuestionsAndFlags(t *testing.T) {
 	}
 	if g, _ := s.Subscription(sub.ID); g.ExhaustedUntil != 1797810000 {
 		t.Fatalf("%+v", g)
+	}
+}
+
+// Le compteur de changements sert à la mise à jour en direct des pages.
+func TestChangesGrowsOnWrite(t *testing.T) {
+	s := open(t)
+	a, err := s.Changes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := s.Changes(); b != a {
+		t.Fatal("le compteur bouge sans écriture :", a, b)
+	}
+	p, _ := s.CreateProject("p", "u", "main")
+	b, _ := s.Changes()
+	if b <= a {
+		t.Fatal("pas de changement après une création :", a, b)
+	}
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	c, _ := s.Changes()
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = true })
+	if d, _ := s.Changes(); d <= c {
+		t.Fatal("pas de changement après une modification :", c, d)
+	}
+}
+
+func TestRunDates(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	sub, _ := s.CreateSubscription("a", "tok")
+	r, _ := s.StartRun(tk.ID, sub.ID, "analyste", "opus")
+	if r.StartedAt.IsZero() || !r.EndedAt.IsZero() {
+		t.Fatalf("exécution en cours : %+v", r)
+	}
+	if time.Since(r.StartedAt) > time.Minute || time.Since(r.StartedAt) < -time.Minute {
+		t.Fatal("début hors du temps présent :", r.StartedAt)
+	}
+	s.FinishRun(r.ID, "done", store.RunOutcome{})
+	runs, _ := s.RunsByTicket(tk.ID)
+	if got := runs[0]; got.EndedAt.IsZero() || got.EndedAt.Before(got.StartedAt) {
+		t.Fatalf("%+v", got)
 	}
 }

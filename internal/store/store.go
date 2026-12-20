@@ -53,6 +53,14 @@ func Open(path string) (*Store, error) {
 // Close ferme la base.
 func (s *Store) Close() error { return s.db.Close() }
 
+// Changes renvoie le nombre de lignes modifiées depuis l'ouverture de la base.
+// Il augmente à chaque écriture : les pages s'en servent pour savoir qu'il y a du nouveau.
+func (s *Store) Changes() (int64, error) {
+	var n int64
+	err := s.db.QueryRow(`SELECT total_changes()`).Scan(&n)
+	return n, err
+}
+
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
 
 // mapErr traduit les erreurs SQLite en erreurs du paquet.

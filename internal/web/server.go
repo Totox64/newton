@@ -56,9 +56,9 @@ type server struct {
 // New construit le routeur HTTP.
 func New(d Deps) http.Handler {
 	s := &server{d: d, pages: map[string]*template.Template{}}
-	for _, page := range []string{"accueil", "ticket", "reglages"} {
+	for _, page := range []string{"a-traiter", "projets", "kanban", "ticket", "journal", "reglages"} {
 		s.pages[page] = template.Must(template.New("layout.html").Funcs(funcs).
-			ParseFS(templateFS, "templates/layout.html", "templates/"+page+".html"))
+			ParseFS(templateFS, "templates/layout.html", "templates/actions.html", "templates/"+page+".html"))
 	}
 	static, _ := fs.Sub(staticFS, "static")
 
@@ -66,11 +66,16 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /{$}", s.home)
+	mux.HandleFunc("GET /version", s.version)
+	mux.HandleFunc("GET /a-traiter", s.inbox)
+	mux.HandleFunc("GET /projets", s.overview)
+	mux.HandleFunc("GET /projets/{id}", s.board)
 	mux.HandleFunc("POST /projets", s.addProject)
 	mux.HandleFunc("POST /projets/{id}/tickets", s.addTicket)
 	mux.HandleFunc("POST /projets/{id}/autonome", s.projectAutonomous)
 	mux.HandleFunc("GET /tickets/{id}", s.ticket)
 	mux.HandleFunc("GET /tickets/{id}/etat", s.ticketState)
+	mux.HandleFunc("GET /tickets/{id}/journal", s.journal)
 	mux.HandleFunc("GET /tickets/{id}/pieces/{fichier}", s.piece)
 	mux.HandleFunc("POST /tickets/{id}/repondre", s.answer)
 	mux.HandleFunc("POST /tickets/{id}/valider", s.validate)
@@ -106,10 +111,17 @@ func localOnly(next http.Handler) http.Handler {
 	})
 }
 
-// noFraming interdit l'affichage de Newton dans un cadre d'une autre page.
+// pagePolicy est la politique de sécurité des pages : rien ne s'exécute ni ne se charge qui ne vienne de Newton,
+// et aucun formulaire ne part ailleurs. C'est la seconde ligne de défense derrière le rendu sûr du texte des agents.
+// Les styles en ligne restent permis : le rendu Markdown en pose pour aligner les colonnes d'un tableau.
+const pagePolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; " +
+	"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+// noFraming interdit l'affichage de Newton dans un cadre d'une autre page, et pose la politique de sécurité des pages.
 func noFraming(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", pagePolicy)
 		next.ServeHTTP(w, r)
 	})
 }

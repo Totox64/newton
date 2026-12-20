@@ -1,0 +1,306 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"newton/internal/store"
+	"newton/internal/workflow"
+)
+
+// sheetParts sont les six parties d'une fiche, dans l'ordre des onglets.
+var sheetParts = []struct{ key, title string }{
+	{"spec", "Spec"}, {"design", "Design"}, {"architecture", "Architecture"},
+	{"developpement", "Développement"}, {"revue", "Revue"}, {"recette", "Recette"},
+}
+
+// tabView est un onglet de la fiche.
+type tabView struct {
+	Key, Title string
+	On         bool   // partie affichée
+	Written    bool   // la partie a un contenu
+	Working    bool   // un agent y travaille en ce moment
+	Note       string // précision au survol
+}
+
+type ticketData struct {
+	chrome
+	Ticket      store.Ticket
+	Project     store.Project
+	Status      string // où en est le ticket, en clair
+	StatusClass string
+	Autonomous  bool   // mode effectif
+	Mode        string // "oui", "non" ou "projet"
+	Tabs        []tabView
+	Part        string   // partie affichée, vide au Backlog
+	Content     string   // son contenu, en Markdown
+	Working     string   // l'agent qui y travaille, s'il y en a un
+	Files       []string // pièces qui ne sont pas des images (maquettes), montrées avec le design
+	Shots       []string // images des pièces (captures), montrées avec la recette
+	Verdict     string
+	VerdictOK   bool
+	Action      actionView
+}
+
+// loadTicket renvoie le ticket désigné par la requête, s'il existe et n'est pas annulé.
+func (s *server) loadTicket(r *http.Request) (store.Ticket, bool) {
+	id, ok := pathID(r)
+	if !ok {
+		return store.Ticket{}, false
+	}
+	t, err := s.d.Store.Ticket(id)
+	return t, err == nil && !t.Archived
+}
+
+// defaultPart choisit la partie sur laquelle la fiche s'ouvre : celle de l'étape en cours.
+func defaultPart(t store.Ticket) string {
+	switch {
+	case t.Step == "backlog":
+		return ""
+	case t.State == "validation" && t.Step == "specification":
+		return "spec"
+	case t.State == "validation" && t.Step == "recette", stepRank[t.Step] > stepRank["recette"]:
+		return "recette"
+	}
+	return workflow.PartOf(t.Agent)
+}
+
+// verdict annonce l'avis du Testeur quand il est certain : un ticket n'attend la validation de sa recette,
+// ou ne va au-delà, que si le Testeur l'a jugé conforme. Un ticket revenu en arrière a pu y être renvoyé
+// par le Testeur ou par l'utilisateur : le verdict n'est pas gardé en base, donc rien n'est affiché.
+func verdict(t store.Ticket) (label string, ok bool) {
+	if stepRank[t.Step] > stepRank["recette"] || (t.Step == "recette" && t.State == "validation") {
+		return "Verdict du Testeur : conforme", true
+	}
+	return "", false
+}
+
+var imageExt = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".webp": true, ".gif": true}
+
+// pieces liste les pièces jointes d'un ticket : les images d'un côté, le reste de l'autre.
+func (s *server) pieces(ticketID int64) (files, shots []string) {
+	entries, err := os.ReadDir(s.d.Engine.PiecesDir(ticketID))
+	if err != nil {
+		return nil, nil
+	}
+	for _, e := range entries {
+		// Fichiers ordinaires seulement : ni dossier, ni lien posé par un agent vers un autre endroit du disque.
+		if !e.Type().IsRegular() || !safePiece(e.Name()) {
+			continue
+		}
+		if imageExt[strings.ToLower(filepath.Ext(e.Name()))] {
+			shots = append(shots, e.Name())
+		} else {
+			files = append(files, e.Name())
+		}
+	}
+	return files, shots
+}
+
+func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket, part, errMsg string) {
+	st := s.d.Store
+	frame, _, err := s.frame(t.Title, "projets", errMsg)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	sections, err := st.Sections(t.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	subs, err := st.Subscriptions()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	data := ticketData{chrome: frame, Ticket: t, Mode: "projet", Action: s.actionFor(t, sections, "")}
+	data.Project, _ = st.Project(t.ProjectID)
+	data.Autonomous = workflow.Autonomous(t, data.Project)
+	if t.Autonomous != nil {
+		data.Mode = "non"
+		if *t.Autonomous {
+			data.Mode = "oui"
+		}
+	}
+	until := quotaUntil(subs, time.Now())
+	data.Status = ticketStatus(t)
+	_, data.StatusClass = cardState(t, until)
+	if until != 0 && needsAgent(t) {
+		data.Status = "⏳ quota atteint, reprise à " + hour(until)
+	}
+
+	working := ""
+	if t.State == "running" {
+		working = workflow.PartOf(t.Agent)
+	}
+	known := false
+	for _, p := range sheetParts {
+		known = known || p.key == part
+	}
+	if !known {
+		part = defaultPart(t)
+	}
+	data.Part = part
+	data.Path = ticketPath(t.ID)
+	if part != "" {
+		data.Path += "?partie=" + part
+	}
+	for _, p := range sheetParts {
+		tab := tabView{Key: p.key, Title: p.title, On: p.key == part, Written: sections[p.key] != "", Working: p.key == working}
+		if p.key == "design" && !tab.Written && !tab.Working && !t.TouchesUI && sections["spec"] != "" {
+			tab.Note = "Sans objet : ce ticket ne touche pas l'interface."
+		}
+		data.Tabs = append(data.Tabs, tab)
+	}
+	data.Content = sections[part]
+	if part != "" && part == working {
+		data.Working = agentName(t.Agent)
+	}
+	files, shots := s.pieces(t.ID)
+	switch part {
+	case "design":
+		data.Files = files
+	case "recette":
+		data.Shots = shots
+		if data.Content != "" {
+			data.Verdict, data.VerdictOK = verdict(t)
+		}
+	}
+	s.render(w, status, "ticket", data)
+}
+
+func (s *server) ticket(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.loadTicket(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.renderTicket(w, http.StatusOK, t, r.URL.Query().Get("partie"), "")
+}
+
+func (s *server) ticketState(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.loadTicket(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(struct {
+		Step  string `json:"step"`
+		State string `json:"state"`
+		Agent string `json:"agent"`
+	}{t.Step, t.State, t.Agent})
+}
+
+// safePiece dit si un nom de pièce jointe est un simple nom de fichier visible.
+func safePiece(name string) bool {
+	return name != "" && name == filepath.Base(name) && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, `/\`)
+}
+
+// piece sert une pièce jointe du ticket. Elle est écrite par un agent : elle est donc servie
+// dans un bac à sable, sans pouvoir exécuter de script ni agir sur Newton.
+func (s *server) piece(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.loadTicket(r)
+	name := r.PathValue("fichier")
+	if !ok || !safePiece(name) {
+		http.NotFound(w, r)
+		return
+	}
+	// Sans suivre de lien : un agent ne doit pas pouvoir faire servir un fichier situé ailleurs.
+	f, err := os.OpenFile(filepath.Join(s.d.Engine.PiecesDir(t.ID), name), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeContent(w, r, name, info.ModTime(), f)
+}
+
+type journalRun struct {
+	store.Run
+	Duration string
+}
+
+type journalQA struct{ Agent, Text, Answer string }
+
+type journalData struct {
+	chrome
+	Ticket                                store.Ticket
+	Project                               store.Project
+	Runs                                  []journalRun
+	TotalDuration, TotalTokens, TotalCost string
+	QA                                    []journalQA
+}
+
+// journal affiche le détail des exécutions d'un ticket et les questions posées.
+func (s *server) journal(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.loadTicket(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	st := s.d.Store
+	frame, _, err := s.frame("Journal · "+t.Title, "projets", "")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	runs, err := st.RunsByTicket(t.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	data := journalData{chrome: frame, Ticket: t}
+	data.Path = ticketPath(t.ID) + "/journal"
+	data.Project, _ = st.Project(t.ProjectID)
+	var ms, in, out int64
+	var usd float64
+	agentOf := map[int64]string{}
+	for _, run := range runs {
+		agentOf[run.ID] = run.Agent
+		d := run.DurationMS
+		if d == 0 && !run.EndedAt.IsZero() { // exécution coupée : le CLI n'a pas donné sa durée
+			d = run.EndedAt.Sub(run.StartedAt).Milliseconds()
+		}
+		label := duration(d)
+		if run.Status == "running" {
+			label = "—"
+		}
+		data.Runs = append(data.Runs, journalRun{Run: run, Duration: label})
+		ms += d
+		in += run.InputTokens + run.CacheReadTokens + run.CacheCreationTokens
+		out += run.OutputTokens
+		usd += run.CostUSD
+	}
+	data.TotalDuration, data.TotalTokens, data.TotalCost = duration(ms), fmt.Sprintf("%d / %d", in, out), cost(usd)
+	answered, err := st.AnsweredQuestions(t.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	for _, q := range answered {
+		data.QA = append(data.QA, journalQA{Agent: agentOf[q.RunID], Text: q.Text, Answer: q.Answer})
+	}
+	if q, open, _ := st.OpenQuestion(t.ID); open {
+		data.QA = append(data.QA, journalQA{Agent: agentOf[q.RunID], Text: q.Text})
+	}
+	s.render(w, http.StatusOK, "journal", data)
+}
+
+// ticketPath rend l'adresse de la fiche d'un ticket.
+func ticketPath(id int64) string { return "/tickets/" + strconv.FormatInt(id, 10) }

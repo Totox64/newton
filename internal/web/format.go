@@ -11,15 +11,20 @@ import (
 )
 
 var funcs = template.FuncMap{
-	"percent":  percent,
-	"duration": duration,
-	"cost":     cost,
-	"clock":    clock,
-	"step":     func(s string) string { return label(stepLabels, s) },
-	"runState": func(s string) string { return label(runLabels, s) },
-	"agent":    agentName,
-	"status":   ticketStatus,
-	"tokens":   tokens,
+	"percent":      percent,
+	"duration":     duration,
+	"cost":         cost,
+	"clock":        clock,
+	"step":         func(s string) string { return label(stepLabels, s) },
+	"runState":     func(s string) string { return label(runLabels, s) },
+	"agent":        agentName,
+	"status":       ticketStatus,
+	"tokens":       tokens,
+	"markdown":     markdown,
+	"pendingLabel": func(kind string) string { return label(pendingLabels, kind) },
+	"agentDe":      agentDe,
+	"articleLe":    articleLe,
+	"when":         when,
 }
 
 var runLabels = map[string]string{
@@ -45,6 +50,18 @@ func label(m map[string]string, key string) string {
 }
 
 func agentName(key string) string { return label(agentNames, key) }
+
+// agentDe écrit « de l'Analyste », « du Développeur »…
+func agentDe(key string) string {
+	name := agentName(key)
+	switch {
+	case name == "":
+		return "de l'agent"
+	case strings.ContainsRune("AEIOUYaeiouy", rune(name[0])):
+		return "de l'" + name
+	}
+	return "du " + name
+}
 
 // ticketStatus dit en clair où en est un ticket.
 func ticketStatus(t store.Ticket) string {
@@ -86,6 +103,25 @@ func cost(usd float64) string {
 func tokens(r store.Run) string {
 	return fmt.Sprintf("%d / %d", r.InputTokens+r.CacheReadTokens+r.CacheCreationTokens, r.OutputTokens)
 }
+
+// articleLe écrit « L'Analyste », « Le Développeur »…
+func articleLe(name string) string {
+	if name != "" && strings.ContainsRune("AEIOUYaeiouy", rune(name[0])) {
+		return "L'" + name
+	}
+	return "Le " + name
+}
+
+// when affiche un instant : "20/12 22:07", ou un tiret s'il est inconnu.
+func when(t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return t.Local().Format("02/01 15:04")
+}
+
+// hour affiche l'heure d'un instant : "14:05".
+func hour(unix int64) string { return time.Unix(unix, 0).Format("15:04") }
 
 // clock affiche une heure de réinitialisation, ou un tiret si elle est inconnue.
 func clock(unix int64) string {

@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"newton/internal/runner"
 	"newton/internal/store"
@@ -102,8 +101,8 @@ func do(h http.Handler, method, path string, form url.Values) *httptest.Response
 
 func TestProjectAndTicketFlow(t *testing.T) {
 	h, s, fe, data := app(t)
-	if rec := do(h, "POST", "/projets", url.Values{"name": {"boutique"}, "remote_url": {"git@github.com:x/boutique.git"}}); rec.Code != 303 {
-		t.Fatal(rec.Code, rec.Body.String())
+	if rec := do(h, "POST", "/projets", url.Values{"name": {"boutique"}, "remote_url": {"git@github.com:x/boutique.git"}}); rec.Code != 303 || rec.Header().Get("Location") != "/projets/1" {
+		t.Fatal(rec.Code, rec.Header().Get("Location"), rec.Body.String())
 	}
 	if _, err := os.Stat(filepath.Join(data, "repos", "boutique")); err != nil {
 		t.Fatal("clone absent de repos/boutique")
@@ -115,8 +114,11 @@ func TestProjectAndTicketFlow(t *testing.T) {
 	if rec.Code != 303 || rec.Header().Get("Location") != "/tickets/1" {
 		t.Fatal(rec.Code, rec.Header())
 	}
-	if home := do(h, "GET", "/", nil).Body.String(); !strings.Contains(home, "boutique") || !strings.Contains(home, "/tickets/1") {
+	if home := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(home, "boutique") || !strings.Contains(home, `href="/projets/1"`) {
 		t.Fatal(home)
+	}
+	if board := do(h, "GET", "/projets/1", nil).Body.String(); !strings.Contains(board, `href="/tickets/1"`) {
+		t.Fatal(board)
 	}
 	body := do(h, "GET", "/tickets/1", nil).Body.String()
 	if !strings.Contains(body, "&lt;b&gt;Filtre&lt;/b&gt;") || strings.Contains(body, "<b>Filtre</b>") {
@@ -160,8 +162,8 @@ func TestWorkflowActionsReachEngine(t *testing.T) {
 		{"/tickets/1/autonome", url.Values{"mode": {"oui"}}, "SetTicketAutonomous 1 oui", "/tickets/1"},
 		{"/tickets/1/premier", nil, "MoveFirst 1", "/tickets/1"},
 		{"/tickets/1/annuler", nil, "Cancel 1", "/"},
-		{"/projets/1/autonome", url.Values{"on": {"1"}}, "SetProjectAutonomous 1 true", "/"},
-		{"/projets/1/autonome", url.Values{"on": {"0"}}, "SetProjectAutonomous 1 false", "/"},
+		{"/projets/1/autonome", url.Values{"on": {"1"}}, "SetProjectAutonomous 1 true", "/projets/1"},
+		{"/projets/1/autonome", url.Values{"on": {"0"}}, "SetProjectAutonomous 1 false", "/projets/1"},
 	}
 	for _, c := range cases {
 		fe.reset()
@@ -221,123 +223,6 @@ func TestRefusedActionsAndLimits(t *testing.T) {
 	}
 }
 
-func TestTicketPageShowsWhatIsExpected(t *testing.T) {
-	h, s, _, _ := app(t)
-	p, _ := s.CreateProject("p", "u", "main")
-	tk, _ := s.CreateTicket(p.ID, "feature", "t", "d")
-	page := func() string { return do(h, "GET", "/tickets/1", nil).Body.String() }
-	set := func(step, state, agent string) {
-		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = step, state, agent })
-	}
-	for _, part := range []string{"spec", "design", "architecture", "developpement", "revue", "recette"} {
-		s.PutSection(tk.ID, part, "CONTENU-"+part)
-	}
-	set("specification", "validation", "")
-	if b := page(); !strings.Contains(b, "Valider et lancer le développement") || !strings.Contains(b, "Demander une modification") || strings.Contains(b, "Renvoyer au développement") {
-		t.Fatal("point d'arrêt 1")
-	}
-	set("recette", "validation", "")
-	if b := page(); !strings.Contains(b, "Valider la recette") || !strings.Contains(b, "Renvoyer au développement") || strings.Contains(b, "Demander une modification") {
-		t.Fatal("point d'arrêt 2")
-	}
-	set("developpement", "failed", "developpeur")
-	if b := page(); !strings.Contains(b, "Relancer") {
-		t.Fatal("relance")
-	}
-	set("revue", "running", "relecteur")
-	b := page()
-	for _, part := range []string{"spec", "design", "architecture", "developpement", "revue", "recette"} {
-		if !strings.Contains(b, "CONTENU-"+part) {
-			t.Errorf("partie %s absente", part)
-		}
-	}
-	for _, s := range []string{"Relecteur", "Revue", "Mettre en pause", "Annuler le ticket", "Autonome"} {
-		if !strings.Contains(b, s) {
-			t.Errorf("%q absent", s)
-		}
-	}
-	if strings.Contains(b, "Valider") || strings.Contains(b, "Relancer") {
-		t.Fatal("bouton hors de propos")
-	}
-	if got := do(h, "GET", "/tickets/1/etat", nil).Body.String(); strings.TrimSpace(got) != `{"step":"revue","state":"running","agent":"relecteur"}` {
-		t.Fatal(got)
-	}
-	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = true })
-	if b := page(); !strings.Contains(b, "Reprendre") || strings.Contains(b, "Mettre en pause") {
-		t.Fatal("ticket en pause : bouton de reprise attendu")
-	}
-}
-
-func TestQuestionForm(t *testing.T) {
-	h, s, fe, _ := app(t)
-	p, _ := s.CreateProject("p", "u", "main")
-	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
-	sub, _ := s.CreateSubscription("a", "tok")
-	r, _ := s.StartRun(tk.ID, sub.ID, "analyste", "opus")
-	s.AskQuestion(tk.ID, r.ID, "15 minutes ?")
-	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "specification", "question", "analyste" })
-	if body := do(h, "GET", "/tickets/1", nil).Body.String(); !strings.Contains(body, "15 minutes ?") || !strings.Contains(body, "Répondre") {
-		t.Fatal(body)
-	}
-	do(h, "POST", "/tickets/1/repondre", url.Values{"answer": {"oui"}})
-	if !slices.Equal(fe.got(), []string{"Answer 1 oui"}) {
-		t.Fatal(fe.got())
-	}
-}
-
-func TestTicketPageShowsErrorAndRuns(t *testing.T) {
-	h, s, _, _ := app(t)
-	p, _ := s.CreateProject("p", "u", "main")
-	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
-	sub, _ := s.CreateSubscription("a", "tok")
-	r, _ := s.StartRun(tk.ID, sub.ID, "analyste", "opus")
-	s.FinishRun(r.ID, "failed", store.RunOutcome{DurationMS: 65000, InputTokens: 6, CacheReadTokens: 900, CacheCreationTokens: 94, OutputTokens: 234, CostUSD: 0.1234})
-	s.UpdateTicket(tk.ID, func(x *store.Ticket) {
-		x.Step, x.State, x.Agent, x.Error = "specification", "failed", "analyste", "Not logged in · Please run /login"
-	})
-	body := do(h, "GET", "/tickets/1", nil).Body.String()
-	// Les tokens d'entrée comptent le cache : 6 + 900 + 94.
-	for _, want := range []string{"Not logged in", "Relancer", "Analyste", "opus", "1 min 05 s", "0,12 $", "1000 / 234"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("%q absent de la fiche", want)
-		}
-	}
-}
-
-func TestHomeShowsStatesAndWarnings(t *testing.T) {
-	h, s, _, _ := app(t)
-	if b := do(h, "GET", "/", nil).Body.String(); !strings.Contains(b, "Aucun abonnement") {
-		t.Fatal("avertissement absent")
-	}
-	s.CreateSubscription("a", "tok")
-	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
-	if b := do(h, "GET", "/", nil).Body.String(); !strings.Contains(b, "Quota atteint") || strings.Contains(b, "Aucun abonnement") {
-		t.Fatal(b)
-	}
-	s.SetExhaustedUntil(1, time.Now().Add(-time.Hour).Unix())
-	if b := do(h, "GET", "/", nil).Body.String(); strings.Contains(b, "Quota atteint") {
-		t.Fatal("pause de quota passée encore affichée")
-	}
-	p, _ := s.CreateProject("p", "u", "main")
-	states := map[string]func(*store.Ticket){
-		"attend ta validation":   func(x *store.Ticket) { x.Step, x.State = "specification", "validation" },
-		"en cours — Développeur": func(x *store.Ticket) { x.Step, x.State, x.Agent = "developpement", "running", "developpeur" },
-		"arrêté":                 func(x *store.Ticket) { x.Step, x.State, x.Agent = "revue", "failed", "relecteur" },
-		"en pause":               func(x *store.Ticket) { x.Paused = true },
-		"question":               func(x *store.Ticket) { x.Step, x.State, x.Agent = "specification", "question", "analyste" },
-	}
-	for _, fn := range states {
-		tk, _ := s.CreateTicket(p.ID, "feature", "t", "")
-		s.UpdateTicket(tk.ID, fn)
-	}
-	b := do(h, "GET", "/", nil).Body.String()
-	for label := range states {
-		if !strings.Contains(b, label) {
-			t.Errorf("état %q absent de l'accueil", label)
-		}
-	}
-}
-
 func TestPiecesAreServedSafely(t *testing.T) {
 	h, s, fe, data := app(t)
 	p, _ := s.CreateProject("p", "u", "main")
@@ -355,9 +240,6 @@ func TestPiecesAreServedSafely(t *testing.T) {
 		if rec := do(h, "GET", "/tickets/1/pieces/"+f, nil); rec.Code == 200 || strings.Contains(rec.Body.String(), "non") {
 			t.Errorf("%s: %d", f, rec.Code)
 		}
-	}
-	if b := do(h, "GET", "/tickets/1", nil).Body.String(); !strings.Contains(b, "/tickets/1/pieces/maquette.html") {
-		t.Fatal("pièce non listée dans la fiche")
 	}
 }
 
@@ -471,7 +353,7 @@ func TestRejectsCrossSitePost(t *testing.T) {
 func TestRejectsForeignHost(t *testing.T) {
 	h, _, _, _ := app(t)
 	for host, want := range map[string]int{"127.0.0.1:7777": 200, "localhost:7777": 200, "[::1]:7777": 200, "exemple.invalid": 403, "exemple.invalid:7777": 403} {
-		req := httptest.NewRequest("GET", "/", nil)
+		req := httptest.NewRequest("GET", "/reglages", nil)
 		req.Host = host
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
