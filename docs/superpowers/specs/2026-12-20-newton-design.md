@@ -1,0 +1,609 @@
+# Newton — document de design
+
+Date : 2026-12-20. Statut : approuvé par le commanditaire le 2026-12-20, avec
+ses deux modifications intégrées (modèle de l'Analyste selon le type de ticket,
+passe « tokens » de l'Auditeur).
+
+Les décisions marquées **[choix de rédaction]** n'ont pas été tranchées avec le
+commanditaire : ce sont des propositions du rédacteur, à corriger librement.
+Tout le reste a été décidé avec lui.
+
+## 1. Intention
+
+Newton est un orchestrateur local qui fait développer des applications par des
+agents Claude Code. Le commanditaire est développeur web. Il veut tirer le
+maximum de ses abonnements Claude et de sa machine sans y passer son temps :
+automatiser le travail, gérer les quotas de tokens, ne jamais saturer la
+machine.
+
+Il gère plusieurs projets. Chaque demande (feature ou bug) est un ticket dans un
+Kanban. Des agents spécialisés font avancer le ticket d'étape en étape. Lui
+répond aux questions des agents et valide à deux points d'arrêt.
+
+Newton se développe lui-même : le projet Newton est un projet géré dans Newton.
+
+## 2. Objectifs, non-objectifs, anti-objectifs
+
+### Objectifs
+
+- Gérer plusieurs projets, chacun étant un dépôt git, avec un worktree par ticket.
+- Faire avancer chaque ticket par six agents : spec, design, architecture,
+  développement, revue, recette.
+- Utiliser plusieurs abonnements Claude, répartis par une pondération
+  projet/abonnement, avec pause et reprise automatique sur quota.
+- Tenir dans une part de la machine fixée par l'utilisateur, grâce à un poids de
+  1 à 5 par action, appris à partir des mesures.
+- Permettre de répondre aux questions des agents en un minimum de clics.
+- Garder une interface légère.
+- Pour le projet Newton seulement : s'auditer régulièrement (ergonomie,
+  fiabilité, usage, consommation de tokens) et proposer des tickets
+  d'amélioration que l'utilisateur valide ou rejette.
+
+### Non-objectifs
+
+- Accès distant, comptes utilisateurs, authentification. Newton écoute en local
+  uniquement, pour un seul utilisateur.
+- Autres plateformes que GitHub **[choix de rédaction]**.
+- Autres modèles ou fournisseurs que Claude via le CLI Claude Code.
+- Autre système que Linux (les plafonds de ressources reposent sur les cgroups).
+- Audit automatique des projets autres que Newton.
+- Personnalisation des agents par projet. Les conventions d'un projet viennent
+  de son `CLAUDE.md`.
+
+### Anti-objectifs
+
+Newton est un échec, même s'il fonctionne, si :
+
+- l'interface devient une soupe d'informations ;
+- la machine est saturée ou devient inutilisable pendant qu'il travaille ;
+- des tokens sont brûlés dans des boucles sans fin ;
+- un agent « réussit » en trichant (test modifié pour passer, contrôle de CI
+  désactivé) ;
+- une mise à jour de Newton par lui-même casse l'orchestrateur sans retour
+  arrière.
+
+## 3. Contraintes
+
+- Back en Go, un seul exécutable.
+- Front en HTML et CSS sans framework, avec du JavaScript sans framework.
+- Base SQLite.
+- Linux avec systemd utilisateur et cgroups v2 (vérifié sur la machine cible :
+  contrôleurs `cpu`, `memory`, `pids` délégués à l'utilisateur).
+- Machine cible : 8 cœurs, 15 Go de RAM.
+- Agents lancés par le CLI `claude` (version constatée : 2.1.353).
+- Authentification par token annuel (`claude setup-token`), un espace disque par
+  abonnement.
+- Le modèle Fable n'est autorisé que pour l'Analyste. C'est une règle dure :
+  Newton refuse tout autre réglage. Par défaut, l'Analyste utilise Fable pour
+  une feature et Opus pour un bug.
+- Les agents n'utilisent que les skills natifs de Claude Code et ceux du dépôt
+  du projet (`.claude/skills`). Aucun plugin ou skill personnel.
+- Écoute sur `127.0.0.1` uniquement.
+
+## 4. Approches envisagées
+
+| Approche | Principe | Verdict |
+|---|---|---|
+| 1. Un processus CLI par étape | Newton lance `claude -p` pour chaque étape d'un ticket, avec un contexte neuf. Un hook fait passer chaque commande de l'agent par Newton. | **Retenue** |
+| 2. Service annexe TypeScript avec le SDK d'agents | Contrôle plus fin dans le code. | Écartée : second langage et processus Node permanent, contre le choix du Go. La documentation du SDK ne parle que de clé API. Il n'existe pas de SDK Go. |
+| 3. Une session longue par ticket | Un seul processus suit le ticket du début à la fin. | Écartée : le contexte grossit (plus de tokens), la mémoire reste occupée pendant les attentes, la reprise après redémarrage est fragile. |
+
+L'approche 1 est la seule qui respecte à la fois le Go, l'économie de tokens et
+la reprise automatique. Rien ne tourne pendant qu'un ticket attend
+l'utilisateur, et un redémarrage de Newton ne perd rien.
+
+## 5. Vocabulaire
+
+| Terme | Sens |
+|---|---|
+| Projet | Un dépôt git local avec un dépôt distant GitHub. |
+| Ticket | Une feature ou un bug d'un projet. Il a une fiche, une branche et un worktree. |
+| Fiche | Le contenu du ticket : six parties (spec, design, architecture, développement, revue, recette). |
+| Étape | Une colonne du workflow. |
+| Exécution | Un lancement d'agent (`claude -p`) sur un ticket. |
+| Action | Une commande lancée par un agent pendant une exécution (tests, compilation, démarrage d'application…). C'est l'action qui porte un poids de 1 à 5. |
+| Abonnement | Un compte Claude, avec son token et son dossier de configuration. |
+| Point d'arrêt | Un moment où le ticket attend la validation de l'utilisateur. |
+| Question | Une demande d'un agent à l'utilisateur. Elle arrête toujours le ticket. |
+
+## 6. Workflow
+
+### Colonnes
+
+```
+Propositions → Backlog → Spécification → ⏸ → Développement → Revue → Recette → ⏸ → Intégration → Terminé
+(Newton seul)            Analyste            Développeur      Relecteur Testeur      PR + CI
+                         Designer                 ↑______________|________|              |
+                         Architecte               └──────────────────────────────────────┘
+```
+
+### Déroulé
+
+1. **Backlog.** L'utilisateur crée un ticket : type (feature ou bug), titre,
+   description libre. Les tickets du Backlog démarrent tout seuls, dans l'ordre
+   de priorité, tant que le nombre de tickets en cours du projet est sous une
+   limite (3 par défaut). Un ticket peut être mis en pause.
+   **[choix de rédaction]**
+2. **Spécification.** Le worktree est créé. Trois agents se suivent : Analyste,
+   puis Designer si la spec déclare que le ticket touche l'interface, puis
+   Architecte. Pour un bug, il n'y a pas de Designer.
+3. **Premier point d'arrêt.** L'utilisateur valide spec, design et architecture
+   ensemble, ou demande une modification avec un commentaire. La modification
+   renvoie à l'agent de la partie commentée, et les parties suivantes sont
+   refaites. **[choix de rédaction pour le renvoi]**
+4. **Développement**, puis **Revue**, puis **Recette**. Le Relecteur et le
+   Testeur renvoient au Développeur s'ils trouvent un problème bloquant.
+5. **Second point d'arrêt.** L'utilisateur valide la recette, ou renvoie au
+   développement avec un commentaire.
+6. **Intégration.** Newton pousse la branche, ouvre une pull request et attend
+   la CI. CI verte : fusion. CI rouge ou conflit avec la branche principale :
+   retour au Développeur avec les logs, puis au Relecteur pour le correctif
+   seul, puis de nouveau à la CI, sans refaire la recette.
+7. **Terminé.** La PR est fusionnée, le worktree et la branche sont supprimés.
+
+### Mode autonome
+
+- Par défaut, les deux points d'arrêt sont actifs.
+- Chaque projet a un mode par défaut, et chaque ticket a un interrupteur qui le
+  surcharge, modifiable à tout moment. Un ticket en attente de validation repart
+  dès qu'il passe en autonome.
+- En autonome, le ticket va jusqu'à la fusion sans validation.
+- Le mode autonome ne saute jamais la CI ni les questions.
+
+### Limites contre les boucles
+
+- Les retours du Relecteur et du Testeur vers le Développeur sont plafonnés
+  (3 par ticket par défaut **[choix de rédaction pour la valeur]**). Au-delà, le
+  ticket s'arrête et pose la question à l'utilisateur.
+- Les retours dus à la CI ne comptent **pas** dans ce plafond.
+- Filet séparé pour la CI : si elle échoue 3 fois de suite sur la même erreur,
+  le ticket s'arrête et pose la question. **[choix de rédaction]**
+
+### Opérations sur un ticket **[choix de rédaction]**
+
+- **Pause** : l'exécution en cours se termine, puis le ticket n'avance plus
+  jusqu'à la reprise.
+- **Annulation** : l'exécution en cours est arrêtée, la PR éventuelle est
+  fermée, le worktree et la branche sont supprimés. Le ticket est archivé, pas
+  effacé.
+- **Pas de déplacement manuel entre colonnes** : ce sont les agents et les
+  validations qui font avancer un ticket. L'utilisateur peut seulement
+  réordonner les tickets dans une colonne, et renvoyer en arrière aux points
+  d'arrêt.
+
+### Échec d'une exécution **[choix de rédaction]**
+
+- Une exécution a une durée maximale (60 minutes par défaut, réglable par
+  agent). Au-delà, elle est arrêtée.
+- Une exécution qui échoue ou dépasse sa durée est relancée une fois. Au second
+  échec, le ticket s'arrête et apparaît dans « À traiter » avec l'erreur.
+- Un échec dû au quota n'est pas un échec : voir section 9.
+
+### Priorités
+
+Quand il n'y a pas assez de place pour tout lancer, l'ordre est :
+
+1. le ticket le plus proche de la fin (Intégration, puis Recette, puis Revue…) ;
+2. à étape égale, les bugs avant les features ;
+3. à égalité, l'ordre dans la colonne, que l'utilisateur change par glisser-déposer.
+
+Il n'y a pas de priorité entre projets : ils sont servis à tour de rôle.
+
+## 7. Agents
+
+### Cadre commun
+
+- Un fichier par agent dans le dépôt de Newton : rôle, consignes, modèle, outils
+  autorisés, partie de la fiche à écrire. Ces fichiers sont embarqués dans
+  l'exécutable. Comme ils sont versionnés, l'Auditeur peut proposer des tickets
+  pour les améliorer.
+- Contexte neuf à chaque exécution. L'agent reçoit la fiche du ticket et
+  travaille dans le worktree. La fiche est la seule mémoire transmise d'un agent
+  à l'autre.
+- Les conventions du projet viennent de son `CLAUDE.md`.
+- Skills natifs et skills du dépôt uniquement.
+
+### Règles pour tous
+
+- Rester dans le worktree du ticket.
+- Demander en cas de doute au lieu de supposer.
+- Ne jamais affirmer « c'est fait » sans montrer la preuve (sortie de commande,
+  capture).
+- Interdit de modifier ou supprimer un test pour le faire passer.
+- Interdit de désactiver un contrôle de la CI.
+
+### Contrôle des deux interdits par Newton
+
+Les consignes ne suffisent pas, car en mode autonome personne ne regarde avant
+la fusion. Newton fait un contrôle léger sur le diff du ticket :
+
+- **Fichiers de CI touchés** : le ticket s'arrête et pose la question à
+  l'utilisateur, même en mode autonome.
+- **Tests existants modifiés ou supprimés** : Newton en donne la liste au
+  Relecteur, qui doit justifier chaque cas par la spec. Sans justification, la
+  remarque est bloquante.
+
+### Les agents
+
+| Agent | Modèle | Rôle | Écrit dans la fiche | Règles propres |
+|---|---|---|---|---|
+| Analyste | Fable pour une feature, Opus pour un bug | Transforme la demande en spec. Pour un bug, le reproduit et en trouve la cause d'abord. | Spec : besoin, critères d'acceptation, hors-périmètre, « touche l'interface : oui/non » | Critères vérifiables un par un. Hors-périmètre écrit noir sur blanc. |
+| Designer | Sonnet | Conçoit les écrans, seulement si le ticket touche l'interface. | Design : une maquette visible | Réutiliser les composants et le style existants. Livrer une maquette, pas une description. |
+| Architecte | Opus | Choisit l'approche technique et découpe en étapes. | Architecture : approche, fichiers touchés, étapes | La solution la plus simple qui satisfait la spec. Suivre les habitudes du code. Étapes petites et testables une par une. |
+| Développeur | Sonnet | Code et teste dans le worktree. | Développement : résumé, commits, état des tests | TDD : le test échoue avant le code. Pour un bug, d'abord un test qui le reproduit. Un commit par étape. Rien hors de la spec. Tests et lint verts avant de rendre. |
+| Relecteur | Opus | Relit le diff par rapport à la spec et à l'architecture. | Revue : remarques classées bloquantes ou non | Juger selon la spec, pas selon ses goûts. Seules les remarques bloquantes renvoient au Développeur. Vérifier que les tests testent vraiment quelque chose. |
+| Testeur | Sonnet | Lance l'application et vérifie chaque critère d'acceptation. | Recette : un verdict et une preuve par critère | Captures d'écran avec Playwright et Chrome sans affichage, sauf si le ticket n'a rien de visible. Ne jamais corriger le code : il constate et renvoie. |
+| Éclaireur | Haiku | À l'ajout d'un projet, détermine comment le démarrer et le tester. | Fiche de lancement du projet | Voir ci-dessous. |
+| Auditeur | Opus **[choix de rédaction]** | Audite Newton (ergonomie, fiabilité, usage, consommation de tokens) et propose des tickets. Projet Newton seulement. | Tickets dans « Propositions » | Voir section 14. |
+
+Les modèles sont réglables par agent, sauf la règle dure sur Fable. L'Analyste
+est le seul agent dont le modèle dépend du type de ticket.
+
+### Fiche de lancement d'un projet
+
+L'utilisateur ne saisit aucune configuration de lancement.
+
+- À l'ajout d'un projet, l'Éclaireur explore le dépôt (README, scripts, fichiers
+  Docker) et écrit comment démarrer et tester l'application.
+- Les Testeurs partent de cette fiche. Si elle ne marche plus, le Testeur la
+  corrige.
+- S'il manque un secret ou un accès à un service externe, l'agent pose la
+  question. La réponse est gardée dans la fiche de lancement.
+- Newton attribue à chaque ticket une plage de ports libre et la transmet à
+  l'agent.
+- À la fin d'une exécution, Newton arrête tout ce que l'agent a lancé (serveur,
+  conteneurs, navigateur).
+
+### Questions
+
+- L'agent signale une question dans son résultat final, puis son exécution se
+  termine. Rien ne tourne pendant l'attente.
+- Le ticket apparaît dans « À traiter ».
+- Quand l'utilisateur répond, Newton reprend la même session avec la réponse
+  (`claude -p --resume <session>`). Vérifié par essai : l'agent retrouve son
+  contexte.
+
+## 8. Lancement d'un agent
+
+Forme constatée par essai :
+
+```
+CLAUDE_CONFIG_DIR=<dossier de l'abonnement> \
+CLAUDE_CODE_OAUTH_TOKEN=<token de l'abonnement> \
+claude -p "<consigne>" \
+  --model <modèle de l'agent> \
+  --output-format stream-json --verbose \
+  --settings <réglages Newton : hooks> \
+  --setting-sources project \
+  --strict-mcp-config \
+  --append-system-prompt-file <fichier de l'agent>
+```
+
+- Lancé dans le worktree du ticket, entrée standard fermée.
+- `--setting-sources project` ignore les réglages personnels de l'utilisateur.
+- `--strict-mcp-config` écarte les connecteurs liés au compte (constaté : sans
+  elle, trois connecteurs claude.ai sont chargés).
+- Ne pas utiliser `--bare` : elle ignore le token d'abonnement.
+- Le flux `stream-json` donne : l'identifiant de session, un événement de quota
+  (section 9), et un résultat final avec tokens, coût, durée et état d'erreur.
+- Aucune demande de permission ne doit bloquer une exécution sans surveillance.
+  Le hook de Newton autorise les commandes (constaté : `permissionDecision:
+  "allow"`).
+
+## 9. Abonnements et quotas
+
+### Espace par abonnement
+
+Chaque abonnement a un dossier propre, utilisé comme `CLAUDE_CONFIG_DIR`, et un
+token saisi par l'utilisateur dans les réglages (obtenu par `claude
+setup-token`, valable un an). Newton affiche la date d'expiration et prévient
+avant l'échéance.
+
+### Pondération
+
+- Une valeur de 0 à 5 par couple projet/abonnement. 0 interdit l'abonnement au
+  projet.
+- Valeur par défaut pour un nouveau projet : 3 partout, donc pot commun.
+  **[choix de rédaction]**
+- **Choix de l'abonnement pour une exécution** : parmi les abonnements autorisés
+  et non épuisés, celui de plus gros poids. À égalité, le moins consommé.
+- **Arbitrage en cas de rareté** : quand un abonnement approche de sa limite
+  (80 % de sa fenêtre **[choix de rédaction pour le seuil]**), ses tokens
+  restants vont d'abord aux projets qui ont le plus gros poids dessus.
+- Rien n'est réservé à l'avance.
+
+### Lecture du quota
+
+Constaté par essai : chaque exécution émet un événement `rate_limit_event` qui
+donne, pour la fenêtre de 5 heures et la fenêtre de 7 jours, le taux
+d'utilisation, l'heure de réinitialisation et un statut. Newton s'en sert pour
+connaître le quota restant sans rien compter lui-même.
+
+### Épuisement et reprise
+
+- Quand un abonnement atteint sa limite, Newton note l'heure de
+  réinitialisation et met l'exécution en pause.
+- Si un autre abonnement autorisé est disponible, l'exécution reprend dessus.
+  Sinon elle reprend automatiquement à la réinitialisation.
+- La reprise se fait sur la même session, pour ne pas recommencer le travail.
+  Le CLI prévoit la reprise sous un autre compte (`--allow-account-switch`) et
+  accepte un chemin de transcript pour `--resume`. Ce cas n'a pas pu être essayé
+  avec un seul abonnement : à vérifier à l'étape 2.
+
+### Comptage
+
+Chaque exécution enregistre ses tokens, son coût, sa durée, son modèle, son
+abonnement, son projet et son ticket.
+
+## 10. Ressources de la machine
+
+### Part de machine
+
+- L'utilisateur règle une part de CPU et une part de RAM, en pourcentage.
+- **Plafond dur** : tous les agents et leurs commandes tournent dans un groupe de
+  processus limité par le système à cette part. Constaté par essai : une
+  commande qui dépasse le plafond mémoire est tuée par le système, et le
+  plafond CPU est respecté.
+- L'apprentissage des poids sert à remplir le budget au mieux. Le plafond dur
+  garantit que le reste de la machine reste fluide même si une estimation est
+  fausse.
+
+### Actions et poids
+
+- Une action est une commande lancée par un agent. Une étape contient plusieurs
+  actions : un Développeur en TDD lance les tests plusieurs fois.
+- Une action est reconnue par sa commande normalisée dans un projet donné.
+- Les commandes instantanées (`ls`, `git status`…) ne sont pas pesées.
+- Un agent en cours d'exécution porte un poids fixe léger, car il occupe de la
+  mémoire même quand il réfléchit.
+- Une action jamais vue démarre au poids 3.
+
+**Échelle [choix de rédaction]** : la capacité totale est de 10 points. Un poids
+`w` signifie que l'action utilise jusqu'à `w × 10 %` de la part de machine, sur
+la ressource la plus sollicitée (pic de RAM ou CPU moyen). Le poids 5 vaut donc
+la moitié du budget. Une action plus lourde reste à 5 et est signalée dans les
+mesures.
+
+**Apprentissage [choix de rédaction]** : le poids d'une action est la tranche
+d'une valeur haute (9e décile) de ses dernières mesures. Si une action dépasse
+sa tranche, son poids remonte dès la fois suivante.
+
+### Ordonnancement
+
+Newton prend deux décisions :
+
+1. **Démarrer une exécution d'agent**, s'il reste des points et du quota.
+2. **Laisser passer une commande**, si son poids rentre dans les points libres.
+   Sinon la commande attend son tour, dans l'ordre des priorités. L'agent ne
+   voit qu'une commande plus longue.
+
+Le nombre d'agents simultanés est limité de façon à laisser toujours assez de
+points libres pour qu'une action de poids 5 puisse passer. Sans cela, des agents
+pourraient tous attendre une commande qu'aucun ne peut lancer.
+**[choix de rédaction]**
+
+### Mécanisme
+
+Constaté par essai :
+
+- Un hook `PreToolUse` sur l'outil Bash reçoit chaque commande avant son
+  exécution. Il peut attendre, puis réécrire la commande (`updatedInput`).
+- La commande réécrite passe par un enrobage Newton qui l'exécute dans un
+  sous-groupe de processus et relève la durée, le pic de RAM, le temps CPU et
+  les arrêts forcés par le plafond.
+- L'agent ne voit pas la réécriture : interrogé ensuite, il cite sa commande
+  d'origine.
+- Le temps d'attente dans le hook n'est pas compté dans la durée de la
+  commande.
+- Délai du hook : 10 minutes par défaut, réglable. Une attente de 11 minutes
+  avec un délai porté à 15 minutes a fonctionné : la commande s'est exécutée
+  ensuite et l'agent a terminé normalement. Newton fixe donc ce délai à une
+  valeur large.
+
+### Docker réservé aux agents
+
+Constat sur la machine cible : Docker tourne en mode système, avec des
+conteneurs de l'utilisateur déjà actifs. Un conteneur lancé par un agent
+échapperait au plafond, survivrait à l'arrêt de l'agent, et l'agent pourrait
+arrêter ou supprimer les conteneurs de l'utilisateur.
+
+Décision : un second service Docker, sans droits administrateur, séparé de
+celui de l'utilisateur et lancé dans la part de machine de Newton. C'est le
+seul que voient les agents (variable `DOCKER_HOST`).
+
+- Les conteneurs des agents sont soumis au plafond dur.
+- Ils sont arrêtés à coup sûr à la fin de l'exécution.
+- Les conteneurs de l'utilisateur sont invisibles pour les agents.
+- Coût accepté : une installation faite une fois, et un cache d'images séparé.
+
+Ce service est mis en place dès l'étape 1, à cause de l'accès aux conteneurs de
+l'utilisateur. Son rattachement au plafond dur arrive avec l'étape 3.
+
+## 11. Git et intégration
+
+- Un projet est un clone propre à Newton : l'utilisateur donne l'adresse du
+  dépôt GitHub et Newton clone dans son espace. Newton ne touche jamais au
+  dossier de travail de l'utilisateur, qui récupère le résultat par `git pull`.
+  Les worktrees partent de la branche principale du dépôt distant.
+- Tout passe par `gh`.
+- Un ticket a une branche et un worktree, créés à l'entrée en Spécification et
+  supprimés après fusion.
+- **Intégration** : Newton pousse la branche, ouvre la PR, surveille la CI et
+  fusionne dès qu'elle est verte.
+- CI rouge ou conflit : retour au Développeur avec les logs de la CI (voir
+  section 6).
+- Projet sans CI : fusion directe après ouverture de la PR, avec un
+  avertissement visible sur le projet. **[choix de rédaction]**
+- Méthode de fusion : squash par défaut, réglable par projet.
+  **[choix de rédaction]**
+- Newton est lui-même hébergé sur le dépôt personnel de l'utilisateur.
+
+## 12. Interface
+
+### Principes
+
+- Légère avant tout. Une action principale par écran, le détail à un clic.
+- Les indicateurs permanents sont réduits au minimum : une jauge machine et un
+  état par abonnement, dans la barre du haut.
+- Pages HTML produites par le serveur Go, mises à jour en direct par un peu de
+  JavaScript.
+
+### Trois onglets
+
+| Onglet | Contenu |
+|---|---|
+| À traiter | Tout ce qui bloque sur l'utilisateur, tous projets confondus : questions, specs à valider, recettes à valider, propositions de l'Auditeur. Liste à gauche, détail et réponse à droite. |
+| Projets | Vue d'ensemble : une ligne par projet, le nombre de tickets à chaque étape, ce qui tourne en ce moment. Un clic sur une ligne ouvre le Kanban du projet. |
+| Mesures | Métriques et journaux (section 13). |
+
+**Accueil** : « À traiter » s'il y a quelque chose à traiter, sinon « Projets ».
+
+Les réglages (part de machine, abonnements, pondérations, modèles, projets)
+sont sur une page à part, accessible par une icône. **[choix de rédaction]**
+
+### Kanban d'un projet
+
+Une colonne par étape. Une carte montre le type (feature ou bug), le titre et un
+état court : agent en cours, attente de validation, question, pause pour quota
+avec l'heure de reprise, CI en cours.
+
+### Fiche d'un ticket
+
+- Les six parties sont des onglets. La fiche s'ouvre sur l'étape en cours.
+- En haut : l'interrupteur « Autonome » et un lien « Journal » vers le détail
+  des exécutions et des actions (durées, tokens, commandes).
+- Aux points d'arrêt : deux boutons, valider ou demander une modification avec
+  un commentaire.
+- La recette affiche un verdict et les captures d'écran par critère.
+
+Les maquettes validées sont dans `.superpowers/brainstorm/` (écran d'accueil
+option B, vue d'ensemble option B, fiche option A).
+
+## 13. Mesures et journaux
+
+Un seul système de collecte, en local dans SQLite. Il sert à l'apprentissage des
+poids, au suivi des quotas et à l'auto-amélioration.
+
+| Famille | Ce qui est enregistré |
+|---|---|
+| Usage de l'interface | Chaque action de l'utilisateur, l'écran, le nombre de clics pour y arriver, la fréquence |
+| Exécutions et actions | Durée, tokens, coût, CPU, RAM, poids, temps d'attente, résultat, allers-retours, questions posées |
+| Technique | Erreurs du serveur, échecs et relances d'agents, pauses pour quota, arrêts forcés par le plafond |
+
+Accès : l'utilisateur par l'onglet « Mesures », les agents en lecture seule par
+une commande dédiée.
+
+## 14. Auto-amélioration (projet Newton seulement)
+
+### Auditeur
+
+- **Déclenchement** : quand le tableau du projet Newton est vide, à intervalle
+  régulier (hebdomadaire par défaut **[choix de rédaction]**), ou à la demande.
+- **Quatre passes séparées**, chacune une exécution distincte :
+  - ergonomie : il parcourt l'interface réelle dans un navigateur ;
+  - fiabilité : il lit les erreurs et les échecs d'agents ;
+  - usage : il lit les métriques (features les plus utilisées, nombre de clics) ;
+  - tokens : il lit la consommation par agent, par étape, par modèle et par
+    projet (contexte de base, part de cache, allers-retours, relances), et
+    propose comment la réduire : consignes plus courtes, outils retirés,
+    modèle plus léger pour un agent, découpage différent d'une étape.
+- **Sortie** : des tickets dans la colonne « Propositions ». L'utilisateur
+  valide (le ticket passe au Backlog) ou rejette avec un motif.
+- **Garde-fous** : un nombre maximal de propositions par audit (5 par défaut
+  **[choix de rédaction]**), et la mémoire des rejets avec leur motif pour ne
+  pas reproposer la même chose.
+
+### Mise à jour de Newton par lui-même
+
+- La version en service est un exécutable installé, construit depuis la branche
+  principale. Les worktrees des tickets Newton ne sont jamais l'instance en
+  service.
+- La recette d'un ticket Newton se fait sur une seconde instance isolée : autre
+  port, base de test, sans vrais abonnements.
+- Après fusion d'un ticket Newton, la mise à jour est automatique à un moment
+  calme (aucun agent en cours) : sauvegarde de la base, construction,
+  redémarrage, contrôle de bon fonctionnement.
+- Si la nouvelle version ne démarre pas ou échoue au contrôle : retour à
+  l'ancien exécutable et à l'ancienne base, puis création d'un ticket de bug.
+- Tout l'état est dans SQLite : après un redémarrage, Newton retrouve ses
+  tickets et relance les exécutions interrompues.
+
+## 15. Étapes de construction
+
+| Étape | Contenu | Construit par |
+|---|---|---|
+| 0. Essais | Faits (section 17). | Rédacteur, jetable |
+| 1. Socle | Projets, tickets, worktrees, les six agents et l'Éclaireur, questions, points d'arrêt, mode autonome, PR et CI, les écrans « À traiter », « Projets », Kanban et fiche. Un seul abonnement. Limite simple de deux agents à la fois, sans poids. | À la main, avec l'utilisateur |
+| 2. Abonnements | Plusieurs abonnements, pondérations, lecture du quota, pause et reprise | Newton, via ses tickets |
+| 3. Ressources | Part de machine, plafond dur, interception des commandes, poids appris, file d'attente | Newton |
+| 4. Mesures | Métriques d'usage, journal, onglet « Mesures » | Newton |
+| 5. Auto-amélioration | Auditeur, colonne « Propositions », mise à jour automatique avec retour arrière | Newton |
+
+Dès l'étape 1, chaque exécution enregistre déjà ses tokens, son coût et sa
+durée, puisque le CLI les fournit gratuitement.
+
+### Ce que l'étape 1 doit contenir pour que Newton se construise ensuite **[choix de rédaction]**
+
+- **Essai préalable** : avant tout le reste, vérifier qu'un token d'abonnement
+  fonctionne avec un dossier de configuration dédié. En cas d'échec, le repli
+  est une connexion interactive faite une fois dans le dossier de chaque
+  abonnement, ce qui garde l'isolation. Le repli sur la configuration
+  personnelle de l'utilisateur est exclu.
+- **Docker réservé aux agents** : installé et utilisé par les agents (section
+  10).
+- **Instance de test** : Newton peut démarrer en mode test (autre port, base de
+  test, faux exécutable `claude` qui rejoue des réponses). C'est ce que le
+  Testeur lance pour la recette d'un ticket Newton.
+- **CI du dépôt Newton** : tests, lint et construction, en place avant le
+  premier ticket traité par Newton.
+- **Mise à jour manuelle** : jusqu'à l'étape 5, Newton signale qu'une nouvelle
+  version est disponible sur la branche principale, et l'utilisateur la
+  construit et redémarre par une commande.
+- **Quota** : la pondération et la bascule entre abonnements sont à l'étape 2,
+  mais dès l'étape 1, quand l'abonnement atteint sa limite, toutes les
+  exécutions se mettent en pause et reprennent seules à l'heure de
+  réinitialisation.
+
+## 16. Laissé au constructeur
+
+- Le schéma de la base et l'emplacement des données sur le disque.
+- La forme exacte du résultat qu'un agent rend à Newton (partie de fiche,
+  verdict, question).
+- Le stockage des pièces jointes de la fiche (maquettes, captures d'écran).
+- La façon dont le Testeur et l'Auditeur pilotent Playwright.
+- La normalisation des commandes pour reconnaître une même action.
+- La liste initiale des commandes non pesées.
+- Le moyen d'empêcher un agent d'écrire hors de son worktree (bac à sable de
+  Claude Code ou autre), sous la contrainte qu'aucune demande de permission ne
+  bloque une exécution.
+- Le stockage des tokens d'abonnement et des secrets des fiches de lancement
+  (en local, lisibles par l'utilisateur seul).
+- La réduction du contexte de base d'une exécution. Constaté : environ 23 000
+  tokens par tour avant tout travail, à cause des outils et skills chargés par
+  défaut.
+
+## 17. Résultats des essais
+
+Faits le 2026-12-20 sur la machine cible, CLI 2.1.353.
+
+| Sujet | Résultat |
+|---|---|
+| Plafond mémoire | Vérifié. Une commande demandant 600 Mo sous un plafond de 200 Mo est tuée, et l'arrêt est comptabilisé. |
+| Plafond CPU | Vérifié. Sous un plafond de 50 %, 614 ms de CPU s'étalent sur 1 155 ms. |
+| Mesure d'une commande | Vérifié. Durée, pic de RAM et temps CPU sont lus sur le groupe de processus. |
+| Interception par hook | Vérifié. La commande est retardée, réécrite, plafonnée et mesurée, sans que l'agent le voie. |
+| Quota restant | Vérifié. L'événement `rate_limit_event` donne l'utilisation et l'heure de réinitialisation des fenêtres de 5 heures et de 7 jours. |
+| Tokens et coût | Vérifié. Le résultat final les donne, par modèle. |
+| Reprise de session | Vérifié avec le même compte. |
+| Isolation des skills | Vérifié. Un dossier de configuration vide ne charge que les skills natifs, aucun plugin personnel et aucun connecteur. |
+| Attente longue dans le hook | Vérifié. Une commande a attendu 11 minutes avant de passer, sans erreur ni coût en tokens pendant l'attente. |
+| Token d'abonnement avec dossier vide | Non essayé (il faut un token). Documenté comme supporté. |
+| Reprise sous un autre abonnement | Non essayé (il faut deux abonnements). |
+| Comportement exact à la limite de quota | Non essayé (impossible à provoquer). |
+
+## 18. Point d'attention hors technique
+
+La documentation d'Anthropic interdit d'offrir à des tiers la connexion par
+abonnement dans un produit. Elle ne dit rien d'explicite sur l'orchestration de
+ses propres abonnements pour son usage personnel. La vérification des
+conditions d'utilisation revient à l'utilisateur.
