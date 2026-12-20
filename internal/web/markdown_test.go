@@ -1,6 +1,7 @@
 package web
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -51,6 +52,50 @@ func TestMarkdownIsSafe(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// Un lien dangereux déguisé par un encodage : le navigateur le décoderait avant de le suivre.
+func TestMarkdownRefusesDisguisedLinks(t *testing.T) {
+	for _, src := range []string{
+		"[x](&#106;avascript:alert(1))",
+		"[x](&#x6A;avascript:alert(1))",
+		"[x](javascript&colon;alert(1))",
+		"[x](javascript\\:alert(1))",
+		"[x](java&Tab;script:alert(1))",
+		"[x](&#1;javascript:alert(1))",
+		"[x][1]\n\n[1]: &#106;avascript:alert(1)",
+		"[x](&#118;bscript:msgbox(1))",
+		"[x](&#100;ata:text/html,<script>alert(1)</script>)",
+		"<javascript:alert(1)>",
+		"<file:///etc/passwd>",
+		"[x](file:///etc/passwd)",
+		"[x](JAVASCRIPT:alert(1))",
+	} {
+		out := string(markdown(src))
+		m := hrefAttr.FindStringSubmatch(out)
+		if m == nil {
+			t.Errorf("%q : pas de lien dans %s", src, out)
+			continue
+		}
+		if m[1] != "" {
+			t.Errorf("%q : adresse %q gardée", src, m[1])
+		}
+	}
+	// Ce qui reste permis : le web, le courrier, et les adresses relatives.
+	for src, want := range map[string]string{
+		"[x](https://exemple.invalid/a)": "https://exemple.invalid/a",
+		"[x](HTTP://exemple.invalid)":    "HTTP://exemple.invalid",
+		"[x](mailto:a@exemple.invalid)":  "mailto:a@exemple.invalid",
+		"[x](/tickets/3)":                "/tickets/3",
+		"[x](#critere-2)":                "#critere-2",
+		"[x](docs/a.md?v=1:2)":           "docs/a.md?v=1:2",
+	} {
+		if m := hrefAttr.FindStringSubmatch(string(markdown(src))); m == nil || m[1] != want {
+			t.Errorf("%q : %v, attendu %q", src, m, want)
+		}
+	}
+}
+
+var hrefAttr = regexp.MustCompile(`<a href="([^"]*)"`)
 
 func TestMarkdownAutoLinks(t *testing.T) {
 	out := string(markdown("voir https://exemple.invalid/a?b=1&c=2 et <https://exemple.invalid/z>"))

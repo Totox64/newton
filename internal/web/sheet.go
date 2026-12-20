@@ -72,13 +72,12 @@ func defaultPart(t store.Ticket) string {
 	return workflow.PartOf(t.Agent)
 }
 
-// verdict résume l'avis du Testeur d'après l'endroit où se trouve le ticket.
+// verdict annonce l'avis du Testeur quand il est certain : un ticket n'attend la validation de sa recette,
+// ou ne va au-delà, que si le Testeur l'a jugé conforme. Un ticket revenu en arrière a pu y être renvoyé
+// par le Testeur ou par l'utilisateur : le verdict n'est pas gardé en base, donc rien n'est affiché.
 func verdict(t store.Ticket) (label string, ok bool) {
-	switch rank := stepRank[t.Step]; {
-	case rank > stepRank["recette"], t.Step == "recette" && t.State == "validation":
+	if stepRank[t.Step] > stepRank["recette"] || (t.Step == "recette" && t.State == "validation") {
 		return "Verdict du Testeur : conforme", true
-	case rank < stepRank["recette"]:
-		return "Verdict du Testeur : retour au développement", false
 	}
 	return "", false
 }
@@ -150,6 +149,10 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		part = defaultPart(t)
 	}
 	data.Part = part
+	data.Path = ticketPath(t.ID)
+	if part != "" {
+		data.Path += "?partie=" + part
+	}
 	for _, p := range sheetParts {
 		tab := tabView{Key: p.key, Title: p.title, On: p.key == part, Written: sections[p.key] != "", Working: p.key == working}
 		if p.key == "design" && !tab.Written && !tab.Working && !t.TouchesUI && sections["spec"] != "" {
@@ -263,6 +266,7 @@ func (s *server) journal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := journalData{chrome: frame, Ticket: t}
+	data.Path = ticketPath(t.ID) + "/journal"
 	data.Project, _ = st.Project(t.ProjectID)
 	var ms, in, out int64
 	var usd float64

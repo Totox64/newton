@@ -3,18 +3,18 @@ package web
 import (
 	"bytes"
 	"html/template"
+	"strings"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/renderer"
-	"github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/util"
 )
 
 // md rend le Markdown écrit par les agents. Ce texte n'est jamais digne de confiance :
-// le HTML brut est supprimé et les adresses dangereuses sont vidées (comportement par défaut du rendu),
-// et aucune image n'est chargée.
+// le HTML brut est supprimé (comportement par défaut du rendu), les liens ne gardent que les adresses
+// permises (voir safeURL), et aucune image n'est chargée.
 var md = goldmark.New(
 	goldmark.WithExtensions(extension.GFM),
 	goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(safeNodes{}, 100))),
@@ -73,11 +73,30 @@ func renderAutoLink(w util.BufWriter, source []byte, node ast.Node, entering boo
 	return ast.WalkContinue, nil
 }
 
-// openLink écrit la balise ouvrante d'un lien. Une adresse dangereuse (javascript:, data:…) est vidée.
+// openLink écrit la balise ouvrante d'un lien. Une adresse qui n'est pas permise est vidée.
 func openLink(w util.BufWriter, dest []byte) {
 	w.WriteString(`<a href="`)
-	if !html.IsDangerousURL(dest) {
-		w.Write(util.EscapeHTML(util.URLEscape(dest, true)))
-	}
+	w.Write(util.EscapeHTML(safeURL(dest)))
 	w.WriteString(`" rel="noopener noreferrer">`)
+}
+
+// safeURL rend l'adresse d'un lien telle qu'elle sera écrite, ou rien si elle n'est pas permise.
+// Sont permis : le web (http, https), le courrier (mailto) et les adresses relatives.
+// Le contrôle porte sur l'adresse une fois ses entités et ses échappements résolus, c'est-à-dire
+// sur ce que le navigateur lira : « &#106;avascript: » est bien « javascript: ».
+func safeURL(dest []byte) []byte {
+	u := util.URLEscape(dest, true)
+	for i, c := range u {
+		switch c {
+		case ':':
+			switch strings.ToLower(string(u[:i])) {
+			case "http", "https", "mailto":
+				return u
+			}
+			return nil
+		case '/', '?', '#':
+			return u // adresse relative : pas de protocole
+		}
+	}
+	return u
 }

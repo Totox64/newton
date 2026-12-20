@@ -102,6 +102,7 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 		return
 	}
 	data := overviewData{chrome: frame, Form: form}
+	data.Path = "/projets"
 	subs, err := st.Subscriptions()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -232,6 +233,7 @@ func (s *server) renderBoard(w http.ResponseWriter, status int, p store.Project,
 	}
 	until := quotaUntil(subs, time.Now())
 	data := boardData{chrome: frame, Project: p, Form: form, Total: len(tickets)}
+	data.Path = "/projets/" + strconv.FormatInt(p.ID, 10)
 	for _, step := range boardSteps {
 		col := boardColumn{Step: step}
 		for _, t := range tickets {

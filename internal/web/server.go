@@ -111,10 +111,17 @@ func localOnly(next http.Handler) http.Handler {
 	})
 }
 
-// noFraming interdit l'affichage de Newton dans un cadre d'une autre page.
+// pagePolicy est la politique de sécurité des pages : rien ne s'exécute ni ne se charge qui ne vienne de Newton,
+// et aucun formulaire ne part ailleurs. C'est la seconde ligne de défense derrière le rendu sûr du texte des agents.
+// Les styles en ligne restent permis : le rendu Markdown en pose pour aligner les colonnes d'un tableau.
+const pagePolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; " +
+	"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+// noFraming interdit l'affichage de Newton dans un cadre d'une autre page, et pose la politique de sécurité des pages.
 func noFraming(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", pagePolicy)
 		next.ServeHTTP(w, r)
 	})
 }

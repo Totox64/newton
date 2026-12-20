@@ -1,6 +1,10 @@
 package web_test
 
 import (
+	"html"
+	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -62,5 +66,83 @@ func TestPageCarriesVersion(t *testing.T) {
 	}
 	if js := do(h, "GET", "/static/newton.js", nil).Body.String(); !strings.Contains(js, "/version") || strings.Contains(js, "/etat") {
 		t.Fatal("le script doit suivre /version et plus /etat")
+	}
+}
+
+var bodyPath = regexp.MustCompile(`<body[^>]*\sdata-path="([^"]*)"`)
+
+// refreshPath rend l'adresse que le script relit pour mettre la page à jour.
+func refreshPath(t *testing.T, body string) string {
+	t.Helper()
+	m := bodyPath.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("adresse de mise à jour absente de la page")
+	}
+	return html.UnescapeString(m[1])
+}
+
+// Chaque page dit quelle adresse relire pour se mettre à jour : après un formulaire refusé,
+// l'adresse du navigateur est celle d'une action, qui ne se relit pas.
+func TestPagesSayWhatToRefresh(t *testing.T) {
+	h, s, _, _ := app(t)
+	_, spec, _, _ := four(t, s)
+	id := itoa(spec.ID)
+	for path, want := range map[string]string{
+		"/projets":       "/projets",
+		"/projets/1":     "/projets/1",
+		"/reglages":      "/reglages",
+		"/tickets/" + id: "/tickets/" + id + "?partie=spec",
+		"/tickets/" + id + "?partie=architecture": "/tickets/" + id + "?partie=architecture",
+		"/tickets/" + id + "/journal":             "/tickets/" + id + "/journal",
+	} {
+		if got := refreshPath(t, do(h, "GET", path, nil).Body.String()); got != want {
+			t.Errorf("%s : adresse de mise à jour %q, attendu %q", path, got, want)
+		}
+	}
+	// Formulaires refusés : la page garde son message et ce qui était saisi (data-keep), et dit où lire la suite.
+	for _, c := range []struct {
+		path, want string
+		form       url.Values
+	}{
+		{"/projets", "/projets", url.Values{"name": {"x"}, "remote_url": {"mauvais"}}},
+		{"/projets/1/tickets", "/projets/1", url.Values{"kind": {"bug"}, "title": {" "}}},
+		{"/tickets/" + id + "/modifier", "/tickets/" + id + "?partie=spec", url.Values{"part": {"spec"}, "comment": {" "}}},
+		{"/reglages/abonnements", "/reglages", url.Values{"name": {""}, "token": {""}}},
+	} {
+		rec := do(h, "POST", c.path, c.form)
+		body := rec.Body.String()
+		if rec.Code != 422 || refreshPath(t, body) != c.want || !strings.Contains(body, "<main data-keep") {
+			t.Errorf("%s : %d, adresse %q, gardée : %t", c.path, rec.Code, refreshPath(t, body), strings.Contains(body, "<main data-keep"))
+		}
+	}
+	// Une page ordinaire se laisse remplacer.
+	if body := do(h, "GET", "/projets", nil).Body.String(); strings.Contains(body, "data-keep") {
+		t.Fatal("page ordinaire marquée à garder")
+	}
+	// Le résultat d'un essai d'abonnement reste affiché lui aussi.
+	if body := do(h, "POST", "/reglages/abonnements/1/tester", nil).Body.String(); !strings.Contains(body, "<main data-keep") || refreshPath(t, body) != "/reglages" {
+		t.Fatal("résultat de l'essai d'abonnement non gardé")
+	}
+}
+
+// Seconde ligne de défense : même si un contenu hostile passait le rendu, la page refuse tout script
+// qui ne vient pas de Newton, et tout envoi de formulaire vers l'extérieur.
+func TestContentSecurityPolicy(t *testing.T) {
+	h, s, fe, _ := app(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	s.CreateTicket(p.ID, "feature", "t", "d")
+	for _, path := range []string{"/projets", "/a-traiter", "/tickets/1", "/reglages"} {
+		csp := do(h, "GET", path, nil).Header().Get("Content-Security-Policy")
+		for _, want := range []string{"default-src 'self'", "script-src 'self';", "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'", "object-src 'none'"} {
+			if !strings.Contains(csp, want) {
+				t.Errorf("%s : %q absent de %q", path, want, csp)
+			}
+		}
+	}
+	// Une pièce garde son bac à sable.
+	os.MkdirAll(fe.PiecesDir(1), 0o755)
+	os.WriteFile(filepath.Join(fe.PiecesDir(1), "m.html"), []byte("x"), 0o644)
+	if csp := do(h, "GET", "/tickets/1/pieces/m.html", nil).Header().Get("Content-Security-Policy"); csp != "sandbox" {
+		t.Fatal(csp)
 	}
 }

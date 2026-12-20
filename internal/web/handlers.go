@@ -156,6 +156,8 @@ func (s *server) renderSettings(w http.ResponseWriter, status int, errMsg, notic
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	frame.Path = "/reglages"
+	frame.Keep = frame.Keep || notice != ""
 	s.render(w, status, "reglages", settingsData{chrome: frame, Notice: notice, Subscriptions: subs})
 }
 

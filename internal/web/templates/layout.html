@@ -6,7 +6,7 @@
 <title>{{.Title}} · Newton</title>
 <link rel="stylesheet" href="/static/newton.css">
 </head>
-<body data-version="{{.Version}}">
+<body data-version="{{.Version}}" data-path="{{.Path}}">
 <header class="bar">
   <a class="brand" href="/">Newton</a>
   <nav aria-label="Navigation principale">
@@ -17,7 +17,7 @@
   <a class="sub {{.Sub.Class}}" href="/reglages" title="{{.Sub.Title}}"><span class="dot" aria-hidden="true"></span>{{.Sub.Label}}</a>
   <a class="gear{{if eq .Active "reglages"}} on{{end}}" href="/reglages" title="Réglages" aria-label="Réglages">⚙</a>
 </header>
-<main>
+<main{{if .Keep}} data-keep{{end}}>
 {{if .Error}}<p class="msg error" role="alert">{{.Error}}</p>{{end}}
 {{template "content" .}}
 </main>

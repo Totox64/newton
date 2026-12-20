@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -28,9 +29,13 @@ func (s *server) actionFor(t store.Ticket, sections map[string]string, retour st
 	return v
 }
 
+// localPath décrit les adresses de pages de Newton : un chemin fait de caractères ordinaires.
+// Tout le reste est refusé, notamment les caractères que le navigateur retire avant de lire l'adresse.
+var localPath = regexp.MustCompile(`^/[A-Za-z0-9/_?=&.%-]*$`)
+
 // safeReturn rend l'adresse de retour si elle désigne une page de Newton, sinon rien.
 func safeReturn(v string) string {
-	if !strings.HasPrefix(v, "/") || strings.HasPrefix(v, "//") || strings.ContainsAny(v, "\\\r\n") {
+	if !localPath.MatchString(v) || strings.HasPrefix(v, "//") {
 		return ""
 	}
 	return v
@@ -52,6 +57,7 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data := inboxData{chrome: frame, Items: items}
+	data.Path = "/a-traiter"
 	if len(items) > 0 {
 		// Le ticket demandé peut ne plus rien attendre : on montre alors le premier.
 		selected := items[0]
@@ -68,6 +74,8 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data.Selected = &selected
+		// La page se met à jour sur l'élément affiché : il ne change pas sous les yeux quand un autre arrive en tête.
+		data.Path = "/a-traiter?ticket=" + strconv.FormatInt(selected.Ticket.ID, 10)
 		data.Body = sections[selected.Kind] // "spec" et "recette" sont aussi des noms de partie
 		data.Action = s.actionFor(selected.Ticket, sections, "/a-traiter")
 	}

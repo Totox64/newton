@@ -134,6 +134,31 @@ func TestInboxSelection(t *testing.T) {
 	_ = recette
 }
 
+// L'élément affiché reste le même quand la page se met à jour, même si un ticket plus avancé arrive en tête.
+func TestInboxPinsTheShownTicket(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	a := waiting(t, s, p.ID, "Ticket A", "specification", "validation", "")
+	rec := do(h, "GET", "/a-traiter", nil)
+	path := refreshPath(t, rec.Body.String())
+	if path != "/a-traiter?ticket="+itoa(a.ID) {
+		t.Fatal("adresse de mise à jour :", path)
+	}
+	waiting(t, s, p.ID, "Ticket B", "recette", "validation", "")
+	b := main(t, do(h, "GET", path, nil).Body.String())
+	if detail := b[strings.Index(b, `class="inbox-detail"`):]; !strings.Contains(detail, "Ticket A") || strings.Contains(detail, "Valider la recette") {
+		t.Fatal("le détail a changé de ticket")
+	}
+	// Une fois ce ticket traité, la page montre le suivant.
+	s.UpdateTicket(a.ID, func(x *store.Ticket) { x.Step, x.State = "developpement", "idle" })
+	if b := main(t, do(h, "GET", path, nil).Body.String()); !strings.Contains(b, "Valider la recette") {
+		t.Fatal(b)
+	}
+	if got := refreshPath(t, do(h, "GET", "/a-traiter", nil).Body.String()); !strings.HasPrefix(got, "/a-traiter?ticket=") {
+		t.Fatal(got)
+	}
+}
+
 // Review Focus 5.
 func TestInboxEmpty(t *testing.T) {
 	h, _, _, _ := app(t)
@@ -150,15 +175,20 @@ func TestReturnAddress(t *testing.T) {
 	p, _ := s.CreateProject("p", "u", "main")
 	s.CreateTicket(p.ID, "feature", "t", "d")
 	for back, want := range map[string]string{
-		"/a-traiter":              "/a-traiter",
-		"/projets/1":              "/projets/1",
-		"//exemple.invalid":       "/tickets/1",
-		"https://exemple.invalid": "/tickets/1",
-		"/\\exemple.invalid":      "/tickets/1",
-		"/a-traiter\nLocation: x": "/tickets/1",
-		"javascript:alert(1)":     "/tickets/1",
-		"":                        "/tickets/1",
-		"a-traiter":               "/tickets/1",
+		"/a-traiter":                "/a-traiter",
+		"/projets/1":                "/projets/1",
+		"//exemple.invalid":         "/tickets/1",
+		"https://exemple.invalid":   "/tickets/1",
+		"/\\exemple.invalid":        "/tickets/1",
+		"/a-traiter\nLocation: x":   "/tickets/1",
+		"javascript:alert(1)":       "/tickets/1",
+		"":                          "/tickets/1",
+		"a-traiter":                 "/tickets/1",
+		"/\t/exemple.invalid/piege": "/tickets/1", // le navigateur retire la tabulation : il lirait //exemple.invalid
+		"/ /exemple.invalid":        "/tickets/1",
+		"/a\x00b":                   "/tickets/1",
+		"/a-traiter?ticket=3":       "/a-traiter?ticket=3",
+		"/tickets/3?partie=spec":    "/tickets/3?partie=spec",
 	} {
 		rec := do(h, "POST", "/tickets/1/valider", url.Values{"retour": {back}})
 		if rec.Code != 303 || rec.Header().Get("Location") != want {

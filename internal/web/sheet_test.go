@@ -216,9 +216,15 @@ func TestSheetVerdict(t *testing.T) {
 	if b := page(); !strings.Contains(b, "Verdict du Testeur : conforme") {
 		t.Fatal(b)
 	}
-	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "developpement", "running", "developpeur" })
-	if b := page(); !strings.Contains(b, "Verdict du Testeur : retour au développement") {
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State = "integration", "idle" })
+	if b := page(); !strings.Contains(b, "Verdict du Testeur : conforme") {
 		t.Fatal(b)
+	}
+	// Revenu au développement : ce peut être le Testeur, ou l'utilisateur après une recette conforme.
+	// Newton ne sait pas lequel : il n'affiche rien plutôt qu'un verdict faux.
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "developpement", "running", "developpeur" })
+	if b := page(); strings.Contains(b, "Verdict du Testeur") {
+		t.Fatal("verdict affiché sans le connaître")
 	}
 	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "recette", "running", "testeur" })
 	if b := page(); strings.Contains(b, "Verdict du Testeur") {
