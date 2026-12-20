@@ -70,8 +70,15 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	if err != nil {
 		return fmt.Errorf("écoute sur %s : %w", cfg.Addr, err)
 	}
+	// Les agents en cours s'arrêtent avec Newton, et la base n'est fermée qu'après leur dernier enregistrement.
+	taskCtx, stopTasks := context.WithCancel(context.Background())
+	tasks := web.NewTasks(taskCtx)
+	defer func() {
+		stopTasks()
+		tasks.Wait()
+	}()
 	srv := &http.Server{
-		Handler:           web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone}),
+		Handler:           web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, Tasks: tasks}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ready <- ln.Addr().String()

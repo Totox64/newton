@@ -10,8 +10,12 @@ import (
 	"time"
 )
 
-// ErrTimeout : l'exécution a dépassé sa durée maximale et a été arrêtée.
-var ErrTimeout = errors.New("durée maximale de l'exécution dépassée")
+var (
+	// ErrTimeout : l'exécution a dépassé sa durée maximale et a été arrêtée.
+	ErrTimeout = errors.New("durée maximale de l'exécution dépassée")
+	// ErrCanceled : l'exécution a été arrêtée parce que Newton s'arrête.
+	ErrCanceled = errors.New("exécution interrompue par l'arrêt de Newton")
+)
 
 const stderrTail = 2000
 
@@ -46,7 +50,7 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 		return res, fmt.Errorf("%w (%s)", ErrTimeout, timeout)
 	}
 	if ctx.Err() != nil {
-		return res, ctx.Err()
+		return res, ErrCanceled
 	}
 	if parseErr != nil {
 		detail := strings.TrimSpace(errOut.String())

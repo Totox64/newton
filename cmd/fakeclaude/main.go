@@ -3,7 +3,7 @@
 // Variables d'environnement :
 //
 //	FAKECLAUDE_SCRIPT    fichier recopié sur la sortie standard
-//	FAKECLAUDE_RECORD    fichier où écrire les arguments, le dossier courant et l'environnement reçus
+//	FAKECLAUDE_RECORD    fichier où écrire les arguments, le dossier courant, l'environnement reçus et le pid
 //	FAKECLAUDE_SLEEP_MS  attente avant d'écrire
 //	FAKECLAUDE_STDERR    texte écrit sur la sortie d'erreur
 //	FAKECLAUDE_EXIT      code de sortie
@@ -26,7 +26,7 @@ func main() {
 				env[k] = v
 			}
 		}
-		b, _ := json.Marshal(map[string]any{"args": os.Args[1:], "cwd": cwd, "env": env})
+		b, _ := json.Marshal(map[string]any{"args": os.Args[1:], "cwd": cwd, "env": env, "pid": os.Getpid()})
 		os.WriteFile(path, b, 0o600)
 	}
 	if ms, _ := strconv.Atoi(os.Getenv("FAKECLAUDE_SLEEP_MS")); ms > 0 {

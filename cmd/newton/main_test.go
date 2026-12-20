@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -147,5 +149,67 @@ func TestRunFailsOnBusyAddress(t *testing.T) {
 	err := run(context.Background(), config.Config{DataDir: t.TempDir(), Addr: strings.TrimPrefix(base, "http://"), ClaudeBin: "claude"}, make(chan string, 1))
 	if err == nil {
 		t.Fatal("erreur attendue quand l'adresse est déjà prise")
+	}
+}
+
+// L'arrêt de Newton doit arrêter l'agent en cours et laisser le ticket relançable.
+func TestShutdownStopsRunningAgent(t *testing.T) {
+	data, rec := t.TempDir(), filepath.Join(t.TempDir(), "rec.json")
+	t.Setenv("FAKECLAUDE_SLEEP_MS", "60000")
+	t.Setenv("FAKECLAUDE_RECORD", rec)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready, done := make(chan string, 1), make(chan error, 1)
+	go func() {
+		done <- run(ctx, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)}, ready)
+	}()
+	base := "http://" + <-ready
+	for _, f := range []struct {
+		path string
+		v    url.Values
+	}{
+		{"/reglages/abonnements", url.Values{"name": {"perso"}, "token": {"tok"}}},
+		{"/projets", url.Values{"name": {"boutique"}, "remote_url": {remote(t)}}},
+		{"/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Filtre"}, "description": {"d"}}},
+		{"/tickets/1/demarrer", nil},
+	} {
+		r, err := http.PostForm(base+f.path, f.v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+	}
+	var got struct{ Pid int }
+	deadline := time.Now().Add(10 * time.Second)
+	for got.Pid == 0 {
+		if b, err := os.ReadFile(rec); err == nil {
+			json.Unmarshal(b, &got)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("l'agent n'a pas démarré")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Newton ne s'est pas arrêté")
+	}
+	if err := syscall.Kill(got.Pid, 0); err == nil {
+		syscall.Kill(got.Pid, syscall.SIGKILL)
+		t.Fatal("l'agent tourne encore après l'arrêt de Newton")
+	}
+	s, err := store.Open(filepath.Join(data, "newton.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	tk, _ := s.Ticket(1)
+	if tk.State != "failed" || !strings.Contains(tk.Error, "arrêt de Newton") {
+		t.Fatalf("%+v", tk)
+	}
+	if runs, _ := s.RunsByTicket(1); len(runs) != 1 || runs[0].Status != "failed" {
+		t.Fatalf("%+v", runs)
 	}
 }

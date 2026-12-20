@@ -33,7 +33,12 @@ var removedPrefixes = []string{"ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "C
 // Command construit la commande sans la lancer. environ est l'environnement hérité (os.Environ()).
 // L'entrée standard reste fermée.
 func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
-	args := []string{"-p", s.Prompt, "--model", s.Model,
+	prompt := s.Prompt
+	if strings.HasPrefix(prompt, "-") {
+		// Sans cela, le CLI lirait la consigne comme une option.
+		prompt = "\n" + prompt
+	}
+	args := []string{"-p", prompt, "--model", s.Model,
 		"--output-format", "stream-json", "--verbose",
 		"--setting-sources", "project", "--strict-mcp-config",
 		"--permission-mode", "acceptEdits", "--permission-prompts", "none",

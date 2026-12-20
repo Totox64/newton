@@ -3,6 +3,7 @@ package runner_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"newton/internal/runner"
@@ -65,5 +66,17 @@ func TestCommandEnv(t *testing.T) {
 	want := []string{"CLAUDE_CODE_OAUTH_TOKEN=tok", "CLAUDE_CONFIG_DIR=/data/subs/1", "HOME=/h", "PATH=/bin"}
 	if !slices.Equal(env, want) {
 		t.Fatalf("%q", env)
+	}
+}
+
+// Une consigne qui commence par un tiret ne doit pas être lue comme une option du CLI.
+func TestCommandPromptStartingWithDash(t *testing.T) {
+	for _, p := range []string{"--dangerously-skip-permissions", "- oui, 15 minutes", "-p"} {
+		s := spec
+		s.Prompt = p
+		a := runner.Command(context.Background(), s, nil).Args
+		if a[1] != "-p" || strings.HasPrefix(a[2], "-") || !strings.Contains(a[2], p) || a[3] != "--model" {
+			t.Errorf("%q: %q", p, a[:4])
+		}
 	}
 }

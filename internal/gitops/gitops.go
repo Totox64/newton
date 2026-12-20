@@ -4,21 +4,48 @@ package gitops
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 )
 
+// Timeout est la durée maximale d'une commande git. Un réseau bloqué ne doit pas bloquer un ticket.
+var Timeout = 5 * time.Minute
+
+// gitEnv prépare l'environnement de git pour qu'il n'attende jamais de saisie :
+// une demande d'identifiants, de phrase secrète ou de clé d'hôte doit échouer tout de suite.
+func gitEnv(environ []string) []string {
+	env := append([]string{}, environ...)
+	env = append(env, "GIT_TERMINAL_PROMPT=0")
+	for _, kv := range environ {
+		if strings.HasPrefix(kv, "GIT_SSH_COMMAND=") && kv != "GIT_SSH_COMMAND=" {
+			return env // réglage de l'utilisateur respecté
+		}
+	}
+	return append(env, "GIT_SSH_COMMAND=ssh -oBatchMode=yes")
+}
+
 func git(ctx context.Context, dir string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	// Jamais de question posée au terminal : une demande d'identifiants doit échouer tout de suite.
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = gitEnv(os.Environ())
+	// Groupe de processus propre : au dépassement du délai, ssh et les autres enfants de git sont arrêtés aussi.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 2 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("git %s : délai de %s dépassé", args[0], Timeout)
+		}
 		return "", fmt.Errorf("git %s : %w : %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
 	return strings.TrimSpace(stdout.String()), nil

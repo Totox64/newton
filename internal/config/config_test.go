@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"path/filepath"
 	"testing"
 
 	"newton/internal/config"
@@ -43,5 +44,19 @@ func TestLoadRejectsNonLoopback(t *testing.T) {
 		if _, err := config.Load([]string{"--addr", a}, env(map[string]string{"HOME": "/h"})); err == nil {
 			t.Fatalf("%s accepté", a)
 		}
+	}
+}
+
+// Un dossier de données relatif casserait les worktrees et le lancement du CLI.
+func TestLoadMakesDataDirAbsolute(t *testing.T) {
+	for _, args := range [][]string{{"--data", "./data"}, {"--data", "data"}} {
+		c, err := config.Load(args, env(map[string]string{"HOME": "/h"}))
+		if err != nil || !filepath.IsAbs(c.DataDir) || filepath.Base(c.DataDir) != "data" {
+			t.Fatalf("%v: %q %v", args, c.DataDir, err)
+		}
+	}
+	c, _ := config.Load(nil, env(map[string]string{"HOME": "/h", "NEWTON_DATA": "rel/newton"}))
+	if !filepath.IsAbs(c.DataDir) {
+		t.Fatal(c.DataDir)
 	}
 }

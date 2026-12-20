@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 
 	"newton/internal/runner"
 	"newton/internal/store"
@@ -29,7 +30,32 @@ type Deps struct {
 	DataDir string
 	// Clone clone un dépôt dans dir et renvoie sa branche par défaut.
 	Clone func(ctx context.Context, remoteURL, dir string) (defaultBranch string, err error)
+	// Tasks suit les actions du moteur lancées en arrière-plan. Nil : tâches sans arrêt groupé.
+	Tasks *Tasks
 }
+
+// Tasks suit les actions du moteur lancées en arrière-plan, pour les arrêter avec Newton.
+type Tasks struct {
+	ctx context.Context
+	wg  sync.WaitGroup
+}
+
+// NewTasks crée un suivi dont les actions s'arrêtent quand ctx est annulé.
+func NewTasks(ctx context.Context) *Tasks { return &Tasks{ctx: ctx} }
+
+// Go lance f sans la lier à la requête HTTP, qui se termine avant elle.
+func (t *Tasks) Go(what string, ticketID int64, f func(context.Context) error) {
+	t.wg.Add(1)
+	go func() {
+		defer t.wg.Done()
+		if err := f(t.ctx); err != nil {
+			slog.Warn(what, "ticket", ticketID, "erreur", err)
+		}
+	}()
+}
+
+// Wait attend la fin de toutes les actions lancées.
+func (t *Tasks) Wait() { t.wg.Wait() }
 
 //go:embed templates/*.html
 var templateFS embed.FS
@@ -44,6 +70,9 @@ type server struct {
 
 // New construit le routeur HTTP.
 func New(d Deps) http.Handler {
+	if d.Tasks == nil {
+		d.Tasks = NewTasks(context.Background())
+	}
 	s := &server{d: d, pages: map[string]*template.Template{}}
 	for _, page := range []string{"accueil", "ticket", "reglages"} {
 		s.pages[page] = template.Must(template.New("layout.html").Funcs(funcs).

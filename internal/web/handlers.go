@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -185,22 +184,13 @@ func (s *server) ticketState(w http.ResponseWriter, r *http.Request) {
 	}{t.Step, t.State})
 }
 
-// background lance une action du moteur sans la lier à la requête, qui se termine avant elle.
-func background(what string, ticketID int64, f func(context.Context) error) {
-	go func() {
-		if err := f(context.Background()); err != nil {
-			slog.Warn(what, "ticket", ticketID, "erreur", err)
-		}
-	}()
-}
-
 func (s *server) start(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.loadTicket(r)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	background("démarrage", t.ID, func(ctx context.Context) error { return s.d.Engine.Start(ctx, t.ID) })
+	s.d.Tasks.Go("démarrage", t.ID, func(ctx context.Context) error { return s.d.Engine.Start(ctx, t.ID) })
 	http.Redirect(w, r, "/tickets/"+strconv.FormatInt(t.ID, 10)+"?suivi=1", http.StatusSeeOther)
 }
 
@@ -215,7 +205,7 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 		s.renderTicket(w, r, http.StatusUnprocessableEntity, t, "La réponse est vide.")
 		return
 	}
-	background("réponse", t.ID, func(ctx context.Context) error { return s.d.Engine.Answer(ctx, t.ID, text) })
+	s.d.Tasks.Go("réponse", t.ID, func(ctx context.Context) error { return s.d.Engine.Answer(ctx, t.ID, text) })
 	http.Redirect(w, r, "/tickets/"+strconv.FormatInt(t.ID, 10)+"?suivi=1", http.StatusSeeOther)
 }
 

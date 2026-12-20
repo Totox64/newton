@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"newton/internal/gitops"
 )
@@ -94,5 +95,25 @@ func TestBranchName(t *testing.T) {
 		if got := gitops.BranchName(12, in); got != want {
 			t.Errorf("%q: %s", in, got)
 		}
+	}
+}
+
+// Un réseau bloqué ne doit pas laisser un ticket « en cours » indéfiniment.
+func TestGitTimeout(t *testing.T) {
+	old := gitops.Timeout
+	gitops.Timeout = 300 * time.Millisecond
+	defer func() { gitops.Timeout = old }()
+	t.Setenv("GIT_SSH_COMMAND", "sleep 30 #")
+	dir := filepath.Join(t.TempDir(), "repo")
+	start := time.Now()
+	_, err := gitops.Clone(context.Background(), "ssh://exemple.invalid/x.git", dir)
+	if err == nil || time.Since(start) > 5*time.Second {
+		t.Fatal(err, time.Since(start))
+	}
+	if !strings.Contains(err.Error(), "délai") {
+		t.Fatalf("l'erreur ne parle pas du délai : %v", err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("dossier laissé derrière")
 	}
 }

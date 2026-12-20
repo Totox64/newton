@@ -45,6 +45,12 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 			c.DataDir = filepath.Join(getenv("HOME"), ".local", "share", "newton")
 		}
 	}
+	// Les worktrees et le CLI sont lancés depuis d'autres dossiers : le chemin doit être absolu.
+	abs, err := filepath.Abs(c.DataDir)
+	if err != nil {
+		return Config{}, fmt.Errorf("dossier de données %q : %w", c.DataDir, err)
+	}
+	c.DataDir = abs
 	if c.Addr == "" {
 		c.Addr = defaultAddr
 	}
