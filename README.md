@@ -4,10 +4,10 @@ Newton est un orchestrateur local qui fait développer des applications par des 
 Chaque demande (feature ou bug) est un ticket, que des agents spécialisés font avancer d'étape en étape.
 Tu réponds à leurs questions et tu valides aux points d'arrêt.
 
-État actuel : socle 2/4. Un ticket créé dans le Backlog avance tout seul de la spécification à la recette,
-porté par six agents (Analyste, Designer, Architecte, Développeur, Relecteur, Testeur).
-L'ouverture de la pull request et la CI arrivent avec le socle 4/4 : pour l'instant, un ticket dont la recette
-est validée attend à l'étape « Intégration ».
+État actuel : socle 3/4. Un ticket créé dans le Backlog avance tout seul de la spécification à la recette,
+porté par six agents (Analyste, Designer, Architecte, Développeur, Relecteur, Testeur), et l'interface
+définitive est en place. L'ouverture de la pull request et la CI arrivent avec le socle 4/4 : pour l'instant,
+un ticket dont la recette est validée attend à l'étape « Intégration ».
 
 ## Prérequis
 
@@ -56,6 +56,20 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 - **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
   Après un arrêt brutal, les agents restés seuls sont arrêtés au démarrage suivant.
 - **Une seule instance** par dossier de données : une seconde refuse de démarrer.
+
+## Les écrans
+
+| Écran | Ce qu'on y fait |
+|---|---|
+| À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, tickets arrêtés. La liste à gauche, le détail et la réponse à droite. C'est l'accueil dès qu'il y a quelque chose à traiter. |
+| Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. C'est l'accueil quand rien ne t'attend. |
+| Kanban d'un projet | Une colonne par étape, une carte par ticket avec son état. On y crée les tickets et on y règle le mode autonome par défaut. |
+| Fiche d'un ticket | Les six parties en onglets, ouverte sur l'étape en cours. L'interrupteur « Autonome », le journal, et le menu « ⋯ » (pause, passer en premier, annuler). |
+| Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
+| Réglages (icône ⚙) | Les abonnements et leur quota. |
+
+Les pages se mettent à jour seules, environ toutes les 2 secondes, sans jamais écraser un texte en cours de saisie.
+Les parties écrites par les agents sont du Markdown : Newton l'affiche sans exécuter de HTML ni charger d'image extérieure.
 
 ## Données
 

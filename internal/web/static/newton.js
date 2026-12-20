@@ -16,9 +16,14 @@
     for (var i = 0; i < fields.length; i++) {
       if (fields[i].value !== fields[i].defaultValue) return true;
     }
-    var options = document.querySelectorAll("main option");
-    for (var j = 0; j < options.length; j++) {
-      if (options[j].selected !== options[j].defaultSelected) return true;
+    // Une liste est modifiée si son choix n'est plus celui d'origine (le premier, sauf indication contraire).
+    var selects = document.querySelectorAll("main select");
+    for (var j = 0; j < selects.length; j++) {
+      var original = 0;
+      for (var k = 0; k < selects[j].options.length; k++) {
+        if (selects[j].options[k].defaultSelected) original = k;
+      }
+      if (selects[j].selectedIndex !== original) return true;
     }
     return false;
   }
