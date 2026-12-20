@@ -66,6 +66,8 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /{$}", s.home)
+	mux.HandleFunc("GET /version", s.version)
+	mux.HandleFunc("GET /projets", s.projects)
 	mux.HandleFunc("POST /projets", s.addProject)
 	mux.HandleFunc("POST /projets/{id}/tickets", s.addTicket)
 	mux.HandleFunc("POST /projets/{id}/autonome", s.projectAutonomous)

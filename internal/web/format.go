@@ -88,6 +88,9 @@ func tokens(r store.Run) string {
 	return fmt.Sprintf("%d / %d", r.InputTokens+r.CacheReadTokens+r.CacheCreationTokens, r.OutputTokens)
 }
 
+// hour affiche l'heure d'un instant : "14:05".
+func hour(unix int64) string { return time.Unix(unix, 0).Format("15:04") }
+
 // clock affiche une heure de réinitialisation, ou un tiret si elle est inconnue.
 func clock(unix int64) string {
 	if unix == 0 {

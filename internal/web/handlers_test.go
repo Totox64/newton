@@ -115,7 +115,7 @@ func TestProjectAndTicketFlow(t *testing.T) {
 	if rec.Code != 303 || rec.Header().Get("Location") != "/tickets/1" {
 		t.Fatal(rec.Code, rec.Header())
 	}
-	if home := do(h, "GET", "/", nil).Body.String(); !strings.Contains(home, "boutique") || !strings.Contains(home, "/tickets/1") {
+	if home := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(home, "boutique") || !strings.Contains(home, "/tickets/1") {
 		t.Fatal(home)
 	}
 	body := do(h, "GET", "/tickets/1", nil).Body.String()
@@ -306,16 +306,16 @@ func TestTicketPageShowsErrorAndRuns(t *testing.T) {
 
 func TestHomeShowsStatesAndWarnings(t *testing.T) {
 	h, s, _, _ := app(t)
-	if b := do(h, "GET", "/", nil).Body.String(); !strings.Contains(b, "Aucun abonnement") {
+	if b := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(b, "Aucun abonnement") {
 		t.Fatal("avertissement absent")
 	}
 	s.CreateSubscription("a", "tok")
 	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
-	if b := do(h, "GET", "/", nil).Body.String(); !strings.Contains(b, "Quota atteint") || strings.Contains(b, "Aucun abonnement") {
+	if b := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(b, "Quota atteint") || strings.Contains(b, "Aucun abonnement") {
 		t.Fatal(b)
 	}
 	s.SetExhaustedUntil(1, time.Now().Add(-time.Hour).Unix())
-	if b := do(h, "GET", "/", nil).Body.String(); strings.Contains(b, "Quota atteint") {
+	if b := do(h, "GET", "/projets", nil).Body.String(); strings.Contains(b, "Quota atteint") {
 		t.Fatal("pause de quota passée encore affichée")
 	}
 	p, _ := s.CreateProject("p", "u", "main")
@@ -330,7 +330,7 @@ func TestHomeShowsStatesAndWarnings(t *testing.T) {
 		tk, _ := s.CreateTicket(p.ID, "feature", "t", "")
 		s.UpdateTicket(tk.ID, fn)
 	}
-	b := do(h, "GET", "/", nil).Body.String()
+	b := do(h, "GET", "/projets", nil).Body.String()
 	for label := range states {
 		if !strings.Contains(b, label) {
 			t.Errorf("état %q absent de l'accueil", label)
@@ -471,7 +471,7 @@ func TestRejectsCrossSitePost(t *testing.T) {
 func TestRejectsForeignHost(t *testing.T) {
 	h, _, _, _ := app(t)
 	for host, want := range map[string]int{"127.0.0.1:7777": 200, "localhost:7777": 200, "[::1]:7777": 200, "exemple.invalid": 403, "exemple.invalid:7777": 403} {
-		req := httptest.NewRequest("GET", "/", nil)
+		req := httptest.NewRequest("GET", "/reglages", nil)
 		req.Host = host
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)

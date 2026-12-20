@@ -29,14 +29,17 @@ type projectView struct {
 }
 
 type homeData struct {
-	Title    string
-	Error    string
+	chrome
 	Warning  string // un seul avertissement au plus : aucun abonnement, ou quota atteint
 	Projects []projectView
 }
 
 func (s *server) homeData(errMsg string) (homeData, error) {
-	data := homeData{Title: "Projets", Error: errMsg}
+	var data homeData
+	var err error
+	if data.chrome, _, err = s.frame("Projets", "projets", errMsg); err != nil {
+		return data, err
+	}
 	subs, err := s.d.Store.Subscriptions()
 	if err != nil {
 		return data, err
@@ -70,7 +73,35 @@ func (s *server) renderHome(w http.ResponseWriter, status int, errMsg string) {
 	s.render(w, status, "accueil", data)
 }
 
-func (s *server) home(w http.ResponseWriter, _ *http.Request) { s.renderHome(w, http.StatusOK, "") }
+// home envoie vers « À traiter » s'il y a quelque chose à traiter, sinon vers « Projets ».
+func (s *server) home(w http.ResponseWriter, r *http.Request) {
+	items, err := s.pending()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if len(items) > 0 {
+		http.Redirect(w, r, "/a-traiter", http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, "/projets", http.StatusFound)
+}
+
+func (s *server) projects(w http.ResponseWriter, _ *http.Request) { s.renderHome(w, http.StatusOK, "") }
+
+// version donne le compteur de changements de la base : les pages ouvertes le lisent pour se mettre à jour.
+func (s *server) version(w http.ResponseWriter, _ *http.Request) {
+	v, err := s.d.Store.Changes()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(struct {
+		V int64 `json:"v"`
+	}{v})
+}
 
 func (s *server) addProject(w http.ResponseWriter, r *http.Request) {
 	name, remote := strings.TrimSpace(r.FormValue("name")), strings.TrimSpace(r.FormValue("remote_url"))
@@ -181,8 +212,7 @@ type sectionView struct {
 }
 
 type ticketData struct {
-	Title      string
-	Error      string
+	chrome
 	Ticket     store.Ticket
 	Project    store.Project
 	Sections   []sectionView
@@ -214,7 +244,12 @@ func (s *server) loadTicket(r *http.Request) (store.Ticket, bool) {
 
 func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket, errMsg string) {
 	st := s.d.Store
-	data := ticketData{Title: t.Title, Error: errMsg, Ticket: t,
+	frame, _, err := s.frame(t.Title, "", errMsg)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	data := ticketData{chrome: frame, Ticket: t,
 		Gate1:    t.State == "validation" && t.Step == "specification",
 		Gate2:    t.State == "validation" && t.Step == "recette",
 		CanRetry: t.State == "failed",
@@ -417,8 +452,8 @@ func (s *server) cancel(w http.ResponseWriter, r *http.Request) {
 }
 
 type settingsData struct {
-	Title         string
-	Error, Notice string
+	chrome
+	Notice        string
 	Subscriptions []store.Subscription
 }
 
@@ -432,7 +467,12 @@ func (s *server) renderSettings(w http.ResponseWriter, status int, errMsg, notic
 	for i := range subs {
 		subs[i].Token = ""
 	}
-	s.render(w, status, "reglages", settingsData{Title: "Réglages", Error: errMsg, Notice: notice, Subscriptions: subs})
+	frame, _, err := s.frame("Réglages", "reglages", errMsg)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.render(w, status, "reglages", settingsData{chrome: frame, Notice: notice, Subscriptions: subs})
 }
 
 func (s *server) settings(w http.ResponseWriter, _ *http.Request) {

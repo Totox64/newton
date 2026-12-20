@@ -9,7 +9,13 @@
 <body>
 <header class="bar">
   <a class="brand" href="/">Newton</a>
-  <nav><a href="/">Projets</a><a href="/reglages">Réglages</a></nav>
+  <nav aria-label="Navigation principale">
+    <a class="tab{{if eq .Active "a-traiter"}} on{{end}}" href="/a-traiter">À traiter · {{.Pending}}</a>
+    <a class="tab{{if eq .Active "projets"}} on{{end}}" href="/projets">Projets</a>
+  </nav>
+  <span class="grow"></span>
+  <a class="sub {{.Sub.Class}}" href="/reglages" title="{{.Sub.Title}}"><span class="dot" aria-hidden="true"></span>{{.Sub.Label}}</a>
+  <a class="gear{{if eq .Active "reglages"}} on{{end}}" href="/reglages" title="Réglages" aria-label="Réglages">⚙</a>
 </header>
 <main>
 {{if .Error}}<p class="msg error" role="alert">{{.Error}}</p>{{end}}
