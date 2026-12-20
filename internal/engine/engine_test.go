@@ -4,298 +4,456 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
+	"time"
 
 	"newton/internal/agents"
 	"newton/internal/engine"
-	"newton/internal/gitops"
 	"newton/internal/runner"
 	"newton/internal/store"
 )
 
-// remote crée un dépôt nu avec un commit sur main et renvoie son chemin.
-func remote(t *testing.T) string {
-	t.Helper()
-	src, bare := t.TempDir(), filepath.Join(t.TempDir(), "remote.git")
-	run := func(dir string, args ...string) {
-		c := exec.Command("git", args...)
-		c.Dir = dir
-		c.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-		if out, err := c.CombinedOutput(); err != nil {
-			t.Fatalf("%v: %s", args, out)
-		}
-	}
-	run(src, "init", "-b", "main")
-	os.WriteFile(filepath.Join(src, "README.md"), []byte("x"), 0o644)
-	run(src, "add", ".")
-	run(src, "commit", "-m", "init")
-	run(src, "clone", "--bare", src, bare)
-	return bare
-}
-
-type fixture struct {
-	e     *engine.Engine
-	s     *store.Store
-	data  string
-	mu    sync.Mutex
-	calls []runner.Spec
-	next  []runner.Result
-}
-
-func setup(t *testing.T, results ...runner.Result) (*fixture, store.Ticket) {
-	t.Helper()
-	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	f := &fixture{s: s, data: data, next: results}
-	f.e = engine.New(engine.Deps{Store: s, DataDir: data, ClaudeBin: "claude", Run: func(_ context.Context, sp runner.Spec) (runner.Result, error) {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		f.calls = append(f.calls, sp)
-		r := f.next[0]
-		f.next = f.next[1:]
-		return r, nil
-	}})
-	if _, err := gitops.Clone(context.Background(), remote(t), filepath.Join(data, "repos", "boutique")); err != nil {
-		t.Fatal(err)
-	}
-	p, _ := s.CreateProject("boutique", "inutile", "main")
-	s.CreateSubscription("perso", "tok")
-	tk, _ := s.CreateTicket(p.ID, "feature", "Filtre par date", "Filtrer les commandes")
-	return f, tk
-}
-
-func done(section string) runner.Result {
-	return runner.Result{SessionID: "s1", DurationMS: 5672, CostUSD: 0.0027,
-		Usage:      runner.Usage{Input: 4, Output: 115, CacheRead: 34968, CacheCreation: 11308},
-		Quota:      &runner.Quota{Status: "allowed", FiveHour: runner.Window{Utilization: 0.05, ResetsAt: 1797810000}},
-		Structured: json.RawMessage(`{"status":"done","section":` + strconv.Quote(section) + `}`)}
-}
-
-func TestStartWritesSpec(t *testing.T) {
-	f, tk := setup(t, done("## Besoin\nFiltrer."))
-	if err := f.e.Start(context.Background(), tk.ID); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := f.s.Ticket(tk.ID)
-	if got.Step != "specification" || got.State != "done" || got.Branch != "newton/1-filtre-par-date" {
+func TestFullWorkflowWithGates(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	tk := b.ticket(t, "feature", "Filtre par date")
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.Step != "specification" || got.State != "validation" || got.Branch != "newton/1-filtre-par-date" || got.Agent != "" {
 		t.Fatalf("%+v", got)
 	}
-	if m, _ := f.s.Sections(tk.ID); m["spec"] != "## Besoin\nFiltrer." {
+	if m, _ := b.s.Sections(tk.ID); m["spec"] != "PARTIE" || m["architecture"] != "PARTIE" || len(m) != 2 {
 		t.Fatalf("%v", m)
 	}
-	sp := f.calls[0]
-	if sp.Model != "fable" || sp.Schema != agents.Schema || sp.Token != "tok" || sp.Resume != "" || sp.Binary != "claude" {
-		t.Fatalf("%+v", sp)
+	// La validation elle-même est une action de l'utilisateur (tâche 7) : on la simule ici.
+	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "developpement", "idle", "developpeur" })
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.Step != "recette" || got.State != "validation" {
+		t.Fatalf("%+v", got)
 	}
-	if sp.ConfigDir != filepath.Join(f.data, "subs", "1") || sp.WorkDir != filepath.Join(f.data, "worktrees", "boutique", "1") {
-		t.Fatalf("%+v", sp)
+	models := map[string]string{"analyste": "fable", "architecte": "opus", "developpeur": "sonnet", "relecteur": "opus", "testeur": "sonnet"}
+	wt := filepath.Join(b.data, "worktrees", "boutique", "1")
+	for agent, model := range models {
+		c := b.f.callsOf(agent)
+		if len(c) != 1 || c[0].Model != model || c[0].Schema != agents.Schema || c[0].WorkDir != wt || c[0].Token != "tok" {
+			t.Fatalf("%s: %d appels %+v", agent, len(c), c)
+		}
+		if !slices.Contains(c[0].Env, "NEWTON_TICKET=1") || !slices.Equal(c[0].AddDirs, []string{b.e.PiecesDir(1)}) {
+			t.Errorf("%s: %+v", agent, c[0])
+		}
+		def, _ := agents.Get(agent)
+		if c[0].SystemPrompt != def.Prompt || !slices.Equal(c[0].Tools, def.Tools) {
+			t.Errorf("%s: consignes ou outils d'un autre agent", agent)
+		}
 	}
-	if _, err := os.Stat(filepath.Join(sp.WorkDir, "README.md")); err != nil {
+	if len(b.f.callsOf("designer")) != 0 {
+		t.Fatal("designer lancé sans interface")
+	}
+	if fi, err := os.Stat(b.e.PiecesDir(1)); err != nil || !fi.IsDir() {
+		t.Fatal("dossier des pièces absent")
+	}
+	if _, err := os.Stat(filepath.Join(wt, "README.md")); err != nil {
 		t.Fatal("worktree absent")
 	}
-	if fi, _ := os.Stat(sp.ConfigDir); fi == nil || fi.Mode().Perm() != 0o700 {
-		t.Fatal("dossier d'abonnement")
-	}
-	if !strings.Contains(sp.Prompt, "Filtre par date") || !strings.Contains(sp.Prompt, "Filtrer les commandes") || !strings.Contains(sp.Prompt, "feature") {
-		t.Fatal(sp.Prompt)
-	}
-	if !strings.Contains(sp.SystemPrompt, "Tu es l'Analyste") || len(sp.Tools) == 0 {
-		t.Fatalf("consignes ou outils absents : %+v", sp.Tools)
-	}
-	runs, _ := f.s.RunsByTicket(tk.ID)
-	if len(runs) != 1 || runs[0].Status != "done" || runs[0].Agent != "analyste" || runs[0].OutputTokens != 115 || runs[0].CostUSD != 0.0027 || runs[0].SessionID != "s1" {
+	runs, _ := b.s.RunsByTicket(tk.ID)
+	if len(runs) != 5 || runs[0].Status != "done" || runs[0].CostUSD != 0.01 || runs[0].OutputTokens != 20 {
 		t.Fatalf("%+v", runs)
 	}
-	if sub, _ := f.s.Subscription(1); sub.FiveHourUtil != 0.05 || sub.QuotaStatus != "allowed" {
+	// Chaque agent reçoit la fiche écrite avant lui.
+	if p := b.f.callsOf("developpeur")[0].Prompt; !strings.Contains(p, "Fiche — Spec") || !strings.Contains(p, "Fiche — Architecture") {
+		t.Fatal("fiche absente de la consigne du développeur")
+	}
+}
+
+func TestBugUsesOpusForTheAnalyst(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.ticket(t, "bug", "Total faux")
+	b.drain()
+	if c := b.f.callsOf("analyste"); len(c) != 1 || c[0].Model != "opus" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestDesignerWhenUI(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.f.set("analyste", out(`,"touches_ui":true`))
+	tk := b.ticket(t, "feature", "Mode sombre")
+	b.drain()
+	if len(b.f.callsOf("designer")) != 1 {
+		t.Fatal("designer non lancé")
+	}
+	if m, _ := b.s.Sections(tk.ID); m["design"] != "PARTIE" {
+		t.Fatalf("%v", m)
+	}
+	if got, _ := b.s.Ticket(tk.ID); !got.TouchesUI || got.State != "validation" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Review Focus 2 : bascule de mode pendant le parcours.
+func TestAutonomousSkipsAndReleasesGates(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	tk := b.ticket(t, "feature", "A")
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "validation" {
+		t.Fatal(got.State)
+	}
+	b.s.SetProjectAutonomous(1, true) // le projet passe en autonome : le ticket en attente repart
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.Step != "integration" || got.State != "idle" {
+		t.Fatalf("%+v", got)
+	}
+	// Surcharge « non » sur un ticket : il s'arrête au point d'arrêt malgré le projet autonome.
+	no := false
+	tk2 := b.ticket(t, "feature", "B")
+	b.s.UpdateTicket(tk2.ID, func(x *store.Ticket) { x.Autonomous = &no })
+	b.drain()
+	if got, _ := b.s.Ticket(tk2.ID); got.Step != "specification" || got.State != "validation" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Review Focus 4 : boucle revue/recette.
+func TestReviewLoopStopsAtCap(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	b.f.set("relecteur", out(`,"verdict":"retour"`)) // toujours un retour
+	tk := b.ticket(t, "feature", "A")
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "failed" || !strings.Contains(got.Error, "Plafond de 3 allers-retours") {
+		t.Fatalf("%+v", got)
+	}
+	if n := len(b.f.callsOf("developpeur")); n != 4 {
+		t.Fatal("développeur lancé", n, "fois")
+	}
+	if n := len(b.f.callsOf("relecteur")); n != 4 {
+		t.Fatal("relecteur lancé", n, "fois")
+	}
+	// Le développeur reçoit la revue dans sa consigne.
+	if !strings.Contains(b.f.callsOf("developpeur")[1].Prompt, "Fiche — Revue") {
+		t.Fatal("revue absente de la consigne du développeur")
+	}
+}
+
+func TestRetryOnceThenStop(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.f.set("analyste", runner.Result{IsError: true, Text: "erreur passagère"})
+	tk := b.ticket(t, "feature", "A")
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "failed" || got.Error != "erreur passagère" || len(b.f.callsOf("analyste")) != 2 {
+		t.Fatalf("%+v, %d appels", got, len(b.f.callsOf("analyste")))
+	}
+	if m, _ := b.s.Sections(tk.ID); len(m) != 0 {
+		t.Fatal("fiche écrite malgré l'échec")
+	}
+	if runs, _ := b.s.RunsByTicket(tk.ID); len(runs) != 2 || runs[1].Status != "failed" || runs[1].Error != "erreur passagère" {
+		t.Fatalf("%+v", runs)
+	}
+	// Un résultat invalide suit le même chemin.
+	b2 := newBench(t)
+	b2.happy()
+	b2.f.set("relecteur", out("")) // pas de verdict
+	b2.s.SetProjectAutonomous(1, true)
+	tk2 := b2.ticket(t, "feature", "B")
+	b2.drain()
+	got2, _ := b2.s.Ticket(tk2.ID)
+	if got2.State != "failed" || !strings.Contains(got2.Error, "résultat de l'agent invalide") {
+		t.Fatalf("%+v", got2)
+	}
+	if m, _ := b2.s.Sections(tk2.ID); m["revue"] != "" {
+		t.Fatal("revue écrite malgré le résultat invalide")
+	}
+}
+
+func TestRunnerErrorFollowsRetryRule(t *testing.T) {
+	b := newBench(t)
+	e := engine.New(engine.Deps{Store: b.s, DataDir: b.data, Now: b.clock,
+		Run: func(context.Context, runner.Spec) (runner.Result, error) { return runner.Result{}, runner.ErrTimeout }})
+	tk := b.ticket(t, "feature", "A")
+	for e.Tick(context.Background()) > 0 {
+		e.Wait()
+	}
+	if got, _ := b.s.Ticket(tk.ID); got.State != "failed" || !strings.Contains(got.Error, "durée maximale") {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Review Focus 1 : quota atteint pendant une exécution.
+func TestQuotaPauseAndResume(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	reset := b.clock().Add(time.Hour).Unix()
+	b.f.set("analyste",
+		runner.Result{IsError: true, SessionID: "s-quota", Text: "You've hit your session limit", Quota: &runner.Quota{Status: "rejected", ResetsAt: reset}},
+		out(""))
+	tk := b.ticket(t, "feature", "A")
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "idle" || got.Retries != 0 || got.Error != "" {
+		t.Fatalf("un quota atteint n'est pas un échec : %+v", got)
+	}
+	if sub, _ := b.s.Subscription(1); sub.ExhaustedUntil != reset {
+		t.Fatalf("%+v", sub)
+	}
+	if runs, _ := b.s.RunsByTicket(tk.ID); len(runs) != 1 || runs[0].Status != "quota" || runs[0].SessionID != "s-quota" {
+		t.Fatalf("%+v", runs)
+	}
+	if n := b.e.Tick(context.Background()); n != 0 {
+		t.Fatal("exécution lancée pendant la pause de quota")
+	}
+	b.advance(2 * time.Hour) // l'heure de réinitialisation est passée
+	b.drain()
+	c := b.f.callsOf("analyste")
+	if len(c) != 2 || c[1].Resume != "s-quota" || !strings.Contains(c[1].Prompt, "Reprends") {
+		t.Fatalf("%+v", c)
+	}
+	if got, _ := b.s.Ticket(tk.ID); got.State != "validation" {
+		t.Fatalf("%+v", got)
+	}
+	// Sans heure de réinitialisation connue : nouvelle tentative 15 minutes plus tard.
+	b2 := newBench(t)
+	b2.happy()
+	b2.f.set("analyste", runner.Result{IsError: true, Text: "You've hit your weekly limit"})
+	b2.ticket(t, "feature", "B")
+	b2.drain()
+	if sub, _ := b2.s.Subscription(1); sub.ExhaustedUntil != b2.clock().Add(15*time.Minute).Unix() {
 		t.Fatalf("%+v", sub)
 	}
 }
 
-func TestStartBugUsesOpus(t *testing.T) {
-	f, _ := setup(t, done("x"))
-	bug, _ := f.s.CreateTicket(1, "bug", "Total faux", "d")
-	f.e.Start(context.Background(), bug.ID)
-	if f.calls[0].Model != "opus" {
-		t.Fatal(f.calls[0].Model)
-	}
-}
-
-// Review Focus 4 : double clic sur « Démarrer ».
-func TestStartConcurrentOnlyOneRun(t *testing.T) {
-	f, tk := setup(t, done("x"))
-	errs := make(chan error, 2)
-	for i := 0; i < 2; i++ {
-		go func() { errs <- f.e.Start(context.Background(), tk.ID) }()
-	}
-	a, b := <-errs, <-errs
-	if len(f.calls) != 1 {
-		t.Fatalf("%d exécutions", len(f.calls))
-	}
-	if errors.Is(a, engine.ErrBusy) == errors.Is(b, engine.ErrBusy) {
-		t.Fatal(a, b)
-	}
-}
-
-// Review Focus 3 : résultat d'agent absent ou invalide.
-func TestStartInvalidOutput(t *testing.T) {
-	for _, raw := range []string{``, `{"status":"done","section":"  "}`, `{"status":"autre"}`, `{"status":"question"}`, `pas du json`} {
-		f, tk := setup(t, runner.Result{SessionID: "s", Structured: json.RawMessage(raw)})
-		f.e.Start(context.Background(), tk.ID)
-		got, _ := f.s.Ticket(tk.ID)
-		if got.State != "failed" || !strings.Contains(got.Error, "résultat de l'agent invalide") {
-			t.Errorf("%q: %+v", raw, got)
-		}
-		if m, _ := f.s.Sections(tk.ID); len(m) != 0 {
-			t.Errorf("%q: fiche écrite", raw)
-		}
-		if runs, _ := f.s.RunsByTicket(tk.ID); len(runs) != 1 || runs[0].Status != "failed" {
-			t.Errorf("%q: %+v", raw, runs)
-		}
-	}
-}
-
-// Review Focus 1 : token invalide ou expiré.
-func TestStartAgentError(t *testing.T) {
-	f, tk := setup(t, runner.Result{IsError: true, Text: "Not logged in · Please run /login"})
-	f.e.Start(context.Background(), tk.ID)
-	got, _ := f.s.Ticket(tk.ID)
-	if got.State != "failed" || !strings.Contains(got.Error, "Not logged in") {
+func TestQuestionStopsTicket(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.f.set("analyste", runner.Result{SessionID: "s1", Structured: json.RawMessage(`{"status":"question","question":"15 minutes ?"}`)})
+	tk := b.ticket(t, "feature", "A")
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "question" || got.Agent != "analyste" {
 		t.Fatalf("%+v", got)
 	}
-	if ok, _ := f.s.Claim(tk.ID, "idle", "failed"); !ok {
-		t.Fatal("ticket non relançable")
+	if q, ok, _ := b.s.OpenQuestion(tk.ID); !ok || q.Text != "15 minutes ?" {
+		t.Fatalf("%+v", q)
 	}
-}
-
-func TestStartRunnerError(t *testing.T) {
-	data := t.TempDir()
-	s, _ := store.Open(filepath.Join(data, "newton.db"))
-	defer s.Close()
-	gitops.Clone(context.Background(), remote(t), filepath.Join(data, "repos", "p"))
-	p, _ := s.CreateProject("p", "u", "main")
-	s.CreateSubscription("a", "tok")
-	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
-	e := engine.New(engine.Deps{Store: s, DataDir: data, Run: func(context.Context, runner.Spec) (runner.Result, error) {
-		return runner.Result{}, runner.ErrTimeout
-	}})
-	e.Start(context.Background(), tk.ID)
-	got, _ := s.Ticket(tk.ID)
-	if got.State != "failed" || !strings.Contains(got.Error, "durée maximale") {
-		t.Fatalf("%+v", got)
-	}
-	if runs, _ := s.RunsByTicket(tk.ID); len(runs) != 1 || runs[0].Status != "failed" {
+	if runs, _ := b.s.RunsByTicket(tk.ID); len(runs) != 1 || runs[0].Status != "question" {
 		t.Fatalf("%+v", runs)
 	}
 }
 
-func TestStartWithoutSubscription(t *testing.T) {
+// Review Focus 5 : charge.
+func TestNeverMoreThanTwoAgentsNorThreeInProgress(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	for i := 0; i < 6; i++ {
+		b.ticket(t, "feature", fmt.Sprintf("T%d", i))
+	}
+	release := b.f.hold()
+	if n := b.e.Tick(context.Background()); n != 2 {
+		t.Fatal("lancés :", n)
+	}
+	if n := b.e.Tick(context.Background()); n != 0 {
+		t.Fatal("troisième agent lancé")
+	}
+	release()
+	for i := 0; i < 500; i++ { // on avance pas à pas en vérifiant la limite de tickets en cours
+		b.e.Wait()
+		inProgress := 0
+		all, _ := b.s.ActiveTickets()
+		for _, x := range all {
+			if x.Step != "backlog" && x.Step != "integration" {
+				inProgress++
+			}
+		}
+		if inProgress > 3 {
+			t.Fatal("tickets en cours :", inProgress)
+		}
+		if b.e.Tick(context.Background()) == 0 {
+			break
+		}
+	}
+	b.e.Wait()
+	if b.f.peak > 2 {
+		t.Fatal("agents simultanés :", b.f.peak)
+	}
+	all, _ := b.s.ActiveTickets()
+	for _, x := range all {
+		if x.Step != "integration" {
+			t.Fatalf("ticket resté en route : %+v", x)
+		}
+	}
+}
+
+func TestPausedTicketWaits(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	tk := b.ticket(t, "feature", "A")
+	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = true })
+	b.drain()
+	if len(b.f.all()) != 0 {
+		t.Fatal("ticket en pause lancé")
+	}
+}
+
+func TestNoSubscriptionStartsNothing(t *testing.T) {
 	data := t.TempDir()
 	s, _ := store.Open(filepath.Join(data, "newton.db"))
 	defer s.Close()
 	p, _ := s.CreateProject("p", "u", "main")
 	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
 	e := engine.New(engine.Deps{Store: s, DataDir: data, Run: func(context.Context, runner.Spec) (runner.Result, error) {
-		t.Fatal("ne doit pas lancer")
+		t.Error("ne doit pas lancer")
 		return runner.Result{}, nil
 	}})
-	e.Start(context.Background(), tk.ID)
-	if got, _ := s.Ticket(tk.ID); got.State != "failed" || got.Error != "aucun abonnement configuré" {
+	if n := e.Tick(context.Background()); n != 0 {
+		t.Fatal(n)
+	}
+	if got, _ := s.Ticket(tk.ID); got.State != "idle" || got.Step != "backlog" {
 		t.Fatalf("%+v", got)
 	}
 }
 
-func TestStartMissingClone(t *testing.T) {
-	data := t.TempDir()
-	s, _ := store.Open(filepath.Join(data, "newton.db"))
-	defer s.Close()
-	p, _ := s.CreateProject("fantome", "u", "main")
-	s.CreateSubscription("a", "tok")
-	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
-	e := engine.New(engine.Deps{Store: s, DataDir: data, Run: func(context.Context, runner.Spec) (runner.Result, error) {
-		t.Fatal("ne doit pas lancer")
-		return runner.Result{}, nil
-	}})
-	e.Start(context.Background(), tk.ID)
-	if got, _ := s.Ticket(tk.ID); got.State != "failed" || got.Error == "" {
+func TestShutdownMakesTicketIdle(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.f.hold()
+	tk := b.ticket(t, "feature", "A")
+	ctx, cancel := context.WithCancel(context.Background())
+	b.e.Tick(ctx)
+	deadline := time.Now().Add(5 * time.Second)
+	for len(b.f.all()) == 0 { // l'agent doit être en train de travailler
+		if time.Now().After(deadline) {
+			t.Fatal("agent non démarré")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	b.e.Wait()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "idle" || got.Retries != 0 || got.Error != "" {
 		t.Fatalf("%+v", got)
 	}
-}
-
-func TestQuestionThenAnswer(t *testing.T) {
-	q := runner.Result{SessionID: "s1", Structured: json.RawMessage(`{"status":"question","question":"15 minutes ?"}`)}
-	f, tk := setup(t, q, done("## Besoin\nOK"))
-	f.e.Start(context.Background(), tk.ID)
-	if got, _ := f.s.Ticket(tk.ID); got.State != "question" {
-		t.Fatal(got.State)
-	}
-	if oq, ok, _ := f.s.OpenQuestion(tk.ID); !ok || oq.Text != "15 minutes ?" {
-		t.Fatalf("%+v", oq)
-	}
-	if err := f.e.Answer(context.Background(), tk.ID, "oui, 15 minutes"); err != nil {
-		t.Fatal(err)
-	}
-	sp := f.calls[1]
-	if sp.Resume != "s1" || sp.Prompt != "oui, 15 minutes" || sp.ConfigDir != f.calls[0].ConfigDir || sp.Model != "fable" ||
-		sp.WorkDir != f.calls[0].WorkDir || sp.Schema != agents.Schema {
-		t.Fatalf("%+v", sp)
-	}
-	if got, _ := f.s.Ticket(tk.ID); got.State != "done" {
-		t.Fatal(got.State)
-	}
-	if m, _ := f.s.Sections(tk.ID); m["spec"] != "## Besoin\nOK" {
-		t.Fatalf("%v", m)
-	}
-	if _, ok, _ := f.s.OpenQuestion(tk.ID); ok {
-		t.Fatal("question encore ouverte")
-	}
-	if runs, _ := f.s.RunsByTicket(tk.ID); len(runs) != 2 || runs[0].Status != "question" || runs[1].Status != "done" {
+	if runs, _ := b.s.RunsByTicket(tk.ID); len(runs) != 1 || runs[0].Status != "interrupted" {
 		t.Fatalf("%+v", runs)
 	}
-	if err := f.e.Answer(context.Background(), tk.ID, "encore"); !errors.Is(err, engine.ErrBusy) {
-		t.Fatal(err)
+}
+
+// Un arrêt pendant la préparation git du ticket n'est pas un échec : la relance reste disponible.
+func TestShutdownDuringPreparation(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	tk := b.ticket(t, "feature", "A")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	b.e.Tick(ctx)
+	b.e.Wait()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "idle" || got.Retries != 0 {
+		t.Fatalf("%+v", got)
+	}
+	if len(b.f.all()) != 0 {
+		t.Fatal("agent lancé malgré l'arrêt")
 	}
 }
 
-func TestRecover(t *testing.T) {
-	f, tk := setup(t)
-	f.s.Claim(tk.ID, "idle")
-	f.s.StartRun(tk.ID, 1, "analyste", "fable")
-	if err := f.e.Recover(); err != nil {
+func TestPanicIsContained(t *testing.T) {
+	b := newBench(t)
+	e := engine.New(engine.Deps{Store: b.s, DataDir: b.data, Now: b.clock,
+		Run: func(context.Context, runner.Spec) (runner.Result, error) { panic("boum") }})
+	tk := b.ticket(t, "feature", "A")
+	e.Tick(context.Background())
+	e.Wait()
+	if got, _ := b.s.Ticket(tk.ID); got.State == "running" || !strings.Contains(got.Error, "erreur interne") {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestGitFailureFollowsRetryRule(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	p, _ := b.s.CreateProject("fantome", "u", "main") // jamais cloné
+	tk, _ := b.s.CreateTicket(p.ID, "bug", "t", "d")
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "failed" || !strings.Contains(got.Error, "git") || got.Step != "backlog" {
+		t.Fatalf("%+v", got)
+	}
+	if len(b.f.all()) != 0 {
+		t.Fatal("CLI lancé malgré l'échec de git")
+	}
+}
+
+func TestRunLoopStopsCleanly(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.ticket(t, "feature", "A")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { b.e.Run(ctx); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if g, _ := b.s.Ticket(1); g.State == "validation" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("la boucle n'a pas fait avancer le ticket")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("la boucle ne s'arrête pas")
+	}
+}
+
+func TestRecoverMakesTicketsIdle(t *testing.T) {
+	b := newBench(t)
+	tk := b.ticket(t, "feature", "A")
+	b.s.Claim(tk.ID, "idle")
+	b.s.StartRun(tk.ID, 1, "analyste", "fable")
+	if err := b.e.Recover(); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := f.s.Ticket(tk.ID); got.State != "failed" {
+	if got, _ := b.s.Ticket(tk.ID); got.State != "idle" {
 		t.Fatal(got.State)
 	}
 }
 
 func TestSubscriptionTrial(t *testing.T) {
-	f, _ := setup(t, runner.Result{Text: "OK", Quota: &runner.Quota{Status: "allowed", SevenDay: runner.Window{Utilization: 0.4, ResetsAt: 1798308000}}})
-	r, err := f.e.TestSubscription(context.Background(), 1)
+	b := newBench(t)
+	b.s.SetExhaustedUntil(1, b.clock().Add(time.Hour).Unix())
+	b.f.set("", runner.Result{Text: "OK", Quota: &runner.Quota{Status: "allowed", SevenDay: runner.Window{Utilization: 0.4, ResetsAt: 1798308000}}})
+	r, err := b.e.TestSubscription(context.Background(), 1)
 	if err != nil || r.Text != "OK" {
 		t.Fatal(r, err)
 	}
-	sp := f.calls[0]
+	sp := b.f.all()[0]
 	if sp.Model != "haiku" || sp.Prompt != "Réponds seulement OK" || sp.Schema != "" || len(sp.Tools) != 0 || sp.Token != "tok" ||
-		sp.ConfigDir != filepath.Join(f.data, "subs", "1") {
+		sp.ConfigDir != filepath.Join(b.data, "subs", "1") {
 		t.Fatalf("%+v", sp)
 	}
-	if strings.HasPrefix(sp.WorkDir, filepath.Join(f.data, "worktrees")) || sp.WorkDir == "" {
+	if strings.HasPrefix(sp.WorkDir, filepath.Join(b.data, "worktrees")) || sp.WorkDir == "" {
 		t.Fatalf("dossier de travail : %s", sp.WorkDir)
 	}
-	if sub, _ := f.s.Subscription(1); sub.SevenDayUtil != 0.4 || sub.SevenDayResetsAt != 1798308000 {
+	sub, _ := b.s.Subscription(1)
+	if sub.SevenDayUtil != 0.4 || sub.SevenDayResetsAt != 1798308000 {
 		t.Fatalf("%+v", sub)
 	}
-	if _, err := f.e.TestSubscription(context.Background(), 99); !errors.Is(err, store.ErrNotFound) {
+	// Un essai réussi prouve que le quota est de nouveau disponible.
+	if sub.ExhaustedUntil != 0 {
+		t.Fatalf("pause de quota non levée : %+v", sub)
+	}
+	if _, err := b.e.TestSubscription(context.Background(), 99); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal(err)
 	}
 }

@@ -103,6 +103,7 @@ func (s *Store) Claim(id int64, from ...string) (bool, error) {
 
 // UpdateTicket relit le ticket, applique fn et enregistre le résultat, dans une transaction.
 // fn ne peut pas changer l'identité du ticket (projet, type, titre, description).
+// fn ne doit pas appeler la base : la transaction tient la seule connexion.
 func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -127,13 +128,6 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 		return Ticket{}, err
 	}
 	return t, tx.Commit()
-}
-
-// SetTicket fixe l'étape, l'état, la branche et l'erreur d'un ticket.
-// Gardé pour l'ancien moteur ; UpdateTicket le remplace.
-func (s *Store) SetTicket(id int64, step, state, branch, errMsg string) error {
-	_, err := s.UpdateTicket(id, func(t *Ticket) { t.Step, t.State, t.Branch, t.Error = step, state, branch, errMsg })
-	return err
 }
 
 // MoveFirst place le ticket en tête des tickets de son projet.

@@ -84,19 +84,6 @@ func TestTicketLifecycleAndClaim(t *testing.T) {
 	}
 }
 
-func TestSetTicket(t *testing.T) {
-	s := open(t)
-	p, _ := s.CreateProject("p", "u", "main")
-	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
-	if err := s.SetTicket(tk.ID, "specification", "failed", "newton/1-t", "boum"); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := s.Ticket(tk.ID)
-	if got.Step != "specification" || got.State != "failed" || got.Branch != "newton/1-t" || got.Error != "boum" {
-		t.Fatalf("%+v", got)
-	}
-}
-
 func TestSectionsUpsert(t *testing.T) {
 	s := open(t)
 	p, _ := s.CreateProject("p", "u", "main")
@@ -138,24 +125,22 @@ func TestRunOutcomeAndQuota(t *testing.T) {
 	}
 }
 
-// Review Focus 2 : Newton redémarré pendant une exécution.
-func TestInterruptRunning(t *testing.T) {
+// Newton redémarré pendant une exécution : le ticket repartira seul.
+func TestInterruptRunningMakesIdle(t *testing.T) {
 	s := open(t)
 	p, _ := s.CreateProject("p", "u", "main")
 	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
 	sub, _ := s.CreateSubscription("a", "tok")
 	s.Claim(tk.ID, "idle")
 	r, _ := s.StartRun(tk.ID, sub.ID, "analyste", "opus")
-	n, err := s.InterruptRunning()
-	if err != nil || n != 1 {
-		t.Fatal(n, err)
+	if n, _ := s.InterruptRunning(); n != 1 {
+		t.Fatal(n)
+	}
+	if g, _ := s.Ticket(tk.ID); g.State != "idle" || g.Error != "" {
+		t.Fatalf("%+v", g)
 	}
 	if g, _ := s.Run(r.ID); g.Status != "interrupted" {
 		t.Fatal(g.Status)
-	}
-	g, _ := s.Ticket(tk.ID)
-	if g.State != "failed" || g.Error != "interrompu par un redémarrage de Newton" {
-		t.Fatalf("%+v", g)
 	}
 	if n, _ := s.InterruptRunning(); n != 0 {
 		t.Fatal("second passage :", n)

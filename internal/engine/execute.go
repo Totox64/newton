@@ -1,0 +1,242 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+
+	"newton/internal/agents"
+	"newton/internal/gitops"
+	"newton/internal/runner"
+	"newton/internal/store"
+	"newton/internal/workflow"
+)
+
+// resumePrompt est la consigne donnée à un agent dont l'exécution a été coupée par le quota.
+const resumePrompt = "Reprends là où tu t'es arrêté."
+
+// execute fait travailler un agent sur un ticket déjà pris (état "running"), puis applique son résultat.
+func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscription) {
+	st := e.d.Store
+	// update applique une transition au ticket. fn ne doit pas appeler la base.
+	update := func(fn func(store.Ticket) store.Ticket) {
+		st.UpdateTicket(ticketID, func(x *store.Ticket) { *x = fn(*x) })
+	}
+	fail := func(msg string) {
+		update(func(t store.Ticket) store.Ticket {
+			if ctx.Err() != nil {
+				// Newton s'arrête ou le ticket est annulé : ce n'est pas un échec de l'agent.
+				t.State = "idle"
+				return t
+			}
+			return workflow.Failed(t, msg)
+		})
+	}
+	// Filet : quoi qu'il arrive, un ticket ne reste pas « en cours » après la fin de son exécution.
+	defer func() {
+		if r := recover(); r != nil {
+			update(func(t store.Ticket) store.Ticket {
+				if t.State != "running" {
+					return t
+				}
+				return workflow.Failed(t, fmt.Sprintf("erreur interne : %v", r))
+			})
+		}
+	}()
+
+	t, err := st.Ticket(ticketID)
+	if err != nil {
+		return
+	}
+	p, err := st.Project(t.ProjectID)
+	if err != nil {
+		fail("projet introuvable")
+		return
+	}
+	wt := e.worktreeDir(p, t.ID)
+
+	if t.Step == "backlog" {
+		branch := gitops.BranchName(t.ID, t.Title)
+		if err := gitops.Fetch(ctx, e.repoDir(p)); err != nil {
+			fail(err.Error())
+			return
+		}
+		if err := gitops.AddWorktree(ctx, e.repoDir(p), wt, branch, p.DefaultBranch); err != nil {
+			fail(err.Error())
+			return
+		}
+		if t, err = st.UpdateTicket(ticketID, func(x *store.Ticket) {
+			*x = workflow.Start(*x)
+			x.Branch = branch
+		}); err != nil {
+			return
+		}
+	}
+
+	agent := t.Agent
+	def, err := agents.Get(agent)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	configDir, err := e.ensureSubDir(sub.ID)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	pieces := e.PiecesDir(t.ID)
+	if err := os.MkdirAll(pieces, 0o755); err != nil {
+		fail(err.Error())
+		return
+	}
+	model := agents.DefaultModel(agent, t.Kind)
+	spec := runner.Spec{
+		Binary: e.d.ClaudeBin, WorkDir: wt, ConfigDir: configDir, Token: sub.Token,
+		Model: model, SystemPrompt: def.Prompt, Schema: agents.Schema, Tools: def.Tools,
+		AddDirs: []string{pieces},
+		Env:     []string{"NEWTON_AGENT=" + agent, "NEWTON_TICKET=" + strconv.FormatInt(t.ID, 10)},
+	}
+	if err := e.fillPrompt(&spec, p, t); err != nil {
+		fail(err.Error())
+		return
+	}
+
+	run, err := st.StartRun(t.ID, sub.ID, agent, model)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	res, runErr := e.d.Run(ctx, spec)
+	e.recordQuota(sub.ID, res)
+	outcome := store.RunOutcome{
+		SessionID: res.SessionID, DurationMS: res.DurationMS, CostUSD: res.CostUSD,
+		InputTokens: res.Usage.Input, OutputTokens: res.Usage.Output,
+		CacheReadTokens: res.Usage.CacheRead, CacheCreationTokens: res.Usage.CacheCreation,
+	}
+	finish := func(status, msg string) {
+		outcome.Error = msg
+		st.FinishRun(run.ID, status, outcome)
+	}
+	idle := func(t store.Ticket) store.Ticket {
+		t.State = "idle"
+		return t
+	}
+
+	// Ticket annulé pendant l'exécution : rien n'est écrit dans la fiche, et son espace de travail est supprimé.
+	if cur, err := st.Ticket(ticketID); err == nil && cur.Archived {
+		finish("interrupted", "")
+		e.removeWorkspace(p, cur)
+		update(idle)
+		return
+	}
+
+	switch {
+	case errors.Is(runErr, runner.ErrCanceled):
+		// Newton s'arrête : le ticket repartira au prochain démarrage.
+		finish("interrupted", "")
+		update(idle)
+	case runErr == nil && res.QuotaExhausted():
+		// Quota atteint : ce n'est pas un échec. Rien ne démarre avant la réinitialisation.
+		until := e.d.Now().Add(quotaRetry).Unix()
+		if res.Quota != nil && res.Quota.ResetsAt > e.d.Now().Unix() {
+			until = res.Quota.ResetsAt
+		}
+		st.SetExhaustedUntil(sub.ID, until)
+		finish("quota", res.Text)
+		update(idle)
+	case runErr != nil:
+		finish("failed", runErr.Error())
+		fail(runErr.Error())
+	case res.IsError:
+		msg := res.Text
+		if msg == "" {
+			msg = "le CLI a signalé une erreur sans message"
+		}
+		finish("failed", msg)
+		fail(msg)
+	default:
+		e.applyOutcome(p, ticketID, agent, run.ID, res, finish, fail, update)
+	}
+}
+
+// applyOutcome applique le résultat structuré rendu par l'agent.
+func (e *Engine) applyOutcome(p store.Project, ticketID int64, agent string, runID int64, res runner.Result,
+	finish func(status, msg string), fail func(string), update func(func(store.Ticket) store.Ticket)) {
+	st := e.d.Store
+	o, err := parseOutcome(res.Structured)
+	if err != nil {
+		err = fmt.Errorf("%w : %v", workflow.ErrBadOutcome, err)
+	} else {
+		err = workflow.Check(agent, o)
+	}
+	if err != nil {
+		finish("failed", err.Error())
+		fail(err.Error())
+		return
+	}
+	if o.Status == "question" {
+		if _, err := st.AskQuestion(ticketID, runID, o.Question); err != nil {
+			finish("failed", err.Error())
+			fail(err.Error())
+			return
+		}
+		finish("question", "")
+		update(func(t store.Ticket) store.Ticket {
+			t.State = "question"
+			return t
+		})
+		return
+	}
+	if err := st.PutSection(ticketID, workflow.PartOf(agent), o.Section); err != nil {
+		finish("failed", err.Error())
+		fail(err.Error())
+		return
+	}
+	finish("done", "")
+	// Le réglage du projet est relu à cet instant : il a pu changer pendant l'exécution.
+	if fresh, err := st.Project(p.ID); err == nil {
+		p = fresh
+	}
+	update(func(t store.Ticket) store.Ticket { return workflow.Done(t, o, workflow.Autonomous(t, p)) })
+}
+
+// fillPrompt choisit entre reprendre la session précédente de l'agent et partir d'une consigne neuve.
+func (e *Engine) fillPrompt(spec *runner.Spec, p store.Project, t store.Ticket) error {
+	st := e.d.Store
+	if last, ok, err := st.LastRun(t.ID); err != nil {
+		return err
+	} else if ok && last.Agent == t.Agent && last.SessionID != "" {
+		switch last.Status {
+		case "question":
+			// L'agent attendait une réponse : on la lui donne dans sa session.
+			if q, found, _ := st.QuestionByRun(last.ID); found && q.Answer != "" {
+				spec.Resume, spec.Prompt = last.SessionID, q.Answer
+				return nil
+			}
+		case "quota":
+			spec.Resume, spec.Prompt = last.SessionID, resumePrompt
+			return nil
+		}
+	}
+	sections, err := st.Sections(t.ID)
+	if err != nil {
+		return err
+	}
+	qa, err := st.AnsweredQuestions(t.ID)
+	if err != nil {
+		return err
+	}
+	spec.Prompt = BuildPrompt(Brief{Project: p, Ticket: t, Agent: t.Agent, Sections: sections, QA: qa, PiecesDir: e.PiecesDir(t.ID)})
+	return nil
+}
+
+// removeWorkspace supprime le worktree et la branche d'un ticket, s'il en a.
+func (e *Engine) removeWorkspace(p store.Project, t store.Ticket) error {
+	if t.Branch == "" {
+		return nil
+	}
+	// Contexte neuf : celui de l'exécution est déjà annulé quand on nettoie après elle.
+	return gitops.RemoveWorktree(context.Background(), e.repoDir(p), e.worktreeDir(p, t.ID), t.Branch)
+}
