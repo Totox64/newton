@@ -2,6 +2,7 @@ package runner_test
 
 import (
 	"context"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -16,21 +17,46 @@ var spec = runner.Spec{
 }
 
 func TestCommandArgs(t *testing.T) {
-	c := runner.Command(context.Background(), spec, nil)
-	want := []string{"claude", "-p", "consigne", "--model", "fable",
+	s := spec
+	s.AddDirs = []string{"/data/pieces/7"}
+	s.Env = []string{"NEWTON_AGENT=analyste", "NEWTON_TICKET=7"}
+	c := runner.Command(context.Background(), s, []string{"PATH=/bin"})
+	want := []string{"claude", "-p", "--model", "fable",
 		"--output-format", "stream-json", "--verbose",
 		"--setting-sources", "project", "--strict-mcp-config",
 		"--permission-mode", "acceptEdits", "--permission-prompts", "none",
-		"--allowedTools", "Bash", "--tools", "Read,Bash",
+		"--allowedTools", "Bash", "--tools", "Read,Bash", "--add-dir", "/data/pieces/7",
 		"--append-system-prompt", "règles", "--json-schema", `{"type":"object"}`}
 	if !slices.Equal(c.Args, want) {
 		t.Fatalf("%q", c.Args)
 	}
-	if c.Dir != "/wt" || c.Stdin != nil {
-		t.Fatalf("dir=%s stdin=%v", c.Dir, c.Stdin)
+	if c.Dir != "/wt" || slices.Contains(c.Args, "--bare") {
+		t.Fatalf("dir=%s args=%q", c.Dir, c.Args)
 	}
-	if slices.Contains(c.Args, "--bare") {
-		t.Fatal("--bare interdit")
+	// La consigne passe par l'entrée standard, jamais par les arguments.
+	b, _ := io.ReadAll(c.Stdin)
+	if string(b) != "consigne" || slices.Contains(c.Args, "consigne") {
+		t.Fatalf("stdin=%q", b)
+	}
+	for _, kv := range []string{"NEWTON_AGENT=analyste", "NEWTON_TICKET=7", "PATH=/bin", "CLAUDE_CODE_OAUTH_TOKEN=tok"} {
+		if !slices.Contains(c.Env, kv) {
+			t.Errorf("%s absent", kv)
+		}
+	}
+}
+
+// Ni la taille ni un tiret initial de la consigne ne doivent atteindre les arguments.
+func TestCommandLargeDashPrompt(t *testing.T) {
+	s := spec
+	s.Prompt = "--dangerously-skip-permissions " + strings.Repeat("x", 300_000)
+	c := runner.Command(context.Background(), s, nil)
+	for _, a := range c.Args {
+		if len(a) > 10_000 || strings.Contains(a, "dangerously") {
+			t.Fatal("la consigne est dans les arguments")
+		}
+	}
+	if b, _ := io.ReadAll(c.Stdin); string(b) != s.Prompt {
+		t.Fatal("consigne tronquée ou modifiée")
 	}
 }
 
@@ -66,17 +92,5 @@ func TestCommandEnv(t *testing.T) {
 	want := []string{"CLAUDE_CODE_OAUTH_TOKEN=tok", "CLAUDE_CONFIG_DIR=/data/subs/1", "HOME=/h", "PATH=/bin"}
 	if !slices.Equal(env, want) {
 		t.Fatalf("%q", env)
-	}
-}
-
-// Une consigne qui commence par un tiret ne doit pas être lue comme une option du CLI.
-func TestCommandPromptStartingWithDash(t *testing.T) {
-	for _, p := range []string{"--dangerously-skip-permissions", "- oui, 15 minutes", "-p"} {
-		s := spec
-		s.Prompt = p
-		a := runner.Command(context.Background(), s, nil).Args
-		if a[1] != "-p" || strings.HasPrefix(a[2], "-") || !strings.Contains(a[2], p) || a[3] != "--model" {
-			t.Errorf("%q: %q", p, a[:4])
-		}
 	}
 }

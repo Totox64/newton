@@ -87,3 +87,37 @@ func TestParseLongLine(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Review Focus 1 : quota atteint pendant une exécution.
+func TestParseQuotaExhausted(t *testing.T) {
+	r, err := parse(t, "quota.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.QuotaExhausted() || r.Quota.Type != "five_hour" || r.Quota.ResetsAt != 1797810000 || r.SessionID == "" {
+		t.Fatalf("%+v", r.Quota)
+	}
+	ok, _ := parse(t, "ok.jsonl")
+	if ok.QuotaExhausted() || ok.Quota.ResetsAt != 1797810000 || ok.Quota.Type != "five_hour" {
+		t.Fatalf("%+v", ok.Quota)
+	}
+	// Sans événement de quota, le texte du CLI suffit.
+	in := `{"type":"result","is_error":true,"result":"You've hit your weekly limit · resets Mon 9am","session_id":"s"}`
+	if r, _ := runner.ParseStream(strings.NewReader(in)); !r.QuotaExhausted() {
+		t.Fatal("texte non reconnu")
+	}
+	nl, _ := parse(t, "not-logged-in.jsonl")
+	if nl.QuotaExhausted() {
+		t.Fatal("une erreur de connexion n'est pas un quota atteint")
+	}
+	// Un avertissement de quota avec un résultat réussi n'est pas un quota atteint.
+	warn := `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning"}}` + "\n" + `{"type":"result","is_error":false,"result":"ok","session_id":"s"}`
+	if r, _ := runner.ParseStream(strings.NewReader(warn)); r.QuotaExhausted() {
+		t.Fatal("avertissement pris pour un quota atteint")
+	}
+	// Un agent qui parle de limite dans une réponse réussie n'est pas un quota atteint.
+	talk := `{"type":"result","is_error":false,"result":"you've hit your limit of patience","session_id":"s"}`
+	if r, _ := runner.ParseStream(strings.NewReader(talk)); r.QuotaExhausted() {
+		t.Fatal("réponse réussie prise pour un quota atteint")
+	}
+}

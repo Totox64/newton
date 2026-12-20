@@ -24,6 +24,8 @@ type Spec struct {
 	Resume       string // session à reprendre, vide pour une nouvelle session
 
 	Tools   []string      // outils intégrés disponibles ; aucun si vide
+	AddDirs []string      // dossiers accessibles en plus du dossier de travail
+	Env     []string      // variables d'environnement ajoutées, "CLE=valeur"
 	Timeout time.Duration // 0 = DefaultTimeout
 }
 
@@ -31,18 +33,16 @@ type Spec struct {
 var removedPrefixes = []string{"ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "CLAUDECODE=", "CLAUDE_CODE_", "CLAUDE_CONFIG_"}
 
 // Command construit la commande sans la lancer. environ est l'environnement hérité (os.Environ()).
-// L'entrée standard reste fermée.
+// La consigne passe par l'entrée standard : ni sa taille ni son premier caractère ne touchent les arguments.
 func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
-	prompt := s.Prompt
-	if strings.HasPrefix(prompt, "-") {
-		// Sans cela, le CLI lirait la consigne comme une option.
-		prompt = "\n" + prompt
-	}
-	args := []string{"-p", prompt, "--model", s.Model,
+	args := []string{"-p", "--model", s.Model,
 		"--output-format", "stream-json", "--verbose",
 		"--setting-sources", "project", "--strict-mcp-config",
 		"--permission-mode", "acceptEdits", "--permission-prompts", "none",
 		"--allowedTools", "Bash", "--tools", strings.Join(s.Tools, ",")}
+	for _, dir := range s.AddDirs {
+		args = append(args, "--add-dir", dir)
+	}
 	if s.SystemPrompt != "" {
 		args = append(args, "--append-system-prompt", s.SystemPrompt)
 	}
@@ -54,6 +54,7 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 	}
 	cmd := exec.CommandContext(ctx, s.Binary, args...)
 	cmd.Dir = s.WorkDir
+	cmd.Stdin = strings.NewReader(s.Prompt)
 	cmd.Env = []string{}
 	for _, kv := range environ {
 		if !hasAnyPrefix(kv, removedPrefixes) {
@@ -61,6 +62,7 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 		}
 	}
 	cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+s.ConfigDir, "CLAUDE_CODE_OAUTH_TOKEN="+s.Token)
+	cmd.Env = append(cmd.Env, s.Env...)
 	return cmd
 }
 
