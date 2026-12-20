@@ -81,11 +81,21 @@ func RevParse(ctx context.Context, dir, ref string) (string, error) {
 	return git(ctx, dir, "rev-parse", "--verify", ref+"^{commit}")
 }
 
-// Push pousse la branche du ticket. --force-with-lease : le Développeur a pu reprendre la branche principale
-// par rebase, mais un commit poussé par quelqu'un d'autre n'est jamais écrasé.
-func Push(ctx context.Context, worktree, branch string) error {
-	_, err := git(ctx, worktree, "push", "--force-with-lease", "origin", branch+":"+branch)
+// Push pousse la branche du ticket, en forçant seulement si la branche distante est encore à expected
+// (vide : elle ne doit pas exister). Le Développeur a pu reprendre la branche principale par rebase,
+// mais un commit poussé par quelqu'un d'autre entre-temps fait échouer le push au lieu d'être écrasé.
+func Push(ctx context.Context, worktree, branch, expected string) error {
+	_, err := git(ctx, worktree, "push", "--force-with-lease=refs/heads/"+branch+":"+expected, "origin", branch+":refs/heads/"+branch)
 	return err
+}
+
+// RemoteHead rend le commit de la branche sur le dépôt distant, ou "" si elle n'y est pas.
+func RemoteHead(ctx context.Context, repoDir, branch string) (string, error) {
+	out, err := git(ctx, repoDir, "ls-remote", "--heads", "origin", "refs/heads/"+branch)
+	if err != nil || out == "" {
+		return "", err
+	}
+	return strings.Fields(out)[0], nil
 }
 
 // DeleteRemoteBranch supprime la branche du dépôt distant. Une branche déjà absente n'est pas une erreur.

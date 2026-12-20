@@ -145,14 +145,24 @@ func TestPushAndDeleteRemote(t *testing.T) {
 	bare, repo, wt := ticketRepo(t)
 	write(t, wt, "a.txt", "x\n")
 	commitAll(t, wt, "1")
-	if err := gitops.Push(bg, wt, "newton/1-x"); err != nil {
+	if err := gitops.Push(bg, wt, "newton/1-x", ""); err != nil {
 		t.Fatal(err)
+	}
+	pushed := sh(t, wt, "rev-parse", "HEAD")
+	if h, err := gitops.RemoteHead(bg, repo, "newton/1-x"); err != nil || h != pushed {
+		t.Fatal(h, err)
+	}
+	if h, _ := gitops.RemoteHead(bg, repo, "absente"); h != "" {
+		t.Fatal(h)
 	}
 	if !strings.Contains(sh(t, bare, "branch"), "newton/1-x") {
 		t.Fatal("branche absente du dépôt distant")
 	}
 	sh(t, wt, "commit", "--amend", "-m", "1 bis")
-	if err := gitops.Push(bg, wt, "newton/1-x"); err != nil {
+	if err := gitops.Push(bg, wt, "newton/1-x", "0123456789012345678901234567890123456789"); err == nil {
+		t.Fatal("push accepté avec un bail faux")
+	}
+	if err := gitops.Push(bg, wt, "newton/1-x", pushed); err != nil {
 		t.Fatal("push après réécriture :", err)
 	}
 	if sh(t, bare, "rev-parse", "newton/1-x") != sh(t, wt, "rev-parse", "HEAD") {

@@ -212,8 +212,28 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 		running(func(t store.Ticket) store.Ticket { return workflow.NoCommit(t, p.DefaultBranch) })
 		return
 	}
+	head, err := gitops.Head(ctx, wt)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
 	unlock = e.lockRepo(p)
-	err = gitops.Push(ctx, wt, t.Branch)
+	remote, err := gitops.RemoteHead(ctx, repo, t.Branch)
+	switch {
+	case err != nil:
+	case remote == head: // déjà poussé (arrêt de Newton juste après le push)
+	case remote != "" && remote != t.PushedSHA:
+		unlock()
+		running(func(t store.Ticket) store.Ticket {
+			t.State = "failed"
+			t.Error = fmt.Sprintf("La branche distante %s a reçu des commits qui ne viennent pas de Newton : "+
+				"Newton ne les écrase pas. Intègre-les dans le worktree du ticket ou supprime-les, puis relance.", t.Branch)
+			return t
+		})
+		return
+	default:
+		err = gitops.Push(ctx, wt, t.Branch, remote)
+	}
 	unlock()
 	if err != nil {
 		fail(err.Error())
@@ -237,7 +257,11 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 		e.polled[id] = now
 		e.mu.Unlock()
 	}
-	running(func(t store.Ticket) store.Ticket { return workflow.OpenedPR(t, pr, now.Unix()) })
+	running(func(t store.Ticket) store.Ticket {
+		t = workflow.OpenedPR(t, pr, now.Unix())
+		t.PushedSHA = head
+		return t
+	})
 }
 
 // poll lit l'état de la PR d'un ticket en attente de CI et en tire la suite. Une lecture qui ne change rien

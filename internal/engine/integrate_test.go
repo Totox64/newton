@@ -425,3 +425,40 @@ func TestRestartAfterMergeWithMergeMethod(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// Review Focus 3 : un commit poussé par quelqu'un d'autre sur la branche du ticket n'est jamais écrasé.
+func TestForeignCommitIsNotOverwritten(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	other := filepath.Join(t.TempDir(), "autre")
+	git(t, "", "clone", "-q", "--branch", tk.Branch, filepath.Join(b.data, "repos", "boutique", ".git"), other)
+	remote, _ := exec.Command("git", "-C", filepath.Join(b.data, "repos", "boutique"), "remote", "get-url", "origin").Output()
+	git(t, other, "remote", "set-url", "origin", strings.TrimSpace(string(remote)))
+	commitFile(t, other, "etranger.txt", "à garder\n")
+	git(t, other, "push", "-q", "origin", "HEAD:"+tk.Branch)
+	foreign, _ := exec.Command("git", "-C", other, "rev-parse", "HEAD").Output()
+	// Le ticket repart à l'intégration (relance après un refus de fusion, par exemple).
+	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.State = "idle" })
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "failed" || !strings.Contains(got.Error, "ne viennent pas de Newton") {
+		t.Fatalf("%+v", got)
+	}
+	out, _ := exec.Command("git", "-C", other, "ls-remote", "origin", "refs/heads/"+tk.Branch).Output()
+	if !strings.HasPrefix(string(out), strings.TrimSpace(string(foreign))) {
+		t.Fatal("le commit étranger a été écrasé")
+	}
+}
+
+// Arrêt juste après un push, avant qu'il soit noté : la branche distante est déjà à jour, rien n'est refusé.
+func TestRepushAfterCrashIsAccepted(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.State, x.PushedSHA = "idle", "" })
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || got.PushedSHA == "" {
+		t.Fatalf("%+v", got)
+	}
+}
