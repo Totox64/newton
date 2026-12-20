@@ -20,6 +20,7 @@ var funcs = template.FuncMap{
 	"agent":    agentName,
 	"status":   ticketStatus,
 	"tokens":   tokens,
+	"markdown": markdown,
 }
 
 var runLabels = map[string]string{
