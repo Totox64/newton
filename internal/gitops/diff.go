@@ -76,6 +76,11 @@ func Head(ctx context.Context, worktree string) (string, error) {
 	return git(ctx, worktree, "rev-parse", "HEAD")
 }
 
+// RevParse rend le commit désigné par ref.
+func RevParse(ctx context.Context, dir, ref string) (string, error) {
+	return git(ctx, dir, "rev-parse", "--verify", ref+"^{commit}")
+}
+
 // Push pousse la branche du ticket. --force-with-lease : le Développeur a pu reprendre la branche principale
 // par rebase, mais un commit poussé par quelqu'un d'autre n'est jamais écrasé.
 func Push(ctx context.Context, worktree, branch string) error {
@@ -130,6 +135,10 @@ func SquashMerge(ctx context.Context, repoDir, base, branch, message string) (er
 	}()
 	if _, err := git(ctx, tmp, "merge", "--squash", branch); err != nil {
 		return err
+	}
+	// Rien à fusionner : la branche l'a déjà été (reprise après un arrêt entre la fusion et le nettoyage).
+	if _, err := git(ctx, tmp, "diff", "--cached", "--quiet"); err == nil {
+		return nil
 	}
 	if _, err := git(ctx, tmp, "commit", "-m", message); err != nil {
 		return err

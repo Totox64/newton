@@ -1,0 +1,69 @@
+// Package forge ouvre les pull requests, lit leur CI et les fusionne, sur GitHub par gh
+// ou, pour un dépôt distant local, directement par git.
+package forge
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+)
+
+// PR est une pull request. Number vaut 0 pour une intégration locale.
+type PR struct {
+	Number int
+	URL    string
+}
+
+// Check est un contrôle de CI d'une PR.
+type Check struct {
+	Name   string
+	Bucket string // pass, fail, pending, skipping ou cancel
+	Link   string
+}
+
+// Status est l'état d'une PR.
+type Status struct {
+	State     string // OPEN, MERGED ou CLOSED
+	Mergeable string // MERGEABLE, CONFLICTING ou UNKNOWN
+	HeadSHA   string // commit de tête lu en même temps que les contrôles
+	Checks    []Check
+}
+
+// Forge cache la plateforme qui héberge le dépôt.
+type Forge interface {
+	// OpenPR ouvre la PR de branch vers base, ou rend celle déjà ouverte pour cette branche.
+	OpenPR(ctx context.Context, repoDir, branch, base, title, body string) (PR, error)
+	Status(ctx context.Context, repoDir string, pr PR, branch, base string) (Status, error)
+	// FailedLogs rend la fin des journaux des contrôles en échec : 200 lignes et 20 000 caractères au plus.
+	FailedLogs(ctx context.Context, repoDir string, checks []Check) (string, error)
+	// Merge fusionne la PR, seulement si sa tête est toujours headSHA.
+	Merge(ctx context.Context, repoDir string, pr PR, branch, base, method, headSHA, title string) error
+	Close(ctx context.Context, repoDir string, pr PR) error
+}
+
+// For choisit la plateforme d'un dépôt distant : locale pour un chemin absolu ou une adresse file://, GitHub sinon.
+func For(remoteURL, ghBin string) Forge {
+	if filepath.IsAbs(remoteURL) || strings.HasPrefix(remoteURL, "file://") {
+		return Local{}
+	}
+	return GitHub{Bin: ghBin}
+}
+
+const (
+	maxLogLines = 200
+	maxLogChars = 20_000
+)
+
+// tailLog garde la fin d'un journal : 200 lignes et 20 000 caractères au plus.
+func tailLog(s string) string {
+	s = strings.TrimRight(s, "\n")
+	lines := strings.Split(s, "\n")
+	if len(lines) > maxLogLines {
+		lines = lines[len(lines)-maxLogLines:]
+	}
+	s = strings.Join(lines, "\n")
+	if r := []rune(s); len(r) > maxLogChars {
+		s = string(r[len(r)-maxLogChars:])
+	}
+	return s
+}
