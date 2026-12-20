@@ -1,0 +1,14 @@
+ALTER TABLE projects ADD COLUMN autonomous INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE projects ADD COLUMN last_served_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE subscriptions ADD COLUMN exhausted_until INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tickets ADD COLUMN agent TEXT NOT NULL DEFAULT '';
+ALTER TABLE tickets ADD COLUMN autonomous INTEGER;
+ALTER TABLE tickets ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tickets ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tickets ADD COLUMN touches_ui INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tickets ADD COLUMN returns INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tickets ADD COLUMN retries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tickets ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tickets ADD COLUMN feedback TEXT NOT NULL DEFAULT '';
+UPDATE tickets SET position = id;
+UPDATE tickets SET step = 'backlog', state = 'idle', error = '' WHERE state IN ('done', 'failed', 'running', 'question');

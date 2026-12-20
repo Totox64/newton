@@ -6,6 +6,7 @@ type Subscription struct {
 	Name, Token, QuotaStatus           string
 	FiveHourUtil, SevenDayUtil         float64
 	FiveHourResetsAt, SevenDayResetsAt int64 // secondes Unix, 0 si inconnu
+	ExhaustedUntil                     int64 // secondes Unix ; quota atteint jusqu'à cet instant, 0 = disponible
 }
 
 // QuotaUpdate est l'état de quota rapporté par une exécution.
@@ -15,11 +16,11 @@ type QuotaUpdate struct {
 	FiveHourResetsAt, SevenDayResetsAt int64
 }
 
-const subCols = `id, name, token, quota_status, five_hour_util, seven_day_util, five_hour_resets_at, seven_day_resets_at`
+const subCols = `id, name, token, quota_status, five_hour_util, seven_day_util, five_hour_resets_at, seven_day_resets_at, exhausted_until`
 
 func scanSub(row interface{ Scan(...any) error }) (Subscription, error) {
 	var s Subscription
-	err := row.Scan(&s.ID, &s.Name, &s.Token, &s.QuotaStatus, &s.FiveHourUtil, &s.SevenDayUtil, &s.FiveHourResetsAt, &s.SevenDayResetsAt)
+	err := row.Scan(&s.ID, &s.Name, &s.Token, &s.QuotaStatus, &s.FiveHourUtil, &s.SevenDayUtil, &s.FiveHourResetsAt, &s.SevenDayResetsAt, &s.ExhaustedUntil)
 	return s, mapErr(err)
 }
 
@@ -61,5 +62,11 @@ func (s *Store) UpdateQuota(id int64, q QuotaUpdate) error {
 	_, err := s.db.Exec(`UPDATE subscriptions SET quota_status = ?, five_hour_util = ?, seven_day_util = ?,
 		five_hour_resets_at = ?, seven_day_resets_at = ? WHERE id = ?`,
 		q.Status, q.FiveHourUtil, q.SevenDayUtil, q.FiveHourResetsAt, q.SevenDayResetsAt, id)
+	return err
+}
+
+// SetExhaustedUntil note que le quota de l'abonnement est atteint jusqu'à l'instant donné (0 = disponible).
+func (s *Store) SetExhaustedUntil(subscriptionID, unix int64) error {
+	_, err := s.db.Exec(`UPDATE subscriptions SET exhausted_until = ? WHERE id = ?`, unix, subscriptionID)
 	return err
 }

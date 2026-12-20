@@ -1,5 +1,7 @@
 package store
 
+import "errors"
+
 // InterruptedMessage est l'erreur portée par un ticket dont l'exécution a été coupée par un redémarrage.
 const InterruptedMessage = "interrompu par un redémarrage de Newton"
 
@@ -88,4 +90,13 @@ func (s *Store) InterruptRunning() (int, error) {
 	}
 	n, _ := res.RowsAffected()
 	return int(n), tx.Commit()
+}
+
+// LastRun renvoie la dernière exécution lancée sur un ticket, s'il y en a une.
+func (s *Store) LastRun(ticketID int64) (Run, bool, error) {
+	r, err := scanRun(s.db.QueryRow(`SELECT `+runCols+` FROM runs WHERE ticket_id = ? ORDER BY id DESC LIMIT 1`, ticketID))
+	if errors.Is(err, ErrNotFound) {
+		return Run{}, false, nil
+	}
+	return r, err == nil, err
 }
