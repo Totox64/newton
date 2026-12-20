@@ -69,10 +69,32 @@
 </section>
 {{end}}
 
+{{define "action-cifiles"}}
+<section class="callout stop">
+  <h2>Fichiers de CI modifiés</h2>
+  {{if .Ticket.Error}}<p class="msg warn">{{.Ticket.Error}}</p>{{end}}
+  <p>Un agent a modifié la configuration de la CI. Vérifie le diff avant d'autoriser.</p>
+  <p class="muted">Ce contrôle s'applique aussi en mode autonome. Une nouvelle modification de ces fichiers redemandera ton accord.</p>
+  <form method="post" action="/tickets/{{.Ticket.ID}}/autoriser-ci">
+    {{template "retour" .}}
+    <button>Autoriser ces changements</button>
+  </form>
+  <details id="refuser-ci-{{.Ticket.ID}}">
+    <summary>Renvoyer au développement</summary>
+    <form method="post" action="/tickets/{{.Ticket.ID}}/renvoyer">
+      {{template "retour" .}}
+      <label>Ce qu'il faut changer <textarea name="comment" rows="3" required maxlength="10000"></textarea></label>
+      <button class="quiet">Renvoyer</button>
+    </form>
+  </details>
+</section>
+{{end}}
+
 {{define "action"}}
 {{if eq .Kind "question"}}{{if .Question}}{{template "action-question" .}}{{end}}
 {{else if eq .Kind "spec"}}{{template "action-gate1" .}}
 {{else if eq .Kind "recette"}}{{template "action-gate2" .}}
+{{else if eq .Kind "cifiles"}}{{template "action-cifiles" .}}
 {{else if eq .Kind "arrete"}}{{template "action-retry" .}}
 {{end}}
 {{end}}

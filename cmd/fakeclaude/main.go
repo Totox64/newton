@@ -6,7 +6,8 @@
 //
 //	FAKECLAUDE_SCRIPT      fichier recopié sur la sortie standard (prioritaire)
 //	FAKECLAUDE_SCRIPT_DIR  dossier de scripts par agent : <NEWTON_AGENT>.<n>.jsonl pour le n-ième appel
-//	                       de cet agent s'il existe, sinon <NEWTON_AGENT>.jsonl
+//	                       de cet agent s'il existe, sinon <NEWTON_AGENT>.jsonl ; <agent>.<n>.sh ou <agent>.sh,
+//	                       s'il existe, est lancé par sh dans le dossier courant avant d'écrire la sortie
 //	FAKECLAUDE_RECORD      fichier où écrire arguments, dossier courant, environnement, consigne et pid
 //	FAKECLAUDE_RECORD_DIR  dossier où écrire un enregistrement par appel : <agent>.<n>.json
 //	FAKECLAUDE_SLEEP_MS    attente avant d'écrire
@@ -19,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -51,6 +53,13 @@ func main() {
 
 	if ms, _ := strconv.Atoi(os.Getenv("FAKECLAUDE_SLEEP_MS")); ms > 0 {
 		time.Sleep(time.Duration(ms) * time.Millisecond)
+	}
+	if sh := shellPath(agent, call); sh != "" {
+		cmd := exec.Command("sh", sh)
+		cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintln(os.Stderr, "fakeclaude : script", sh, ":", err)
+		}
 	}
 	if path := scriptPath(agent, call); path != "" {
 		b, err := os.ReadFile(path)
@@ -90,6 +99,20 @@ func scriptPath(agent string, call int) string {
 		return numbered
 	}
 	return filepath.Join(dir, agent+".jsonl")
+}
+
+// shellPath choisit le script shell à lancer avant la sortie, ou rien.
+func shellPath(agent string, call int) string {
+	dir := os.Getenv("FAKECLAUDE_SCRIPT_DIR")
+	if dir == "" || agent == "" {
+		return ""
+	}
+	for _, name := range []string{fmt.Sprintf("%s.%d.sh", agent, call), agent + ".sh"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return filepath.Join(dir, name)
+		}
+	}
+	return ""
 }
 
 // nextCall compte les appels par agent dans un fichier du dossier, sous verrou :

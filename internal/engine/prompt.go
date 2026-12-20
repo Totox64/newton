@@ -18,12 +18,32 @@ type Brief struct {
 	Sections  map[string]string // parties déjà écrites de la fiche
 	QA        []store.Question  // questions auxquelles l'utilisateur a déjà répondu
 	PiecesDir string            // dossier des pièces jointes du ticket
+
+	TouchedTests []string // Relecteur : tests existants modifiés ou supprimés par le ticket
+	FixBase      string   // Relecteur d'un correctif de CI : commit à partir duquel relire
 }
 
 // parts donne l'ordre des parties de la fiche, avec leur titre.
 var parts = []struct{ key, title string }{
 	{"spec", "Spec"}, {"design", "Design"}, {"architecture", "Architecture"},
 	{"developpement", "Développement"}, {"revue", "Revue"}, {"recette", "Recette"},
+}
+
+// feedbackTitle titre le commentaire transmis à l'agent selon son origine.
+func feedbackTitle(from string) string {
+	switch from {
+	case "spec":
+		return "Commentaire de l'utilisateur — demande de modification de la spécification, à prendre en compte"
+	case "recette":
+		return "Commentaire de l'utilisateur — renvoi depuis la recette, à prendre en compte"
+	case "ci":
+		return "Échec de la CI — journaux des contrôles en échec"
+	case "conflit":
+		return "Conflit avec la branche principale"
+	case "cifiles":
+		return "Commentaire de l'utilisateur — fichiers de CI refusés, à prendre en compte"
+	}
+	return "Commentaire de l'utilisateur, à prendre en compte"
 }
 
 // BuildPrompt rédige la consigne d'une exécution à partir de la fiche du ticket.
@@ -48,7 +68,17 @@ func BuildPrompt(b Brief) string {
 		}
 	}
 	if t.Feedback != "" {
-		fmt.Fprintf(&s, "\n# Commentaire de l'utilisateur, à prendre en compte\n\n%s\n", t.Feedback)
+		fmt.Fprintf(&s, "\n# %s\n\n%s\n", feedbackTitle(t.FeedbackFrom), t.Feedback)
+	}
+	if len(b.TouchedTests) > 0 {
+		s.WriteString("\n# Tests existants modifiés ou supprimés — justifie chacun par la spec\n\n")
+		s.WriteString("Cite chaque chemin ci-dessous dans ta revue avec sa justification. Un cas sans justification est une remarque bloquante.\n\n")
+		for _, p := range b.TouchedTests {
+			fmt.Fprintf(&s, "- %s\n", p)
+		}
+	}
+	if b.FixBase != "" {
+		fmt.Fprintf(&s, "\n# Correctif de CI ou de conflit\n\nRelis seulement le correctif : `git diff %s..HEAD`. La recette n'est pas refaite.\n", b.FixBase)
 	}
 	fmt.Fprintf(&s, "\nDossier des pièces du ticket (maquettes, captures) : %s\n", b.PiecesDir)
 	fmt.Fprintf(&s, "Ta partie à rendre : « %s »\n", workflow.PartOf(b.Agent))

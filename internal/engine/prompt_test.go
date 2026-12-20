@@ -81,3 +81,34 @@ func TestParseOutcome(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPromptFeedbackOrigin(t *testing.T) {
+	for from, title := range map[string]string{
+		"spec":    "demande de modification de la spécification",
+		"recette": "renvoi depuis la recette",
+		"ci":      "Échec de la CI",
+		"conflit": "Conflit avec la branche principale",
+		"cifiles": "fichiers de CI refusés",
+	} {
+		b := brief("developpeur")
+		b.Ticket.Feedback, b.Ticket.FeedbackFrom = "DETAIL", from
+		if p := engine.BuildPrompt(b); !strings.Contains(p, title) || !strings.Contains(p, "DETAIL") {
+			t.Errorf("%s : titre %q absent", from, title)
+		}
+	}
+}
+
+func TestBuildPromptTouchedTestsAndFix(t *testing.T) {
+	b := brief("relecteur")
+	b.TouchedTests = []string{"total_test.go", "tests/x.py"}
+	b.FixBase = "abc123"
+	p := engine.BuildPrompt(b)
+	for _, s := range []string{"Tests existants modifiés ou supprimés", "- total_test.go", "- tests/x.py", "git diff abc123..HEAD"} {
+		if !strings.Contains(p, s) {
+			t.Errorf("%q absent", s)
+		}
+	}
+	if p := engine.BuildPrompt(brief("relecteur")); strings.Contains(p, "Tests existants modifiés") || strings.Contains(p, "git diff") {
+		t.Error("rubriques présentes sans objet")
+	}
+}

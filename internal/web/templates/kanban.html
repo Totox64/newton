@@ -2,9 +2,17 @@
 <div class="head">
   <div>
     <p class="crumb"><a href="/projets">Projets</a> ›</p>
-    <h1>{{.Project.Name}}</h1>
+    <h1>{{.Project.Name}}{{if .Project.NoCI}} <span class="badge warn" title="Les tickets de ce projet sont fusionnés sans contrôle de CI.">sans CI</span>{{end}}</h1>
   </div>
   <span class="grow"></span>
+  <form class="inline" method="post" action="/projets/{{.Project.ID}}/fusion">
+    <label title="Comment Newton fusionne les PR de ce projet.">Fusion
+      <select name="methode">
+        {{range mergeMethods}}<option value="{{.}}"{{if eq . $.Project.MergeMethod}} selected{{end}}>{{.}}</option>{{end}}
+      </select>
+    </label>
+    <button class="quiet">Enregistrer</button>
+  </form>
   <form class="switch" method="post" action="/projets/{{.Project.ID}}/autonome">
     <input type="hidden" name="on" value="{{if .Project.Autonomous}}0{{else}}1{{end}}">
     <button class="toggle{{if .Project.Autonomous}} on{{end}}" role="switch" aria-checked="{{if .Project.Autonomous}}true{{else}}false{{end}}"

@@ -108,7 +108,8 @@ func TestAutonomousSkipsAndReleasesGates(t *testing.T) {
 	}
 	b.s.SetProjectAutonomous(1, true) // le projet passe en autonome : le ticket en attente repart
 	b.drain()
-	if got, _ := b.s.Ticket(tk.ID); got.Step != "integration" || got.State != "idle" {
+	// Sans commit du faux Développeur, l'intégration s'arrête ensuite : seul compte ici le passage des points d'arrêt.
+	if got, _ := b.s.Ticket(tk.ID); got.Step != "integration" {
 		t.Fatalf("%+v", got)
 	}
 	// Surcharge « non » sur un ticket : il s'arrête au point d'arrêt malgré le projet autonome.

@@ -207,28 +207,26 @@ func TestSheetPieces(t *testing.T) {
 	}
 }
 
-func TestSheetVerdict(t *testing.T) {
+func TestSheetShowsStoredVerdict(t *testing.T) {
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
+	s.CreateSubscription("perso", "tok")
 	s.PutSection(tk.ID, "recette", "## Recette")
 	page := func() string { return main(t, do(h, "GET", "/tickets/1?partie=recette", nil).Body.String()) }
-	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State = "recette", "validation" })
-	if b := page(); !strings.Contains(b, "Verdict du Testeur : conforme") {
-		t.Fatal(b)
+	if b := page(); strings.Contains(b, "Verdict du Testeur") {
+		t.Fatal("verdict affiché sans Testeur")
 	}
-	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State = "integration", "idle" })
-	if b := page(); !strings.Contains(b, "Verdict du Testeur : conforme") {
-		t.Fatal(b)
-	}
-	// Revenu au développement : ce peut être le Testeur, ou l'utilisateur après une recette conforme.
-	// Newton ne sait pas lequel : il n'affiche rien plutôt qu'un verdict faux.
+	r, _ := s.StartRun(tk.ID, 1, "testeur", "sonnet")
+	s.FinishRun(r.ID, "done", store.RunOutcome{Verdict: "retour"})
 	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "developpement", "running", "developpeur" })
-	if b := page(); strings.Contains(b, "Verdict du Testeur") {
-		t.Fatal("verdict affiché sans le connaître")
+	if b := page(); !strings.Contains(b, "Verdict du Testeur : non conforme") {
+		t.Fatal(b)
 	}
-	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "recette", "running", "testeur" })
-	if b := page(); strings.Contains(b, "Verdict du Testeur") {
-		t.Fatal("pas de verdict pendant que le Testeur refait la recette")
+	r, _ = s.StartRun(tk.ID, 1, "testeur", "sonnet")
+	s.FinishRun(r.ID, "done", store.RunOutcome{Verdict: "ok"})
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "integration", "idle", "" })
+	if b := page(); !strings.Contains(b, "Verdict du Testeur : conforme") {
+		t.Fatal(b)
 	}
 }
 

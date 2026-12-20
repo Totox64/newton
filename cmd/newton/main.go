@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"newton/internal/config"
 	"newton/internal/engine"
+	"newton/internal/forge"
 	"newton/internal/gitops"
 	"newton/internal/runner"
 	"newton/internal/store"
@@ -68,7 +70,9 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	}
 	defer st.Close()
 
-	eng := engine.New(engine.Deps{Store: st, DataDir: cfg.DataDir, ClaudeBin: cfg.ClaudeBin, Run: runner.Run})
+	eng := engine.New(engine.Deps{Store: st, DataDir: cfg.DataDir, ClaudeBin: cfg.ClaudeBin, Run: runner.Run,
+		Log:   slog.New(slog.NewTextHandler(os.Stderr, nil)),
+		Forge: func(remoteURL string) forge.Forge { return forge.For(remoteURL, cfg.GhBin) }})
 	// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
 	// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
 	if err := eng.Recover(); err != nil {

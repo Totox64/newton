@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"newton/internal/engine"
+	"newton/internal/forge"
 	"newton/internal/gitops"
 	"newton/internal/runner"
 	"newton/internal/store"
@@ -44,6 +45,7 @@ type fake struct {
 	calls         []runner.Spec
 	block         chan struct{} // non nil : chaque exécution attend sa fermeture ou l'annulation
 	running, peak int
+	act           map[string]func(dir string) // travail fait dans le worktree par un agent, avant son résultat
 }
 
 func agentOf(sp runner.Spec) string {
@@ -69,12 +71,16 @@ func (f *fake) run(ctx context.Context, sp runner.Spec) (runner.Result, error) {
 			f.queue[agent] = q[1:]
 		}
 	}
+	act := f.act[agent]
 	f.mu.Unlock()
 	defer func() {
 		f.mu.Lock()
 		f.running--
 		f.mu.Unlock()
 	}()
+	if act != nil {
+		act(sp.WorkDir)
+	}
 	if block != nil {
 		select {
 		case <-block:
@@ -97,6 +103,16 @@ func (f *fake) hold() (release func()) {
 		f.mu.Unlock()
 		close(ch)
 	}
+}
+
+// do fait faire un travail à un agent dans son dossier de travail, à chaque exécution.
+func (f *fake) do(agent string, fn func(dir string)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.act == nil {
+		f.act = map[string]func(string){}
+	}
+	f.act[agent] = fn
 }
 
 func (f *fake) set(agent string, results ...runner.Result) {
@@ -125,6 +141,7 @@ type bench struct {
 	e    *engine.Engine
 	s    *store.Store
 	f    *fake
+	ff   *fakeForge
 	data string
 	mu   sync.Mutex
 	now  time.Time
@@ -151,14 +168,20 @@ func newBench(t *testing.T) *bench {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	b := &bench{s: s, data: data, f: &fake{queue: map[string][]runner.Result{}}, now: time.Unix(1797800000, 0)}
-	b.e = engine.New(engine.Deps{Store: s, DataDir: data, ClaudeBin: "claude", Run: b.f.run, Now: b.clock})
+	b := &bench{s: s, data: data, f: &fake{queue: map[string][]runner.Result{}}, ff: &fakeForge{}, now: time.Unix(1797800000, 0)}
+	b.e = engine.New(b.deps())
 	if _, err := gitops.Clone(context.Background(), remote(t), filepath.Join(data, "repos", "boutique")); err != nil {
 		t.Fatal(err)
 	}
 	s.CreateProject("boutique", "inutile", "main")
 	s.CreateSubscription("perso", "tok")
 	return b
+}
+
+// deps rend les dépendances du moteur du banc : en construire un second simule un redémarrage de Newton.
+func (b *bench) deps() engine.Deps {
+	return engine.Deps{Store: b.s, DataDir: b.data, ClaudeBin: "claude", Run: b.f.run, Now: b.clock,
+		Forge: func(string) forge.Forge { return b.ff }}
 }
 
 func (b *bench) ticket(t *testing.T, kind, title string) store.Ticket {
@@ -197,4 +220,16 @@ func (b *bench) happy() {
 	for _, a := range []string{"relecteur", "testeur"} {
 		b.f.set(a, out(`,"verdict":"ok"`))
 	}
+}
+
+// runner_ok fabrique un résultat de revue favorable dont la partie est section.
+func runner_ok(section string) runner.Result {
+	r := out(`,"verdict":"ok"`)
+	r.Structured = json.RawMessage(`{"status":"done","verdict":"ok","section":` + strconvQuote(section) + `}`)
+	return r
+}
+
+func strconvQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

@@ -22,7 +22,8 @@ func TestDetailsHaveStableIds(t *testing.T) {
 	_, spec, recette, _ := four(t, s)
 	no := false
 	s.UpdateTicket(spec.ID, func(x *store.Ticket) { x.Autonomous = &no })
-	pages := []string{"/a-traiter?ticket=" + itoa(spec.ID), "/a-traiter?ticket=" + itoa(recette.ID), "/projets", "/projets/1",
+	ci := waiting(t, s, 1, "CI touchée", "revue", "cifiles", "relecteur")
+	pages := []string{"/a-traiter?ticket=" + itoa(ci.ID), "/tickets/" + itoa(ci.ID), "/a-traiter?ticket=" + itoa(spec.ID), "/a-traiter?ticket=" + itoa(recette.ID), "/projets", "/projets/1",
 		"/tickets/" + itoa(spec.ID), "/tickets/" + itoa(recette.ID), "/tickets/" + itoa(spec.ID) + "/journal", "/reglages"}
 	found := 0
 	for _, path := range pages {

@@ -43,8 +43,12 @@ func TestDoneTransitions(t *testing.T) {
 		if got.Step != c.step || got.State != c.state || got.Agent != c.agent {
 			t.Errorf("%s: %+v", c.name, got)
 		}
-		if got.Retries != 0 || got.Error != "" || got.Feedback != "" {
+		if got.Retries != 0 || got.Error != "" {
 			t.Errorf("%s: compteurs non remis à zéro %+v", c.name, got)
+		}
+		// Le commentaire suit le tronçon qu'il a relancé et tombe au point d'arrêt suivant ou à l'intégration.
+		if atGate := got.State == "validation" || got.Step == "integration"; (got.Feedback == "") != atGate {
+			t.Errorf("%s: commentaire %q", c.name, got.Feedback)
 		}
 	}
 }
@@ -223,5 +227,26 @@ func TestStepAndPart(t *testing.T) {
 		if workflow.StepOf(agent) != want[0] || workflow.PartOf(agent) != want[1] {
 			t.Errorf("%s", agent)
 		}
+	}
+}
+
+func TestCIFilesGate(t *testing.T) {
+	in := tk("revue", "idle", "relecteur")
+	in.Returns = 1
+	stopped := workflow.StopForCIFiles(in, "h1", ".github/workflows/ci.yml")
+	if stopped.State != "cifiles" || stopped.CIPending != "h1" || !strings.Contains(stopped.Error, ".github/workflows/ci.yml") {
+		t.Fatalf("%+v", stopped)
+	}
+	allowed, err := workflow.AllowCIFiles(stopped)
+	if err != nil || allowed.State != "idle" || allowed.CIApproved != "h1" || allowed.Error != "" || allowed.Agent != "relecteur" {
+		t.Fatalf("%+v %v", allowed, err)
+	}
+	if _, err := workflow.AllowCIFiles(allowed); !errors.Is(err, workflow.ErrNotWaiting) {
+		t.Fatal(err)
+	}
+	back, err := workflow.SendBack(stopped, "remets la CI comme avant")
+	if err != nil || back.Agent != "developpeur" || back.State != "idle" || back.FeedbackFrom != "cifiles" ||
+		back.Feedback != "remets la CI comme avant" || back.Returns != 1 {
+		t.Fatalf("%+v %v", back, err)
 	}
 }

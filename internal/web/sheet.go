@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"newton/internal/forge"
 	"newton/internal/store"
 	"newton/internal/workflow"
 )
@@ -47,6 +48,8 @@ type ticketData struct {
 	Verdict     string
 	VerdictOK   bool
 	Action      actionView
+	PRLink      string // adresse de la PR, seulement si elle est en https
+	Local       bool   // dépôt distant local : intégration sans plateforme
 }
 
 // loadTicket renvoie le ticket désigné par la requête, s'il existe et n'est pas annulé.
@@ -72,12 +75,13 @@ func defaultPart(t store.Ticket) string {
 	return workflow.PartOf(t.Agent)
 }
 
-// verdict annonce l'avis du Testeur quand il est certain : un ticket n'attend la validation de sa recette,
-// ou ne va au-delà, que si le Testeur l'a jugé conforme. Un ticket revenu en arrière a pu y être renvoyé
-// par le Testeur ou par l'utilisateur : le verdict n'est pas gardé en base, donc rien n'est affiché.
-func verdict(t store.Ticket) (label string, ok bool) {
-	if stepRank[t.Step] > stepRank["recette"] || (t.Step == "recette" && t.State == "validation") {
+// verdict annonce l'avis du dernier passage réussi du Testeur, gardé en base.
+func verdict(v string) (label string, ok bool) {
+	switch v {
+	case "ok":
 		return "Verdict du Testeur : conforme", true
+	case "retour":
+		return "Verdict du Testeur : non conforme", false
 	}
 	return "", false
 }
@@ -130,6 +134,10 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 			data.Mode = "oui"
 		}
 	}
+	if t.PRNumber != 0 && strings.HasPrefix(t.PRURL, "https://") {
+		data.PRLink = t.PRURL
+	}
+	_, data.Local = forge.For(data.Project.RemoteURL, "").(forge.Local)
 	until := quotaUntil(subs, time.Now())
 	data.Status = ticketStatus(t)
 	_, data.StatusClass = cardState(t, until)
@@ -171,7 +179,12 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	case "recette":
 		data.Shots = shots
 		if data.Content != "" {
-			data.Verdict, data.VerdictOK = verdict(t)
+			v, err := st.LastVerdict(t.ID, "testeur")
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			data.Verdict, data.VerdictOK = verdict(v)
 		}
 	}
 	s.render(w, status, "ticket", data)

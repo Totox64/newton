@@ -4,7 +4,10 @@
     <div>
       <p class="crumb"><a href="/projets">Projets</a> › <a href="/projets/{{.Project.ID}}">{{.Project.Name}}</a> ›</p>
       <h1><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</h1>
-      <p class="muted">#{{.Ticket.ID}} · {{step .Ticket.Step}} · <span class="s {{.StatusClass}}">{{.Status}}</span></p>
+      <p class="muted">#{{.Ticket.ID}} · {{step .Ticket.Step}} · <span class="s {{.StatusClass}}">{{.Status}}</span>
+        {{- if .PRLink}} · <a href="{{.PRLink}}" rel="noopener noreferrer">PR #{{.Ticket.PRNumber}}</a>
+        {{- else if .Ticket.PRNumber}} · PR #{{.Ticket.PRNumber}}
+        {{- else if and .Local (or (eq .Ticket.Step "integration") (eq .Ticket.Step "termine"))}} · intégration locale{{end}}</p>
     </div>
     <span class="grow"></span>
     <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/autonome">

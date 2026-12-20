@@ -118,6 +118,11 @@ func (e *Engine) SendBack(ticketID int64, comment string) error {
 	return e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) { return workflow.SendBack(t, comment) })
 }
 
+// AllowCIFiles autorise les modifications des fichiers de CI qui ont arrêté le ticket.
+func (e *Engine) AllowCIFiles(ticketID int64) error {
+	return e.transition(ticketID, workflow.AllowCIFiles)
+}
+
 // Retry relance un ticket arrêté.
 func (e *Engine) Retry(ticketID int64) error {
 	return e.transition(ticketID, workflow.Retry)
@@ -157,6 +162,18 @@ func (e *Engine) SetProjectAutonomous(projectID int64, on bool) error {
 		return err
 	}
 	if err := e.d.Store.SetProjectAutonomous(projectID, on); err != nil {
+		return err
+	}
+	e.Wake()
+	return nil
+}
+
+// SetMergeMethod règle la méthode de fusion des PR d'un projet : "squash", "merge" ou "rebase".
+func (e *Engine) SetMergeMethod(projectID int64, method string) error {
+	if _, err := e.d.Store.Project(projectID); err != nil {
+		return err
+	}
+	if err := e.d.Store.SetMergeMethod(projectID, method); err != nil {
 		return err
 	}
 	e.Wake()
@@ -205,8 +222,10 @@ func (e *Engine) Cancel(ctx context.Context, ticketID int64) error {
 	if err != nil {
 		return err
 	}
-	if err := e.removeWorkspace(p, t); err != nil {
-		return fmt.Errorf("ticket annulé, mais son espace de travail n'a pas pu être supprimé : %w", err)
+	// Le nettoyage différé de la boucle attend le délai normal avant de retenter un nettoyage raté ici.
+	e.cleanupDue(ticketID, e.d.Now())
+	if err := e.cleanup(ctx, p, t); err != nil {
+		return fmt.Errorf("ticket annulé, mais son nettoyage n'a pas abouti (nouvel essai dans 10 minutes) : %w", err)
 	}
 	return nil
 }

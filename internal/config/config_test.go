@@ -60,3 +60,14 @@ func TestLoadMakesDataDirAbsolute(t *testing.T) {
 		t.Fatal(c.DataDir)
 	}
 }
+
+func TestLoadGhBin(t *testing.T) {
+	c, _ := config.Load(nil, env(map[string]string{"HOME": "/h"}))
+	if c.GhBin != "gh" {
+		t.Fatal(c.GhBin)
+	}
+	c, _ = config.Load(nil, env(map[string]string{"HOME": "/h", "NEWTON_GH_BIN": "/bin/fakegh"}))
+	if c.GhBin != "/bin/fakegh" {
+		t.Fatal(c.GhBin)
+	}
+}

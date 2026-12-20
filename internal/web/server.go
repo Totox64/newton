@@ -24,6 +24,8 @@ type Engine interface {
 	RequestChange(ticketID int64, part, comment string) error
 	SendBack(ticketID int64, comment string) error
 	Retry(ticketID int64) error
+	AllowCIFiles(ticketID int64) error
+	SetMergeMethod(projectID int64, method string) error
 	SetPaused(ticketID int64, paused bool) error
 	SetTicketAutonomous(ticketID int64, mode string) error
 	SetProjectAutonomous(projectID int64, on bool) error
@@ -73,6 +75,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /projets", s.addProject)
 	mux.HandleFunc("POST /projets/{id}/tickets", s.addTicket)
 	mux.HandleFunc("POST /projets/{id}/autonome", s.projectAutonomous)
+	mux.HandleFunc("POST /projets/{id}/fusion", s.mergeMethod)
 	mux.HandleFunc("GET /tickets/{id}", s.ticket)
 	mux.HandleFunc("GET /tickets/{id}/etat", s.ticketState)
 	mux.HandleFunc("GET /tickets/{id}/journal", s.journal)
@@ -82,6 +85,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /tickets/{id}/modifier", s.requestChange)
 	mux.HandleFunc("POST /tickets/{id}/renvoyer", s.sendBack)
 	mux.HandleFunc("POST /tickets/{id}/relancer", s.retry)
+	mux.HandleFunc("POST /tickets/{id}/autoriser-ci", s.allowCIFiles)
 	mux.HandleFunc("POST /tickets/{id}/pause", s.pause)
 	mux.HandleFunc("POST /tickets/{id}/autonome", s.ticketAutonomous)
 	mux.HandleFunc("POST /tickets/{id}/premier", s.moveFirst)

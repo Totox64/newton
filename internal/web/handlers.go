@@ -107,6 +107,10 @@ func (s *server) retry(w http.ResponseWriter, r *http.Request) {
 	s.act(w, r, "", func(t store.Ticket) error { return s.d.Engine.Retry(t.ID) })
 }
 
+func (s *server) allowCIFiles(w http.ResponseWriter, r *http.Request) {
+	s.act(w, r, "", func(t store.Ticket) error { return s.d.Engine.AllowCIFiles(t.ID) })
+}
+
 func (s *server) pause(w http.ResponseWriter, r *http.Request) {
 	s.act(w, r, "", func(t store.Ticket) error {
 		on, valid := onOff(r.FormValue("on"))

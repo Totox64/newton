@@ -1,0 +1,144 @@
+package workflow
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"newton/internal/forge"
+	"newton/internal/store"
+)
+
+const (
+	// NoCIGrace : sans aucun contrôle signalé après ce délai, la PR est fusionnée comme un projet sans CI.
+	NoCIGrace = 3 * time.Minute
+	// CIPoll : délai minimal entre deux lectures de l'état d'une PR.
+	CIPoll = 30 * time.Second
+	// MaxCIFailures : échecs de CI de suite sur la même erreur avant d'arrêter le ticket.
+	MaxCIFailures = 3
+)
+
+// Decision est ce que Newton fait d'une PR après avoir lu son état.
+type Decision int
+
+const (
+	Wait          Decision = iota // la CI tourne encore
+	Merge                         // CI verte : fusionner
+	MergeNoCI                     // aucun contrôle : fusionner, le projet est sans CI
+	Red                           // un contrôle a échoué : retour au Développeur
+	Conflicting                   // conflit avec la branche principale : retour au Développeur
+	MergedOutside                 // fusionnée hors de Newton : nettoyer
+	Closed                        // fermée hors de Newton : arrêter le ticket
+)
+
+func (d Decision) String() string {
+	return [...]string{"Wait", "Merge", "MergeNoCI", "Red", "Conflicting", "MergedOutside", "Closed"}[d]
+}
+
+// Decide choisit quoi faire d'une PR. sinceOpen est le temps écoulé depuis l'ouverture ou la mise à jour de la PR.
+func Decide(s forge.Status, sinceOpen time.Duration) Decision {
+	switch {
+	case s.State == "MERGED":
+		return MergedOutside
+	case s.State == "CLOSED":
+		return Closed
+	case s.Mergeable == "CONFLICTING":
+		return Conflicting
+	// Tant qu'un contrôle tourne, on attend, même si un autre a déjà échoué : les journaux d'une exécution
+	// en cours sont illisibles, et l'échec ne serait connu qu'en partie.
+	case slices.ContainsFunc(s.Checks, func(c forge.Check) bool { return c.Bucket == "pending" }):
+		return Wait
+	case slices.ContainsFunc(s.Checks, failed):
+		return Red
+	case s.Mergeable == "UNKNOWN":
+		return Wait
+	case len(s.Checks) == 0 && sinceOpen < NoCIGrace && !s.NoCI:
+		return Wait
+	case len(s.Checks) == 0:
+		return MergeNoCI
+	}
+	return Merge
+}
+
+func failed(c forge.Check) bool { return c.Bucket == "fail" || c.Bucket == "cancel" }
+
+// CISignature résume un échec de CI : les noms des contrôles en échec, triés.
+func CISignature(checks []forge.Check) string {
+	var names []string
+	for _, c := range checks {
+		if failed(c) {
+			names = append(names, c.Name)
+		}
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ")
+}
+
+// OpenedPR note la PR ouverte ou mise à jour : Newton attend maintenant sa CI.
+func OpenedPR(t store.Ticket, pr forge.PR, now int64) store.Ticket {
+	t.PRNumber, t.PRURL, t.CISince, t.State = pr.Number, pr.URL, now, "ci"
+	return t
+}
+
+// fix renvoie le ticket au Développeur pour corriger un échec de CI ou un conflit : le Relecteur relira
+// le correctif seul, à partir de head, puis le ticket retournera à la CI sans refaire la recette.
+func fix(t store.Ticket, from, feedback, head string) store.Ticket {
+	t = to(t, "developpeur")
+	t.CIFix, t.FixBase, t.Feedback, t.FeedbackFrom = true, head, feedback, from
+	return t
+}
+
+// count tient le filet des retours d'intégration : le même échec de suite est compté, un autre remet à un.
+func count(t store.Ticket, signature string) store.Ticket {
+	if signature == t.CISignature {
+		t.CIFailures++
+	} else {
+		t.CIFailures, t.CISignature = 1, signature
+	}
+	return t
+}
+
+// CIRed applique un échec de CI. Ce retour ne compte pas dans le plafond des allers-retours ;
+// le filet est séparé : MaxCIFailures échecs de suite sur la même erreur arrêtent le ticket.
+func CIRed(t store.Ticket, logs, signature, head string) store.Ticket {
+	t = fix(count(t, signature), "ci", logs, head)
+	if t.CIFailures >= MaxCIFailures {
+		t.State = "failed"
+		t.Error = fmt.Sprintf("La CI a échoué %d fois de suite sur la même erreur (%s).", MaxCIFailures, signature)
+	}
+	return t
+}
+
+// Conflict renvoie le ticket au Développeur pour intégrer la branche principale. Le même filet s'applique :
+// un conflit que l'agent ne sait pas résoudre arrête le ticket au lieu de consommer des tokens sans fin.
+func Conflict(t store.Ticket, base, head string) store.Ticket {
+	t = fix(count(t, "conflit avec origin/"+base), "conflit", fmt.Sprintf("La branche est en conflit avec origin/%[1]s. "+
+		"Intègre origin/%[1]s dans la branche du ticket (fusion ou rebase), résous les conflits, vérifie que les tests passent et commite.", base), head)
+	if t.CIFailures >= MaxCIFailures {
+		t.State = "failed"
+		t.Error = fmt.Sprintf("Le ticket est revenu en conflit avec origin/%s %d fois de suite : l'agent n'arrive pas à le résoudre.", base, MaxCIFailures)
+	}
+	return t
+}
+
+// Merged termine le ticket : sa PR est fusionnée et son espace de travail supprimé.
+func Merged(t store.Ticket) store.Ticket {
+	t.Step, t.State, t.Agent, t.Branch, t.Error = "termine", "idle", "", "", ""
+	return t
+}
+
+// ClosedOutside arrête le ticket dont la PR a été fermée sans Newton. « Relancer » ouvrira une nouvelle PR.
+func ClosedOutside(t store.Ticket) store.Ticket {
+	t.State = "failed"
+	t.Error = fmt.Sprintf("La PR #%d a été fermée hors de Newton.", t.PRNumber)
+	t.PRNumber, t.PRURL = 0, ""
+	return t
+}
+
+// NoCommit arrête le ticket qui arrive à l'intégration sans aucun commit.
+func NoCommit(t store.Ticket, base string) store.Ticket {
+	t.State = "failed"
+	t.Error = fmt.Sprintf("Le ticket n'a produit aucun commit par rapport à %s.", base)
+	return t
+}

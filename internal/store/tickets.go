@@ -19,11 +19,25 @@ type Ticket struct {
 	Returns    int  // retours du Relecteur ou du Testeur vers le Développeur
 	Retries    int  // relances automatiques de l'exécution en cours
 	Position   int64
-	Feedback   string // commentaire de l'utilisateur pour la prochaine exécution
+	Feedback   string // commentaire pour les prochaines exécutions, jusqu'au point d'arrêt suivant
+	// FeedbackFrom dit d'où vient Feedback : "spec", "recette", "ci", "conflit" ou "cifiles".
+	FeedbackFrom string
+
+	PRNumber    int    // pull request du ticket, 0 si aucune
+	PRURL       string // adresse de la pull request
+	CISince     int64  // secondes Unix de la dernière ouverture ou mise à jour de la PR
+	CIFix       bool   // le ticket corrige un échec de CI ou un conflit : revue du correctif seul, puis retour à la CI
+	FixBase     string // commit sur lequel la CI a échoué : la revue du correctif part de lui
+	CIFailures  int    // échecs de CI de suite sur la même erreur
+	CISignature string // contrôles en échec lors du dernier échec de CI
+	CIPending   string // empreinte des fichiers de CI modifiés, en attente d'autorisation
+	CIApproved  string // empreinte des fichiers de CI modifiés autorisée par l'utilisateur
+	PushedSHA   string // dernier commit poussé par Newton sur la branche du ticket
 }
 
 const ticketCols = `id, project_id, kind, title, description, step, state, branch, error,
-	agent, autonomous, paused, archived, touches_ui, returns, retries, position, feedback`
+	agent, autonomous, paused, archived, touches_ui, returns, retries, position, feedback, feedback_from,
+	pr_number, pr_url, ci_since, ci_fix, fix_base, ci_failures, ci_signature, ci_pending, ci_approved, pushed_sha`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -31,7 +45,8 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 		auto sql.NullBool
 	)
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
-		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback)
+		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
+		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -82,6 +97,16 @@ func (s *Store) ActiveTickets() ([]Ticket, error) {
 	return s.tickets(`SELECT ` + ticketCols + ` FROM tickets WHERE archived = 0 ORDER BY id`)
 }
 
+// ArchivedWithBranch liste les tickets annulés dont l'espace de travail n'a pas encore été nettoyé.
+func (s *Store) ArchivedWithBranch() ([]Ticket, error) {
+	return s.tickets(`SELECT ` + ticketCols + ` FROM tickets WHERE archived = 1 AND branch != '' ORDER BY id`)
+}
+
+// InIntegration liste les tickets non annulés à l'étape d'intégration.
+func (s *Store) InIntegration() ([]Ticket, error) {
+	return s.tickets(`SELECT ` + ticketCols + ` FROM tickets WHERE archived = 0 AND step = 'integration' ORDER BY id`)
+}
+
 // Claim passe le ticket à l'état "running" si son état courant est dans from.
 // Une seule requête : deux appels simultanés ne peuvent pas réussir tous les deux.
 func (s *Store) Claim(id int64, from ...string) (bool, error) {
@@ -122,9 +147,13 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 		auto = *t.Autonomous
 	}
 	if _, err := tx.Exec(`UPDATE tickets SET step = ?, state = ?, branch = ?, error = ?, agent = ?, autonomous = ?,
-		paused = ?, archived = ?, touches_ui = ?, returns = ?, retries = ?, position = ?, feedback = ? WHERE id = ?`,
+		paused = ?, archived = ?, touches_ui = ?, returns = ?, retries = ?, position = ?, feedback = ?, feedback_from = ?,
+		pr_number = ?, pr_url = ?, ci_since = ?, ci_fix = ?, fix_base = ?, ci_failures = ?, ci_signature = ?,
+		ci_pending = ?, ci_approved = ?, pushed_sha = ? WHERE id = ?`,
 		t.Step, t.State, t.Branch, t.Error, t.Agent, auto,
-		t.Paused, t.Archived, t.TouchesUI, t.Returns, t.Retries, t.Position, t.Feedback, id); err != nil {
+		t.Paused, t.Archived, t.TouchesUI, t.Returns, t.Retries, t.Position, t.Feedback, t.FeedbackFrom,
+		t.PRNumber, t.PRURL, t.CISince, t.CIFix, t.FixBase, t.CIFailures, t.CISignature,
+		t.CIPending, t.CIApproved, t.PushedSHA, id); err != nil {
 		return Ticket{}, err
 	}
 	return t, tx.Commit()

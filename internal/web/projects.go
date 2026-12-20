@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,8 +60,12 @@ func needsAgent(t store.Ticket) bool {
 // cardState donne l'état court d'un ticket sur sa carte, et la classe qui le colore.
 func cardState(t store.Ticket, quotaUntil int64) (label, class string) {
 	switch kind := pendingKind(t); {
+	case t.State == "running" && t.Step == "integration":
+		return "● intégration", "run"
 	case t.State == "running":
 		return "● " + agentName(t.Agent), "run"
+	case kind == "cifiles":
+		return "⏸ fichiers de CI", "wait"
 	case kind == "question":
 		return "? question", "wait"
 	case kind == "spec":
@@ -73,6 +78,12 @@ func cardState(t store.Ticket, quotaUntil int64) (label, class string) {
 		return "en pause", "muted"
 	case quotaUntil != 0 && needsAgent(t):
 		return "⏳ quota, reprise " + hour(quotaUntil), "muted"
+	case t.Step == "integration" && t.State == "ci":
+		return "⏳ CI en cours", "run"
+	case t.Step == "integration" && t.State == "idle":
+		return "→ intégration", "muted"
+	case t.Step == "termine":
+		return "✓ fusionné", "run"
 	}
 	return "", ""
 }
@@ -310,6 +321,29 @@ func (s *server) projectAutonomous(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.d.Engine.SetProjectAutonomous(p.ID, on); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		s.renderBoard(w, http.StatusUnprocessableEntity, p, err.Error(), ticketForm{})
+		return
+	}
+	http.Redirect(w, r, "/projets/"+strconv.FormatInt(p.ID, 10), http.StatusSeeOther)
+}
+
+// mergeMethod règle la méthode de fusion des PR d'un projet.
+func (s *server) mergeMethod(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	method := r.FormValue("methode")
+	if !slices.Contains(store.MergeMethods, method) {
+		s.renderBoard(w, http.StatusUnprocessableEntity, p, "Méthode de fusion inconnue : squash, merge ou rebase.", ticketForm{})
+		return
+	}
+	if err := s.d.Engine.SetMergeMethod(p.ID, method); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			http.NotFound(w, r)
 			return

@@ -98,8 +98,17 @@ func Start(t store.Ticket) store.Ticket {
 
 // Done applique le résultat réussi d'un agent. autonomous dit si le ticket saute les points d'arrêt.
 func Done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
+	t = done(t, o, autonomous)
+	// Le commentaire de l'utilisateur vaut pour tout le tronçon qu'il a relancé : il tombe au point d'arrêt suivant.
+	if t.State == "validation" || t.Step == "integration" {
+		t.Feedback, t.FeedbackFrom = "", ""
+	}
+	return t
+}
+
+func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 	agent := t.Agent
-	t.Retries, t.Error, t.Feedback = 0, "", ""
+	t.Retries, t.Error = 0, ""
 	switch agent {
 	case "analyste":
 		t.TouchesUI = o.TouchesUI
@@ -126,6 +135,11 @@ func Done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 				return t
 			}
 			t.Returns++
+			return t
+		}
+		if agent == "relecteur" && t.CIFix {
+			// Correctif de CI ou de conflit relu : retour à la CI, sans refaire la recette.
+			t.Agent, t.Step, t.State, t.CIFix, t.FixBase = "", "integration", "idle", false, ""
 			return t
 		}
 		if agent == "relecteur" {
@@ -193,13 +207,20 @@ func RequestChange(t store.Ticket, part, comment string, hasDesign bool) (next s
 		return t, nil, fmt.Errorf("%w : %q", ErrBadPart, part)
 	}
 	t = to(t, agent)
-	t.Feedback = comment
+	t.Feedback, t.FeedbackFrom = comment, "spec"
 	return t, stale, nil
 }
 
-// SendBack renvoie le ticket au Développeur depuis le second point d'arrêt.
+// SendBack renvoie le ticket au Développeur, depuis le second point d'arrêt ou depuis le point d'arrêt
+// « Fichiers de CI modifiés ». Ce renvoi décidé par l'utilisateur ne compte pas dans le plafond des allers-retours.
 func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
-	if t.Step != "recette" || t.State != "validation" {
+	from := ""
+	switch {
+	case t.Step == "recette" && t.State == "validation":
+		from = "recette"
+	case t.State == "cifiles":
+		from = "cifiles"
+	default:
 		return t, ErrNotWaiting
 	}
 	comment = strings.TrimSpace(comment)
@@ -207,7 +228,24 @@ func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
 		return t, errors.New("le commentaire est obligatoire")
 	}
 	t = to(t, "developpeur")
-	t.Feedback = comment
+	t.Feedback, t.FeedbackFrom, t.Error = comment, from, ""
+	return t, nil
+}
+
+// StopForCIFiles arrête le ticket parce que ses commits modifient la configuration de la CI.
+// hash est l'empreinte du diff de ces fichiers, files leur liste lisible. Le mode autonome ne saute pas cet arrêt.
+func StopForCIFiles(t store.Ticket, hash, files string) store.Ticket {
+	t.State, t.CIPending = "cifiles", hash
+	t.Error = "Fichiers de CI modifiés : " + files
+	return t
+}
+
+// AllowCIFiles applique l'autorisation de l'utilisateur : ce contenu précis des fichiers de CI est accepté.
+func AllowCIFiles(t store.Ticket) (store.Ticket, error) {
+	if t.State != "cifiles" {
+		return t, ErrNotWaiting
+	}
+	t.CIApproved, t.State, t.Error = t.CIPending, "idle", ""
 	return t, nil
 }
 
@@ -217,5 +255,6 @@ func Retry(t store.Ticket) (store.Ticket, error) {
 		return t, ErrNotWaiting
 	}
 	t.State, t.Error, t.Returns, t.Retries = "idle", "", 0, 0
+	t.CIFailures, t.CISignature = 0, ""
 	return t, nil
 }
