@@ -60,3 +60,39 @@ func TestFreshDatabaseIsAtLatestVersion(t *testing.T) {
 		t.Fatal("version", v)
 	}
 }
+
+// Une base en version 2 passe en version 3 sans perdre ses tickets.
+func TestMigration003(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:2] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version = 2`)
+	db.Exec(`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`)
+	db.Exec(`INSERT INTO tickets (project_id, kind, title, description, step, state, created_at)
+		VALUES (1,'feature','t','d','recette','validation','x')`)
+	db.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var v int
+	s.db.QueryRow(`PRAGMA user_version`).Scan(&v)
+	if v < 3 {
+		t.Fatal("version", v)
+	}
+	tk, err := s.Ticket(1)
+	if err != nil || tk.Title != "t" || tk.Step != "recette" || tk.State != "validation" || tk.PRNumber != 0 {
+		t.Fatalf("%+v %v", tk, err)
+	}
+	if p, _ := s.Project(1); p.MergeMethod != "squash" || p.NoCI {
+		t.Fatalf("%+v", p)
+	}
+}

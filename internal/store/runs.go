@@ -9,6 +9,7 @@ import (
 type Run struct {
 	ID, TicketID, SubscriptionID                                                int64
 	Agent, Model, SessionID, Status, Error                                      string
+	Verdict                                                                     string // Relecteur et Testeur : "ok" ou "retour"
 	DurationMS, InputTokens, OutputTokens, CacheReadTokens, CacheCreationTokens int64
 	CostUSD                                                                     float64
 	StartedAt, EndedAt                                                          time.Time // EndedAt est nul tant que l'exécution tourne
@@ -16,20 +17,20 @@ type Run struct {
 
 // RunOutcome est ce qu'une exécution terminée rapporte.
 type RunOutcome struct {
-	SessionID, Error                                                            string
+	SessionID, Error, Verdict                                                   string
 	DurationMS, InputTokens, OutputTokens, CacheReadTokens, CacheCreationTokens int64
 	CostUSD                                                                     float64
 }
 
 const runCols = `id, ticket_id, subscription_id, agent, model, session_id, status, error,
-	duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, started_at, ended_at`
+	duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, started_at, ended_at, verdict`
 
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var r Run
 	var started, ended string
 	err := row.Scan(&r.ID, &r.TicketID, &r.SubscriptionID, &r.Agent, &r.Model, &r.SessionID, &r.Status, &r.Error,
 		&r.DurationMS, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.CostUSD,
-		&started, &ended)
+		&started, &ended, &r.Verdict)
 	// Une date illisible reste nulle : elle ne doit pas empêcher de lire l'exécution.
 	r.StartedAt, _ = time.Parse(time.RFC3339, started)
 	r.EndedAt, _ = time.Parse(time.RFC3339, ended)
@@ -50,9 +51,9 @@ func (s *Store) StartRun(ticketID, subscriptionID int64, agent, model string) (R
 // FinishRun clôt une exécution avec son état final et ce qu'elle rapporte.
 func (s *Store) FinishRun(id int64, status string, o RunOutcome) error {
 	_, err := s.db.Exec(`UPDATE runs SET status = ?, session_id = ?, error = ?, duration_ms = ?, input_tokens = ?,
-		output_tokens = ?, cache_read_tokens = ?, cache_creation_tokens = ?, cost_usd = ?, ended_at = ? WHERE id = ?`,
+		output_tokens = ?, cache_read_tokens = ?, cache_creation_tokens = ?, cost_usd = ?, ended_at = ?, verdict = ? WHERE id = ?`,
 		status, o.SessionID, o.Error, o.DurationMS, o.InputTokens, o.OutputTokens, o.CacheReadTokens,
-		o.CacheCreationTokens, o.CostUSD, now(), id)
+		o.CacheCreationTokens, o.CostUSD, now(), o.Verdict, id)
 	return err
 }
 
@@ -105,4 +106,15 @@ func (s *Store) LastRun(ticketID int64) (Run, bool, error) {
 		return Run{}, false, nil
 	}
 	return r, err == nil, err
+}
+
+// LastVerdict renvoie le verdict de la dernière exécution réussie d'un agent sur un ticket, ou "".
+func (s *Store) LastVerdict(ticketID int64, agent string) (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT verdict FROM runs WHERE ticket_id = ? AND agent = ? AND status = 'done'
+		ORDER BY id DESC LIMIT 1`, ticketID, agent).Scan(&v)
+	if errors.Is(mapErr(err), ErrNotFound) {
+		return "", nil
+	}
+	return v, err
 }
