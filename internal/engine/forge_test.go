@@ -21,6 +21,7 @@ type fakeForge struct {
 	openFails int // nombre d'appels d'OpenPR qui échouent avant de réussir
 	statusErr error
 	closeErr  error
+	stateErr  error // erreur de PRState
 	mergeErr  error
 	logsBlock chan struct{} // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
 	calls     []string
@@ -123,6 +124,19 @@ func (f *fakeForge) Close(_ context.Context, _ string, pr forge.PR) error {
 	defer f.mu.Unlock()
 	f.record("Close %d", pr.Number)
 	return f.closeErr
+}
+
+func (f *fakeForge) PRState(_ context.Context, _ string, pr forge.PR) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("PRState %d", pr.Number)
+	if f.stateErr != nil {
+		return "", f.stateErr
+	}
+	if len(f.statuses) > 0 && f.statuses[0].State != "" {
+		return f.statuses[0].State, nil
+	}
+	return "OPEN", nil
 }
 
 // États de PR courants.

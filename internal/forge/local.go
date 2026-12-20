@@ -40,3 +40,5 @@ func (Local) Merge(ctx context.Context, repoDir string, _ PR, branch, base, _, _
 }
 
 func (Local) Close(context.Context, string, PR) error { return nil }
+
+func (Local) PRState(context.Context, string, PR) (string, error) { return "", nil }

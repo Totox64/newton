@@ -179,6 +179,31 @@ func TestMergeMatchesHead(t *testing.T) {
 	}
 }
 
+func TestMergeSubject(t *testing.T) {
+	g, rec := gh(t, nil)
+	for _, m := range []string{"squash", "merge", "rebase"} {
+		if err := g.Merge(bg, t.TempDir(), forge.PR{Number: 7}, "b", "main", m, "abc", "#7 Titre"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cs := calls(t, rec)
+	if !has(cs[0].Args, "--subject", "#7 Titre") || !has(cs[1].Args, "--subject", "#7 Titre") || slices.Contains(cs[2].Args, "--subject") {
+		t.Fatalf("%+v", cs)
+	}
+}
+
+func TestPRStateReadsOnlyTheState(t *testing.T) {
+	g, rec := gh(t, map[string]string{"pr-view.out": `{"state":"OPEN"}`})
+	st, err := g.PRState(bg, t.TempDir(), forge.PR{Number: 7})
+	if err != nil || st != "OPEN" {
+		t.Fatal(st, err)
+	}
+	cs := calls(t, rec)
+	if len(cs) != 1 || !has(cs[0].Args, "pr", "view", "7") || !has(cs[0].Args, "--json", "state") {
+		t.Fatalf("%+v", cs)
+	}
+}
+
 func TestClose(t *testing.T) {
 	g, rec := gh(t, nil)
 	if err := g.Close(bg, t.TempDir(), forge.PR{Number: 7}); err != nil {
