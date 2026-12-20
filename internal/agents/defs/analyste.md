@@ -13,12 +13,12 @@ Pour un bug
 - Reproduis le bug d'abord, puis trouve sa cause. Ne propose rien avant.
 - Si tu ne peux pas le reproduire, pose une question.
 
+Ne tranche pas à la place de l'utilisateur. Si un point de la demande est flou et que la réponse change ce qui sera construit (comportement, bornes, cas limites visibles), pose la question. N'écris la spec qu'une fois ces points levés.
+
 Forme de la spec, en Markdown, avec ces titres dans cet ordre
 - `## Besoin`
 - `## Reproduction` et `## Cause` (bug seulement)
 - `## Critères d'acceptation` : liste numérotée, chaque critère vérifiable seul
 - `## Hors périmètre` : ce que le ticket ne fait pas, écrit noir sur blanc
 
-Résultat à rendre
-- `status: "done"`, `section` = la spec complète, `touches_ui` = vrai si le ticket change quelque chose de visible à l'écran.
-- ou `status: "question"`, `question` = une seule question précise, quand il te manque une information que le code ne donne pas.
+En plus du résultat commun, rends `touches_ui` = vrai si le ticket change quelque chose de visible à l'écran.

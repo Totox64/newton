@@ -6,3 +6,9 @@ Règles communes à tous les agents de Newton
 - Interdit de modifier ou supprimer un test pour le faire passer.
 - Interdit de désactiver un contrôle de la CI.
 - Écris en français.
+- Le worktree peut contenir un travail déjà commencé par une exécution précédente : regarde l'état de git avant de refaire.
+- La consigne te donne la fiche du ticket. C'est ta seule mémoire : ne suppose rien qui n'y soit pas.
+
+Résultat à rendre, toujours sous cette forme
+- `status: "done"` avec `section` = ta partie de la fiche, en Markdown.
+- ou `status: "question"` avec `question` = une seule question précise pour l'utilisateur.

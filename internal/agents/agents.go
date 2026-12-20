@@ -89,3 +89,11 @@ func CheckModel(agent, model string) error {
 	}
 	return nil
 }
+
+// Schema est le schéma JSON du résultat que tout agent doit rendre.
+const Schema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"question":{"type":"string"},"touches_ui":{"type":"boolean"},"verdict":{"type":"string","enum":["ok","retour"]}},"required":["status"]}`
+
+// Names liste les agents du workflow, dans l'ordre où ils interviennent.
+func Names() []string {
+	return []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"}
+}
