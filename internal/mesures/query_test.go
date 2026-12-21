@@ -79,3 +79,13 @@ func TestParseErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestParseAuditeur(t *testing.T) {
+	q, err := Parse([]string{"executions", "--agent", "auditeur"}, now)
+	if err != nil || q.Agent != "auditeur" {
+		t.Fatalf("%+v %v", q, err)
+	}
+	if _, err := Parse([]string{"executions", "--agent", "robot"}, now); err == nil || !strings.Contains(err.Error(), "auditeur") {
+		t.Fatal(err)
+	}
+}

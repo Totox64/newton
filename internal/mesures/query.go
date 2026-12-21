@@ -50,7 +50,7 @@ vues :
 options :
   --depuis X, --jusqu-a X   période : date AAAA-MM-JJ ou RFC 3339 (UTC), ou durée en arrière (24h, 7j) ; défaut : 7 derniers jours
   --projet <id|courant>     un projet (courant : celui de l'exécution qui appelle)
-  --agent <nom>             un agent (analyste… eclaireur) ; pas pour usage
+  --agent <nom>             un agent (analyste… eclaireur, auditeur) ; pas pour usage
   --par agent|etape|modele|projet   regroupement de tokens (défaut agent)
   --limite N                lignes de détail au plus (défaut 50)
   --json                    sortie JSON compacte
@@ -202,12 +202,12 @@ func Parse(args []string, now time.Time) (Query, error) {
 		if q.View == ViewUsage {
 			return q, errors.New("--agent n'a pas de sens pour la vue usage")
 		}
-		ok := q.Agent == "eclaireur"
+		ok := q.Agent == "eclaireur" || q.Agent == "auditeur"
 		for _, n := range agents.Names() {
 			ok = ok || n == q.Agent
 		}
 		if !ok {
-			return q, fmt.Errorf("agent inconnu : %q (agents : %s, eclaireur)", q.Agent, strings.Join(agents.Names(), ", "))
+			return q, fmt.Errorf("agent inconnu : %q (agents : %s, eclaireur, auditeur)", q.Agent, strings.Join(agents.Names(), ", "))
 		}
 	}
 	if hasPar && q.View != ViewTokens {

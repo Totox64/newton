@@ -292,3 +292,17 @@ func TestAnswerNeverLeaksMarkers(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+func TestAnswerAuditeurRuns(t *testing.T) {
+	w := seed(t)
+	a, _ := w.s.StartProjectRun(w.p1.ID, 1, "auditeur", "opus")
+	w.s.FinishRun(a.ID, "done", store.RunOutcome{InputTokens: 7})
+	out, e, c := run(t, w, "executions", "--agent", "auditeur", "--json")
+	if r := decode(t, out); c != 0 || r.Total != 1 || r.Executions[0].Agent != "auditeur" {
+		t.Fatal(e, out)
+	}
+	out, _, _ = run(t, w, "tokens", "--agent", "auditeur", "--par", "etape", "--json")
+	if r := decode(t, out); len(r.Groupes) != 1 || r.Groupes[0].Cle != noStage || r.Groupes[0].Executions != 1 {
+		t.Fatal(out)
+	}
+}
