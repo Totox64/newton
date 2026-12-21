@@ -310,7 +310,9 @@ func TestMesuresReadsOnlyForInnermostRegisteredRun(t *testing.T) {
 	var chBefore, chAfter int64
 	var evBefore, evAfter []store.Event
 	var usBefore, usAfter []store.Usage
+	var inRun string
 	b = mesuresBench(t, func(sock string, sp runner.Spec) {
+		inRun = sp.Mark
 		before, _ = b.s.Snapshot()
 		evBefore, _ = b.s.Events()
 		usBefore, _ = b.s.UsageRows()
@@ -326,7 +328,7 @@ func TestMesuresReadsOnlyForInnermostRegisteredRun(t *testing.T) {
 		usAfter, _ = b.s.UsageRows()
 		chAfter, _ = b.s.Changes()
 	})
-	tk := b.ticket(t, "feature", "Filtre")
+	b.ticket(t, "feature", "Filtre")
 	b.drain()
 	for _, name := range []string{"propre", "englobant"} {
 		r := got[name]
@@ -350,9 +352,11 @@ func TestMesuresReadsOnlyForInnermostRegisteredRun(t *testing.T) {
 		t.Fatalf("journal ou usage écrits : %d→%d, %d→%d", len(evBefore), len(evAfter), len(usBefore), len(usAfter))
 	}
 	// Une fois l'exécution terminée (unregister), son marqueur est refusé.
-	_ = tk
-	resp, err := measure.CallMesures(filepath.Join(b.runDir, "hook.sock"), measure.Request{Marker: "x", Args: []string{"journal"}}, 4*time.Second)
-	if err != nil || resp.Code == 0 || resp.Out != "" {
+	if inRun == "" {
+		t.Fatal("marqueur de l'exécution non capturé")
+	}
+	resp, err := measure.CallMesures(filepath.Join(b.runDir, "hook.sock"), measure.Request{Marker: inRun, Args: []string{"journal"}}, 4*time.Second)
+	if err != nil || resp.Code == 0 || resp.Out != "" || resp.Err == "" {
 		t.Fatalf("%+v %v", resp, err)
 	}
 }
