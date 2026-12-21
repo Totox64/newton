@@ -20,10 +20,14 @@ import (
 )
 
 // toCI amène un ticket autonome jusqu'à l'attente de sa CI, avec un Développeur qui commite un fichier.
-func (b *bench) toCI(t *testing.T, title string) store.Ticket {
+func (b *bench) toCI(t *testing.T, title string) store.Ticket { return b.toCIWith(t, title, "") }
+
+// toCIWith est toCI, avec des champs de plus (devExtra) dans le résultat du Développeur.
+func (b *bench) toCIWith(t *testing.T, title, devExtra string) store.Ticket {
 	t.Helper()
 	gitIdentity(t)
 	b.happy()
+	b.f.set("developpeur", out(devExtra))
 	b.s.SetProjectAutonomous(1, true)
 	n := 0
 	b.f.do("developpeur", func(dir string) { n++; commitFile(t, dir, "code.txt", fmt.Sprintf("%s %d\n", title, n)) })
@@ -57,10 +61,10 @@ func TestIntegrationGreenMerges(t *testing.T) {
 	b := newBench(t)
 	b.ff.set(open("pending"), open("pass"))
 	tk := b.toCI(t, "Filtre")
-	if b.ff.count("OpenPR création newton/1-filtre main #1 Filtre") != 1 {
+	if b.ff.count("OpenPR création newton/1-filtre main feat: filtre") != 1 {
 		t.Fatalf("%v", b.ff.calls)
 	}
-	if body := b.ff.bodies[0]; !strings.Contains(body, "PARTIE") || !strings.Contains(body, "Ticket Newton #1") {
+	if body := b.ff.bodies[0]; !strings.Contains(body, "PARTIE") || strings.Contains(body, "Ticket Newton") {
 		t.Fatal(body)
 	}
 	if !remoteHas(t, b, tk.Branch) {
@@ -860,5 +864,33 @@ func TestNoCommitSentBackToDeveloper(t *testing.T) {
 	b.poll()
 	if got, _ := b.s.Ticket(tk.ID); got.Step != "termine" || got.Returns != 0 {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// La proposition de titre du Développeur ouvre la PR, puis sert de message à la fusion.
+func TestIntegrationUsesAgentPRTitle(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pass"))
+	b.toCIWith(t, "Filtre", `,"pr_title":"ci(lint): corrige la config"`)
+	if b.ff.count("OpenPR création newton/1-filtre main ci(lint): corrige la config") != 1 {
+		t.Fatalf("%v", b.ff.calls)
+	}
+	b.poll()
+	if len(b.ff.mergeMessages) != 1 || b.ff.mergeMessages[0] != "ci(lint): corrige la config" {
+		t.Fatalf("%v", b.ff.mergeMessages)
+	}
+}
+
+// Une proposition invalide donne le titre de secours, sans échec du ticket.
+func TestIntegrationInvalidPRTitleFallsBack(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pass"))
+	tk := b.toCIWith(t, "Filtre", `,"pr_title":"#1 Filtre"`)
+	if b.ff.count("OpenPR création newton/1-filtre main feat: filtre") != 1 {
+		t.Fatalf("%v", b.ff.calls)
+	}
+	b.poll()
+	if got, _ := b.s.Ticket(tk.ID); got.State == "failed" || len(b.ff.mergeMessages) != 1 || b.ff.mergeMessages[0] != "feat: filtre" {
+		t.Fatalf("%+v %v", got, b.ff.mergeMessages)
 	}
 }

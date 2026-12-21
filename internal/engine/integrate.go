@@ -25,7 +25,8 @@ func (e *Engine) forgeOf(p store.Project) forge.Forge { return e.d.Forge(p.Remot
 
 func prOf(t store.Ticket) forge.PR { return forge.PR{Number: t.PRNumber, URL: t.PRURL} }
 
-func prTitle(t store.Ticket) string { return fmt.Sprintf("#%d %s", t.ID, t.Title) }
+// prTitle est le titre de la PR du ticket, aussi message du commit de fusion.
+func prTitle(t store.Ticket) string { return workflow.PRTitle(t) }
 
 // integrationJobs lance les travaux d'intégration dus : préparer et ouvrir les PR, lire la CI, nettoyer.
 // Rend le nombre de travaux lancés. Ces travaux ne sont pas des agents : ils ne comptent pas dans la limite.
@@ -257,7 +258,7 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 		fail(err.Error())
 		return
 	}
-	body := fmt.Sprintf("%s\n\n---\nTicket Newton #%d", sections["spec"], t.ID)
+	body := sections["spec"]
 	pr, err := e.forgeOf(p).OpenPR(ctx, repo, t.Branch, p.DefaultBranch, prTitle(t), body)
 	if err != nil {
 		fail(err.Error())
