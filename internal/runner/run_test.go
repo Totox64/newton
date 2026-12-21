@@ -134,3 +134,30 @@ func TestFakeScriptPerAgentAndCall(t *testing.T) {
 		t.Fatal("enregistrement du 3e appel absent")
 	}
 }
+
+// Un CLI tué par SIGKILL sans qu'on l'ait demandé (le système, par exemple) donne ErrKilled.
+func TestRunKilledBySignal(t *testing.T) {
+	t.Setenv("FAKECLAUDE_SELFKILL", "1")
+	s := spec
+	s.Binary, s.WorkDir = buildFake(t), t.TempDir()
+	_, err := runner.Run(context.Background(), s)
+	if !errors.Is(err, runner.ErrKilled) || errors.Is(err, runner.ErrTimeout) || errors.Is(err, runner.ErrCanceled) {
+		t.Fatal(err)
+	}
+}
+
+// Un délai dépassé reste ErrTimeout, et une annulation ErrCanceled, même si le CLI est tué par SIGKILL.
+func TestRunTimeoutAndCancelAreNotKilled(t *testing.T) {
+	t.Setenv("FAKECLAUDE_SLEEP_MS", "5000")
+	s := spec
+	s.Binary, s.WorkDir, s.Timeout = buildFake(t), t.TempDir(), 200*time.Millisecond
+	if _, err := runner.Run(context.Background(), s); !errors.Is(err, runner.ErrTimeout) || errors.Is(err, runner.ErrKilled) {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	s.Timeout = time.Minute
+	if _, err := runner.Run(ctx, s); errors.Is(err, runner.ErrKilled) {
+		t.Fatal(err)
+	}
+}

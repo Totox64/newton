@@ -152,3 +152,23 @@ func TestCommandAllowAccountSwitch(t *testing.T) {
 		t.Fatal("option absente")
 	}
 }
+
+// Le préfixe de lancement (plafond de ressources) précède le binaire ; sans préfixe, la commande est inchangée.
+func TestCommandWrap(t *testing.T) {
+	plain := runner.Command(context.Background(), spec, nil)
+	s := spec
+	s.Wrap = []string{"systemd-run", "--user", "--scope", "--"}
+	c := runner.Command(context.Background(), s, nil)
+	want := append([]string{"systemd-run", "--user", "--scope", "--"}, plain.Args...)
+	if !slices.Equal(c.Args, want) {
+		t.Fatalf("%q", c.Args)
+	}
+	if c.Dir != plain.Dir || !slices.Equal(c.Env, plain.Env) {
+		t.Fatal("dossier ou environnement changés")
+	}
+	// Un préfixe vide ne change rien.
+	s.Wrap = []string{}
+	if !slices.Equal(runner.Command(context.Background(), s, nil).Args, plain.Args) {
+		t.Fatal("préfixe vide")
+	}
+}

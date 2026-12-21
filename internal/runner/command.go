@@ -32,6 +32,9 @@ type Spec struct {
 	Mark    string        // marqueur de l'exécution (NEWTON_RUN) : tout ce qui le porte est arrêté à la fin
 	// Settings : fichier de réglages du CLI (règles d'accès des outils), vide pour aucun.
 	Settings string
+	// Wrap : préfixe de commande placé devant le binaire (lancement dans le groupe plafonné), vide pour aucun.
+	// Le préfixe doit exécuter la suite sans changer de pid, comme systemd-run --scope.
+	Wrap []string
 }
 
 // removedPrefixes liste les variables héritées qui changeraient le compte ou la configuration utilisés,
@@ -64,7 +67,9 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 			args = append(args, "--allow-account-switch")
 		}
 	}
-	cmd := exec.CommandContext(ctx, s.Binary, args...)
+	argv := append(append([]string(nil), s.Wrap...), s.Binary)
+	argv = append(argv, args...)
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = s.WorkDir
 	cmd.Stdin = strings.NewReader(s.Prompt)
 	cmd.Env = []string{}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"syscall"
 	"time"
@@ -15,6 +16,8 @@ var (
 	ErrTimeout = errors.New("durée maximale de l'exécution dépassée")
 	// ErrCanceled : l'exécution a été arrêtée parce que Newton s'arrête.
 	ErrCanceled = errors.New("exécution interrompue par l'arrêt de Newton")
+	// ErrKilled : le CLI a été tué par SIGKILL sans que Newton l'ait demandé (le système, au plafond mémoire).
+	ErrKilled = errors.New("le CLI a été tué (SIGKILL)")
 )
 
 const stderrTail = 2000
@@ -60,9 +63,22 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 		if waitErr != nil {
 			detail = strings.TrimSpace(waitErr.Error() + " " + detail)
 		}
+		if killedBySIGKILL(waitErr) {
+			return res, fmt.Errorf("%w : %w : %s", ErrKilled, parseErr, detail)
+		}
 		return res, fmt.Errorf("%w : %s", parseErr, detail)
 	}
 	return res, nil
+}
+
+// killedBySIGKILL dit si le processus s'est terminé sur un signal SIGKILL.
+func killedBySIGKILL(err error) bool {
+	var ee *exec.ExitError
+	if !errors.As(err, &ee) {
+		return false
+	}
+	ws, ok := ee.Sys().(syscall.WaitStatus)
+	return ok && ws.Signaled() && ws.Signal() == syscall.SIGKILL
 }
 
 // tail garde les derniers octets écrits.

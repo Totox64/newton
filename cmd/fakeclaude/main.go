@@ -22,6 +22,8 @@
 //	FAKECLAUDE_SLEEP_MS    attente avant d'écrire
 //	FAKECLAUDE_STDERR      texte écrit sur la sortie d'erreur
 //	FAKECLAUDE_EXIT        code de sortie
+//	FAKECLAUDE_SELFKILL    non vide : le faux CLI se tue par SIGKILL aussitôt après avoir lu la consigne
+//	FAKECLAUDE_ALLOC_MB    mégaoctets de mémoire réellement occupés avant d'écrire, et tenus jusqu'à la fin
 package main
 
 import (
@@ -58,6 +60,17 @@ func main() {
 	}
 	if dir := os.Getenv("FAKECLAUDE_RECORD_DIR"); dir != "" && agent != "" {
 		os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s.%d.json", agent, call)), record, 0o600)
+	}
+
+	if os.Getenv("FAKECLAUDE_SELFKILL") != "" {
+		syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		time.Sleep(time.Minute)
+	}
+	if mb, _ := strconv.Atoi(os.Getenv("FAKECLAUDE_ALLOC_MB")); mb > 0 {
+		hog = make([]byte, mb<<20)
+		for i := 0; i < len(hog); i += 4096 {
+			hog[i] = 1
+		}
 	}
 
 	if hasArg("--allow-account-switch") && consume("refus") {
@@ -99,8 +112,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, msg)
 	}
 	code, _ := strconv.Atoi(os.Getenv("FAKECLAUDE_EXIT"))
+	if len(hog) > 0 && hog[0] != 1 {
+		code = 99
+	}
 	os.Exit(code)
 }
+
+// hog garde la mémoire occupée : sans lecture finale, le compilateur pourrait l'écarter.
+var hog []byte
 
 func firstSet(keys ...string) string {
 	for _, k := range keys {
