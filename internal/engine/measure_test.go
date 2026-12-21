@@ -245,3 +245,35 @@ func TestSettingsFileDeclaresBashHook(t *testing.T) {
 		t.Fatalf("%s", h.Command)
 	}
 }
+
+// Au démarrage, Recover purge les événements de plus de 90 jours et laisse tout le reste.
+func TestRecoverPurgesOldEvents(t *testing.T) {
+	b := newBench(t)
+	tk := b.ticket(t, "bug", "t")
+	run, _ := b.s.StartRun(tk.ID, 1, "analyste", "opus")
+	b.s.FinishRun(run.ID, "done", store.RunOutcome{})
+	b.s.AskQuestion(tk.ID, run.ID, "Q ?")
+	b.s.AddCommandMeasure(store.CommandMeasure{RunID: run.ID, Command: "ls", StartedAt: b.clock().Add(-200 * 24 * time.Hour)})
+	b.s.AddReturn(tk.ID, "ci", 0)
+	b.s.AddEvent(store.Event{At: b.clock().Add(-91 * 24 * time.Hour), Kind: store.EventEchec, Message: "vieux"})
+	b.s.AddEvent(store.Event{At: b.clock().Add(-89 * 24 * time.Hour), Kind: store.EventEchec, Message: "récent"})
+	if err := b.e.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	evs, _ := b.s.Events()
+	if len(evs) != 1 || evs[0].Message != "récent" {
+		t.Fatalf("%+v", evs)
+	}
+	if n, _ := b.s.RunQuestions(run.ID); n != 1 {
+		t.Fatal("questions", n)
+	}
+	if ms, _ := b.s.MeasuresByRun(run.ID); len(ms) != 1 {
+		t.Fatal(ms)
+	}
+	if rt, _ := b.s.Returns(tk.ID); len(rt) != 1 {
+		t.Fatal(rt)
+	}
+	if rs, _ := b.s.RunsByTicket(tk.ID); len(rs) != 1 {
+		t.Fatal(rs)
+	}
+}

@@ -428,7 +428,14 @@ func (e *Engine) Recover() error {
 	if _, err := runner.KillOrphans(filepath.Join(e.d.DataDir, "subs")); err != nil {
 		return err
 	}
+	// Le journal technique ne garde que EventRetention : purge une fois, au démarrage.
+	e.logErr("purge du journal technique", e.purgeEvents())
 	_, err := e.d.Store.InterruptRunning()
+	return err
+}
+
+func (e *Engine) purgeEvents() error {
+	_, err := e.d.Store.PurgeEvents(e.d.Now().Add(-store.EventRetention))
 	return err
 }
 
