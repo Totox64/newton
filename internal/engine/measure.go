@@ -464,6 +464,16 @@ func (m *measurer) Start(token string, pid int) {
 			g = nil
 		}
 	}
+	if g != nil {
+		// Les points sont rendus à la fin du shell, pas du groupe : un processus laissé en arrière-plan ne tient
+		// pas de points. La mesure, elle, attend le groupe vide (ci-dessous).
+		m.watches.Add(1)
+		go func() {
+			defer m.watches.Done()
+			measure.WaitPid(ctx, pid)
+			m.release(token)
+		}()
+	}
 	go func() {
 		defer m.watches.Done()
 		defer m.release(token) // fin normale, signal, délai de l'outil Bash, plafond mémoire, mesure abandonnée
