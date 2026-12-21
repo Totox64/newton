@@ -118,3 +118,54 @@ func TestRefusedResume(t *testing.T) {
 		t.Fatal("refus non consommé")
 	}
 }
+
+// Le scénario de l'Auditeur : un script par passe, et les témoins « audit-vide » et « audit-echec ».
+func TestAuditScriptsAndWitnesses(t *testing.T) {
+	bin, scenario := build(t), t.TempDir()
+	line := func(name string) {
+		os.WriteFile(filepath.Join(scenario, name), []byte(`{"type":"result","is_error":false,"result":"ok","structured_output":{"status":"done","proposals":[]},"session_id":"`+name+`"}`+"\n"), 0o644)
+	}
+	line("auditeur.jsonl")
+	line("auditeur.usage.jsonl")
+	run := func(pass string) runner.Result {
+		t.Helper()
+		t.Setenv("NEWTON_PASSE", pass)
+		t.Setenv("FAKECLAUDE_SCRIPT_DIR", scenario)
+		t.Setenv("NEWTON_AGENT", "auditeur")
+		t.Setenv("NEWTON_TICKET", "")
+		cmd := exec.Command(bin)
+		cmd.Dir = t.TempDir()
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := runner.ParseStream(strings.NewReader(string(out)))
+		if err != nil {
+			t.Fatal(err, string(out))
+		}
+		return res
+	}
+	if r := run("usage"); r.SessionID != "auditeur.usage.jsonl" {
+		t.Fatal(r.SessionID)
+	}
+	if r := run("tokens"); r.SessionID != "auditeur.jsonl" {
+		t.Fatal(r.SessionID)
+	}
+	os.WriteFile(filepath.Join(scenario, "audit-vide"), nil, 0o644)
+	for range 2 { // le témoin vaut tant qu'il existe
+		if r := run("usage"); r.IsError || !strings.Contains(string(r.Structured), `"proposals":[]`) || r.SessionID != "essai-auditeur" {
+			t.Fatalf("%+v", r)
+		}
+	}
+	os.WriteFile(filepath.Join(scenario, "audit-echec"), []byte("usage\n"), 0o644)
+	if r := run("usage"); !r.IsError {
+		t.Fatalf("%+v", r)
+	}
+	if r := run("tokens"); r.IsError {
+		t.Fatalf("%+v", r)
+	}
+	os.WriteFile(filepath.Join(scenario, "audit-echec"), nil, 0o644)
+	if r := run("tokens"); !r.IsError {
+		t.Fatalf("%+v", r)
+	}
+}
