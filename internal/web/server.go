@@ -10,7 +10,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
+	"time"
 
+	"newton/internal/dockerproxy"
 	"newton/internal/runner"
 	"newton/internal/store"
 )
@@ -65,6 +68,29 @@ var staticFS embed.FS
 type server struct {
 	d     Deps
 	pages map[string]*template.Template
+
+	dockerMu sync.Mutex // cache de l'état du Docker réservé : le sonder coûte jusqu'à 2 s
+	dockerAt time.Time
+	dockerOK bool
+}
+
+// dockerTTL est la durée pendant laquelle l'état du Docker réservé est gardé : un changement
+// apparaît sur la page Réglages en moins de 30 secondes.
+var dockerTTL = 5 * time.Second
+
+// dockerUp dit si le Docker réservé répond, d'après une valeur gardée dockerTTL.
+func (s *server) dockerUp() bool {
+	if s.d.DockerSock == "" {
+		return false
+	}
+	s.dockerMu.Lock()
+	defer s.dockerMu.Unlock()
+	if !s.dockerAt.IsZero() && time.Since(s.dockerAt) < dockerTTL {
+		return s.dockerOK
+	}
+	s.dockerOK = dockerproxy.Available(s.d.DockerSock)
+	s.dockerAt = time.Now()
+	return s.dockerOK
 }
 
 // New construit le routeur HTTP.
