@@ -272,6 +272,9 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 	}
 	running(func(t store.Ticket) store.Ticket {
 		t = workflow.OpenedPR(t, pr, now.Unix())
+		if head != t.PushedSHA {
+			t.Retries = 0 // un push réussi vaut une étape réussie ; la relance d'un échec de fusion ne pousse rien
+		}
 		t.PushedSHA = head
 		return t
 	})

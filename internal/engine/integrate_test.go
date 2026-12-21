@@ -550,6 +550,28 @@ func TestRetriesResetOnOpenedPRMerge(t *testing.T) {
 	}
 }
 
+// Une PR mise à jour après une CI rouge : un premier échec puis la réussite rendent la relance, comme pour une PR nouvelle.
+func TestRetriesResetOnPushAfterRedCI(t *testing.T) {
+	b := newBench(t)
+	red := forge.Status{State: "OPEN", Mergeable: "MERGEABLE", HeadSHA: "sha-rouge",
+		Checks: []forge.Check{{Name: "test", Bucket: "fail"}}}
+	b.ff.set(red, open("pass"))
+	tk := b.toCI(t, "Filtre")
+	b.ff.openFails = 1
+	b.ff.mergeErr = errors.New("gh pr merge : refusé")
+	b.poll() // CI rouge, correctif, ouverture ratée de la PR, reprise, puis premier échec de fusion
+	b.drain()
+	b.advance(30 * time.Second)
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || got.Retries != 1 {
+		t.Fatalf("pas de relance après l'échec de fusion : %+v %v", got, b.ff.calls)
+	}
+	b.poll()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "failed" {
+		t.Fatalf("pas arrêté au second échec : %+v", got)
+	}
+}
+
 func TestRetriesResetOnOpenedPRStatusErrors(t *testing.T) {
 	b := newBench(t)
 	tk := b.toCIAfterOneFailure(t)
