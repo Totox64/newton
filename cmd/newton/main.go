@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -223,8 +224,23 @@ func prepareTest(cfg config.Config, st *store.Store) error {
 	if err != nil {
 		return err
 	}
+	// Deux abonnements d'essai : une bascule de l'un à l'autre se rejoue sans consommer de token.
+	have := map[string]bool{}
+	for _, s := range subs {
+		have[s.Name] = true
+	}
 	if len(subs) == 0 {
 		_, err = st.CreateSubscription("essai", "faux")
+		have["essai"] = true
+	}
+	if err == nil && have["essai"] && !have["essai 2"] {
+		_, err = st.CreateSubscription("essai 2", "faux-2")
+	}
+	// Chaque appel du faux CLI est enregistré (arguments, token, dossier de configuration) : on vérifie ainsi les reprises.
+	if calls := filepath.Join(dir, "appels"); err == nil && slices.Contains([]string{"", calls}, os.Getenv("FAKECLAUDE_RECORD_DIR")) {
+		if err = os.MkdirAll(calls, 0o700); err == nil {
+			err = os.Setenv("FAKECLAUDE_RECORD_DIR", calls)
+		}
 	}
 	if err == nil {
 		fmt.Fprintf(os.Stderr, "Instance de test : données dans %s, faux CLI %s\n", cfg.DataDir, cfg.ClaudeBin)
