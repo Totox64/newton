@@ -91,6 +91,7 @@ type Engine struct {
 type running struct {
 	cancel context.CancelFunc
 	done   chan struct{}
+	agent  bool // une exécution d'agent (compte dans les points) et non un travail d'intégration
 }
 
 // New construit le moteur.
@@ -385,7 +386,7 @@ func (e *Engine) launch(ctx context.Context, ticketID int64, sub store.Subscript
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	e.mu.Lock()
-	e.runs[ticketID] = running{cancel: cancel, done: done}
+	e.runs[ticketID] = running{cancel: cancel, done: done, agent: true}
 	e.mu.Unlock()
 	e.wg.Add(1)
 	go func() {
@@ -397,6 +398,7 @@ func (e *Engine) launch(ctx context.Context, ticketID int64, sub store.Subscript
 			e.mu.Unlock()
 			cancel()
 			close(done)
+			e.measure.admit() // le point de l'agent est rendu : la file est réexaminée
 		}()
 		e.execute(runCtx, ticketID, sub)
 	}()
