@@ -125,3 +125,18 @@ func TestCorrectLaunch(t *testing.T) {
 		}
 	}
 }
+
+func TestRunsByProject(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	q, _ := s.CreateProject("q", "u", "main")
+	sub, _ := s.CreateSubscription("a", "t")
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	s.StartRun(tk.ID, sub.ID, "analyste", "m")
+	s.StartProjectRun(q.ID, sub.ID, "eclaireur", "m")
+	r, _ := s.StartProjectRun(p.ID, sub.ID, "eclaireur", "m")
+	runs, err := s.RunsByProject(p.ID)
+	if err != nil || len(runs) != 1 || runs[0].ID != r.ID {
+		t.Fatalf("%+v %v", runs, err)
+	}
+}

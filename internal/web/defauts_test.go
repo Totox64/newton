@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -85,4 +86,25 @@ func shortDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { os.RemoveAll(d) })
 	return d
+}
+
+func TestBoardListsScoutRuns(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	url := "/projets/" + strconv.FormatInt(p.ID, 10)
+	if b := main(t, do(h, "GET", url, nil).Body.String()); strings.Contains(b, "Exécutions de l'Éclaireur") || strings.Contains(b, "Total") {
+		t.Fatal("section affichée sans exécution")
+	}
+	sub, _ := s.CreateSubscription("a", "tok")
+	r1, _ := s.StartProjectRun(p.ID, sub.ID, "eclaireur", "haiku")
+	s.FinishRun(r1.ID, "done", store.RunOutcome{DurationMS: 65000, InputTokens: 6, CacheReadTokens: 900, CacheCreationTokens: 94, OutputTokens: 234, CostUSD: 0.1234})
+	r2, _ := s.StartProjectRun(p.ID, sub.ID, "eclaireur", "haiku")
+	s.FinishRun(r2.ID, "failed", store.RunOutcome{DurationMS: 5000, InputTokens: 10, OutputTokens: 20, CostUSD: 0.5, Error: "plantage"})
+	b := main(t, do(h, "GET", url, nil).Body.String())
+	for _, want := range []string{"Exécutions de l'Éclaireur", "Éclaireur", "haiku", "1 min 05 s", "1000 / 234", "0,12 $", "échec", "plantage",
+		"1 min 10 s", "1010 / 254", "0,62 $"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("%q absent du Kanban", want)
+		}
+	}
 }
