@@ -59,6 +59,7 @@ type Engine struct {
 	cleaned    map[int64]time.Time // dernière tentative de nettoyage, par ticket
 
 	repoLocks map[string]*sync.Mutex // opérations git qui modifient un clone, une à la fois par clone
+	portMu    sync.Mutex             // une attribution de plage de ports à la fois
 }
 
 // running permet d'arrêter l'exécution en cours d'un ticket et d'attendre sa fin.

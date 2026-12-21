@@ -96,6 +96,12 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		fail(err.Error())
 		return
 	}
+	ports, err := e.allocPorts(t.ID)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	t.PortBase = ports
 	pieces := e.PiecesDir(t.ID)
 	if err := os.MkdirAll(pieces, 0o755); err != nil {
 		fail(err.Error())
@@ -110,7 +116,8 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		Binary: e.d.ClaudeBin, WorkDir: wt, ConfigDir: configDir, Token: sub.Token,
 		Model: model, SystemPrompt: def.Prompt, Schema: agents.Schema, Tools: def.Tools,
 		AddDirs: []string{pieces},
-		Env:     []string{"NEWTON_AGENT=" + agent, "NEWTON_TICKET=" + strconv.FormatInt(t.ID, 10)},
+		Env: []string{"NEWTON_AGENT=" + agent, "NEWTON_TICKET=" + strconv.FormatInt(t.ID, 10),
+			"NEWTON_PORTS=" + portRange(ports)},
 	}
 	if err := e.fillPrompt(ctx, &spec, p, t); err != nil {
 		fail(err.Error())

@@ -103,6 +103,9 @@ func BuildPrompt(b Brief) string {
 		}
 		s.WriteString(" La recette n'est pas refaite.\n")
 	}
+	if t.PortBase != 0 {
+		fmt.Fprintf(&s, "\nPorts réservés à ce ticket : %d à %d. N'en utilise pas d'autres.\n", t.PortBase, t.PortBase+9)
+	}
 	fmt.Fprintf(&s, "\nDossier des pièces du ticket (maquettes, captures) : %s\n", b.PiecesDir)
 	fmt.Fprintf(&s, "Ta partie à rendre : « %s »\n", workflow.PartOf(b.Agent))
 	return s.String()
