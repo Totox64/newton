@@ -18,6 +18,7 @@ type chrome struct {
 	Path         string // adresse à relire pour mettre la page à jour
 	Keep         bool   // la page porte un message ou une saisie à garder : la mise à jour n'y touche pas
 	Sub          subView
+	Alerts       []subAlert // abonnements dont le token expire bientôt ou a expiré
 	Test         bool   // instance de test
 	Newer        string // commit plus récent sur main, "" si à jour
 }
@@ -97,7 +98,7 @@ func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, err
 		c.Newer = s.d.Update()
 	}
 	// Lue avant le reste : au pire la page se rafraîchit une fois de trop, jamais une fois de moins.
-	version, err := s.d.Store.Changes()
+	version, err := s.changes()
 	if err != nil {
 		return c, nil, err
 	}
@@ -112,6 +113,7 @@ func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, err
 	}
 	c.Pending = len(items)
 	c.Sub = subscriptionView(subs, time.Now())
+	c.Alerts = expiryAlerts(subs, time.Now())
 	return c, items, nil
 }
 
@@ -132,8 +134,24 @@ func subscriptionView(subs []store.Subscription, now time.Time) subView {
 	switch {
 	case quotaUntil(subs, now) != 0:
 		return subView{Label: "⏳ quota, reprise " + hour(sub.ExhaustedUntil), Class: "quota", Title: "Quota atteint : les agents reprennent seuls à cette heure."}
+	case firstExpiry(subs, now, "expired") != nil:
+		e := firstExpiry(subs, now, "expired")
+		return subView{Label: "⛔ " + e.Name + " expiré", Class: "expired", Title: "Le token de « " + e.Name + " » a expiré le " + day(e.ExpiresOn) + " : remplace-le dans les réglages."}
+	case firstExpiry(subs, now, "soon") != nil:
+		e := firstExpiry(subs, now, "soon")
+		return subView{Label: "⚠ " + e.Name + " expire bientôt", Class: "expiry", Title: "Le token de « " + e.Name + " » expire le " + day(e.ExpiresOn) + "."}
 	case sub.QuotaStatus == "allowed_warning":
 		return subView{Label: "bientôt à la limite", Class: "warn", Title: usage}
 	}
 	return subView{Label: sub.Name, Class: "ok", Title: usage}
+}
+
+// firstExpiry renvoie le premier abonnement dans l'état d'expiration demandé, quel que soit son rang.
+func firstExpiry(subs []store.Subscription, now time.Time, state string) *store.Subscription {
+	for i := range subs {
+		if got, _ := expiryOf(subs[i].ExpiresOn, now); got == state {
+			return &subs[i]
+		}
+	}
+	return nil
 }
