@@ -145,7 +145,7 @@ func TestFinishPassAdvances(t *testing.T) {
 	}
 	got, _ = s.Audit(b.ID)
 	last, ok, _ := s.LastAudit(1)
-	if got.State != AuditDone || got.Pass != PassTokens || !ok || last.ID != b.ID {
+	if got.State != AuditDone || got.Pass != PassErgonomie || !ok || last.ID != b.ID {
 		t.Fatalf("%+v %+v", got, last)
 	}
 	if _, ok, _ := s.LastAudit(2); ok {

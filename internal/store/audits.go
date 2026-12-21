@@ -13,10 +13,11 @@ const (
 	PassFiabilite = "fiabilite"
 	PassUsage     = "usage"
 	PassTokens    = "tokens"
+	PassErgonomie = "ergonomie"
 )
 
 // AuditPasses liste les passes dans l'ordre.
-var AuditPasses = []string{PassFiabilite, PassUsage, PassTokens}
+var AuditPasses = []string{PassFiabilite, PassUsage, PassTokens, PassErgonomie}
 
 // PassName rend le nom affiché d'une passe.
 func PassName(pass string) string {
