@@ -142,11 +142,13 @@ try {
   await page.goto("/projets/1");
   await page.send("Page.bringToFront");
   check("modale : fermée au départ", !(await page.js(`${D}.open`)) && !(await page.js("!!document.querySelector('details#nouveau-ticket')")));
+  // Le focus revient sur l'événement close, qui arrive en différé : on l'attend avant de juger.
+  const focusRendu = () => page.waitFor("retour du focus", `!${D}.open && document.activeElement === ${OPEN}`, 5000).catch(() => {});
   await page.js(`${OPEN}.click(); 1`);
   check("modale : ouverte au clic, en modale", await page.js(`${D}.open && ${D}.matches(':modal')`));
   check("modale : le focus est dedans", await page.js(`${D}.contains(document.activeElement)`));
   await key("Escape", 27);
-  await page.waitFor("fermeture par Échap", `!${D}.open`, 5000).catch(() => {});
+  await focusRendu();
   check("modale : Échap ferme et rend le focus au bouton", !(await page.js(`${D}.open`)) && (await page.js(`document.activeElement === ${OPEN}`)));
   await page.js(`${OPEN}.click(); 1`);
   const tabbed = [];
@@ -157,6 +159,7 @@ try {
   for (const [nom, sel] of [["Fermer", "[data-modal-close][autofocus]"], ["Annuler", ".actions [data-modal-close]"]]) {
     await page.js(`${OPEN}.click(); 1`);
     await page.js(`document.querySelector('#nouveau-ticket ${sel}').click(); 1`);
+    await focusRendu();
     check(`modale : « ${nom} » ferme et rend le focus au bouton`, !(await page.js(`${D}.open`)) && (await page.js(`document.activeElement === ${OPEN}`)));
   }
 

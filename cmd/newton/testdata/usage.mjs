@@ -1,5 +1,5 @@
 // Essai des données d'usage dans un vrai Chrome, piloté par son protocole de débogage. Lancé par TestUsageInBrowser.
-//   node usage.mjs <adresse de Newton> <dépôt git à cloner> <exécutable Chrome> <dossier de données> <port de débogage>
+//   node usage.mjs <adresse de Newton> <dépôt git à cloner> <exécutable Chrome> <dossier de données>
 // Les lignes d'usage se lisent directement dans la base (node:sqlite). Aucune dépendance : Node 24 ou plus.
 // Code de sortie : 0 tout est bon, 1 un contrôle échoue, 77 essai impossible ici.
 import { spawn } from "node:child_process";
@@ -8,7 +8,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const [base, remote, chrome, data, debugPort] = process.argv.slice(2);
+const [base, remote, chrome, data] = process.argv.slice(2);
 if (typeof WebSocket === "undefined") { console.log("Node sans WebSocket intégré"); process.exit(77); }
 let DatabaseSync;
 try { ({ DatabaseSync } = await import("node:sqlite")); } catch { console.log("node:sqlite absent"); process.exit(77); }
@@ -35,13 +35,15 @@ async function until(what, test, ms = 20000) {
 const state = (id, want) => until(`ticket ${id} : ${want}`, async () => (await get(`/tickets/${id}/etat`)).includes(want));
 
 const profile = mkdtempSync(join(tmpdir(), "newton-chrome-"));
-const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=" + debugPort, "--user-data-dir=" + profile, "--no-first-run", "about:blank"], { stdio: "ignore" });
+const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "about:blank"], { stdio: "ignore" });
 const gone = new Promise(r => proc.once("exit", r));
 async function stop() {
   proc.kill("SIGKILL");
   await gone;
   rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
+// Chrome choisit un port libre et l'écrit dans son profil.
+let debugPort;
 const devtools = path => `http://127.0.0.1:${debugPort}${path}`;
 
 // attach pilote un onglet déjà ouvert.
@@ -80,7 +82,10 @@ async function newTab(url = "about:blank") {
 }
 async function waitChrome() {
   for (let i = 0; i < 150; i++) {
-    try { if ((await fetch(devtools("/json/version"))).ok) return; } catch {}
+    try {
+      debugPort = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
+      if ((await fetch(devtools("/json/version"))).ok) return;
+    } catch {}
     await sleep(100);
   }
   console.log("Chrome n'a pas démarré");
