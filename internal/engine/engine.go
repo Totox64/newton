@@ -60,6 +60,9 @@ type Engine struct {
 
 	repoLocks map[string]*sync.Mutex // opérations git qui modifient un clone, une à la fois par clone
 	portMu    sync.Mutex             // une attribution de plage de ports à la fois
+
+	scouting   map[int64]bool // Éclaireurs en cours, par projet
+	scoutTries map[int64]int  // relances de l'Éclaireur, par projet
 }
 
 // running permet d'arrêter l'exécution en cours d'un ticket et d'attendre sa fin.
@@ -84,7 +87,7 @@ func New(d Deps) *Engine {
 	}
 	return &Engine{d: d, wake: make(chan struct{}, 1), runs: map[int64]running{},
 		polled: map[int64]time.Time{}, pollErrors: map[int64]int{}, cleaned: map[int64]time.Time{},
-		repoLocks: map[string]*sync.Mutex{}}
+		repoLocks: map[string]*sync.Mutex{}, scouting: map[int64]bool{}, scoutTries: map[int64]int{}}
 }
 
 func (e *Engine) subDir(id int64) string {
@@ -228,6 +231,11 @@ func (e *Engine) Tick(ctx context.Context) int {
 		return launched // quota atteint : aucun agent ne démarre avant la réinitialisation
 	}
 
+	// Les Éclaireurs passent avant les tickets : les Testeurs partiront de leur fiche. Ils comptent comme agents.
+	running += e.scouts()
+	n := e.scoutJobs(ctx, projects, sub, workflow.MaxAgents-running)
+	running += n
+	launched += n
 	for _, t := range workflow.Pick(tickets, lastServed, running) {
 		if ok, err := st.Claim(t.ID, "idle"); err != nil || !ok {
 			e.logErr("prise d'un ticket", err)

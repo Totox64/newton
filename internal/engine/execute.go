@@ -227,6 +227,9 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 		return
 	}
 	outcome.Verdict = o.Verdict
+	if agent == "testeur" && strings.TrimSpace(o.LaunchSheet) != "" {
+		e.logErr("fiche de lancement corrigée par le Testeur", st.SetLaunch(p.ID, "done", strings.TrimSpace(o.LaunchSheet), ""))
+	}
 	if err := st.PutSection(ticketID, workflow.PartOf(agent), o.Section); err != nil {
 		finish("failed", err.Error())
 		fail(err.Error())
@@ -274,7 +277,8 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 	if err != nil {
 		return err
 	}
-	b := Brief{Project: p, Ticket: t, Agent: t.Agent, Sections: sections, QA: qa, PiecesDir: e.PiecesDir(t.ID)}
+	b := Brief{Project: p, Ticket: t, Agent: t.Agent, Sections: sections, QA: qa, PiecesDir: e.PiecesDir(t.ID),
+		LaunchSheet: p.LaunchSheet}
 	if t.Agent == "relecteur" {
 		if b.TouchedTests, err = e.touchedTests(ctx, p, t); err != nil {
 			return err

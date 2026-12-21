@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -60,6 +61,27 @@ func DiffHash(ctx context.Context, worktree, base string, paths []string) (strin
 	}
 	sum := sha256.Sum256([]byte(out))
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// AddDetached crée un worktree temporaire détaché sur ref, en remplaçant un reste éventuel au même endroit.
+func AddDetached(ctx context.Context, repoDir, dir, ref string) error {
+	RemoveDetached(ctx, repoDir, dir)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return err
+	}
+	_, err := git(ctx, repoDir, "worktree", "add", "--detach", dir, ref)
+	return err
+}
+
+// RemoveDetached supprime un worktree temporaire. Un worktree déjà absent n'est pas une erreur.
+func RemoveDetached(ctx context.Context, repoDir, dir string) error {
+	if _, err := os.Stat(dir); err == nil {
+		if _, err := git(ctx, repoDir, "worktree", "remove", "--force", dir); err != nil {
+			return err
+		}
+	}
+	_, err := git(ctx, repoDir, "worktree", "prune")
+	return err
 }
 
 // Ahead rend le nombre de commits de HEAD absents de base.

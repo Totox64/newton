@@ -203,3 +203,29 @@ func TestKanbanForms(t *testing.T) {
 		t.Fatal("interrupteur : désactivation attendue")
 	}
 }
+
+func TestKanbanLaunchSheet(t *testing.T) {
+	h, s, fe, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	if b := main(t, do(h, "GET", "/projets/1", nil).Body.String()); !strings.Contains(b, "Fiche de lancement") || !strings.Contains(b, "pas encore écrite") {
+		t.Fatal("état de la fiche absent")
+	}
+	s.ClaimLaunch(p.ID)
+	if b := main(t, do(h, "GET", "/projets/1", nil).Body.String()); !strings.Contains(b, "en cours d") {
+		t.Fatal("écriture en cours non signalée")
+	}
+	s.SetLaunch(p.ID, "done", "## Démarrer\n\n`make run`\n\n<script>alert(1)</script>", "")
+	b := main(t, do(h, "GET", "/projets/1", nil).Body.String())
+	if !strings.Contains(b, `id="fiche-lancement"`) || !strings.Contains(b, "<h2>Démarrer</h2>") || strings.Contains(b, "<script>alert") ||
+		!strings.Contains(b, `action="/projets/1/fiche"`) || !strings.Contains(b, "Refaire la fiche") {
+		t.Fatal(b)
+	}
+	s.SetLaunch(p.ID, "failed", "", "délai dépassé")
+	if b := main(t, do(h, "GET", "/projets/1", nil).Body.String()); !strings.Contains(b, "délai dépassé") {
+		t.Fatal("échec non affiché")
+	}
+	rec := do(h, "POST", "/projets/1/fiche", nil)
+	if rec.Code != 303 || !slices.Contains(fe.got(), "RedoLaunchSheet 1") {
+		t.Fatal(rec.Code, fe.got())
+	}
+}

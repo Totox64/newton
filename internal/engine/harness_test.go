@@ -174,6 +174,7 @@ func newBench(t *testing.T) *bench {
 		t.Fatal(err)
 	}
 	s.CreateProject("boutique", "inutile", "main")
+	s.SetLaunch(1, "done", "", "") // fiche de lancement déjà écrite : l'Éclaireur ne part pas dans les autres tests
 	s.CreateSubscription("perso", "tok")
 	return b
 }
@@ -233,3 +234,5 @@ func strconvQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+func sleepShort() { time.Sleep(10 * time.Millisecond) }

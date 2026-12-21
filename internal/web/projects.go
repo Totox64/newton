@@ -353,3 +353,21 @@ func (s *server) mergeMethod(w http.ResponseWriter, r *http.Request) {
 	}
 	http.Redirect(w, r, "/projets/"+strconv.FormatInt(p.ID, 10), http.StatusSeeOther)
 }
+
+// redoLaunchSheet demande à l'Éclaireur de réécrire la fiche de lancement du projet.
+func (s *server) redoLaunchSheet(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.d.Engine.RedoLaunchSheet(p.ID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		s.renderBoard(w, http.StatusUnprocessableEntity, p, err.Error(), ticketForm{})
+		return
+	}
+	http.Redirect(w, r, "/projets/"+strconv.FormatInt(p.ID, 10), http.StatusSeeOther)
+}

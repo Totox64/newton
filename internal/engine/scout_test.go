@@ -1,0 +1,138 @@
+package engine_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"newton/internal/runner"
+)
+
+// sheetless remet le projet du banc sans fiche de lancement (le banc en donne une par défaut).
+func (b *bench) sheetless() { b.s.SetLaunch(1, "", "", ""); b.s.ResetLaunch(1) }
+
+func TestScoutWritesSheet(t *testing.T) {
+	b := newBench(t)
+	b.sheetless()
+	var dirs []string
+	b.f.do("eclaireur", func(dir string) { dirs = append(dirs, dir) })
+	b.f.set("eclaireur", runner.Result{SessionID: "s", Structured: json.RawMessage(`{"status":"done","section":"## Démarrer\n\nmake run"}`)})
+	b.drain()
+	c := b.f.callsOf("eclaireur")
+	if len(c) != 1 || c[0].Model != "haiku" || c[0].Token != "tok" {
+		t.Fatalf("%d appels %+v", len(c), c)
+	}
+	if !strings.Contains(c[0].Prompt, "boutique") || !strings.Contains(c[0].Prompt, "fiche de lancement") {
+		t.Fatal(c[0].Prompt)
+	}
+	if len(dirs) != 1 || !strings.Contains(dirs[0], "eclaireur") {
+		t.Fatal(dirs)
+	}
+	if _, err := os.Stat(dirs[0]); err == nil {
+		t.Fatal("worktree de l'Éclaireur resté")
+	}
+	if _, err := os.Stat(filepath.Join(dirs[0], "..")); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := b.s.Project(1)
+	if p.LaunchState != "done" || p.LaunchSheet != "## Démarrer\n\nmake run" {
+		t.Fatalf("%+v", p)
+	}
+	r, err := b.s.Run(1)
+	if err != nil || r.TicketID != 0 || r.ProjectID != 1 || r.Agent != "eclaireur" || r.Status != "done" {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func TestScoutQuestionGoesToSheet(t *testing.T) {
+	b := newBench(t)
+	b.sheetless()
+	b.f.set("eclaireur", runner.Result{SessionID: "s", Structured: json.RawMessage(`{"status":"question","question":"Quelle clé d'API Stripe ?"}`)})
+	b.drain()
+	p, _ := b.s.Project(1)
+	if p.LaunchState != "done" || !strings.Contains(p.LaunchSheet, "## À demander") || !strings.Contains(p.LaunchSheet, "Stripe") {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestScoutFailureRetriesOnceThenFails(t *testing.T) {
+	b := newBench(t)
+	b.sheetless()
+	b.f.set("eclaireur", runner.Result{IsError: true, Text: "plantage"})
+	b.drain()
+	p, _ := b.s.Project(1)
+	if p.LaunchState != "failed" || !strings.Contains(p.LaunchError, "plantage") || len(b.f.callsOf("eclaireur")) != 2 {
+		t.Fatalf("%+v, %d appels", p, len(b.f.callsOf("eclaireur")))
+	}
+	// Échoué : il ne repart pas tout seul, seulement à la demande.
+	b.drain()
+	if n := len(b.f.callsOf("eclaireur")); n != 2 {
+		t.Fatal("relancé sans demande", n)
+	}
+	b.f.set("eclaireur", out(""))
+	if err := b.e.RedoLaunchSheet(1); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	if p, _ := b.s.Project(1); p.LaunchState != "done" {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestScoutCountsInAgentLimit(t *testing.T) {
+	b := newBench(t)
+	b.sheetless()
+	b.happy()
+	release := b.f.hold()
+	defer release()
+	b.ticket(t, "feature", "a")
+	b.ticket(t, "feature", "b")
+	b.e.Tick(t.Context())
+	waitCalls(t, b.f, 2)
+	if n := len(b.f.callsOf("analyste")); n != 1 || len(b.f.callsOf("eclaireur")) != 1 {
+		t.Fatalf("%d analystes, %d éclaireurs", n, len(b.f.callsOf("eclaireur")))
+	}
+}
+
+func TestTesterUpdatesSheet(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	b.f.set("testeur", out(`,"verdict":"ok","launch_sheet":"## Démarrer\n\nPORT=20000 make run"`))
+	b.ticket(t, "feature", "a")
+	b.drain()
+	if p, _ := b.s.Project(1); p.LaunchSheet != "## Démarrer\n\nPORT=20000 make run" {
+		t.Fatalf("%+v", p)
+	}
+}
+
+func TestPromptCarriesLaunchSheet(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.s.SetLaunch(1, "done", "FICHE-DE-LANCEMENT", "")
+	b.s.SetProjectAutonomous(1, true)
+	b.ticket(t, "feature", "a")
+	b.drain()
+	for _, agent := range []string{"developpeur", "testeur"} {
+		if p := b.f.callsOf(agent)[0].Prompt; !strings.Contains(p, "# Fiche de lancement du projet") || !strings.Contains(p, "FICHE-DE-LANCEMENT") {
+			t.Errorf("%s : fiche absente", agent)
+		}
+	}
+	if strings.Contains(b.f.callsOf("analyste")[0].Prompt, "FICHE-DE-LANCEMENT") {
+		t.Error("fiche donnée à l'Analyste")
+	}
+}
+
+// waitCalls attend que le faux CLI ait reçu n lancements.
+func waitCalls(t *testing.T, f *fake, n int) {
+	t.Helper()
+	for i := 0; i < 200; i++ {
+		if len(f.all()) >= n {
+			return
+		}
+		sleepShort()
+	}
+	t.Fatalf("%d lancements au lieu de %d", len(f.all()), n)
+}

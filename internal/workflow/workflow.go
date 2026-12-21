@@ -37,6 +37,8 @@ type Outcome struct {
 	Question  string
 	TouchesUI bool   // Analyste : le ticket change quelque chose de visible
 	Verdict   string // Relecteur et Testeur : "ok" ou "retour"
+	// LaunchSheet : Testeur, fiche de lancement corrigée du projet (vide si elle n'a pas changé).
+	LaunchSheet string
 }
 
 type role struct{ step, part string }

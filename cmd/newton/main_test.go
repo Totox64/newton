@@ -115,7 +115,7 @@ func scripts(t *testing.T) string {
 		return []byte(`{"type":"system","subtype":"init","session_id":"s"}` + "\n" +
 			`{"type":"result","is_error":false,"result":"ok","structured_output":{"status":"done","section":"PARTIE"` + extra + `},"session_id":"s","duration_ms":10,"total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":2}}` + "\n")
 	}
-	for _, a := range []string{"analyste", "designer", "architecte", "developpeur"} {
+	for _, a := range []string{"analyste", "designer", "architecte", "developpeur", "eclaireur"} {
 		os.WriteFile(filepath.Join(dir, a+".jsonl"), line(""), 0o644)
 	}
 	for _, a := range []string{"relecteur", "testeur"} {

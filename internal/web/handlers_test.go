@@ -53,6 +53,7 @@ func (f *fakeEngine) Answer(id int64, a string) error { return f.log("Answer %d 
 func (f *fakeEngine) Validate(id int64) error         { return f.log("Validate %d", id) }
 func (f *fakeEngine) Retry(id int64) error            { return f.log("Retry %d", id) }
 func (f *fakeEngine) AllowCIFiles(id int64) error     { return f.log("AllowCIFiles %d", id) }
+func (f *fakeEngine) RedoLaunchSheet(id int64) error  { return f.log("RedoLaunchSheet %d", id) }
 func (f *fakeEngine) SetMergeMethod(id int64, m string) error {
 	return f.log("SetMergeMethod %d %s", id, m)
 }

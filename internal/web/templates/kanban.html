@@ -19,6 +19,15 @@
       title="Un ticket autonome ne s'arrête pas aux deux validations. Il s'arrête toujours pour une question."><i aria-hidden="true"></i>Autonome par défaut</button>
   </form>
 </div>
+<details id="fiche-lancement"{{if eq .Project.LaunchState "failed"}} open{{end}}>
+  <summary>Fiche de lancement <span class="muted">· {{launchStatus .Project}}</span></summary>
+  <p class="muted">Comment démarrer et tester le projet. L'Éclaireur l'écrit, les Testeurs la corrigent quand elle ne marche plus.</p>
+  {{if and (eq .Project.LaunchState "failed") .Project.LaunchError}}<p class="msg error">Échec : {{.Project.LaunchError}}</p>{{end}}
+  {{if .Project.LaunchSheet}}<div class="prose">{{markdown .Project.LaunchSheet}}</div>{{end}}
+  {{if ne .Project.LaunchState "running"}}
+  <form method="post" action="/projets/{{.Project.ID}}/fiche"><button class="quiet">Refaire la fiche</button></form>
+  {{end}}
+</details>
 <details id="nouveau-ticket"{{if or .Form.Title .Form.Description}} open{{end}}>
   <summary>Nouveau ticket</summary>
   <form method="post" action="/projets/{{.Project.ID}}/tickets">
