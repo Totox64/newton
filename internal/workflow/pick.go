@@ -18,6 +18,35 @@ func inProgress(t store.Ticket) bool {
 	return stepRank[t.Step] > 0 || (t.Step == "backlog" && t.State == "running")
 }
 
+// isCandidate dit si un ticket attend un agent : à une étape connue, ni archivé ni en pause, à l'état « idle ».
+func isCandidate(t store.Ticket) bool {
+	_, known := stepRank[t.Step]
+	return known && !t.Archived && !t.Paused && t.State == "idle"
+}
+
+func inProgressByProject(tickets []store.Ticket) map[int64]int {
+	wip := map[int64]int{}
+	for _, t := range tickets {
+		if inProgress(t) {
+			wip[t.ProjectID]++
+		}
+	}
+	return wip
+}
+
+// Pending rend les tickets dont une exécution partirait dès qu'une place d'agent se libère : ceux qui attendent un agent
+// et que rien d'autre ne retient. Un ticket du Backlog n'en fait pas partie quand son projet a atteint la limite de tickets en cours.
+func Pending(tickets []store.Ticket) []store.Ticket {
+	wip := inProgressByProject(tickets)
+	var out []store.Ticket
+	for _, t := range tickets {
+		if isCandidate(t) && (t.Step != "backlog" || wip[t.ProjectID] < MaxWIP) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // Pick choisit les tickets à lancer maintenant, dans l'ordre.
 // lastServed donne, par projet, l'instant de son dernier lancement. running est le nombre d'agents déjà en cours.
 func Pick(tickets []store.Ticket, lastServed map[int64]int64, running int) []store.Ticket {
@@ -32,13 +61,10 @@ func PickWhere(tickets []store.Ticket, lastServed map[int64]int64, running int, 
 		served[id] = at
 		latest = max(latest, at)
 	}
-	wip := map[int64]int{}
+	wip := inProgressByProject(tickets)
 	var candidates []store.Ticket
 	for _, t := range tickets {
-		if inProgress(t) {
-			wip[t.ProjectID]++
-		}
-		if _, known := stepRank[t.Step]; known && !t.Archived && !t.Paused && t.State == "idle" && (ok == nil || ok(t)) {
+		if isCandidate(t) && (ok == nil || ok(t)) {
 			candidates = append(candidates, t)
 		}
 	}
