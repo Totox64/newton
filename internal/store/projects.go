@@ -1,6 +1,9 @@
 package store
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // Project est un dépôt géré par Newton.
 type Project struct {
@@ -10,13 +13,22 @@ type Project struct {
 	LastServedAt                   int64  // nanosecondes Unix du dernier lancement d'agent, pour servir les projets à tour de rôle
 	MergeMethod                    string // "squash", "merge" ou "rebase"
 	NoCI                           bool   // la dernière PR fusionnée n'avait aucun contrôle de CI
+
+	LaunchSheet     string    // fiche de lancement : comment démarrer et tester le projet, en Markdown
+	LaunchState     string    // "" à écrire, "running", "done" ou "failed"
+	LaunchError     string    // dernière erreur de l'Éclaireur
+	LaunchUpdatedAt time.Time // dernière écriture de la fiche
 }
 
-const projectCols = `id, name, remote_url, default_branch, autonomous, last_served_at, merge_method, no_ci`
+const projectCols = `id, name, remote_url, default_branch, autonomous, last_served_at, merge_method, no_ci,
+	launch_sheet, launch_state, launch_error, launch_updated_at`
 
 func scanProject(row interface{ Scan(...any) error }) (Project, error) {
 	var p Project
-	err := row.Scan(&p.ID, &p.Name, &p.RemoteURL, &p.DefaultBranch, &p.Autonomous, &p.LastServedAt, &p.MergeMethod, &p.NoCI)
+	var updated string
+	err := row.Scan(&p.ID, &p.Name, &p.RemoteURL, &p.DefaultBranch, &p.Autonomous, &p.LastServedAt, &p.MergeMethod, &p.NoCI,
+		&p.LaunchSheet, &p.LaunchState, &p.LaunchError, &updated)
+	p.LaunchUpdatedAt, _ = time.Parse(time.RFC3339, updated)
 	return p, mapErr(err)
 }
 
@@ -83,5 +95,30 @@ func (s *Store) SetMergeMethod(id int64, method string) error {
 // SetNoCI note si le projet fusionne ses tickets sans contrôle de CI.
 func (s *Store) SetNoCI(id int64, on bool) error {
 	_, err := s.db.Exec(`UPDATE projects SET no_ci = ? WHERE id = ?`, on, id)
+	return err
+}
+
+// ClaimLaunch réserve l'écriture de la fiche de lancement d'un projet qui n'en a pas, ou dont l'écriture a échoué.
+// Une seule requête : deux appels simultanés ne peuvent pas réussir tous les deux.
+func (s *Store) ClaimLaunch(id int64) (bool, error) {
+	res, err := s.db.Exec(`UPDATE projects SET launch_state = 'running' WHERE id = ? AND launch_state IN ('', 'failed')`, id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// SetLaunch enregistre l'état de la fiche de lancement, son contenu et la dernière erreur.
+func (s *Store) SetLaunch(id int64, state, sheet, errMsg string) error {
+	_, err := s.db.Exec(`UPDATE projects SET launch_state = ?, launch_error = ?,
+		launch_updated_at = CASE WHEN launch_sheet = ? THEN launch_updated_at ELSE ? END, launch_sheet = ? WHERE id = ?`,
+		state, errMsg, sheet, now(), sheet, id)
+	return err
+}
+
+// ResetLaunch demande une nouvelle écriture de la fiche de lancement.
+func (s *Store) ResetLaunch(id int64) error {
+	_, err := s.db.Exec(`UPDATE projects SET launch_state = '' WHERE id = ? AND launch_state != 'running'`, id)
 	return err
 }

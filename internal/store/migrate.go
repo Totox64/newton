@@ -15,11 +15,14 @@ var migration003 string
 //go:embed migrations/004_cleanup.sql
 var migration004 string
 
+//go:embed migrations/005_execution.sql
+var migration005 string
+
 // migrations liste les changements de schéma dans l'ordre. La version de la base
 // (PRAGMA user_version) est le nombre de migrations déjà appliquées.
 // La première est le schéma du plan 1/4 : ses IF NOT EXISTS la rendent sans effet
 // sur une base créée avant l'arrivée des versions.
-var migrations = []string{schema, migration002, migration003, migration004}
+var migrations = []string{schema, migration002, migration003, migration004, migration005}
 
 func migrate(db *sql.DB) error {
 	var version int
@@ -29,12 +32,24 @@ func migrate(db *sql.DB) error {
 	if version > len(migrations) {
 		return fmt.Errorf("base en version %d, plus récente que ce Newton (version %d)", version, len(migrations))
 	}
+	// Une migration peut reconstruire une table : les clés étrangères sont suspendues le temps de la migration
+	// (la consigne n'a d'effet qu'hors transaction), puis vérifiées avant de valider.
+	if version < len(migrations) {
+		if _, err := db.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+			return err
+		}
+		defer db.Exec(`PRAGMA foreign_keys = ON`)
+	}
 	for i := version; i < len(migrations); i++ {
 		tx, err := db.Begin()
 		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migration %d : %w", i+1, err)
+		}
+		if err := foreignKeyCheck(tx); err != nil {
 			tx.Rollback()
 			return fmt.Errorf("migration %d : %w", i+1, err)
 		}
@@ -47,4 +62,22 @@ func migrate(db *sql.DB) error {
 		}
 	}
 	return nil
+}
+
+// foreignKeyCheck refuse une migration qui laisserait une référence vers une ligne absente.
+func foreignKeyCheck(tx *sql.Tx) error {
+	rows, err := tx.Query(`PRAGMA foreign_key_check`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	if rows.Next() {
+		var table string
+		var rowid sql.NullInt64
+		var parent string
+		var fkid int
+		rows.Scan(&table, &rowid, &parent, &fkid)
+		return fmt.Errorf("référence cassée dans %s vers %s", table, parent)
+	}
+	return rows.Err()
 }
