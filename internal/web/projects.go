@@ -411,7 +411,11 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		}
 		data.ScoutRuns = runRows(scoutRuns, names)
 	}
-	for _, step := range boardSteps {
+	steps := boardSteps
+	if p.IsNewton {
+		steps = append([]string{store.StepPropositions}, boardSteps...)
+	}
+	for _, step := range steps {
 		col := boardColumn{Step: step}
 		for _, t := range tickets {
 			if t.Step == step {

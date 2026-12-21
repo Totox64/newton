@@ -210,3 +210,50 @@ func TestDecisionsReturnToInbox(t *testing.T) {
 		t.Fatal("lignes d'usage :", n)
 	}
 }
+
+func TestProposalColumnOnNewtonOnly(t *testing.T) {
+	h, s := proposalApp(t, nil)
+	// L'ajout d'un projet reconnu le marque ; l'instance réelle ne crée jamais d'exemple.
+	for _, name := range []string{"newton", "autre"} {
+		if rec := do(h, "POST", "/projets", url.Values{"name": {name}, "remote_url": {"git@github.com:moi/" + name + ".git"}}); rec.Code != 303 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+	}
+	for _, id := range []int64{1, 2} {
+		if list, _ := s.TicketsByProject(id); len(list) != 0 {
+			t.Fatalf("ticket créé à l'ajout : %+v", list)
+		}
+	}
+	body := proposalPage(t, h, "/projets/1")
+	if a, b := strings.Index(body, `data-step="propositions"`), strings.Index(body, `data-step="backlog"`); a < 0 || b < a {
+		t.Fatal("colonne :", a, b)
+	}
+	reject(t, proposalPage(t, h, "/projets/2"), "propositions")
+
+	prop, _ := s.CreateProposal(1, "bug", "Lignes coupées", "d", store.Origin{Audit: "7", Pass: "Code"})
+	body = proposalPage(t, h, "/projets/1")
+	want(t, body, `<span>Propositions</span> <span class="count">1</span>`, `class="card proposition"`, "Lignes coupées",
+		`<span class="kind bug">bug</span>`, "À valider ou rejeter",
+		fmt.Sprintf(`action="/tickets/%d/valider-proposition"`, prop.ID), fmt.Sprintf(`action="/tickets/%d/rejeter-proposition"`, prop.ID),
+		fmt.Sprintf(`<details id="rejeter-%d">`, prop.ID), `name="retour" value="/projets/1"`)
+
+	// « Nouveau ticket » crée toujours au Backlog.
+	do(h, "POST", "/projets/1/tickets", url.Values{"kind": {"bug"}, "title": {"à la main"}, "description": {"d"}})
+	list, _ := s.TicketsByProject(1)
+	if len(list) != 2 || list[1].Step != "backlog" {
+		t.Fatalf("%+v", list)
+	}
+
+	back := url.Values{"retour": {"/projets/1"}}
+	rec := do(h, "POST", fmt.Sprintf("/tickets/%d/valider-proposition", prop.ID), back)
+	if rec.Code != 303 || rec.Header().Get("Location") != "/projets/1" {
+		t.Fatal(rec.Code, rec.Header().Get("Location"))
+	}
+	other, _ := s.CreateProposal(1, "bug", "autre idée", "d", store.Origin{})
+	back.Set("reason", "non")
+	rec = do(h, "POST", fmt.Sprintf("/tickets/%d/rejeter-proposition", other.ID), back)
+	if rec.Code != 303 || rec.Header().Get("Location") != "/projets/1" {
+		t.Fatal(rec.Code, rec.Header().Get("Location"))
+	}
+	reject(t, proposalPage(t, h, "/projets/1"), "autre idée", `class="card proposition"`)
+}
