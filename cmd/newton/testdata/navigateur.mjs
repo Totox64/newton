@@ -222,6 +222,14 @@ try {
     await choose(f1);
     await closedThenLive(nom, "après une saisie");
   }
+  // 5. Le bouton « Nouveau ticket » est aligné avec les autres commandes de l'en-tête.
+  // En dernier : changer la taille de la fenêtre perturbe les contrôles de focus qui suivraient.
+  await page.goto("/projets/1");
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  const boxes = await page.js(`["#nouveau-ticket-ouvrir", ".head form.inline select", ".head form.inline button", ".head .toggle"].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return { milieu: r.top + r.height / 2, hauteur: r.height }; })`);
+  const milieux = boxes.map(b => b.milieu);
+  check("en-tête : « Nouveau ticket », la fusion et « Autonome » sont sur le même axe", Math.max(...milieux) - Math.min(...milieux) <= 1.5, milieux.join(" / "));
+  check("en-tête : « Nouveau ticket » a la hauteur du choix de fusion", Math.abs(boxes[0].hauteur - boxes[1].hauteur) <= 1.5, boxes[0].hauteur + " / " + boxes[1].hauteur);
   rmSync(dir, { recursive: true, force: true });
 } catch (err) {
   failed++;
