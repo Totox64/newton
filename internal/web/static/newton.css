@@ -212,3 +212,16 @@ form.inline select { width: auto; }
 tr.soon td:first-child, tr.gone td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
 tr.gone td:first-child { box-shadow: inset 3px 0 0 var(--error); }
 .badge.err { color: var(--error); background: var(--error-bg); }
+
+/* Poids des abonnements par projet (ticket #4) */
+.weights { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: .25rem 1rem 1rem; max-width: 46rem; }
+.weights table { border: 0; border-radius: 0; }
+.weights td, .weights th { vertical-align: middle; }
+.weights input[type=number] { width: 5rem; text-align: center; }
+.weights tr.zero td:first-child { box-shadow: inset 3px 0 0 var(--error); }
+.state { font-size: .85rem; }
+.hint { font-size: .85rem; color: var(--muted); }
+.badge.zero { color: var(--error); background: var(--error-bg); }
+.badge.pause { color: var(--warn); background: var(--warn-bg); }
+.sub.quota { color: var(--warn); font-weight: 600; }
+.s.blocked { color: var(--error); }

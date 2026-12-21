@@ -28,6 +28,31 @@
   <form method="post" action="/projets/{{.Project.ID}}/fiche"><button class="quiet">Refaire la fiche</button></form>
   {{end}}
 </details>
+{{if .Weights}}
+<details id="poids"{{if .WeightsOpen}} open{{end}}>
+  <summary>Abonnements <span class="muted">· {{.WeightsSum}}</span></summary>
+  <form method="post" action="/projets/{{.Project.ID}}/poids" class="weights">
+    <p class="muted">Poids de 0 à 5. Pour chaque exécution de ce projet, Newton prend l'abonnement de plus gros poids qui est disponible ; à poids égal, le moins consommé. <b>0 interdit l'abonnement à ce projet.</b> Un changement s'applique au prochain lancement ; les exécutions en cours ne sont pas interrompues.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Abonnement</th><th>État</th><th>Poids (0–5)</th></tr></thead>
+      <tbody>
+      {{range .Weights}}
+      <tr{{if eq .State "forbidden"}} class="zero"{{end}}>
+        <td><b>{{.Sub.Name}}</b></td>
+        <td class="state">{{if eq .State "expired"}}<span class="badge err">expiré</span> <span class="muted">depuis le {{day .Sub.ExpiresOn}} : ne sera pas choisi</span>
+          {{else if eq .State "forbidden"}}<span class="badge zero">interdit</span> <span class="muted">poids 0</span>
+          {{else if eq .State "exhausted"}}<span class="badge pause">épuisé</span> <span class="muted">reprise à {{hour .Sub.ExhaustedUntil}}</span>
+          {{else}}<span class="run">● disponible</span>{{end}}</td>
+        <td><input type="number" name="w-{{.Sub.ID}}" min="0" max="5" step="1" value="{{.Weight}}" aria-label="Poids de {{.Sub.Name}}"></td>
+      </tr>
+      {{end}}
+      </tbody>
+    </table></div>
+    <button>Enregistrer les poids</button>
+  </form>
+  {{if .WeightsNote}}<p class="msg ok" role="status">{{.WeightsNote}}</p>{{end}}
+</details>
+{{end}}
 <details id="nouveau-ticket"{{if or .Form.Title .Form.Description}} open{{end}}>
   <summary>Nouveau ticket</summary>
   <form method="post" action="/projets/{{.Project.ID}}/tickets">

@@ -127,3 +127,30 @@ func TestPickCountsTicketBeingPrepared(t *testing.T) {
 		t.Fatal(ids(got))
 	}
 }
+
+// Un ticket refusé par le filtre n'est pas candidat, ne prend pas de place, et laisse sa place à un autre projet.
+func TestPickWhereSkipsRefused(t *testing.T) {
+	all := []store.Ticket{cand(1, 1, "bug", "recette", 1), cand(2, 1, "bug", "revue", 1), cand(3, 2, "feature", "specification", 1)}
+	refuse1 := func(t store.Ticket) bool { return t.ProjectID != 1 }
+	if got := ids(workflow.PickWhere(all, nil, 0, refuse1)); !slices.Equal(got, []int64{3}) {
+		t.Fatal(got)
+	}
+	// Sans filtre : même résultat que Pick.
+	if got := ids(workflow.PickWhere(all, nil, 0, nil)); !slices.Equal(got, ids(workflow.Pick(all, nil, 0))) {
+		t.Fatal(got)
+	}
+}
+
+// Un ticket refusé qui est en développement compte toujours dans le WIP du projet.
+func TestPickWhereRefusedStillCountsInWIP(t *testing.T) {
+	var all []store.Ticket
+	for i := int64(1); i <= workflow.MaxWIP; i++ {
+		all = append(all, cand(i, 1, "feature", "specification", i))
+	}
+	all = append(all, cand(99, 1, "feature", "backlog", 99))
+	refuseDev := func(t store.Ticket) bool { return t.Step == "backlog" }
+	if got := ids(workflow.PickWhere(all, nil, 0, refuseDev)); len(got) != 0 {
+		// seul le backlog est accepté, mais les tickets refusés en spécification remplissent le WIP
+		t.Fatal(got)
+	}
+}

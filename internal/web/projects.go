@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"newton/internal/store"
+	"newton/internal/subpick"
 )
 
 // home envoie vers « À traiter » s'il y a quelque chose à traiter, sinon vers « Projets ».
@@ -58,7 +59,7 @@ func needsAgent(t store.Ticket) bool {
 }
 
 // cardState donne l'état court d'un ticket sur sa carte, et la classe qui le colore.
-func cardState(t store.Ticket, quotaUntil int64) (label, class string) {
+func cardState(t store.Ticket, wait waitView) (label, class string) {
 	switch kind := pendingKind(t); {
 	case t.State == "running" && t.Step == "integration":
 		return "● intégration", "run"
@@ -76,8 +77,8 @@ func cardState(t store.Ticket, quotaUntil int64) (label, class string) {
 		return "✕ arrêté", "stop"
 	case t.Paused:
 		return "en pause", "muted"
-	case quotaUntil != 0 && needsAgent(t):
-		return "⏳ quota, reprise " + hour(quotaUntil), "muted"
+	case wait.blocked():
+		return wait.Label, wait.Class
 	case t.Step == "integration" && t.State == "ci":
 		return "⏳ CI en cours", "run"
 	case t.Step == "integration" && t.State == "idle":
@@ -122,7 +123,11 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 	if len(subs) == 0 {
 		data.Warning = "Aucun abonnement configuré : les agents ne peuvent pas démarrer."
 	}
-	until := quotaUntil(subs, time.Now())
+	wc, err := s.loadWaits()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	projects, err := st.Projects()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -139,7 +144,8 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 			return
 		}
 		row := overviewRow{Project: p, Counts: make([]int, len(boardSteps)-1), Now: "—", NowClass: "muted"}
-		running, queued := 0, 0
+		running, queued, resuming := 0, 0, 0
+		var resume waitView
 		for _, t := range tickets {
 			if i := stepRank[t.Step]; i < len(row.Counts) {
 				row.Counts[i]++
@@ -149,15 +155,29 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 			}
 			if needsAgent(t) {
 				queued++
+				tw, err := wc.ticket(t, p)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				if tw.Reason == "resume" {
+					resuming++
+					resume = tw
+				}
 			}
 		}
+		pw := wc.project(p)
 		switch n := waitingUser[p.ID]; {
 		case running == 1:
 			row.Now, row.NowClass = "● 1 agent actif", "run"
 		case running > 1:
 			row.Now, row.NowClass = fmt.Sprintf("● %d agents actifs", running), "run"
-		case until != 0 && queued > 0:
-			row.Now, row.NowClass = "⏳ quota, reprise "+hour(until), "muted"
+		case pw.blocked() && queued > 0 && (pw.Reason == "quota"):
+			row.Now, row.NowClass = pw.Label, pw.Class
+		case pw.blocked() && queued > 0:
+			row.Now, row.NowClass = fmt.Sprintf("%s (%d en attente)", pw.Label, queued), "stop"
+		case resuming > 0:
+			row.Now, row.NowClass = resume.Label, resume.Class
 		case n > 0:
 			row.Now, row.NowClass = fmt.Sprintf("%d à traiter", n), "wait"
 		}
@@ -238,10 +258,51 @@ type boardData struct {
 	Total   int
 	// ScoutRuns : exécutions de l'Éclaireur, sans ticket ; vide s'il n'y en a pas.
 	ScoutRuns RunTable
+
+	Weights     []weightRow // poids des abonnements pour ce projet
+	WeightsNote string      // « Poids enregistrés. »
+	WeightsOpen bool        // le panneau reste ouvert (message ou refus)
+	WeightsSum  string      // résumé du panneau fermé : « perso 3, pro 5 »
+}
+
+// weightRow est une ligne du panneau des poids : un abonnement, son état pour ce projet et son poids.
+type weightRow struct {
+	Sub    store.Subscription
+	State  string // "ok", "exhausted", "forbidden" ou "expired"
+	Weight string // valeur du champ : le poids enregistré, ou la saisie refusée
+}
+
+// weightRows décrit l'état de chaque abonnement pour un projet. typed remplace les valeurs enregistrées après un refus.
+func weightRows(subs []store.Subscription, weights map[int64]int, typed map[int64]string, now time.Time) []weightRow {
+	rows := make([]weightRow, len(subs))
+	for i, sub := range subs {
+		sub.Token = ""
+		row := weightRow{Sub: sub, Weight: strconv.Itoa(weights[sub.ID])}
+		if v, ok := typed[sub.ID]; ok {
+			row.Weight = v
+		}
+		switch {
+		case subpick.Expired(sub.ExpiresOn, now):
+			row.State = "expired"
+		case weights[sub.ID] == 0:
+			row.State = "forbidden"
+		case subpick.Exhausted(sub, now):
+			row.State = "exhausted"
+		default:
+			row.State = "ok"
+		}
+		rows[i] = row
+	}
+	return rows
 }
 
 // renderBoard affiche le Kanban d'un projet.
 func (s *server) renderBoard(w http.ResponseWriter, status int, p store.Project, errMsg string, form ticketForm) {
+	s.renderBoardWith(w, status, p, errMsg, form, nil, "")
+}
+
+// renderBoardWith affiche le Kanban avec, en plus, les poids saisis puis refusés (typed) ou un message de succès.
+func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Project, errMsg string, form ticketForm, typed map[int64]string, note string) {
 	frame, _, err := s.frame(p.Name, "projets", errMsg)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -257,13 +318,25 @@ func (s *server) renderBoard(w http.ResponseWriter, status int, p store.Project,
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	until := quotaUntil(subs, time.Now())
+	wc := waitCtx{st: s.d.Store, subs: subs, now: time.Now()}
+	if wc.weights, err = s.d.Store.AllWeights(); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	scoutRuns, err := s.d.Store.RunsByProject(p.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	data := boardData{chrome: frame, Project: p, Form: form, Total: len(tickets)}
+	data.Weights = weightRows(subs, wc.weights[p.ID], typed, wc.now)
+	data.WeightsNote = note
+	data.WeightsOpen = len(typed) > 0 || note != ""
+	var sum []string
+	for _, r := range data.Weights {
+		sum = append(sum, r.Sub.Name+" "+strconv.Itoa(wc.weights[p.ID][r.Sub.ID]))
+	}
+	data.WeightsSum = strings.Join(sum, ", ")
 	data.Path = "/projets/" + strconv.FormatInt(p.ID, 10)
 	if len(scoutRuns) > 0 {
 		data.ScoutRuns = runRows(scoutRuns)
@@ -272,7 +345,12 @@ func (s *server) renderBoard(w http.ResponseWriter, status int, p store.Project,
 		col := boardColumn{Step: step}
 		for _, t := range tickets {
 			if t.Step == step {
-				label, class := cardState(t, until)
+				tw, err := wc.ticket(t, p)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+				label, class := cardState(t, tw)
 				col.Cards = append(col.Cards, boardCard{Ticket: t, State: label, Class: class})
 			}
 		}
@@ -297,7 +375,54 @@ func (s *server) board(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.renderBoard(w, http.StatusOK, p, "", ticketForm{})
+	note := ""
+	if r.URL.Query().Get("poids") == "ok" {
+		note = "Poids enregistrés. Ils s'appliqueront au prochain lancement."
+	}
+	s.renderBoardWith(w, http.StatusOK, p, "", ticketForm{}, nil, note)
+}
+
+// projectWeights règle le poids de chaque abonnement pour un projet : tout est enregistré, ou rien.
+func (s *server) projectWeights(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	subs, err := s.d.Store.Subscriptions()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	typed := map[int64]string{}
+	values := map[int64]int{}
+	bad := ""
+	for _, sub := range subs {
+		raw := strings.TrimSpace(r.FormValue("w-" + strconv.FormatInt(sub.ID, 10)))
+		typed[sub.ID] = raw
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || n > 5 {
+			if bad == "" {
+				bad = "Poids de « " + sub.Name + " » : « " + raw + " » n'est pas valable. Entre un nombre entier de 0 à 5. Aucun poids n'a été modifié."
+			}
+			continue
+		}
+		values[sub.ID] = n
+	}
+	if bad != "" {
+		s.renderBoardWith(w, http.StatusUnprocessableEntity, p, bad, ticketForm{}, typed, "")
+		return
+	}
+	if err := s.d.Store.SetWeights(p.ID, values); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		s.renderBoardWith(w, http.StatusUnprocessableEntity, p, err.Error()+" Aucun poids n'a été modifié.", ticketForm{}, typed, "")
+		return
+	}
+	s.d.Engine.Wake() // des tickets attendaient peut-être un abonnement
+	http.Redirect(w, r, "/projets/"+strconv.FormatInt(p.ID, 10)+"?poids=ok#poids", http.StatusSeeOther)
 }
 
 func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {

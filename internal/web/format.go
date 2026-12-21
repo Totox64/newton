@@ -34,6 +34,7 @@ var funcs = template.FuncMap{
 	"articleLe":    articleLe,
 	"when":         when,
 	"day":          day,
+	"hour":         hour,
 }
 
 var runLabels = map[string]string{

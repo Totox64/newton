@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/subpick"
 	"newton/internal/workflow"
 )
 
@@ -118,12 +119,98 @@ func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, err
 	return c, items, nil
 }
 
-// quotaUntil renvoie l'instant de reprise si le quota est atteint, sinon zéro.
-func quotaUntil(subs []store.Subscription, now time.Time) int64 {
-	if len(subs) > 0 && subs[0].ExhaustedUntil > now.Unix() {
-		return subs[0].ExhaustedUntil
+// waitView est la raison pour laquelle un projet ou un ticket n'a pas d'agent.
+type waitView struct {
+	Reason string // "", "weights", "expired", "quota" ou "resume" (session coupée qui attend son abonnement)
+	Label  string // texte court, pour une carte ou une ligne de tableau
+	Class  string // couleur du texte court
+	Title  string // titre de l'encadré de la fiche
+	Detail string // explication de l'encadré de la fiche
+	Link   string // action à faire : "poids" ou "reglages"
+	Until  int64  // heure de reprise pour un quota
+}
+
+func (w waitView) blocked() bool { return w.Reason != "" }
+
+// projectWait dit pourquoi un projet ne peut lancer aucun nouvel agent, ou rend une valeur vide.
+// Sans abonnement enregistré, rien n'est dit ici : les messages « aucun abonnement » existent déjà.
+func projectWait(p store.Project, subs []store.Subscription, weights map[int64]int, now time.Time) waitView {
+	reason, until := subpick.Block(subs, weights, now)
+	switch reason {
+	case "weights":
+		return waitView{Reason: "weights", Class: "blocked", Link: "poids",
+			Label:  "⛔ Aucun abonnement autorisé : tous les poids sont à 0.",
+			Title:  "Aucun abonnement autorisé",
+			Detail: "Tous les abonnements ont le poids 0 pour le projet « " + p.Name + " » : aucun agent ne peut démarrer ce ticket."}
+	case "expired":
+		return waitView{Reason: "expired", Class: "blocked", Link: "reglages",
+			Label:  "⛔ Abonnements autorisés expirés : remplace le token dans les réglages.",
+			Title:  "Abonnements expirés",
+			Detail: "Les abonnements autorisés pour « " + p.Name + " » ont expiré. Remplace le token : le ticket repartira seul aussitôt."}
+	case "quota":
+		return waitView{Reason: "quota", Class: "muted", Until: until,
+			Label:  "⏳ quota, reprise " + hour(until),
+			Title:  "Pause pour quota",
+			Detail: "Tous les abonnements autorisés pour « " + p.Name + " » sont épuisés. Le ticket repart seul à " + hour(until) + "."}
 	}
-	return 0
+	return waitView{}
+}
+
+// ticketWait dit pourquoi un ticket qui attend un agent ne part pas. last est sa dernière exécution, si elle existe.
+// Une session coupée par le quota attend son propre abonnement, même si le projet en a un autre de libre.
+func ticketWait(t store.Ticket, p store.Project, last *store.Run, subs []store.Subscription, weights map[int64]int, now time.Time) waitView {
+	if !needsAgent(t) {
+		return waitView{}
+	}
+	if last != nil {
+		if sub, waits, ok := subpick.ResumeOn(*last, t.Agent, subs, weights, now); ok {
+			if !waits {
+				return waitView{}
+			}
+			return waitView{Reason: "resume", Class: "muted", Until: sub.ExhaustedUntil,
+				Label:  "⏳ quota, reprise de sa session à " + hour(sub.ExhaustedUntil) + " sur " + sub.Name,
+				Title:  "Pause pour quota",
+				Detail: "La session coupée reprendra à " + hour(sub.ExhaustedUntil) + " sur « " + sub.Name + " », son abonnement, même si le projet en a un autre de libre. Si cet abonnement n'est plus autorisé ou a expiré d'ici là, l'agent repartira depuis le début sur un autre abonnement."}
+		}
+	}
+	return projectWait(p, subs, weights, now)
+}
+
+// waitCtx réunit ce qu'il faut pour dire pourquoi un ticket attend : les abonnements et leurs poids.
+type waitCtx struct {
+	st      *store.Store
+	subs    []store.Subscription
+	weights map[int64]map[int64]int // projet, puis abonnement
+	now     time.Time
+}
+
+func (s *server) loadWaits() (waitCtx, error) {
+	subs, err := s.d.Store.Subscriptions()
+	if err != nil {
+		return waitCtx{}, err
+	}
+	weights, err := s.d.Store.AllWeights()
+	if err != nil {
+		return waitCtx{}, err
+	}
+	return waitCtx{st: s.d.Store, subs: subs, weights: weights, now: time.Now()}, nil
+}
+
+func (c waitCtx) project(p store.Project) waitView {
+	return projectWait(p, c.subs, c.weights[p.ID], c.now)
+}
+
+func (c waitCtx) ticket(t store.Ticket, p store.Project) (waitView, error) {
+	if !needsAgent(t) {
+		return waitView{}, nil
+	}
+	var last *store.Run
+	if r, ok, err := c.st.LastRun(t.ID); err != nil {
+		return waitView{}, err
+	} else if ok {
+		last = &r
+	}
+	return ticketWait(t, p, last, c.subs, c.weights[p.ID], c.now), nil
 }
 
 func subscriptionView(subs []store.Subscription, now time.Time) subView {
@@ -132,9 +219,16 @@ func subscriptionView(subs []store.Subscription, now time.Time) subView {
 	}
 	sub := subs[0]
 	usage := "5 heures : " + percent(sub.FiveHourUtil) + " · 7 jours : " + percent(sub.SevenDayUtil)
+	var ex *store.Subscription // l'abonnement épuisé dont la reprise est la plus proche
+	for i := range subs {
+		if subpick.Exhausted(subs[i], now) && (ex == nil || subs[i].ExhaustedUntil < ex.ExhaustedUntil) {
+			ex = &subs[i]
+		}
+	}
 	switch {
-	case quotaUntil(subs, now) != 0:
-		return subView{Label: "⏳ quota, reprise " + hour(sub.ExhaustedUntil), Class: "quota", Title: "Quota atteint : les agents reprennent seuls à cette heure."}
+	case ex != nil:
+		return subView{Label: "⏳ " + ex.Name + " épuisé, reprise " + hour(ex.ExhaustedUntil), Class: "quota",
+			Title: "« " + ex.Name + " » a atteint son quota : il reprend à cette heure. Les autres abonnements servent selon leurs poids."}
 	case firstExpiry(subs, now, "expired") != nil:
 		e := firstExpiry(subs, now, "expired")
 		return subView{Label: "⛔ " + e.Name + " expiré", Class: "expired", Title: "Le token de « " + e.Name + " » a expiré le " + day(e.ExpiresOn) + " : remplace-le dans les réglages."}

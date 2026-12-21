@@ -119,7 +119,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		Env: []string{"NEWTON_AGENT=" + agent, "NEWTON_TICKET=" + strconv.FormatInt(t.ID, 10),
 			"NEWTON_PORTS=" + portRange(ports)},
 	}
-	if err := e.fillPrompt(ctx, &spec, p, t); err != nil {
+	if err := e.fillPrompt(ctx, &spec, p, t, sub.ID); err != nil {
 		fail(err.Error())
 		return
 	}
@@ -265,11 +265,12 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 }
 
 // fillPrompt choisit entre reprendre la session précédente de l'agent et partir d'une consigne neuve.
-func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Project, t store.Ticket) error {
+// Une session n'existe que dans le dossier de configuration de son abonnement : on ne la reprend que sur lui.
+func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Project, t store.Ticket, subID int64) error {
 	st := e.d.Store
 	if last, ok, err := st.LastRun(t.ID); err != nil {
 		return err
-	} else if ok && last.Agent == t.Agent && last.SessionID != "" {
+	} else if ok && last.Agent == t.Agent && last.SessionID != "" && last.SubscriptionID == subID {
 		switch last.Status {
 		case "question":
 			// L'agent attendait une réponse : on la lui donne dans sa session.

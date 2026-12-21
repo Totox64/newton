@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"newton/internal/store"
+	"newton/internal/subpick"
 	"newton/internal/workflow"
 )
 
@@ -145,6 +146,8 @@ type subRow struct {
 	store.Subscription
 	State string // "", "soon" ou "expired"
 	Days  int    // jours restants avant l'expiration (négatif si expiré)
+	// Avail : "ok", "exhausted" (quota atteint jusqu'à ExhaustedUntil) ou "expired" (écarté).
+	Avail string
 }
 
 type settingsData struct {
@@ -180,6 +183,14 @@ func (s *server) renderSettingsWith(w http.ResponseWriter, status int, errMsg, n
 		sub.Token = ""
 		rows[i] = subRow{Subscription: sub}
 		rows[i].State, rows[i].Days = expiryOf(sub.ExpiresOn, now)
+		switch {
+		case rows[i].State == "expired":
+			rows[i].Avail = "expired"
+		case subpick.Exhausted(sub, now):
+			rows[i].Avail = "exhausted"
+		default:
+			rows[i].Avail = "ok"
+		}
 	}
 	frame, _, err := s.frame("Réglages", "reglages", errMsg)
 	if err != nil {

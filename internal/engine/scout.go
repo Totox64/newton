@@ -17,7 +17,7 @@ import (
 
 // scoutJobs lance l'Éclaireur des projets qui n'ont pas de fiche de lancement, dans la limite de free agents.
 // Rend le nombre d'Éclaireurs lancés.
-func (e *Engine) scoutJobs(ctx context.Context, projects []store.Project, sub store.Subscription, free int) int {
+func (e *Engine) scoutJobs(ctx context.Context, projects []store.Project, choose func(projectID int64) (store.Subscription, bool), free int) int {
 	launched := 0
 	for _, p := range projects {
 		if launched >= free {
@@ -25,6 +25,10 @@ func (e *Engine) scoutJobs(ctx context.Context, projects []store.Project, sub st
 		}
 		if p.LaunchState != "" {
 			continue
+		}
+		sub, ok := choose(p.ID)
+		if !ok {
+			continue // aucun abonnement utilisable pour ce projet
 		}
 		if ok, err := e.d.Store.ClaimLaunch(p.ID); err != nil || !ok {
 			e.logErr("prise de la fiche de lancement", err)

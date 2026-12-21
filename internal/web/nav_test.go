@@ -93,11 +93,12 @@ func TestBarShowsPendingAndSubscription(t *testing.T) {
 	}
 	until := time.Now().Add(time.Hour)
 	s.SetExhaustedUntil(1, until.Unix())
-	if b = page(); !strings.Contains(b, "quota, reprise "+until.Format("15:04")) {
+	if b = page(); !strings.Contains(b, "perso épuisé, reprise "+until.Format("15:04")) || strings.Contains(b, "agents") {
+		// Critère 36 : la barre nomme l'abonnement épuisé, sans dire que les agents sont arrêtés.
 		t.Fatal(b)
 	}
 	s.SetExhaustedUntil(1, time.Now().Add(-time.Hour).Unix())
-	if b = page(); strings.Contains(b, "quota, reprise") {
+	if b = page(); strings.Contains(b, "épuisé, reprise") {
 		t.Fatal("pause de quota passée encore affichée")
 	}
 	if strings.Contains(b, "sk-secret-123") {
