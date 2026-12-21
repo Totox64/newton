@@ -16,3 +16,22 @@ Forme de ta partie, en Markdown
 - `## Réalisé` : étape par étape, ce qui a été fait.
 - `## Commits` : la liste des commits.
 - `## Tests` : la commande lancée et son résultat.
+
+Titre de la PR
+- À chaque `done`, rends `pr_title` : le titre de la PR qui portera ton travail, d'après ce que la branche change réellement.
+- Forme : `type(scope): description`, ou `type: description` sans scope.
+- Types autorisés :
+  - `feat` : nouvelle fonctionnalité ;
+  - `fix` : correction de bug ;
+  - `perf` : amélioration des performances ;
+  - `refactor` : restructuration sans changement de comportement ;
+  - `docs` : documentation seule ;
+  - `test` : tests seuls ;
+  - `ci` : configuration de la CI ;
+  - `build` : outillage de construction ou dépendances ;
+  - `chore` : maintenance qui n'entre dans aucun autre type.
+- Le type suit ce que le travail a changé, quel que soit le genre du ticket : un ticket « bug » peut recevoir `ci` ou `chore`.
+- Le scope est facultatif : un mot court en minuscules, sans espace (le tiret est permis), entre parenthèses et collé au type. Exemple : `feat(action)`.
+- La description est en français, sur une seule ligne, ne commence pas par une majuscule et ne finit pas par un point.
+- N'écris jamais le numéro du ticket, ni `#n`.
+- Exemple : `feat(action): amélioration de l'ux d'une action`.

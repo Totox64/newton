@@ -198,7 +198,7 @@ func TestE2EToTermine(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	if msg := git("log", "-1", "--format=%s", "main"); msg != "#1 Livre" {
+	if msg := git("log", "-1", "--format=%s", "main"); msg != "feat: livre" {
 		t.Fatal(msg)
 	}
 	if got := git("show", "main:livre.txt"); !strings.HasPrefix(got, "ticket 1") {
