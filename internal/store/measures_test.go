@@ -110,3 +110,47 @@ func TestMeasuresByProject(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestCommandMeasureWaitAndWeight(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	s.CreateSubscription("a", "tok")
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	r, _ := s.StartRun(tk.ID, 1, "analyste", "opus")
+	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	s.AddCommandMeasure(store.CommandMeasure{RunID: r.ID, Command: "a", StartedAt: t0, WaitMS: ptr(int64(0)), Weight: ptr(0)})
+	s.AddCommandMeasure(store.CommandMeasure{RunID: r.ID, Command: "b", StartedAt: t0.Add(time.Second), WaitMS: ptr(int64(250)), Weight: ptr(3)})
+	s.AddCommandMeasure(store.CommandMeasure{RunID: r.ID, Command: "c", StartedAt: t0.Add(2 * time.Second)})
+	got, _ := s.MeasuresByRun(r.ID)
+	if *got[0].WaitMS != 0 || *got[0].Weight != 0 || *got[1].WaitMS != 250 || *got[1].Weight != 3 || got[2].WaitMS != nil || got[2].Weight != nil {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestReturnsAndRunQuestions(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	s.CreateSubscription("a", "tok")
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	r, _ := s.StartRun(tk.ID, 1, "relecteur", "opus")
+	if n, _ := s.RunQuestions(r.ID); n != 0 {
+		t.Fatal(n)
+	}
+	s.AskQuestion(tk.ID, r.ID, "Q ?")
+	if n, _ := s.RunQuestions(r.ID); n != 1 {
+		t.Fatal(n)
+	}
+	if err := s.AddReturn(tk.ID, "relecteur", r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddReturn(tk.ID, "ci", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddReturn(tk.ID, "nimporte", 0); err == nil {
+		t.Fatal("origine inconnue acceptée")
+	}
+	got, _ := s.Returns(tk.ID)
+	if len(got) != 2 || got[0].RunID != r.ID || got[0].Origin != "relecteur" || got[1].RunID != 0 || got[1].At.IsZero() {
+		t.Fatalf("%+v", got)
+	}
+}
