@@ -53,3 +53,12 @@ func (e *Engine) HeldPortsForTest() int {
 
 // SettingsFileForTest expose settingsFile aux tests externes.
 func (e *Engine) SettingsFileForTest() (string, error) { return e.settingsFile() }
+
+// DockerForTest expose dockerFor aux tests externes.
+func (e *Engine) DockerForTest(runID int64) ([]string, func(), error) { return e.dockerFor(runID) }
+
+// MarkForTest rend le marqueur d'une exécution de cette instance.
+func (e *Engine) MarkForTest(runID int64) string { return e.mark(runID) }
+
+// CleanRunDirsForTest expose cleanRunDirs aux tests externes.
+var CleanRunDirsForTest = cleanRunDirs

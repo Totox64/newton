@@ -68,6 +68,7 @@ type Engine struct {
 
 	instance  string // jeton de l'instance, préfixe des marqueurs d'exécution
 	ownRunDir bool   // le dossier des sockets est propre à l'instance : supprimé à l'arrêt
+	runBase   string // parent de RunDir quand il est propre à l'instance
 
 	settingsMu   sync.Mutex // fichier de réglages des agents, écrit une fois (réessayé après une erreur)
 	settingsPath string
@@ -96,11 +97,13 @@ func New(d Deps) *Engine {
 	rand.Read(raw[:])
 	instance := hex.EncodeToString(raw[:])
 	ownRunDir := d.RunDir == ""
+	runBase := ""
 	if ownRunDir {
 		base := filepath.Join(d.DataDir, "run")
 		if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
 			base = filepath.Join(x, "newton")
 		}
+		runBase = base
 		d.RunDir = filepath.Join(base, instance)
 	}
 	if d.ModelFor == nil {
@@ -109,7 +112,7 @@ func New(d Deps) *Engine {
 	if d.Forge == nil {
 		d.Forge = func(remoteURL string) forge.Forge { return forge.For(remoteURL, "gh") }
 	}
-	return &Engine{d: d, instance: instance, ownRunDir: ownRunDir, wake: make(chan struct{}, 1), runs: map[int64]running{},
+	return &Engine{d: d, instance: instance, ownRunDir: ownRunDir, runBase: runBase, wake: make(chan struct{}, 1), runs: map[int64]running{},
 		polled: map[int64]time.Time{}, pollErrors: map[int64]int{}, cleaned: map[int64]time.Time{},
 		repoLocks: map[string]*sync.Mutex{}, scouting: map[int64]bool{}, scoutTries: map[int64]int{}}
 }
@@ -314,6 +317,16 @@ func (e *Engine) launch(ctx context.Context, ticketID int64, sub store.Subscript
 // ne reparte jamais avec deux agents dans le même espace de travail.
 // À n'appeler qu'au démarrage, en tenant le verrou du dossier de données.
 func (e *Engine) Recover() error {
+	if e.ownRunDir {
+		cleanRunDirs(e.runBase, e.d.RunDir)
+	}
+	if e.d.DockerSock != "" {
+		e.wg.Add(1)
+		go func() {
+			defer e.wg.Done()
+			e.sweepDocker()
+		}()
+	}
 	if _, err := runner.KillOrphans(filepath.Join(e.d.DataDir, "subs")); err != nil {
 		return err
 	}
