@@ -123,6 +123,9 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		}
 	}
 
+	// Le groupe est créé par Recover : toute sortie en erreur d'ici là doit le retirer (Stop est idempotent).
+	q := quota.Detect(cfg.DataDir)
+	defer q.Stop()
 	eng := engine.New(engine.Deps{Store: st, DataDir: cfg.DataDir, ClaudeBin: cfg.ClaudeBin, Run: runner.Run,
 		Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
 		Forge: func(remoteURL string) forge.Forge {
@@ -134,7 +137,7 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		DockerSock: cfg.DockerSock,
 		// Sans systemd utilisateur ou sans contrôleurs délégués, le gestionnaire est « sans plafond » :
 		// Newton démarre quand même, et les réglages le disent.
-		Quota: quota.Detect(cfg.DataDir)})
+		Quota: q})
 	// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
 	// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
 	if err := eng.Recover(); err != nil {

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -207,4 +209,41 @@ func TestRealCapShareChangeAppliesLive(t *testing.T) {
 	check(25, 35)
 	post(t, base, "/reglages/part-machine", url.Values{"cpu": {"50"}, "ram": {"70"}})
 	check(50, 70)
+}
+
+// sliceActive dit si systemd connaît le groupe comme actif.
+func sliceActive(t *testing.T, name string) bool {
+	t.Helper()
+	out, _ := exec.Command("systemctl", "--user", "show", "-p", "ActiveState", "--value", name).Output()
+	return strings.TrimSpace(string(out)) == "active"
+}
+
+func requireRealCap(t *testing.T) {
+	t.Helper()
+	if m := quota.Detect(t.TempDir()); !m.Status().Applied {
+		t.Skipf("plafond impossible sur cette machine : %s", m.Status().Reason)
+	}
+}
+
+func sliceOf(data string) string {
+	cg, _ := os.ReadFile("/proc/self/cgroup")
+	return quota.SliceName(string(cg), data)
+}
+
+// Un démarrage qui échoue après la pose du plafond (adresse prise) ne laisse pas le groupe de l'instance.
+// Port 20006 : un des ports réservés aux essais de ce ticket.
+func TestRealCapFailedStartLeavesNoGroup(t *testing.T) {
+	requireRealCap(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:20006")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	data := t.TempDir()
+	if err := run(context.Background(), config.Config{DataDir: data, Addr: "127.0.0.1:20006", ClaudeBin: "claude"}, make(chan string, 1)); err == nil {
+		t.Fatal("erreur attendue quand l'adresse est déjà prise")
+	}
+	if sliceActive(t, sliceOf(data)) {
+		t.Fatalf("le groupe %s reste après l'échec du démarrage", sliceOf(data))
+	}
 }

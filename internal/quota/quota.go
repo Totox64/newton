@@ -174,6 +174,7 @@ type Manager struct {
 	cpu, mem   int
 	lastErr    string
 	lastErrRun int64
+	stopped    bool
 }
 
 // Detect prépare le gestionnaire de l'instance dont le dossier de données est donné.
@@ -281,6 +282,9 @@ func (m *Manager) Apply(cpuPct, memPct int) error {
 	if !m.enabled() {
 		return nil
 	}
+	m.mu.Lock()
+	m.stopped = false
+	m.mu.Unlock()
 	if err := m.ctl("start", m.instance); err != nil {
 		return m.keepErr(0, "démarrage de la slice "+m.instance, err)
 	}
@@ -304,8 +308,19 @@ func (m *Manager) Reset() {
 	m.ctl("revert", m.instance)
 }
 
-// Stop est Reset, à l'arrêt de Newton.
-func (m *Manager) Stop() { m.Reset() }
+// Stop est Reset, à l'arrêt de Newton. Un second appel ne fait rien, tant qu'Apply n'a pas recréé le groupe.
+func (m *Manager) Stop() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	done := m.stopped
+	m.stopped = true
+	m.mu.Unlock()
+	if !done {
+		m.Reset()
+	}
+}
 
 // StartRun crée la slice d'une exécution : elle reste en place, même vide, jusqu'à FinishRun. Sans plafond,
 // rend "" sans erreur. Sur une erreur de systemd, rend "" et l'erreur, gardée pour les réglages.
