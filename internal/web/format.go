@@ -43,7 +43,7 @@ var runLabels = map[string]string{
 }
 
 var stepLabels = map[string]string{
-	"backlog": "Backlog", "specification": "Spécification", "developpement": "Développement",
+	"propositions": "Propositions", "backlog": "Backlog", "specification": "Spécification", "developpement": "Développement",
 	"revue": "Revue", "recette": "Recette", "integration": "Intégration", "termine": "Terminé",
 }
 
@@ -76,6 +76,8 @@ func agentDe(key string) string {
 // ticketStatus dit en clair où en est un ticket.
 func ticketStatus(t store.Ticket) string {
 	switch {
+	case t.Step == store.StepPropositions:
+		return "À valider ou rejeter"
 	case t.State == "running" && t.Step == "integration":
 		return "intégration en cours"
 	case t.State == "running":

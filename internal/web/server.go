@@ -28,6 +28,8 @@ type Engine interface {
 	Wake()
 	Answer(ticketID int64, answer string) error
 	Validate(ticketID int64) error
+	ValidateProposal(ticketID int64) error
+	RejectProposal(ticketID int64, reason string) error
 	RequestChange(ticketID int64, part, comment string) error
 	SendBack(ticketID int64, comment string) error
 	Retry(ticketID int64) error
@@ -155,6 +157,8 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /tickets/{id}/pieces/{fichier}", s.piece)
 	mux.HandleFunc("POST /tickets/{id}/repondre", s.track(fixedAction(store.ActRepondre), store.ScreenFiche, s.answer))
 	mux.HandleFunc("POST /tickets/{id}/valider", s.track(fixedAction(store.ActValider), store.ScreenFiche, s.validate))
+	mux.HandleFunc("POST /tickets/{id}/valider-proposition", s.track(fixedAction(store.ActValiderProposition), store.ScreenFiche, s.validateProposal))
+	mux.HandleFunc("POST /tickets/{id}/rejeter-proposition", s.track(fixedAction(store.ActRejeterProposition), store.ScreenFiche, s.rejectProposal))
 	mux.HandleFunc("POST /tickets/{id}/modifier", s.track(fixedAction(store.ActDemanderModification), store.ScreenFiche, s.requestChange))
 	mux.HandleFunc("POST /tickets/{id}/renvoyer", s.track(fixedAction(store.ActRenvoyer), store.ScreenFiche, s.sendBack))
 	mux.HandleFunc("POST /tickets/{id}/relancer", s.track(fixedAction(store.ActRelancer), store.ScreenFiche, s.retry))

@@ -56,12 +56,14 @@ var boardSteps = []string{"backlog", "specification", "developpement", "revue", 
 
 // needsAgent dit si un ticket attend qu'un agent le prenne.
 func needsAgent(t store.Ticket) bool {
-	return t.State == "idle" && !t.Paused && stepRank[t.Step] < stepRank["integration"]
+	return t.State == "idle" && !t.Paused && t.Step != store.StepPropositions && stepRank[t.Step] < stepRank["integration"]
 }
 
 // cardState donne l'état court d'un ticket sur sa carte, et la classe qui le colore.
 func cardState(t store.Ticket, wait waitView) (label, class string) {
 	switch kind := pendingKind(t); {
+	case kind == "proposition":
+		return "À valider ou rejeter", "proposition"
 	case t.State == "running" && t.Step == "integration":
 		return "● intégration", "run"
 	case t.State == "running":
@@ -155,6 +157,9 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 		running, queued, scarce, held := 0, 0, 0, 0
 		var scarceW waitView
 		for _, t := range tickets {
+			if t.Step == store.StepPropositions {
+				continue // ni colonne, ni place : elle n'est comptée que dans ce qui est à traiter
+			}
 			if i := stepRank[t.Step]; i < len(row.Counts) {
 				row.Counts[i]++
 			}

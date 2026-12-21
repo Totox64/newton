@@ -67,7 +67,7 @@ func (s *server) loadTicket(r *http.Request) (store.Ticket, bool) {
 // defaultPart choisit la partie sur laquelle la fiche s'ouvre : celle de l'étape en cours.
 func defaultPart(t store.Ticket) string {
 	switch {
-	case t.Step == "backlog":
+	case t.Step == "backlog", t.Step == store.StepPropositions:
 		return ""
 	case t.State == "validation" && t.Step == "specification":
 		return "spec"
@@ -183,7 +183,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	for _, p := range sheetParts {
 		known = known || p.key == part
 	}
-	if !known {
+	if !known || t.Step == store.StepPropositions {
 		part = defaultPart(t)
 	}
 	data.Part = part

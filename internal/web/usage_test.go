@@ -103,6 +103,8 @@ func TestEveryActionIsRecordedOnce(t *testing.T) {
 		{store.ActReglerAutonomeTicket, "fiche", "/tickets/" + tid + "/autonome", url.Values{"mode": {"oui"}}, 0, tk.ID},
 		{store.ActPasserPremier, "fiche", "/tickets/" + tid + "/premier", nil, 0, tk.ID},
 		{store.ActAnnuler, "fiche", "/tickets/" + tid + "/annuler", nil, 0, tk.ID},
+		{store.ActValiderProposition, "fiche", "/tickets/" + tid + "/valider-proposition", nil, 0, tk.ID},
+		{store.ActRejeterProposition, "fiche", "/tickets/" + tid + "/rejeter-proposition", url.Values{"reason": {"non"}}, 0, tk.ID},
 		{store.ActReglerAutonomeProjet, "kanban", "/projets/" + pid + "/autonome", url.Values{"on": {"1"}}, p.ID, 0},
 		{store.ActReglerFusion, "kanban", "/projets/" + pid + "/fusion", url.Values{"methode": {"squash"}}, p.ID, 0},
 		{store.ActRefaireFicheLancement, "kanban", "/projets/" + pid + "/fiche", nil, p.ID, 0},
