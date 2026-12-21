@@ -3,6 +3,8 @@ package web
 import (
 	"cmp"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"newton/internal/store"
@@ -182,6 +184,10 @@ type waitCtx struct {
 	subs    []store.Subscription
 	weights map[int64]map[int64]int // projet, puis abonnement
 	now     time.Time
+	claims  subpick.Claims      // demande des projets sur chaque abonnement, pour l'arbitrage de rareté
+	names   map[int64]string    // nom de chaque projet
+	pending map[int64]bool      // tickets dont une exécution partirait dès qu'une place se libère (workflow.Pending)
+	lastRun map[int64]store.Run // dernière exécution des tickets en attente, déjà lue pour la demande
 }
 
 func (s *server) loadWaits() (waitCtx, error) {
@@ -193,7 +199,43 @@ func (s *server) loadWaits() (waitCtx, error) {
 	if err != nil {
 		return waitCtx{}, err
 	}
-	return waitCtx{st: s.d.Store, subs: subs, weights: weights, now: time.Now()}, nil
+	return s.newWaitCtx(subs, weights, time.Now())
+}
+
+// newWaitCtx calcule la demande des projets exactement comme le moteur : même travail en attente, mêmes dernières exécutions.
+func (s *server) newWaitCtx(subs []store.Subscription, weights map[int64]map[int64]int, now time.Time) (waitCtx, error) {
+	st := s.d.Store
+	tickets, err := st.ActiveTickets()
+	if err != nil {
+		return waitCtx{}, err
+	}
+	projects, err := st.Projects()
+	if err != nil {
+		return waitCtx{}, err
+	}
+	names := map[int64]string{}
+	var scoutProjects []int64
+	for _, p := range projects {
+		names[p.ID] = p.Name
+		if p.LaunchState == "" {
+			scoutProjects = append(scoutProjects, p.ID)
+		}
+	}
+	pending := workflow.Pending(tickets)
+	lastRuns := map[int64]store.Run{}
+	for _, t := range pending {
+		if r, ok, err := st.LastRun(t.ID); err != nil {
+			return waitCtx{}, err
+		} else if ok {
+			lastRuns[t.ID] = r
+		}
+	}
+	pendingIDs := map[int64]bool{}
+	for _, t := range pending {
+		pendingIDs[t.ID] = true
+	}
+	claims := subpick.Demand(pending, lastRuns, scoutProjects, subs, weights, now)
+	return waitCtx{st: st, subs: subs, weights: weights, now: now, claims: claims, names: names, pending: pendingIDs, lastRun: lastRuns}, nil
 }
 
 func (c waitCtx) project(p store.Project) waitView {
@@ -205,12 +247,79 @@ func (c waitCtx) ticket(t store.Ticket, p store.Project) (waitView, error) {
 		return waitView{}, nil
 	}
 	var last *store.Run
-	if r, ok, err := c.st.LastRun(t.ID); err != nil {
-		return waitView{}, err
-	} else if ok {
+	if r, ok := c.lastRun[t.ID]; ok {
 		last = &r
+	} else if !c.pending[t.ID] {
+		if r, ok, err := c.st.LastRun(t.ID); err != nil {
+			return waitView{}, err
+		} else if ok {
+			last = &r
+		}
 	}
-	return ticketWait(t, p, last, c.subs, c.weights[p.ID], c.now), nil
+	if w := ticketWait(t, p, last, c.subs, c.weights[p.ID], c.now); w.blocked() {
+		return w, nil
+	}
+	if !c.pending[t.ID] {
+		return waitView{}, nil // retenu par la limite de tickets en cours : la rareté n'est pas la raison
+	}
+	return c.scarceWait(t, p, last), nil
+}
+
+// scarceWait dit si un ticket attend parce que l'abonnement qu'il prendrait est en rareté et réservé à un projet de plus gros poids.
+// Un ticket qui peut partir sur un autre abonnement n'attend pas pour cette raison.
+func (c waitCtx) scarceWait(t store.Ticket, p store.Project, last *store.Run) waitView {
+	w := c.weights[p.ID]
+	var sub store.Subscription
+	if last != nil {
+		if s, _, ok := subpick.ResumeOn(*last, t.Agent, c.subs, w, c.now); ok {
+			if !subpick.Blocked(s, w[s.ID], c.claims, c.now) {
+				return waitView{}
+			}
+			return c.scarceView(s, w[s.ID])
+		}
+	}
+	if _, ok := subpick.ChooseOpen(c.subs, w, c.claims, c.now); ok {
+		return waitView{}
+	}
+	sub, ok := subpick.Choose(c.subs, w, c.now)
+	if !ok || !subpick.Blocked(sub, w[sub.ID], c.claims, c.now) {
+		return waitView{}
+	}
+	return c.scarceView(sub, w[sub.ID])
+}
+
+func (c waitCtx) scarceView(sub store.Subscription, weight int) waitView {
+	claim := c.claims[sub.ID]
+	who := c.names[claim.Project]
+	sc := subpick.Scarce(sub, c.now)
+	return waitView{Reason: "scarce", Class: "scarce",
+		Label:  "attend : " + sub.Name + " en rareté, " + who + " d'abord",
+		Title:  "En attente : " + sub.Name + " est en rareté",
+		Detail: sub.Name + " est à " + scarceRates(sc) + ". Ses tokens vont d'abord à " + who + " (poids " + strconv.Itoa(claim.Weight) + " contre " + strconv.Itoa(weight) + "). Le ticket repartira seul."}
+}
+
+// scarceRates écrit les fenêtres en rareté : « 85 % (5 h) », « 85 % (5 h) et 90 % (7 j) ».
+func scarceRates(c subpick.Scarcity) string {
+	var parts []string
+	if c.FiveHour {
+		parts = append(parts, percent(c.FiveRate)+" (5 h)")
+	}
+	if c.SevenDay {
+		parts = append(parts, percent(c.SevenRate)+" (7 j)")
+	}
+	return strings.Join(parts, " et ")
+}
+
+// scarceWindows écrit les fenêtres en rareté pour un tableau : « 5 h : 85 % », « 5 h : 85 % · 7 j : 90 % ».
+func scarceWindows(c subpick.Scarcity) string {
+	var parts []string
+	if c.FiveHour {
+		parts = append(parts, "5 h : "+percent(c.FiveRate))
+	}
+	if c.SevenDay {
+		parts = append(parts, "7 j : "+percent(c.SevenRate))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func subscriptionView(subs []store.Subscription, now time.Time) subView {
@@ -236,9 +345,26 @@ func subscriptionView(subs []store.Subscription, now time.Time) subView {
 		e := firstExpiry(subs, now, "soon")
 		return subView{Label: "⚠ " + e.Name + " expire bientôt", Class: "expiry", Title: "Le token de « " + e.Name + " » expire le " + day(e.ExpiresOn) + "."}
 	case sub.QuotaStatus == "allowed_warning":
+		// Le quota signale déjà « bientôt à la limite » : en rareté, le libellé porte les deux mentions, la teinte et l'infobulle disent la rareté.
+		if sc := firstScarce(subs, now); sc != nil {
+			return subView{Label: sc.Name + " : rareté · bientôt à la limite", Class: "scarce", Title: sc.Name + " en rareté, " + scarceWindows(subpick.Scarce(*sc, now)) + " : les tokens restants vont d'abord aux projets de plus gros poids."}
+		}
 		return subView{Label: "bientôt à la limite", Class: "warn", Title: usage}
+	case firstScarce(subs, now) != nil:
+		sc := firstScarce(subs, now)
+		return subView{Label: sc.Name + " : rareté", Class: "scarce", Title: scarceWindows(subpick.Scarce(*sc, now)) + " : les tokens restants vont d'abord aux projets de plus gros poids."}
 	}
 	return subView{Label: sub.Name, Class: "ok", Title: usage}
+}
+
+// firstScarce renvoie le premier abonnement en rareté.
+func firstScarce(subs []store.Subscription, now time.Time) *store.Subscription {
+	for i := range subs {
+		if subpick.Scarce(subs[i], now).Any() {
+			return &subs[i]
+		}
+	}
+	return nil
 }
 
 // firstExpiry renvoie le premier abonnement dans l'état d'expiration demandé, quel que soit son rang.

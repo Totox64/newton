@@ -154,3 +154,41 @@ func TestPickWhereRefusedStillCountsInWIP(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPendingSkipsWhatDoesNotCount(t *testing.T) {
+	mk := func(id int64, mod func(*store.Ticket)) store.Ticket {
+		x := cand(id, 1, "feature", "developpement", id)
+		mod(&x)
+		return x
+	}
+	var all []store.Ticket
+	all = append(all, mk(1, func(x *store.Ticket) { x.Paused = true }))
+	all = append(all, mk(2, func(x *store.Ticket) { x.Archived = true }))
+	for i, st := range []string{"question", "validation", "running", "failed"} {
+		st := st
+		all = append(all, mk(int64(3+i), func(x *store.Ticket) { x.State = st }))
+	}
+	if got := workflow.Pending(all); len(got) != 0 {
+		t.Fatal(ids(got))
+	}
+	ok := mk(10, func(*store.Ticket) {})
+	if got := ids(workflow.Pending(append(all, ok))); !slices.Equal(got, []int64{10}) {
+		t.Fatal(got)
+	}
+}
+
+func TestPendingBacklogHeldByWIP(t *testing.T) {
+	back := cand(1, 1, "feature", "backlog", 1)
+	var busy []store.Ticket
+	for i := int64(2); i <= int64(1+workflow.MaxWIP); i++ {
+		b := cand(i, 1, "feature", "developpement", 0)
+		b.State = "running"
+		busy = append(busy, b)
+	}
+	if got := ids(workflow.Pending(append([]store.Ticket{back}, busy...))); len(got) != 0 {
+		t.Fatal("retenu par la limite :", got)
+	}
+	if got := ids(workflow.Pending(append([]store.Ticket{back}, busy[1:]...))); !slices.Equal(got, []int64{1}) {
+		t.Fatal(got)
+	}
+}

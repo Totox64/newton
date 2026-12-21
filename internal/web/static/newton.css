@@ -225,3 +225,12 @@ tr.gone td:first-child { box-shadow: inset 3px 0 0 var(--error); }
 .badge.pause { color: var(--warn); background: var(--warn-bg); }
 .sub.quota { color: var(--warn); font-weight: 600; }
 .s.blocked { color: var(--error); }
+
+/* Rareté : un abonnement près de sa limite (80 %) */
+.badge.scarce { color: var(--warn); background: var(--warn-bg); }
+tr.scarce td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+.scarce-note { font-size: .82rem; color: var(--warn); display: block; margin-top: .15rem; }
+.s.scarce { color: var(--warn); }
+td.scarce { color: var(--warn); }
+.bar .sub.scarce { color: var(--warn); font-weight: 600; }
+.bar .sub.scarce .dot { background: var(--warn); }
