@@ -54,25 +54,6 @@
   {{if .WeightsNote}}<p class="msg ok" role="status">{{.WeightsNote}}</p>{{end}}
 </details>
 {{end}}
-<section id="actions-connues">
-  <h2>Actions connues</h2>
-  <p class="hint">Poids de 1 à 5 : poids × 10 % de ta part de machine, sur la ressource la plus sollicitée.</p>
-  {{if .Actions}}
-  <div class="scroll"><table class="actions-table">
-    <thead><tr><th>Commande normalisée</th><th class="n">Poids</th><th class="n">Mesures</th><th>État</th></tr></thead>
-    <tbody>
-      {{range .Actions}}
-      <tr{{if .Heavy}} class="heavy"{{else if not .Learned}} class="unlearned"{{end}}><td><code>{{.Command}}</code></td>
-        <td class="n">{{if .Learned}}<span class="w w{{.Weight}}">{{.Weight}}</span>{{else}}<span class="w start" title="Poids de départ : aucune mesure exploitable">{{.Weight}} ?</span>{{end}}</td>
-        <td class="n">{{.Samples}} / {{$.ActionsHistory}}</td>
-        <td>{{if .Heavy}}<span class="badge stopf" title="La charge dépasse 50 % de la part de machine">trop lourde</span>{{else if not .Learned}}<span class="badge">pas encore appris</span>{{end}}</td></tr>
-      {{end}}
-    </tbody>
-  </table></div>
-  {{else}}
-  <p class="msg">Aucune action connue pour ce projet : aucune commande pesée n'a encore été mesurée.</p>
-  {{end}}
-</section>
 <details id="nouveau-ticket"{{if or .Form.Title .Form.Description}} open{{end}}>
   <summary>Nouveau ticket</summary>
   <form method="post" action="/projets/{{.Project.ID}}/tickets">
