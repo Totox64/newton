@@ -210,9 +210,31 @@
     }
   });
 
-  // Le focus revient sur le bouton d'ouverture (l'événement close ne remonte pas : écoute en capture).
+  // Fermer, c'est abandonner la saisie : la modale est vidée, sinon typing() figerait le kanban sans que rien
+  // ne le montre. form.reset() ne suffit pas : après un refus, les valeurs d'origine sont celles du refus.
+  function emptyModal(d) {
+    d.querySelectorAll("input[name=title], textarea").forEach(function (f) { f.value = f.defaultValue = ""; });
+    d.querySelectorAll("select").forEach(function (s) {
+      Array.prototype.forEach.call(s.options, function (o) { o.defaultSelected = false; });
+      s.selectedIndex = 0;
+    });
+    var input = d.querySelector("input[type=file]");
+    if (input) { input._chosen = []; applyChosen(input); }
+    d.querySelectorAll(".msg.error").forEach(function (m) { m.remove(); });
+    // Le refus abandonné ne retient plus la page (data-keep venait de lui).
+    if (d.hasAttribute("data-open")) {
+      d.removeAttribute("data-open");
+      document.querySelector("main").removeAttribute("data-keep");
+    }
+  }
+
+  // À la fermeture : la modale est vidée et le focus revient sur le bouton d'ouverture
+  // (l'événement close ne remonte pas : écoute en capture).
   document.addEventListener("close", function (e) {
-    if (e.target && e.target.id === "nouveau-ticket" && opener()) opener().focus();
+    // L'événement arrive en différé : une modale déjà rouverte garde ce qu'on y saisit.
+    if (!e.target || e.target.id !== "nouveau-ticket" || e.target.open) return;
+    emptyModal(e.target);
+    if (opener()) opener().focus();
   }, true);
 
   function size(n) {

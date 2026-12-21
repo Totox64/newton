@@ -189,6 +189,39 @@ try {
   await page.waitFor("refus du serveur", `!!document.querySelector('#nouveau-ticket .msg.error[role=alert]') && ${D}.open`, 10000).catch(() => {});
   check("refus serveur : la modale est ouverte avec le message", await page.js(`${D}.open && ${D}.querySelector('.msg.error').innerText.includes('200 caractères') && ${D}.querySelector('.msg.error').innerText.includes('Choisis de nouveau')`));
   check("refus serveur : type, titre et description conservés", (await page.js("document.querySelector('#nouveau-ticket [name=title]').value")).length === 201 && (await page.js("document.querySelector('#nouveau-ticket [name=description]').value")) === "Texte saisi");
+
+  // Une modale fermée après une saisie ne fige pas le kanban, y compris après un refus du serveur.
+  const board = "document.querySelector('.board').innerText";
+  const filled = `[...${D}.querySelectorAll('input[name=title], textarea')].some(f => f.value !== '') || ${D}.querySelector('select').value !== 'feature' || ${D}.querySelector('input[type=file]').files.length > 0 || !!document.querySelector('#pieces-choisies li') || !!${D}.querySelector('.msg.error')`;
+  const closers = {
+    "Annuler": () => page.js(`${D}.querySelector('.actions [data-modal-close]').click(); 1`),
+    "Fermer": () => page.js(`${D}.querySelector('[data-modal-close][autofocus]').click(); 1`),
+    "Échap": () => key("Escape", 27),
+  };
+  let n = 0;
+  const closedThenLive = async (nom, contexte) => {
+    await closers[nom]();
+    await page.waitFor("fermeture par " + nom, `!${D}.open`, 5000).catch(() => {});
+    const titre = "Ticket ailleurs " + ++n;
+    await post("/projets/1/tickets", { kind: "feature", title: titre, description: "d" });
+    await page.waitFor(titre, `${board}.includes('${titre}')`, 8000).catch(() => {});
+    check(`${contexte}, « ${nom} » : le kanban suit de nouveau`, (await page.js(board)).includes(titre));
+    await page.js(`${OPEN}.click(); 1`);
+    check(`${contexte}, « ${nom} » : la modale rouvre vide`, !(await page.js(filled)));
+    await page.js(`${D}.close(); 1`);
+  };
+  await closedThenLive("Annuler", "après un refus");
+  for (const nom of Object.keys(closers)) {
+    // Un refus frais pour chaque moyen de fermeture, puis une saisie sur une page neuve.
+    await page.goto("/projets/1");
+    await page.js(`${OPEN}.click(); const t = document.querySelector('#nouveau-ticket [name=title]'); t.removeAttribute('maxlength'); t.value = 'é'.repeat(201); ${D}.querySelector('form').requestSubmit(); 1`);
+    await page.waitFor("refus du serveur", `!!document.querySelector('#nouveau-ticket .msg.error') && ${D}.open`, 10000);
+    if (nom !== "Annuler") await closedThenLive(nom, "après un refus");
+    await page.goto("/projets/1");
+    await page.js(`${OPEN}.click(); ${D}.querySelector('select').value = 'bug'; ${D}.querySelector('[name=title]').value = 'Abandonné'; ${D}.querySelector('[name=description]').value = 'Abandonné'; 1`);
+    await choose(f1);
+    await closedThenLive(nom, "après une saisie");
+  }
   rmSync(dir, { recursive: true, force: true });
 } catch (err) {
   failed++;
