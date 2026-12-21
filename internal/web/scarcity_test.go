@@ -156,3 +156,21 @@ func TestScarceNoReasonForBacklogHeldByWIP(t *testing.T) { // le ticket est rete
 		t.Error("raison de rareté affichée pour un ticket retenu par la limite de tickets en cours")
 	}
 }
+
+func TestScarceBarSignalWithAllowedWarning(t *testing.T) {
+	h, s, _, _ := scarce(t)
+	s.UpdateQuota(1, store.QuotaUpdate{Status: "allowed_warning", FiveHourUtil: 0.85, FiveHourResetsAt: time.Now().Add(time.Hour).Unix()})
+	text := plain(do(h, "GET", "/projets", nil).Body.String())
+	if !strings.Contains(text, "perso : rareté") || !strings.Contains(text, "bientôt à la limite") {
+		t.Errorf("voyant : %s", text)
+	}
+}
+
+func TestWeightsPanelExhaustedBeforeForbidden(t *testing.T) {
+	h, s, _, _ := scarce(t)
+	s.SetWeights(2, map[int64]int{1: 0})
+	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
+	if text := page(h, "/projets/2"); !strings.Contains(text, "épuisé") {
+		t.Errorf("épuisé attendu : %s", text)
+	}
+}

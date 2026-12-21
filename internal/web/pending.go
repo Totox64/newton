@@ -347,7 +347,7 @@ func subscriptionView(subs []store.Subscription, now time.Time) subView {
 	case sub.QuotaStatus == "allowed_warning":
 		// Le quota signale déjà « bientôt à la limite » : le texte reste, la teinte et l'infobulle disent la rareté.
 		if sc := firstScarce(subs, now); sc != nil {
-			return subView{Label: "bientôt à la limite", Class: "scarce", Title: sc.Name + " en rareté, " + scarceWindows(subpick.Scarce(*sc, now)) + " : les tokens restants vont d'abord aux projets de plus gros poids."}
+			return subView{Label: sc.Name + " : rareté · bientôt à la limite", Class: "scarce", Title: sc.Name + " en rareté, " + scarceWindows(subpick.Scarce(*sc, now)) + " : les tokens restants vont d'abord aux projets de plus gros poids."}
 		}
 		return subView{Label: "bientôt à la limite", Class: "warn", Title: usage}
 	case firstScarce(subs, now) != nil:

@@ -295,10 +295,10 @@ func weightRows(subs []store.Subscription, weights map[int64]int, typed map[int6
 		switch {
 		case subpick.Expired(sub.ExpiresOn, now):
 			row.State = "expired"
-		case weights[sub.ID] == 0:
-			row.State = "forbidden"
 		case subpick.Exhausted(sub, now):
 			row.State = "exhausted"
+		case weights[sub.ID] == 0:
+			row.State = "forbidden"
 		case subpick.Scarce(sub, now).Any():
 			row.State = "scarce"
 			row.Windows = scarceWindows(subpick.Scarce(sub, now))
