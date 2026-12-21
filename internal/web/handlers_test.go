@@ -300,7 +300,7 @@ func TestInvalidInputs(t *testing.T) {
 
 func TestSettingsNeverShowsToken(t *testing.T) {
 	h, s, fe, _ := app(t)
-	if rec := do(h, "POST", "/reglages/abonnements", url.Values{"name": {"perso"}, "token": {" sk-secret-123\n"}}); rec.Code != 303 {
+	if rec := do(h, "POST", "/reglages/abonnements", url.Values{"name": {"perso"}, "token": {" sk-secret-123\n"}, "expires": {day(100)}}); rec.Code != 303 {
 		t.Fatal(rec.Code)
 	}
 	if sub, _ := s.Subscription(1); sub.Token != "sk-secret-123" {

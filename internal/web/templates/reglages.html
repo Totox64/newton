@@ -4,26 +4,38 @@
 <section>
   <h2>Abonnements Claude</h2>
   {{if .Subscriptions}}
-  <table>
-    <thead><tr><th>Nom</th><th>5 heures</th><th>Réinitialisation</th><th>7 jours</th><th>Réinitialisation</th><th></th></tr></thead>
+  <div class="scroll"><table>
+    <thead><tr><th>Nom</th><th>Token</th><th>5 heures</th><th>Réinitialisation</th><th>7 jours</th><th>Réinitialisation</th><th></th></tr></thead>
     <tbody>
     {{range .Subscriptions}}
-    <tr>
+    <tr{{if eq .State "soon"}} class="soon"{{else if eq .State "expired"}} class="gone"{{end}}>
       <td>{{.Name}}</td>
+      <td>{{if eq .State "soon"}}<span class="badge warn">expire bientôt</span> {{day .ExpiresOn}}{{else if eq .State "expired"}}<span class="badge err">expiré</span> depuis le {{day .ExpiresOn}}{{else if .ExpiresOn}}expire le {{day .ExpiresOn}}{{else}}<span class="muted">—</span>{{end}}</td>
       <td>{{percent .FiveHourUtil}}</td><td>{{clock .FiveHourResetsAt}}</td>
       <td>{{percent .SevenDayUtil}}</td><td>{{clock .SevenDayResetsAt}}</td>
-      <td><form method="post" action="/reglages/abonnements/{{.ID}}/tester"><button class="quiet">Tester</button></form></td>
+      <td class="act">
+        <form method="post" action="/reglages/abonnements/{{.ID}}/tester" class="inline"><button class="quiet">Tester</button></form>
+        <details id="remplacer-token-{{.ID}}"{{if eq .ID $.ReplaceID}} open{{end}}><summary>Remplacer le token</summary>
+          <form method="post" action="/reglages/abonnements/{{.ID}}/token">
+            <label>Nouveau token <input name="token" type="password" required autocomplete="off" value=""></label>
+            <label>Nouvelle date d'expiration <input name="expires" type="date" required value="{{if eq .ID $.ReplaceID}}{{$.ReplaceDate}}{{else}}{{$.DefaultDate}}{{end}}"></label>
+            <p class="muted">Obtenu avec <code>claude setup-token</code>. L'ancien token est remplacé ; l'historique et le quota sont conservés. Le token n'est jamais réaffiché.</p>
+            <button>Remplacer</button>
+          </form>
+        </details>
+      </td>
     </tr>
     {{end}}
     </tbody>
-  </table>
+  </table></div>
   {{else}}<p class="muted">Aucun abonnement. Les agents ne peuvent pas démarrer.</p>{{end}}
-  <details id="ajouter-abonnement"{{if not .Subscriptions}} open{{end}}>
+  <details id="ajouter-abonnement"{{if or .AddOpen (not .Subscriptions)}} open{{end}}>
     <summary>Ajouter un abonnement</summary>
     <form method="post" action="/reglages/abonnements">
-      <label>Nom <input name="name" required placeholder="perso"></label>
-      <label>Token <input name="token" type="password" required autocomplete="off"></label>
-      <p class="muted">Le token s'obtient avec <code>claude setup-token</code>. Il est valable un an et n'est jamais réaffiché.</p>
+      <label>Nom <input name="name" required placeholder="perso" value="{{.AddName}}"></label>
+      <label>Token <input name="token" type="password" required autocomplete="off" value=""></label>
+      <label>Date d'expiration du token <input name="expires" type="date" required value="{{.AddDate}}"></label>
+      <p class="muted">Le token s'obtient avec <code>claude setup-token</code>. Il est valable un an (date proposée : un an après aujourd'hui) et n'est jamais réaffiché. Newton prévient 14 jours avant.</p>
       <button>Enregistrer</button>
     </form>
   </details>

@@ -78,7 +78,7 @@ const bar = "document.querySelector('header.bar nav').innerText";
 const detail = "document.querySelector('.inbox-detail').innerText";
 
 try {
-  await post("/reglages/abonnements", { name: "perso", token: "jeton" });
+  await post("/reglages/abonnements", { name: "perso", token: "jeton", expires: new Date(Date.now() + 365 * 864e5).toISOString().slice(0, 10) });
   await post("/projets", { name: "boutique", remote_url: remote });
   await post("/projets/1/tickets", { kind: "feature", title: "Ticket A", description: "d" });
   await state(1, '"step":"specification","state":"validation"');
