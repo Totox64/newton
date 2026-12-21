@@ -15,6 +15,7 @@ import (
 
 	"newton/internal/agents"
 	"newton/internal/forge"
+	"newton/internal/journal"
 	"newton/internal/measure"
 	"newton/internal/quota"
 	"newton/internal/runner"
@@ -83,6 +84,8 @@ type Engine struct {
 
 	measure *measurer // mesure des commandes des agents
 
+	journal *journal.Recorder // journal technique (nul sans base)
+
 	scouting   map[int64]bool // Éclaireurs en cours, par projet
 	scoutTries map[int64]int  // relances de l'Éclaireur, par projet
 }
@@ -126,7 +129,13 @@ func New(d Deps) *Engine {
 	if d.Self == "" {
 		d.Self = measure.Self()
 	}
-	e := &Engine{d: d, instance: instance, ownRunDir: ownRunDir, runBase: runBase, wake: make(chan struct{}, 1), runs: map[int64]running{},
+	var jr *journal.Recorder
+	if d.Store != nil {
+		// Le logger du moteur recopie ses erreurs dans le journal technique ; le logger d'origine reste sur la sortie d'erreur.
+		jr = journal.New(d.Store, d.Log)
+		d.Log = slog.New(journal.Handler(d.Log.Handler(), jr))
+	}
+	e := &Engine{d: d, journal: jr, instance: instance, ownRunDir: ownRunDir, runBase: runBase, wake: make(chan struct{}, 1), runs: map[int64]running{},
 		polled: map[int64]time.Time{}, pollErrors: map[int64]int{}, cleaned: map[int64]time.Time{},
 		repoLocks: map[string]*sync.Mutex{}, scouting: map[int64]bool{}, scoutTries: map[int64]int{}}
 	e.measure = newMeasurer(e)
