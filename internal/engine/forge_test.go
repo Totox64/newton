@@ -22,7 +22,7 @@ type fakeForge struct {
 	statusErr error
 	closeErr  error
 	stateErr  error // erreur de PRState
-	blockPR   int           // non nul : Status de cette PR attend blockCh ou l'annulation du contexte
+	blockPR   int   // non nul : Status de cette PR attend blockCh ou l'annulation du contexte
 	blockCh   chan struct{}
 	mergeErr  error
 	logsBlock chan struct{} // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte

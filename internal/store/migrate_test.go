@@ -96,3 +96,38 @@ func TestMigration003(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+// Une base en version 3 passe en version 4 : le compteur d'essais de nettoyage se lit et s'écrit.
+func TestMigration004(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:3] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version = 3`)
+	db.Exec(`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`)
+	db.Exec(`INSERT INTO tickets (project_id, kind, title, description, created_at) VALUES (1,'feature','t','d','x')`)
+	db.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var v int
+	s.db.QueryRow(`PRAGMA user_version`).Scan(&v)
+	if v != 4 {
+		t.Fatal("version", v)
+	}
+	if tk, _ := s.Ticket(1); tk.CleanupTries != 0 {
+		t.Fatalf("%+v", tk)
+	}
+	s.UpdateTicket(1, func(x *Ticket) { x.CleanupTries = 3 })
+	if tk, _ := s.Ticket(1); tk.CleanupTries != 3 {
+		t.Fatalf("%+v", tk)
+	}
+}
