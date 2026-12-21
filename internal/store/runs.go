@@ -13,6 +13,7 @@ type Run struct {
 	Verdict                                                                     string // Relecteur et Testeur : "ok" ou "retour"
 	DurationMS, InputTokens, OutputTokens, CacheReadTokens, CacheCreationTokens int64
 	CostUSD                                                                     float64
+	OOMKills                                                                    int       // processus tués par le plafond mémoire
 	StartedAt, EndedAt                                                          time.Time // EndedAt est nul tant que l'exécution tourne
 }
 
@@ -21,17 +22,18 @@ type RunOutcome struct {
 	SessionID, Error, Verdict                                                   string
 	DurationMS, InputTokens, OutputTokens, CacheReadTokens, CacheCreationTokens int64
 	CostUSD                                                                     float64
+	OOMKills                                                                    int
 }
 
 const runCols = `id, COALESCE(ticket_id, 0), project_id, subscription_id, agent, model, session_id, status, error,
-	duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, started_at, ended_at, verdict`
+	duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, started_at, ended_at, verdict, oom_kills`
 
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var r Run
 	var started, ended string
 	err := row.Scan(&r.ID, &r.TicketID, &r.ProjectID, &r.SubscriptionID, &r.Agent, &r.Model, &r.SessionID, &r.Status, &r.Error,
 		&r.DurationMS, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.CostUSD,
-		&started, &ended, &r.Verdict)
+		&started, &ended, &r.Verdict, &r.OOMKills)
 	// Une date illisible reste nulle : elle ne doit pas empêcher de lire l'exécution.
 	r.StartedAt, _ = time.Parse(time.RFC3339, started)
 	r.EndedAt, _ = time.Parse(time.RFC3339, ended)
@@ -63,9 +65,9 @@ func (s *Store) StartProjectRun(projectID, subscriptionID int64, agent, model st
 // FinishRun clôt une exécution avec son état final et ce qu'elle rapporte.
 func (s *Store) FinishRun(id int64, status string, o RunOutcome) error {
 	_, err := s.db.Exec(`UPDATE runs SET status = ?, session_id = ?, error = ?, duration_ms = ?, input_tokens = ?,
-		output_tokens = ?, cache_read_tokens = ?, cache_creation_tokens = ?, cost_usd = ?, ended_at = ?, verdict = ? WHERE id = ?`,
+		output_tokens = ?, cache_read_tokens = ?, cache_creation_tokens = ?, cost_usd = ?, ended_at = ?, verdict = ?, oom_kills = ? WHERE id = ?`,
 		status, o.SessionID, o.Error, o.DurationMS, o.InputTokens, o.OutputTokens, o.CacheReadTokens,
-		o.CacheCreationTokens, o.CostUSD, now(), o.Verdict, id)
+		o.CacheCreationTokens, o.CostUSD, now(), o.Verdict, o.OOMKills, id)
 	return err
 }
 
