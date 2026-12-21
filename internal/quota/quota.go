@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -76,6 +77,24 @@ var instanceSlice = regexp.MustCompile(`^newton-[0-9a-f]{8}(-[0-9A-Za-z]+)*\.sli
 // reste soumise au plafond de l'instance parente.
 func SliceName(procCgroup, dataDir string) string {
 	h := dirHash(dataDir)
+	parent := parentSlice(procCgroup)
+	if parent == "" {
+		return "newton-" + h + ".slice"
+	}
+	return strings.TrimSuffix(parent, ".slice") + "-" + h + ".slice"
+}
+
+// slicePrefix est le début du nom de toute slice d'instance que celle-ci a le droit de ranger : « newton- » au
+// premier niveau, « <slice de l'exécution englobante>- » si elle est imbriquée.
+func slicePrefix(procCgroup string) string {
+	if parent := parentSlice(procCgroup); parent != "" {
+		return strings.TrimSuffix(parent, ".slice") + "-"
+	}
+	return "newton-"
+}
+
+// parentSlice rend la slice d'instance la plus profonde où tourne le processus, ou "".
+func parentSlice(procCgroup string) string {
 	parent := ""
 	for _, line := range strings.Split(procCgroup, "\n") {
 		if i := strings.LastIndex(line, "::"); i >= 0 {
@@ -86,10 +105,7 @@ func SliceName(procCgroup, dataDir string) string {
 			}
 		}
 	}
-	if parent == "" {
-		return "newton-" + h + ".slice"
-	}
-	return strings.TrimSuffix(parent, ".slice") + "-" + h + ".slice"
+	return parent
 }
 
 // SlicePath donne le chemin d'une slice sous la racine du gestionnaire utilisateur : systemd range
@@ -147,6 +163,9 @@ type Options struct {
 	MemInfo    string // défaut /proc/meminfo
 	NCPU       int    // défaut runtime.NumCPU()
 	ProcCgroup string // contenu de /proc/self/cgroup, lu si vide
+	// LockDir est le dossier des verrous de groupe. Vide : celui de l'utilisateur, sauf si Exec est injecté
+	// (tests sur faux systemd), où il n'y a alors ni verrou ni ménage.
+	LockDir string
 }
 
 // Status décrit l'état du plafond pour l'écran des réglages.
@@ -165,6 +184,9 @@ type Manager struct {
 	run      Exec
 	root     string // cgroup du gestionnaire utilisateur, sous Sysfs
 	instance string // nom de la slice de l'instance
+	prefix   string // début des noms de slices que Sweep peut retirer
+	lockDir  string // dossier des verrous de groupe, vide : pas de verrou
+	lock     *os.File
 	nCPU     int
 	memTotal uint64
 
@@ -174,6 +196,7 @@ type Manager struct {
 	cpu, mem   int
 	lastErr    string
 	lastErrRun int64
+	stopped    bool
 }
 
 // Detect prépare le gestionnaire de l'instance dont le dossier de données est donné.
@@ -183,6 +206,9 @@ func Detect(dataDir string) *Manager { return New(Options{DataDir: dataDir}) }
 func New(o Options) *Manager {
 	if o.Exec == nil {
 		o.Exec = realExec
+		if o.LockDir == "" {
+			o.LockDir = defaultLockDir()
+		}
 	}
 	if o.Sysfs == "" {
 		o.Sysfs = "/sys/fs/cgroup"
@@ -198,10 +224,95 @@ func New(o Options) *Manager {
 			o.ProcCgroup = string(b)
 		}
 	}
-	m := &Manager{run: o.Exec, nCPU: o.NCPU, instance: SliceName(o.ProcCgroup, o.DataDir)}
+	m := &Manager{run: o.Exec, nCPU: o.NCPU, instance: SliceName(o.ProcCgroup, o.DataDir),
+		prefix: slicePrefix(o.ProcCgroup), lockDir: o.LockDir}
 	m.reason = m.detect(o)
 	m.applied = m.reason == ""
 	return m
+}
+
+// defaultLockDir est le dossier des verrous de groupe propre à l'utilisateur.
+func defaultLockDir() string {
+	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
+		return filepath.Join(d, "newton-slices")
+	}
+	return filepath.Join(os.TempDir(), "newton-slices-"+strconv.Itoa(os.Getuid()))
+}
+
+// lockSlice prend le verrou du groupe de l'instance, avant de le créer : tant que l'instance vit, aucun ménage
+// ne touche à son groupe, même vide ; le noyau libère le verrou à sa mort, SIGKILL compris. Si un autre
+// gestionnaire vivant le tient encore au bout de 2 s, on continue sans verrou plutôt que de bloquer.
+func (m *Manager) lockSlice() {
+	if m.lockDir == "" || m.lock != nil {
+		return
+	}
+	if os.MkdirAll(m.lockDir, 0o700) != nil {
+		return
+	}
+	path := filepath.Join(m.lockDir, m.instance)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600); err == nil {
+			if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+				// Un ménage a pu supprimer le fichier entre l'ouverture et le verrou.
+				a, errA := f.Stat()
+				b, errB := os.Stat(path)
+				if errA == nil && errB == nil && os.SameFile(a, b) {
+					m.lock = f
+					return
+				}
+			}
+			f.Close()
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// unlockSlice supprime le fichier de verrou puis le relâche.
+func (m *Manager) unlockSlice() {
+	if m.lock == nil {
+		return
+	}
+	os.Remove(filepath.Join(m.lockDir, m.instance))
+	m.lock.Close()
+	m.lock = nil
+}
+
+// Sweep retire les groupes d'instances disparues sans arrêt propre. Un groupe n'est retiré que si son nom est
+// celui d'un groupe d'instance sous le préfixe de celle-ci, si son verrou est libre (l'instance est morte :
+// un groupe vide ne le prouve pas) et si aucun processus n'y reste, sous-groupes compris. Un groupe sans
+// fichier de verrou n'est jamais touché.
+func (m *Manager) Sweep() {
+	if !m.enabled() || m.lockDir == "" {
+		return
+	}
+	entries, err := os.ReadDir(m.lockDir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if name == m.instance || !instanceSlice.MatchString(name) || !strings.HasPrefix(name, m.prefix) {
+			continue
+		}
+		path := filepath.Join(m.lockDir, name)
+		f, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err != nil {
+			continue
+		}
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			b, err := os.ReadFile(filepath.Join(m.root, SlicePath(name), "cgroup.events"))
+			if (err == nil && !populated(string(b))) || errors.Is(err, os.ErrNotExist) {
+				m.ctl("stop", name)
+				m.ctl("revert", name)
+				os.Remove(path)
+			}
+		}
+		f.Close()
+	}
 }
 
 func (m *Manager) detect(o Options) string {
@@ -281,6 +392,10 @@ func (m *Manager) Apply(cpuPct, memPct int) error {
 	if !m.enabled() {
 		return nil
 	}
+	m.mu.Lock()
+	m.stopped = false
+	m.mu.Unlock()
+	m.lockSlice()
 	if err := m.ctl("start", m.instance); err != nil {
 		return m.keepErr(0, "démarrage de la slice "+m.instance, err)
 	}
@@ -304,8 +419,20 @@ func (m *Manager) Reset() {
 	m.ctl("revert", m.instance)
 }
 
-// Stop est Reset, à l'arrêt de Newton.
-func (m *Manager) Stop() { m.Reset() }
+// Stop est Reset, à l'arrêt de Newton. Un second appel ne fait rien, tant qu'Apply n'a pas recréé le groupe.
+func (m *Manager) Stop() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	done := m.stopped
+	m.stopped = true
+	m.mu.Unlock()
+	if !done {
+		m.Reset()
+		m.unlockSlice()
+	}
+}
 
 // StartRun crée la slice d'une exécution : elle reste en place, même vide, jusqu'à FinishRun. Sans plafond,
 // rend "" sans erreur. Sur une erreur de systemd, rend "" et l'erreur, gardée pour les réglages.

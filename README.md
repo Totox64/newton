@@ -133,6 +133,9 @@ est borné. Le serveur Newton reste hors du groupe : l'interface répond toujour
 - **Plusieurs instances** : chaque dossier de données a son réglage et son groupe. Une instance lancée par un agent
   (la recette du Testeur) s'imbrique dans le groupe de l'exécution qui l'a lancée : elle ne fait pas sortir ses propres
   agents du plafond. L'instance de test (`--test`) ne touche jamais au Docker réservé de l'instance réelle.
+  Le groupe d'une instance disparue sans arrêt propre (instance de test tuée) est retiré au démarrage de l'instance
+  suivante. Ne sont jamais touchés : le groupe d'une instance vivante, même au repos, un groupe qui contient encore des
+  processus, ni un groupe hors de l'exécution qui englobe l'instance.
 - **Limite** : un agent qui appelle lui-même `systemd-run --user` peut sortir du groupe. Seul un isolement par
   utilisateur ou par conteneur (voir plus bas) règle cela.
 

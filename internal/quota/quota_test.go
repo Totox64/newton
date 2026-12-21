@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -289,5 +290,121 @@ func TestSystemdErrorKept(t *testing.T) {
 	}
 	if m.Status().LastErrRun != 9 {
 		t.Fatal("erreur perdue")
+	}
+}
+
+// lockedOpts donne des options sur faux systemd avec un dossier de verrous et un faux cgroup.
+func lockedOpts(t *testing.T, f *fake) Options {
+	o := opts(t, f, "cpu memory")
+	o.LockDir = t.TempDir()
+	return o
+}
+
+// holdLock ouvre le fichier de verrou d'un groupe et le verrouille, comme le ferait une instance vivante.
+func holdLock(t *testing.T, dir, name string) *os.File {
+	t.Helper()
+	fl, err := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(fl.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { fl.Close() })
+	return fl
+}
+
+func freeLock(t *testing.T, dir, name string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setEvents(t *testing.T, o Options, name, events string) {
+	t.Helper()
+	dir := filepath.Join(o.Sysfs, "user.slice/user-1.slice/user@1.service", SlicePath(name))
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "cgroup.events"), []byte(events), 0o644)
+}
+
+func TestApplyHoldsGroupLockUntilStop(t *testing.T) {
+	f := newFake()
+	o := lockedOpts(t, f)
+	m := New(o)
+	m.Apply(50, 50)
+	path := filepath.Join(o.LockDir, m.Slice())
+	other, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal("fichier de verrou absent après Apply :", err)
+	}
+	defer other.Close()
+	if syscall.Flock(int(other.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+		t.Fatal("le verrou n'est pas tenu")
+	}
+	m.Stop()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("le fichier de verrou reste après Stop :", err)
+	}
+	m.Stop() // idempotent
+}
+
+func TestSweep(t *testing.T) {
+	f := newFake()
+	o := lockedOpts(t, f)
+	dead, held, populatedName := "newton-0123abcd.slice", "newton-0123abce.slice", "newton-0123abcf.slice"
+	for _, n := range []string{dead, populatedName, "newton-essai7.slice", "newton.slice", "newton-0123abcd-r1-89abcdef.slice"} {
+		freeLock(t, o.LockDir, n)
+	}
+	holdLock(t, o.LockDir, held)
+	setEvents(t, o, dead, "populated 0\nfrozen 0\n")
+	setEvents(t, o, held, "populated 0\n")
+	setEvents(t, o, populatedName, "populated 1\n")
+	m := New(o)
+	m.Sweep()
+	c := strings.Join(f.got()[1:], "\n")
+	want := "systemctl --user stop " + dead + "\nsystemctl --user revert " + dead
+	if c != want+"\nsystemctl --user stop newton-0123abcd-r1-89abcdef.slice\nsystemctl --user revert newton-0123abcd-r1-89abcdef.slice" &&
+		c != "systemctl --user stop newton-0123abcd-r1-89abcdef.slice\nsystemctl --user revert newton-0123abcd-r1-89abcdef.slice\n"+want {
+		t.Fatalf("commandes inattendues :\n%s", c)
+	}
+	for n, exists := range map[string]bool{dead: false, held: true, populatedName: true, "newton-essai7.slice": true, "newton.slice": true} {
+		if _, err := os.Stat(filepath.Join(o.LockDir, n)); (err == nil) != exists {
+			t.Fatalf("%s : fichier présent = %v", n, err == nil)
+		}
+	}
+}
+
+func TestSweepNestedOnlyUnderParentRun(t *testing.T) {
+	f := newFake()
+	o := lockedOpts(t, f)
+	o.ProcCgroup = "0::/user.slice/user@1.service/newton.slice/newton-abcd1234.slice/newton-abcd1234-r7.slice/run-x.scope\n"
+	mine, sibling, top := "newton-abcd1234-r7-0123abcd.slice", "newton-abcd1234-r8-0123abcd.slice", "newton-0123abcd.slice"
+	for _, n := range []string{mine, sibling, top} {
+		freeLock(t, o.LockDir, n)
+		setEvents(t, o, n, "populated 0\n")
+	}
+	New(o).Sweep()
+	c := f.got()[1:]
+	if len(c) != 2 || c[0] != "systemctl --user stop "+mine || c[1] != "systemctl --user revert "+mine {
+		t.Fatalf("%v", c)
+	}
+}
+
+func TestSweepDoesNothingWithoutCapOrLockDir(t *testing.T) {
+	f := newFake()
+	o := lockedOpts(t, f)
+	freeLock(t, o.LockDir, "newton-0123abcd.slice")
+	setEvents(t, o, "newton-0123abcd.slice", "populated 0\n")
+	o2 := o
+	o2.LockDir = ""
+	New(o2).Sweep()
+	g := newFake()
+	g.fail = func(string) error { return errors.New("pas de systemd") }
+	o3 := o
+	o3.Exec = g.exec
+	New(o3).Sweep()
+	if len(f.got()) != 1 || len(g.got()) != 1 { // seulement la détection
+		t.Fatalf("%v %v", f.got(), g.got())
 	}
 }

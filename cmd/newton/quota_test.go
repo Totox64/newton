@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -207,4 +210,124 @@ func TestRealCapShareChangeAppliesLive(t *testing.T) {
 	check(25, 35)
 	post(t, base, "/reglages/part-machine", url.Values{"cpu": {"50"}, "ram": {"70"}})
 	check(50, 70)
+}
+
+// sliceActive dit si systemd connaît le groupe comme actif.
+func sliceActive(t *testing.T, name string) bool {
+	t.Helper()
+	out, _ := exec.Command("systemctl", "--user", "show", "-p", "ActiveState", "--value", name).Output()
+	return strings.TrimSpace(string(out)) == "active"
+}
+
+func requireRealCap(t *testing.T) {
+	t.Helper()
+	if m := quota.Detect(t.TempDir()); !m.Status().Applied {
+		t.Skipf("plafond impossible sur cette machine : %s", m.Status().Reason)
+	}
+}
+
+func sliceOf(data string) string {
+	cg, _ := os.ReadFile("/proc/self/cgroup")
+	return quota.SliceName(string(cg), data)
+}
+
+// Un démarrage qui échoue après la pose du plafond (adresse prise) ne laisse pas le groupe de l'instance.
+// Port 20006 : un des ports réservés aux essais de ce ticket.
+func TestRealCapFailedStartLeavesNoGroup(t *testing.T) {
+	requireRealCap(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:20006")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	data := t.TempDir()
+	if err := run(context.Background(), config.Config{DataDir: data, Addr: "127.0.0.1:20006", ClaudeBin: "claude"}, make(chan string, 1)); err == nil {
+		t.Fatal("erreur attendue quand l'adresse est déjà prise")
+	}
+	if sliceActive(t, sliceOf(data)) {
+		t.Fatalf("le groupe %s reste après l'échec du démarrage", sliceOf(data))
+	}
+}
+
+// Le groupe d'une instance de test tuée net (SIGKILL) est retiré au démarrage d'une autre instance, même sur un
+// autre dossier de données. Ports 20002 et 20003.
+func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
+	requireRealCap(t)
+	cmd := exec.Command(buildNewton(t), "serve", "--test", "--addr", "127.0.0.1:20002")
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill() })
+	dataCh := make(chan string, 1)
+	go func() {
+		sc := bufio.NewScanner(stderr)
+		for sc.Scan() {
+			if rest, ok := strings.CutPrefix(sc.Text(), "Instance de test : données dans "); ok {
+				dataCh <- strings.SplitN(rest, ",", 2)[0]
+			}
+		}
+	}()
+	var data string
+	select {
+	case data = <-dataCh:
+	case <-time.After(20 * time.Second):
+		t.Fatal("l'instance de test ne dit pas son dossier de données")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if r, err := http.Get("http://127.0.0.1:20002/healthz"); err == nil {
+			r.Body.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("l'instance de test ne répond pas")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	slice := sliceOf(data)
+	if !sliceActive(t, slice) {
+		t.Fatalf("le groupe %s devrait exister", slice)
+	}
+	cmd.Process.Kill()
+	cmd.Wait()
+	_, stop := start(t, config.Config{Test: true, TempData: true, DataDir: t.TempDir(), Addr: "127.0.0.1:20003", ClaudeBin: buildFake(t)})
+	stop()
+	if sliceActive(t, slice) {
+		systemctl := exec.Command("systemctl", "--user", "stop", slice)
+		systemctl.Run()
+		t.Fatalf("le groupe %s de l'instance tuée reste", slice)
+	}
+}
+
+// Une instance vivante et au repos (groupe vide) garde son groupe et ses limites quand une autre instance
+// démarre puis s'arrête. Ports 20004 et 20005.
+func TestRealCapIdleInstanceKeepsGroup(t *testing.T) {
+	requireRealCap(t)
+	dataA := t.TempDir()
+	a := serve(t, config.Config{DataDir: dataA, Addr: "127.0.0.1:20004", ClaudeBin: buildFake(t)})
+	post(t, a, "/reglages/part-machine", url.Values{"cpu": {"30"}, "ram": {"40"}})
+	slice := sliceOf(dataA)
+	props := func() string {
+		out, err := exec.Command("systemctl", "--user", "show", "-p", "CPUQuotaPerSecUSec", "-p", "MemoryMax", slice).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	before := props()
+	if !strings.Contains(before, "MemoryMax=") || strings.Contains(before, "MemoryMax=infinity") {
+		t.Fatalf("limites non posées : %s", before)
+	}
+	_, stopB := start(t, config.Config{DataDir: t.TempDir(), Addr: "127.0.0.1:20005", ClaudeBin: buildFake(t)})
+	stopB()
+	if after := props(); after != before {
+		t.Fatalf("limites changées :\navant %s\naprès %s", before, after)
+	}
+	if !sliceActive(t, slice) {
+		t.Fatal("le groupe de l'instance vivante a disparu")
+	}
 }
