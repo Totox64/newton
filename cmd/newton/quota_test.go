@@ -302,3 +302,32 @@ func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
 		t.Fatalf("le groupe %s de l'instance tuée reste", slice)
 	}
 }
+
+// Une instance vivante et au repos (groupe vide) garde son groupe et ses limites quand une autre instance
+// démarre puis s'arrête. Ports 20004 et 20005.
+func TestRealCapIdleInstanceKeepsGroup(t *testing.T) {
+	requireRealCap(t)
+	dataA := t.TempDir()
+	a := serve(t, config.Config{DataDir: dataA, Addr: "127.0.0.1:20004", ClaudeBin: buildFake(t)})
+	post(t, a, "/reglages/part-machine", url.Values{"cpu": {"30"}, "ram": {"40"}})
+	slice := sliceOf(dataA)
+	props := func() string {
+		out, err := exec.Command("systemctl", "--user", "show", "-p", "CPUQuotaPerSecUSec", "-p", "MemoryMax", slice).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	before := props()
+	if !strings.Contains(before, "MemoryMax=") || strings.Contains(before, "MemoryMax=infinity") {
+		t.Fatalf("limites non posées : %s", before)
+	}
+	_, stopB := start(t, config.Config{DataDir: t.TempDir(), Addr: "127.0.0.1:20005", ClaudeBin: buildFake(t)})
+	stopB()
+	if after := props(); after != before {
+		t.Fatalf("limites changées :\navant %s\naprès %s", before, after)
+	}
+	if !sliceActive(t, slice) {
+		t.Fatal("le groupe de l'instance vivante a disparu")
+	}
+}

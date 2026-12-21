@@ -546,3 +546,55 @@ func TestCapCommandGroupBackground(t *testing.T) {
 		t.Fatalf("la mesure s'est arrêtée à %s, avant la fin du processus détaché", d)
 	}
 }
+
+func sliceActive(m *Manager, name string) bool {
+	out, _ := exec.Command("systemctl", "--user", "show", "-p", "ActiveState", "--value", name).Output()
+	return strings.TrimSpace(string(out)) == "active"
+}
+
+// Le groupe d'une instance morte qui contient encore un processus n'est pas retiré par le ménage d'une autre
+// instance ; il l'est une fois vide.
+func TestCapSweepSparesPopulatedGroup(t *testing.T) {
+	m1 := requireCap(t)
+	if err := m1.Apply(50, 50); err != nil {
+		t.Fatal(err)
+	}
+	slice, err := m1.StartRun(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv := append(m1.Wrap(slice), "sleep", "300")
+	sleeper := exec.Command(argv[0], argv[1:]...)
+	if err := sleeper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { sleeper.Process.Kill(); sleeper.Wait() })
+	deadline := time.Now().Add(10 * time.Second)
+	for procs(m1, m1.instance) == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("l'aide n'est pas arrivée dans le groupe")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	m1.lock.Close() // m1 « meurt » sans arrêt propre : le noyau libère son verrou
+	m2 := requireCap(t)
+	m2.Sweep()
+	if !sliceActive(m2, m1.instance) || procs(m1, m1.instance) == "" {
+		t.Fatal("le groupe peuplé d'une instance morte a été retiré")
+	}
+	sleeper.Process.Kill()
+	sleeper.Wait()
+	for {
+		if b, err := os.ReadFile(filepath.Join(m1.root, SlicePath(m1.instance), "cgroup.events")); err == nil && !populated(string(b)) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("le groupe ne se vide pas")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	m2.Sweep()
+	if sliceActive(m2, m1.instance) {
+		t.Fatal("le groupe vide d'une instance morte reste")
+	}
+}
