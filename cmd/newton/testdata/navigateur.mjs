@@ -3,7 +3,7 @@
 //   node navigateur.mjs <adresse de Newton> <dépôt git à cloner> <exécutable Chrome>
 // Code de sortie : 0 tout est bon, 1 un contrôle échoue, 77 essai impossible ici.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -66,7 +66,7 @@ async function open(url) {
     await send("Page.navigate", { url: base + path });
     await until("chargement de " + path, async () => (await js("document.readyState")) === "complete" && (await js("location.pathname + location.search")) === path);
   };
-  return { js, goto, waitFor: (what, expr, ms) => until(what, () => js(expr), ms) };
+  return { js, send, goto, waitFor: (what, expr, ms) => until(what, () => js(expr), ms) };
 }
 
 let failed = 0;
@@ -123,6 +123,73 @@ try {
   await post("/tickets/1/annuler");
   await page.waitFor("départ de la fiche annulée", "!location.pathname.startsWith('/tickets/')", 8000).catch(() => {});
   check("un ticket annulé ramène à une page utile", !(await page.js("location.pathname")).startsWith("/tickets/"), await page.js("location.pathname"));
+
+  // 4. La modale « Nouveau ticket » : clavier, focus, fichiers choisis et mise à jour en direct.
+  const dir = mkdtempSync(join(tmpdir(), "newton-pieces-"));
+  const fichier = (nom, taille) => { const f = join(dir, nom); writeFileSync(f, "x".repeat(taille)); return f; };
+  const f1 = fichier("erreur.log", 2048), f2 = fichier("capture.png", 3 * 1024 * 1024), f3 = fichier("archive.zip", 10);
+  const D = "document.getElementById('nouveau-ticket')";
+  const OPEN = "document.getElementById('nouveau-ticket-ouvrir')";
+  const key = async (k, code) => {
+    for (const type of ["rawKeyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: k, code: k, windowsVirtualKeyCode: code });
+  };
+  const choose = async (...files) => {
+    const doc = (await page.send("DOM.getDocument", {})).result.root.nodeId;
+    const node = (await page.send("DOM.querySelector", { nodeId: doc, selector: "#nouveau-ticket input[type=file]" })).result.nodeId;
+    await page.send("DOM.setFileInputFiles", { files, nodeId: node });
+  };
+  const listed = "[...document.querySelectorAll('#pieces-choisies li')].map(li => li.innerText.replace(/\\s+/g, ' ').trim())";
+  await page.goto("/projets/1");
+  await page.send("Page.bringToFront");
+  check("modale : fermée au départ", !(await page.js(`${D}.open`)) && !(await page.js("!!document.querySelector('details#nouveau-ticket')")));
+  await page.js(`${OPEN}.click(); 1`);
+  check("modale : ouverte au clic, en modale", await page.js(`${D}.open && ${D}.matches(':modal')`));
+  check("modale : le focus est dedans", await page.js(`${D}.contains(document.activeElement)`));
+  await key("Escape", 27);
+  await page.waitFor("fermeture par Échap", `!${D}.open`, 5000).catch(() => {});
+  check("modale : Échap ferme et rend le focus au bouton", !(await page.js(`${D}.open`)) && (await page.js(`document.activeElement === ${OPEN}`)));
+  await page.js(`${OPEN}.click(); 1`);
+  const tabbed = [];
+  for (let i = 0; i < 12; i++) { await key("Tab", 9); tabbed.push(await page.js(`${D}.contains(document.activeElement) || document.activeElement === document.body`)); }
+  check("modale : la tabulation ne sort pas de la boîte (ni sur la page)", tabbed.every(Boolean), tabbed.join(","));
+  check("modale : le reste de la page est inatteignable", await page.js("!document.querySelector('main .board a') || !document.querySelector('main .board a').matches(':focus')"));
+  await page.js(`${D}.close(); 1`);
+  for (const [nom, sel] of [["Fermer", "[data-modal-close][autofocus]"], ["Annuler", ".actions [data-modal-close]"]]) {
+    await page.js(`${OPEN}.click(); 1`);
+    await page.js(`document.querySelector('#nouveau-ticket ${sel}').click(); 1`);
+    check(`modale : « ${nom} » ferme et rend le focus au bouton`, !(await page.js(`${D}.open`)) && (await page.js(`document.activeElement === ${OPEN}`)));
+  }
+
+  await page.js(`${OPEN}.click(); document.querySelector('#nouveau-ticket [name=title]').value = 'Titre saisi'; document.querySelector('#nouveau-ticket [name=description]').value = 'Texte saisi'; 1`);
+  await choose(f1);
+  await choose(f2);
+  let l = await page.js(listed);
+  check("fichiers : les choix successifs s'ajoutent, avec leur taille", l.length === 2 && l[0].includes("erreur.log") && l[0].includes("2,0 Ko") && l[1].includes("capture.png") && l[1].includes("3,0 Mo"), l.join(" | "));
+  check("fichiers : le champ porte les deux fichiers", (await page.js(`${D}.querySelector('input[type=file]').files.length`)) === 2);
+  // Un changement côté serveur pendant que la modale est ouverte ne touche à rien.
+  await post("/projets/1/tickets", { kind: "feature", title: "Ticket C", description: "d" });
+  await sleep(5500);
+  check("rafraîchissement : la modale reste ouverte", await page.js(`${D}.open`));
+  check("rafraîchissement : le texte saisi reste", (await page.js("document.querySelector('#nouveau-ticket [name=title]').value")) === "Titre saisi" && (await page.js("document.querySelector('#nouveau-ticket [name=description]').value")) === "Texte saisi");
+  check("rafraîchissement : les fichiers choisis restent", (await page.js(listed)).length === 2 && (await page.js(`${D}.querySelector('input[type=file]').files.length`)) === 2);
+  await page.js("document.querySelector('#pieces-choisies [data-retirer]').click(); 1");
+  l = await page.js(listed);
+  check("fichiers : « Retirer » enlève un fichier de la liste et du champ", l.length === 1 && l[0].includes("capture.png") && (await page.js(`${D}.querySelector('input[type=file]').files.length`)) === 1, l.join(" | "));
+
+  // Refus avant envoi (type non accepté) : rien n'est envoyé, la saisie reste.
+  await choose(f3);
+  const avant = await page.js("location.href");
+  await page.js(`${D}.querySelector('form').requestSubmit(); 1`);
+  check("envoi : un type refusé est signalé dans la modale, sans envoi", (await page.js(`!!${D}.querySelector('[data-client-error]') && ${D}.querySelector('[data-client-error]').innerText.includes('archive.zip')`)) && (await page.js("location.href")) === avant);
+  await page.js("document.querySelectorAll('#pieces-choisies [data-retirer]')[1].click(); 1");
+  check("envoi : le message disparaît quand le fichier est retiré", !(await page.js(`!!${D}.querySelector('[data-client-error]')`)));
+
+  // Refus du serveur : la modale se rouvre avec le message et la saisie.
+  await page.js(`const t = document.querySelector('#nouveau-ticket [name=title]'); t.removeAttribute('maxlength'); t.value = 'é'.repeat(201); ${D}.querySelector('form').requestSubmit(); 1`);
+  await page.waitFor("refus du serveur", `!!document.querySelector('#nouveau-ticket .msg.error[role=alert]') && ${D}.open`, 10000).catch(() => {});
+  check("refus serveur : la modale est ouverte avec le message", await page.js(`${D}.open && ${D}.querySelector('.msg.error').innerText.includes('200 caractères') && ${D}.querySelector('.msg.error').innerText.includes('Choisis de nouveau')`));
+  check("refus serveur : type, titre et description conservés", (await page.js("document.querySelector('#nouveau-ticket [name=title]').value")).length === 201 && (await page.js("document.querySelector('#nouveau-ticket [name=description]').value")) === "Texte saisi");
+  rmSync(dir, { recursive: true, force: true });
 } catch (err) {
   failed++;
   console.log("ÉCHEC " + err.message);

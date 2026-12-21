@@ -124,10 +124,10 @@ try {
   await tab1.waitFor("projet ouvert", 'location.pathname === "/projets/1" && document.readyState === "complete"');
   r = await lines(2);
   check("ouvrir un projet : kanban, rang 2, 2 clics", show(r[1]).startsWith("ouvrir_ecran/kanban p1 t0 rang 2 clics 2 acceptee"), show(r[1]));
-  await tab1.click("#nouveau-ticket > summary");
+  await tab1.click("#nouveau-ticket-ouvrir");
   await tab1.set("#nouveau-ticket [name=title]", "TITRE-secret-1");
   await tab1.set("#nouveau-ticket [name=description]", "DESCR-secrete-1");
-  await tab1.click("#nouveau-ticket button");
+  await tab1.click("#nouveau-ticket button[type=submit]");
   await tab1.waitFor("fiche du ticket créé", 'location.pathname === "/tickets/2" && document.readyState === "complete"');
   r = await lines(3);
   check("créer un ticket : creer_ticket, 4 clics, rang 3", show(r[2]).startsWith("creer_ticket/kanban p1 t2 rang 3 clics 4 acceptee"), show(r[2]));
