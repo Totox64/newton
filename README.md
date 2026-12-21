@@ -195,7 +195,9 @@ Les tests n'appellent jamais le vrai CLI : ils utilisent `cmd/fakeclaude`.
 
 **Instance de test** (`make essai`, ou `./bin/newton serve --test`) : sur `127.0.0.1:7778`, dans un dossier de données
 temporaire effacé à l'arrêt, avec le faux CLI (`bin/fakeclaude`) et un abonnement « essai ». Tous les agents réussissent
-et le Développeur commite un fichier. Elle refuse les dépôts qui ne sont pas locaux et le dossier de données réel.
+et le Développeur commite un fichier. Elle refuse les dépôts qui ne sont pas locaux, le dossier de données réel, et tout dossier de données dont un projet
+pointe ailleurs que dans ce dossier. Un dépôt local ajouté est d'abord copié dans ses données : les fusions vont dans
+cette copie, jamais dans le dépôt donné. Elle n'appelle jamais `gh` et ignore `NEWTON_DATA`.
 Un bandeau rayé la distingue de l'instance réelle. Pour recetter un ticket de Newton sans toucher à ton instance.
 La CI du dépôt (GitHub Actions, `.github/workflows/ci.yml`) lance le lint, les tests avec le détecteur de
 concurrence et la construction, à chaque push sur `main` et sur chaque pull request.

@@ -45,8 +45,10 @@ type Deps struct {
 	Clone func(ctx context.Context, remoteURL, dir string) (defaultBranch string, err error)
 	// DockerSock est le socket du Docker réservé aux agents.
 	DockerSock string
-	// Test : instance de test (bandeau, dépôts locaux seulement).
+	// Test : instance de test (bandeau, dépôts locaux seulement, copiés dans les données avant usage).
 	Test bool
+	// Mirror copie un dépôt local en dépôt nu (instance de test).
+	Mirror func(ctx context.Context, src, dst string) error
 	// Version : commit de l'exécutable ("" si inconnu). Update rend le commit plus récent sur main, "" sinon.
 	Version string
 	Update  func() string

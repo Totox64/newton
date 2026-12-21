@@ -191,6 +191,15 @@ func (s *server) addProject(w http.ResponseWriter, r *http.Request) {
 		refuse("Un projet porte déjà ce nom.")
 		return
 	}
+	if s.d.Test {
+		// L'instance de test pousse dans une copie gardée dans ses données, jamais dans le dépôt donné.
+		mirror := filepath.Join(s.d.DataDir, "mirrors", form.Name+".git")
+		if err := s.d.Mirror(r.Context(), form.RemoteURL, mirror); err != nil {
+			refuse("Copie du dépôt impossible : " + err.Error())
+			return
+		}
+		form.RemoteURL = mirror
+	}
 	branch, err := s.d.Clone(r.Context(), form.RemoteURL, dir)
 	if err != nil {
 		refuse("Clone impossible : " + err.Error())

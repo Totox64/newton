@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -101,8 +102,13 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	}
 
 	eng := engine.New(engine.Deps{Store: st, DataDir: cfg.DataDir, ClaudeBin: cfg.ClaudeBin, Run: runner.Run,
-		Log:        slog.New(slog.NewTextHandler(os.Stderr, nil)),
-		Forge:      func(remoteURL string) forge.Forge { return forge.For(remoteURL, cfg.GhBin) },
+		Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
+		Forge: func(remoteURL string) forge.Forge {
+			if cfg.Test {
+				return forge.Local{} // l'instance de test n'appelle jamais gh
+			}
+			return forge.For(remoteURL, cfg.GhBin)
+		},
 		DockerSock: cfg.DockerSock})
 	// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
 	// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
@@ -116,7 +122,7 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	}
 	var notice update.Notice
 	srv := &http.Server{
-		Handler: web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, DockerSock: cfg.DockerSock,
+		Handler: web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, Mirror: gitops.Mirror, DockerSock: cfg.DockerSock,
 			Test: cfg.Test, Version: cfg.Commit, Update: notice.Get}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
@@ -176,6 +182,16 @@ func prepareTest(cfg config.Config, st *store.Store) error {
 	if os.Getenv("FAKECLAUDE_SCRIPT_DIR") == "" {
 		if err := os.Setenv("FAKECLAUDE_SCRIPT_DIR", dir); err != nil {
 			return err
+		}
+	}
+	// Un projet qui pointe hors du dossier de l'instance (copie des données réelles) recevrait de vrais commits.
+	projects, err := st.Projects()
+	if err != nil {
+		return err
+	}
+	for _, p := range projects {
+		if !strings.HasPrefix(p.RemoteURL, cfg.DataDir+string(filepath.Separator)) {
+			return fmt.Errorf("le projet %q pointe hors des données de l'instance de test (%s) : l'instance de test refuse ces données", p.Name, p.RemoteURL)
 		}
 	}
 	subs, err := st.Subscriptions()

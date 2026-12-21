@@ -69,6 +69,18 @@ func Clone(ctx context.Context, remoteURL, dir string) (string, error) {
 	return strings.TrimPrefix(ref, "origin/"), nil
 }
 
+// Mirror copie le dépôt src en dépôt nu dans dst (instance de test : on pousse dans la copie, jamais dans src).
+func Mirror(ctx context.Context, src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	if _, err := git(ctx, "", "clone", "--bare", "--no-hardlinks", "--quiet", "--", src, dst); err != nil {
+		os.RemoveAll(dst)
+		return err
+	}
+	return nil
+}
+
 // Fetch met à jour les branches distantes du clone.
 func Fetch(ctx context.Context, repoDir string) error {
 	_, err := git(ctx, repoDir, "fetch", "--prune", "origin")

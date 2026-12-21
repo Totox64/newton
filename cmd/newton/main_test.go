@@ -422,15 +422,37 @@ func TestTestInstanceEndToEnd(t *testing.T) {
 	if len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "newton-test-") {
 		t.Fatal("dossier temporaire :", entries)
 	}
-	post(t, base, "/projets", url.Values{"name": {"boutique"}, "remote_url": {remote(t)}})
+	src := remote(t)
+	before, _ := exec.Command("git", "-C", src, "rev-parse", "main").Output()
+	post(t, base, "/projets", url.Values{"name": {"boutique"}, "remote_url": {src}})
 	post(t, base, "/projets/1/autonome", url.Values{"on": {"1"}})
 	post(t, base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Livre"}, "description": {"d"}})
 	waitState(t, base, `"step":"termine"`)
+	// Revue finale : la fusion a lieu dans le miroir de l'instance, le dépôt donné n'a rien reçu.
+	if after, _ := exec.Command("git", "-C", src, "rev-parse", "main").Output(); string(after) != string(before) {
+		t.Fatal("l'instance de test a poussé dans le dépôt donné")
+	}
 	if b := get(t, base+"/projets/1"); !strings.Contains(b, "Démarrer") {
 		t.Fatal("fiche de lancement du scénario absente")
 	}
 	stop()
 	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
 		t.Fatal("dossier temporaire resté :", entries[0].Name())
+	}
+}
+
+// Revue finale : une instance de test refuse un dossier de données dont un projet pointe hors de ce dossier
+// (copie des données réelles, autre instance) : elle pousserait sur de vrais dépôts.
+func TestTestInstanceRefusesForeignProjects(t *testing.T) {
+	data := t.TempDir()
+	st, err := store.Open(filepath.Join(data, "newton.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.CreateProject("vrai", "git@github.com:exemple/vrai.git", "main")
+	st.Close()
+	err = run(context.Background(), config.Config{Test: true, DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)}, make(chan string, 1))
+	if err == nil || !strings.Contains(err.Error(), "vrai") {
+		t.Fatal(err)
 	}
 }

@@ -249,7 +249,24 @@ func testApp(t *testing.T) (http.Handler, *store.Store, *[]string) {
 		cloned = append(cloned, url)
 		return "main", os.MkdirAll(dir, 0o755)
 	}
-	return web.New(web.Deps{Store: s, Engine: &fakeEngine{data: data}, DataDir: data, Clone: clone, Test: true}), s, &cloned
+	mirror := func(_ context.Context, src, dst string) error {
+		cloned = append(cloned, "miroir "+src+" -> "+dst)
+		return os.MkdirAll(dst, 0o755)
+	}
+	return web.New(web.Deps{Store: s, Engine: &fakeEngine{data: data}, DataDir: data, Clone: clone, Mirror: mirror, Test: true}), s, &cloned
+}
+
+// Revue finale : l'instance de test travaille sur un miroir dans ses données, jamais sur le dépôt donné.
+func TestTestModeMirrorsLocalRepo(t *testing.T) {
+	h, s, cloned := testApp(t)
+	if rec := do(h, "POST", "/projets", url.Values{"name": {"demo"}, "remote_url": {"/tmp/depot.git"}}); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+	p, _ := s.Project(1)
+	if !strings.HasSuffix(p.RemoteURL, "/mirrors/demo.git") || len(*cloned) != 2 ||
+		(*cloned)[0] != "miroir /tmp/depot.git -> "+p.RemoteURL || (*cloned)[1] != p.RemoteURL {
+		t.Fatalf("%q %q", p.RemoteURL, *cloned)
+	}
 }
 
 // Review Focus 4 : l'instance de test ne touche à aucun dépôt GitHub.

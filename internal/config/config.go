@@ -55,6 +55,10 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 		c.Addr = *addr
 	}
 	c.Test = *test
+	if c.Test && *data == "" {
+		// NEWTON_DATA est celle de l'instance réelle (héritée par un agent qui lance une instance de test).
+		c.DataDir = ""
+	}
 	real := filepath.Join(getenv("HOME"), ".local", "share", "newton")
 	if x := getenv("XDG_DATA_HOME"); x != "" {
 		real = filepath.Join(x, "newton")
@@ -73,7 +77,7 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 		}
 		c.DataDir = abs
 	}
-	if c.Test && c.DataDir == filepath.Clean(real) {
+	if c.Test && c.DataDir != "" && sameDir(c.DataDir, real) {
 		return Config{}, fmt.Errorf("l'instance de test refuse les données réelles (%s) : donne un autre dossier ou aucun", real)
 	}
 	if c.Addr == "" {
@@ -103,4 +107,14 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("adresse %q refusée : Newton n'écoute qu'en local", c.Addr)
 	}
 	return c, nil
+}
+
+// sameDir dit si deux chemins désignent le même dossier, liens symboliques résolus quand ils existent.
+func sameDir(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
+	}
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && ra == rb
 }
