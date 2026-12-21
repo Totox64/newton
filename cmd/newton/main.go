@@ -123,7 +123,7 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	var notice update.Notice
 	srv := &http.Server{
 		Handler: web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, Mirror: gitops.Mirror, DockerSock: cfg.DockerSock,
-			Test: cfg.Test, Version: cfg.Commit, Update: notice.Get}),
+			Test: cfg.Test, TempData: cfg.TempData, Version: cfg.Commit, Update: notice.Get}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
