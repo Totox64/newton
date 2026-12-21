@@ -90,6 +90,7 @@ kill $(jobs -p) 2>/dev/null
 		return
 	}
 	mem1, cpu1 := usage()
+	t0 := time.Now()
 	client := &http.Client{Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	var worst time.Duration
 	for i := 0; i < 10; i++ {
@@ -106,8 +107,13 @@ kill $(jobs -p) 2>/dev/null
 		t.Fatalf("réponse en %s", worst)
 	}
 	mem2, cpu2 := usage()
+	window := time.Since(t0)
 	t.Logf("groupe %s : mémoire %d Mo, CPU %d ms pendant les requêtes", slice, mem2>>20, (cpu2-cpu1)/1e6)
-	if max(mem1, mem2) < 500<<20 || cpu2-cpu1 < 300e6 {
+	// Seuils relatifs à la part (10 %) : la machine d'essai peut être petite (CI).
+	gs := quota.Detect(data).Status()
+	minMem := int64(gs.MemTotal/10) / 4
+	minCPU := int64(float64(gs.NCPU) * 0.10 * float64(window) * 0.4)
+	if max(mem1, mem2) < minMem || cpu2-cpu1 < minCPU {
 		t.Fatalf("le groupe n'est pas saturé : mémoire %d Mo, CPU %d ms", max(mem1, mem2)>>20, (cpu2-cpu1)/1e6)
 	}
 	// Le serveur n'est dans aucune slice de l'instance.
@@ -177,9 +183,17 @@ func TestRealCapShareChangeAppliesLive(t *testing.T) {
 		if d := got - want; d < -4096 || d > 4096 {
 			t.Fatalf("MemoryMax attendu ~%d : %s", want, out)
 		}
-		wantCPU := strconv.FormatFloat(float64(cpuPct*st.NCPU)/100, 'f', -1, 64) + "s"
-		if !strings.Contains(out, "CPUQuotaPerSecUSec="+wantCPU) {
-			t.Fatalf("CPUQuota attendu %s : %s", wantCPU, out)
+		// systemd écrit la durée en « 500ms », « 1s » ou « 2.4s » selon la valeur.
+		var gotCPU float64 = -1
+		for _, l := range strings.Split(out, "\n") {
+			if v, ok := strings.CutPrefix(l, "CPUQuotaPerSecUSec="); ok {
+				if d, err := time.ParseDuration(strings.ReplaceAll(v, "us", "µs")); err == nil {
+					gotCPU = d.Seconds()
+				}
+			}
+		}
+		if wantCPU := float64(cpuPct*st.NCPU) / 100; gotCPU < wantCPU-0.001 || gotCPU > wantCPU+0.001 {
+			t.Fatalf("CPUQuota attendu %gs : %s", wantCPU, out)
 		}
 	}
 	post(t, base, "/reglages/part-machine", url.Values{"cpu": {"25"}, "ram": {"35"}})

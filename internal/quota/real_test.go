@@ -84,6 +84,25 @@ func TestHelperProcess(t *testing.T) {
 		fmt.Println("READY")
 		time.Sleep(30 * time.Second)
 		fmt.Println(mem[0])
+	case "allocgrow": // comme alloc, puis continue d'allouer : toute charge au-delà d'une limite baissée déclenche l'arrêt
+		mem := make([][]byte, 0, 1024)
+		for i := 0; i < num(0)/4; i++ {
+			b := make([]byte, 4<<20)
+			for j := 0; j < len(b); j += 4096 {
+				b[j] = 1
+			}
+			mem = append(mem, b)
+		}
+		fmt.Println("READY")
+		for i := 0; i < 300; i++ {
+			b := make([]byte, 2<<20)
+			for j := 0; j < len(b); j += 4096 {
+				b[j] = 1
+			}
+			mem = append(mem, b)
+			time.Sleep(100 * time.Millisecond)
+		}
+		fmt.Println(len(mem))
 	case "spin": // consomme N ms de temps CPU
 		runtime.LockOSThread()
 		for cpuUsed() < time.Duration(num(0))*time.Millisecond {
@@ -279,7 +298,7 @@ func TestCapApplyChangesLiveGroup(t *testing.T) {
 	}
 	// Une exécution en cours : le groupe qui la contient reçoit la nouvelle limite et la tue.
 	slice, _ := m.StartRun(7)
-	cmd := helper(m, slice, "alloc", "300")
+	cmd := helper(m, slice, "allocgrow", "300")
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
