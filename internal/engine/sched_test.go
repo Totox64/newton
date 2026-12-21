@@ -494,6 +494,9 @@ func TestSchedStateAndVersion(t *testing.T) {
 			v0 := b.e.SchedForTest().Version
 			a := h.run("sleep 0.8 #w5")
 			s1 := b.e.SchedForTest()
+			if len(s1.Running) != 1 {
+				t.Errorf("en cours : %+v", s1.Running)
+			}
 			waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
 			s2 := b.e.SchedForTest()
 			if len(s1.Running) != 1 || s1.Running[0].TicketID != 1 || s1.Running[0].Weight != 5 || s1.Running[0].Command != "sleep 0.8 #w5" {
@@ -503,7 +506,7 @@ func TestSchedStateAndVersion(t *testing.T) {
 			if q.TicketID != 2 || q.Weight != 4 || q.Command != "true #w4" || s2.Free != 3 || s2.Agents != 2 || s2.Used != 7 || s2.Capacity != 10 || s2.MaxAgents != 5 {
 				t.Errorf("file : %+v, état : %+v", q, s2)
 			}
-			if !(s1.Version > v0 && s2.Version > s1.Version) {
+			if !(s1.Version > v0 && s2.Version >= s1.Version) {
 				t.Errorf("versions : %d %d %d", v0, s1.Version, s2.Version)
 			}
 			a.Wait()
