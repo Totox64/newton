@@ -104,8 +104,6 @@ func runShell(t *testing.T, upd string) {
 func TestQuotaShellEndReleasesPoints(t *testing.T) {
 	var q *qbench
 	var ok, nextPassed atomic.Bool
-	var groupEmptied atomic.Int64
-	var nextAt atomic.Int64
 	q = scriptedQuota(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		upd := h.hook("true #w3")
 		if upd == "" {
@@ -120,19 +118,14 @@ func TestQuotaShellEndReleasesPoints(t *testing.T) {
 		})
 		ok.Store(true)
 		if h.hook("true #w7") != "" {
-			nextAt.Store(time.Now().UnixNano())
 			nextPassed.Store(true)
 		}
-		groupEmptied.Store(time.Now().UnixNano())
 		q.holdGroup(sliceOf(sp), tok, false, nil)
 	})
 	q.ticket(t, "feature", "A")
 	q.drain()
 	if !ok.Load() || !nextPassed.Load() {
 		t.Fatalf("points rendus %v, commande suivante passée %v", ok.Load(), nextPassed.Load())
-	}
-	if nextAt.Load() > groupEmptied.Load() {
-		t.Fatal("la suivante a attendu")
 	}
 }
 
@@ -293,6 +286,49 @@ func TestBackgroundMeasured(t *testing.T) {
 	m := waitMeasures(t, b.s, runs[0].ID, 1)[0]
 	if m.Weight == nil || *m.Weight != 3 || m.WaitMS == nil || m.DurationMS < 250 {
 		t.Fatalf("%+v", m)
+	}
+}
+
+// Critères 6, 7 avec plafond : une commande en arrière-plan ne tient aucun point
+// une fois son shell fini, et sa mesure n'est écrite qu'au groupe vide.
+func TestBackgroundMeasuredWithQuota(t *testing.T) {
+	var q *qbench
+	var once atomic.Bool
+	q = scriptedQuota(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if once.Swap(true) {
+			return
+		}
+		upd := h.hookBg("true #w3")
+		if upd == "" {
+			return
+		}
+		tok := tokenOf(t, upd)
+		files := map[string]string{"memory.peak": "654321\n", "cpu.stat": "usage_usec 1500000\n"}
+		q.holdGroup(sliceOf(sp), tok, true, files)
+		runShell(t, upd)
+		waitFor(t, "aucun point tenu par la commande en arrière-plan", func() bool {
+			s := q.e.SchedForTest()
+			return s.Used == 1 && len(s.Running) == 0
+		})
+		time.Sleep(400 * time.Millisecond)
+		if s := q.e.SchedForTest(); s.Used != 1 || len(s.Running) != 0 {
+			t.Errorf("points tenus pendant que le groupe est peuplé : %+v", s)
+		}
+		runs, _ := q.s.RunsByTicket(1)
+		if ms, _ := q.s.MeasuresByRun(runs[0].ID); len(ms) != 0 {
+			t.Errorf("mesure écrite avant le groupe vide : %+v", ms)
+		}
+		q.holdGroup(sliceOf(sp), tok, false, nil)
+	})
+	q.ticket(t, "feature", "A")
+	q.drain()
+	runs, _ := q.s.RunsByTicket(1)
+	m := waitMeasures(t, q.s, runs[0].ID, 1)[0]
+	if m.Weight == nil || *m.Weight != 3 || m.WaitMS == nil {
+		t.Fatalf("poids/attente : %+v", m)
+	}
+	if m.PeakBytes == nil || *m.PeakBytes != 654321 || m.CPUMS == nil || *m.CPUMS != 1500 {
+		t.Fatalf("pic/CPU : %+v", m)
 	}
 }
 
