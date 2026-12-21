@@ -159,6 +159,21 @@ Propositions → Backlog → Spécification → ⏸ → Développement → Revue
 - Filet séparé pour la CI : si elle échoue 3 fois de suite sur la même erreur,
   le ticket s'arrête et pose la question. **[choix de rédaction]**
 
+### Propositions
+
+- La colonne « Propositions » n'existe que sur le projet Newton : celui dont le
+  dépôt est le même que l'`origin` du dossier source inscrit dans l'exécutable
+  à la construction. Deux écritures d'un même dépôt (SSH, HTTPS, avec ou sans
+  `.git`, casse) sont équivalentes. Sans dossier source ou sans `origin`, aucun
+  projet n'est reconnu. L'instance de test juge le dépôt donné à l'ajout, pas sa
+  copie : il est reconnu s'il est le dossier source ou s'il a le même `origin`.
+- Une proposition ne démarre jamais et ne compte ni dans les tickets en cours ni
+  dans les places d'agent. L'utilisateur la valide (dernière du Backlog) ou la
+  rejette avec un motif ; le rejet l'archive avec son motif et sa date.
+- Pas de pause ni d'annulation sur une proposition. « Passer en premier » la met
+  en tête de la colonne. Le mode autonome ne la valide jamais.
+- L'origine (audit et passe) reste sur le ticket après validation.
+
 ### Opérations sur un ticket **[choix de rédaction]**
 
 - **Pause** : l'exécution en cours se termine, puis le ticket n'avance plus
@@ -545,7 +560,7 @@ l'utilisateur. Son rattachement au plafond dur arrive avec l'étape 3.
 
 | Onglet | Contenu |
 |---|---|
-| À traiter | Tout ce qui bloque sur l'utilisateur, tous projets confondus : questions, specs à valider, recettes à valider, propositions de l'Auditeur. Liste à gauche, détail et réponse à droite. |
+| À traiter | Tout ce qui bloque sur l'utilisateur, tous projets confondus : questions, specs à valider, recettes à valider, propositions de l'Auditeur (après les tickets plus avancés). Liste à gauche, détail et réponse à droite. |
 | Projets | Vue d'ensemble : une ligne par projet, le nombre de tickets à chaque étape, ce qui tourne en ce moment. Un clic sur une ligne ouvre le Kanban du projet. |
 | Mesures | Métriques et journaux (section 13). |
 
@@ -648,6 +663,7 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
     `refaire_fiche_lancement`, `regler_poids`.
   - Réglages : `regler_part_machine`, `ajouter_abonnement`, `tester_abonnement`,
     `remplacer_token`.
+  - Propositions : `valider_proposition`, `rejeter_proposition`.
   Une action lancée depuis un autre écran que la fiche (« Valider » depuis « À traiter »)
   porte l'écran d'où elle est partie.
 - **Nombre de clics.**
