@@ -483,3 +483,43 @@ func TestWaitedIsUnionOfIntervals(t *testing.T) {
 		t.Fatalf("attente cumulée : %s", d)
 	}
 }
+
+// Étape 6 : Sched() montre la file et les commandes en cours, et sa version change à chaque événement.
+func TestSchedStateAndVersion(t *testing.T) {
+	var ok atomic.Bool
+	var b *bench
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		switch ticketOfSpec(sp) {
+		case 1:
+			v0 := b.e.SchedForTest().Version
+			a := h.run("sleep 0.8 #w5")
+			s1 := b.e.SchedForTest()
+			waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
+			s2 := b.e.SchedForTest()
+			if len(s1.Running) != 1 || s1.Running[0].TicketID != 1 || s1.Running[0].Weight != 5 || s1.Running[0].Command != "sleep 0.8 #w5" {
+				t.Errorf("en cours : %+v", s1.Running)
+			}
+			q := s2.Queue[0]
+			if q.TicketID != 2 || q.Weight != 4 || q.Command != "true #w4" || s2.Free != 3 || s2.Agents != 2 || s2.Used != 7 || s2.Capacity != 10 || s2.MaxAgents != 5 {
+				t.Errorf("file : %+v, état : %+v", q, s2)
+			}
+			if !(s1.Version > v0 && s2.Version > s1.Version) {
+				t.Errorf("versions : %d %d %d", v0, s1.Version, s2.Version)
+			}
+			a.Wait()
+			waitFor(t, "fin de commande", func() bool { return b.e.SchedForTest().Version > s2.Version })
+			ok.Store(true)
+		case 2:
+			afterRunning(t, b, 1)
+			if c := h.run("true #w4"); c != nil {
+				c.Wait()
+			}
+		}
+	})
+	b.ticket(t, "feature", "A")
+	b.ticket(t, "feature", "B")
+	b.drain()
+	if !ok.Load() {
+		t.Fatal("scénario incomplet")
+	}
+}
