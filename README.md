@@ -61,7 +61,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   Développeur. Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
   voie : l'ordre est strict (ticket le plus proche de la fin d'abord, bugs avant features, projets à tour de rôle),
   l'attente n'est comptée ni dans la durée de la commande ni dans les 60 minutes d'une exécution, le délai du hook
-  est de 24 heures et une commande qui attendrait jusque-là passe de force. La page Projets montre les points et la file.
+  est de 24 heures et une commande qui attendrait jusque-là passe de force. Les points sont rendus à la fin du shell de
+  la commande, même s'il reste des processus d'arrière-plan ; une commande `run_in_background` attend son tour puis ne
+  tient plus de points (la mesure, elle, attend le groupe vide, et le plafond dur s'applique à l'arrière-plan). La page Projets montre les points et la file.
 - **Échec** : une exécution qui échoue est relancée une fois. Au second échec, le ticket s'arrête et attend que tu le relances.
 - **Quota atteint** : plus rien ne démarre jusqu'à la réinitialisation, puis tout reprend seul.
 - **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
@@ -174,7 +176,8 @@ le même dossier courant et le même environnement. Cette ligne (`newton start-c
 la commande démarre et quel shell l'exécute. Newton place alors ce shell dans un sous-groupe du groupe plafonné
 (les limites s'appliquent toujours) et relève, quand le sous-groupe est vide (arrière-plan compris), `memory.peak`,
 `cpu.stat` et `memory.events`. Newton est hors du groupe : la mesure survit à une commande tuée par un signal, par le
-délai de l'outil Bash ou par le plafond mémoire. Le temps passé dans le hook n'est pas compté.
+délai de l'outil Bash ou par le plafond mémoire. Le temps passé dans le hook n'est pas compté. Les points de la file sont rendus à la fin du shell ; la mesure, elle,
+attend le sous-groupe vide.
 
 **Sans plafond posable** (pas de systemd utilisateur, ou contrôleurs non délégués, comme sur la CI) : la commande est
 enregistrée avec sa durée seule ; pic de RAM, temps CPU et arrêts forcés sont « inconnus » (jamais zéro).
@@ -186,6 +189,8 @@ partielle : si Newton s'arrête ou si le groupe disparaît avant la fin de la co
 **Limites.**
 - Un agent peut contourner la mesure (sortir du groupe, ou envoyer lui-même un faux `start-cmd`) : voir la limite du
   plafond ci-dessus.
+- Ce qu'un agent laisse en arrière-plan ne tient aucun point : seuls le plafond dur et le nettoyage de fin d'exécution
+  s'y appliquent.
 - La dernière commande d'une exécution peut ne pas être mesurée si le CLI se termine aussitôt après elle : son groupe
   disparaît avec lui.
 - Les conteneurs Docker lancés par une commande restent sous le plafond, mais leur consommation n'entre pas dans la

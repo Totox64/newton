@@ -19,7 +19,7 @@ import (
 
 var usageScreens = map[string]bool{
 	store.ScreenATraiter: true, store.ScreenProjets: true, store.ScreenKanban: true,
-	store.ScreenFiche: true, store.ScreenJournal: true, store.ScreenReglages: true,
+	store.ScreenFiche: true, store.ScreenJournal: true, store.ScreenReglages: true, store.ScreenMesures: true,
 }
 
 var usageParts = map[string]bool{

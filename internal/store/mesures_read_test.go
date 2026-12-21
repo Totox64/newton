@@ -8,9 +8,9 @@ import (
 
 var d0 = time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
 
-// seedMesures pose un jeu connu : deux projets, deux agents, un événement relié à une exécution, des retours,
+// seedMesuresRead pose un jeu connu : deux projets, deux agents, un événement relié à une exécution, des retours,
 // des mesures avec valeurs nulles et des actions d'usage aux clics nuls.
-func seedMesures(t *testing.T) (s *Store, p1, p2 Project, r1, r2, r3 Run) {
+func seedMesuresRead(t *testing.T) (s *Store, p1, p2 Project, r1, r2, r3 Run) {
 	t.Helper()
 	s = openUsage(t)
 	var err error
@@ -63,7 +63,7 @@ func seedMesures(t *testing.T) (s *Store, p1, p2 Project, r1, r2, r3 Run) {
 func ptr[T any](v T) *T { return &v }
 
 func TestMesuresReads(t *testing.T) {
-	s, p1, p2, r1, r2, r3 := seedMesures(t)
+	s, p1, p2, r1, r2, r3 := seedMesuresRead(t)
 	all := MesuresFilter{From: d0, To: d0.Add(72 * time.Hour), Limit: 50}
 
 	counts, rows, total, err := s.MesuresRuns(all)
@@ -168,7 +168,7 @@ func TestMesuresReads(t *testing.T) {
 
 // Aucune lecture ne modifie la base ni le compteur de changements.
 func TestMesuresReadsDoNotWrite(t *testing.T) {
-	s, _, _, _, _, _ := seedMesures(t)
+	s, _, _, _, _, _ := seedMesuresRead(t)
 	before, _ := s.Snapshot()
 	ch, _ := s.Changes()
 	f := MesuresFilter{From: d0, To: d0.Add(72 * time.Hour), Limit: 5}

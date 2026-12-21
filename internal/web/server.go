@@ -127,7 +127,7 @@ func newServer(d Deps) *server {
 // New construit le routeur HTTP.
 func New(d Deps) http.Handler {
 	s := newServer(d)
-	for _, page := range []string{"a-traiter", "projets", "kanban", "ticket", "journal", "reglages"} {
+	for _, page := range []string{"a-traiter", "projets", "kanban", "ticket", "journal", "reglages", "mesures"} {
 		s.pages[page] = template.Must(template.New("layout.html").Funcs(funcs).
 			ParseFS(templateFS, "templates/layout.html", "templates/actions.html", "templates/"+page+".html"))
 	}
@@ -161,6 +161,9 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /tickets/{id}/autonome", s.track(fixedAction(store.ActReglerAutonomeTicket), store.ScreenFiche, s.ticketAutonomous))
 	mux.HandleFunc("POST /tickets/{id}/premier", s.track(fixedAction(store.ActPasserPremier), store.ScreenFiche, s.moveFirst))
 	mux.HandleFunc("POST /tickets/{id}/annuler", s.track(fixedAction(store.ActAnnuler), store.ScreenFiche, s.cancel))
+	mux.HandleFunc("GET /mesures", s.measuresRuns)
+	mux.HandleFunc("GET /mesures/technique", s.measuresTech)
+	mux.HandleFunc("GET /mesures/usage", s.measuresUsage)
 	mux.HandleFunc("POST /usage", s.usageBeacon)
 	mux.HandleFunc("GET /reglages", s.settings)
 	mux.HandleFunc("POST /reglages/part-machine", s.track(fixedAction(store.ActReglerPartMachine), store.ScreenReglages, s.setMachineShare))

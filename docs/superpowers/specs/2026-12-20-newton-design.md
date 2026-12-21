@@ -447,10 +447,15 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   d'arrivée). Une commande qui rentrerait dans les points libres ne double pas
   une commande plus prioritaire qui attend. La file est réexaminée à chaque
   point rendu.
-- **Restitution** : les points d'une commande sont rendus à sa fin, qu'elle soit
-  terminée, tuée (signal, délai de l'outil Bash, plafond mémoire), ou que son
-  exécution soit arrêtée ou annulée. Une commande en attente dont l'exécution
-  s'arrête sort de la file sans passer.
+- **Restitution** : les points d'une commande sont rendus à la fin de son shell,
+  qu'elle soit terminée, tuée (signal, délai de l'outil Bash, plafond mémoire),
+  ou que son exécution soit arrêtée ou annulée, même s'il reste des processus
+  d'arrière-plan dans son groupe. Une commande en attente dont l'exécution
+  s'arrête sort de la file sans passer. Une commande `run_in_background` attend
+  son tour comme les autres, puis ne tient plus de points. La mesure attend
+  toujours le groupe vide (arrière-plan compris) et le plafond dur s'applique
+  toujours à l'arrière-plan. Ce qu'un agent laisse en arrière-plan ne compte donc
+  pas dans la garantie « 5 agents, poids 5 ».
 - **Redémarrage de Newton** : l'état est en mémoire. Après un redémarrage il n'y
   a plus aucune commande comptée ni en attente.
 - **Attente et durées** : le temps d'attente n'est compté ni dans la durée
@@ -616,13 +621,15 @@ saisi, cause d'échec, message du journal ni texte de commande.
 
 ### Usage de l'interface **[choix de rédaction]**
 
-Table `usage_actions` (migration 012), une ligne par action de l'utilisateur. Aucun écran
-ne la montre : les données se lisent dans la base ; les agents les lisent par la commande
-`newton mesures usage` (voir « Lecture des mesures par les agents » du README). L'onglet
-« Mesures » vient ensuite.
+Table `usage_actions` (migration 012), une ligne par action de l'utilisateur. L'onglet
+« Mesures » (vue « Usage de l'interface ») en montre le classement des actions et des écrans,
+avec le nombre moyen de clics ; les agents lisent ces données par la commande
+`newton mesures usage` (voir « Lecture des mesures par les agents » du README).
 
 - **Champs.** `at` (date UTC, RFC 3339) ; `screen` : `a_traiter`, `projets`, `kanban`,
-  `fiche`, `journal` ou `reglages` ; `part` : la partie de la fiche affichée (`spec`,
+  `fiche`, `journal`, `reglages` ou `mesures` (migration 013 ; l'onglet « Mesures » compte
+  une ouverture d'écran par vue, quels que soient la famille, l'axe, la période ou la page) ;
+  `part` : la partie de la fiche affichée (`spec`,
   `design`, `architecture`, `developpement`, `revue`, `recette`) quand l'écran est la fiche,
   sinon vide ; `action` (liste ci-dessous) ; `result` : `acceptee` ou `refusee` (formulaire
   invalide, ticket qui n'attend plus cette action) ; `project_id` et `ticket_id` quand il y

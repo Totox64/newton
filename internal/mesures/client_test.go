@@ -19,7 +19,7 @@ type fakeServer struct {
 	resp   measure.Response
 }
 
-func (f *fakeServer) Hook(context.Context, string, string) string { return "" }
+func (f *fakeServer) Hook(context.Context, string, string, bool) string { return "" }
 func (f *fakeServer) Start(string, int)                           {}
 func (f *fakeServer) Mesures(marker string, args []string) measure.Response {
 	f.marker, f.args = marker, args

@@ -14,6 +14,7 @@ const (
 	ScreenFiche    = "fiche"
 	ScreenJournal  = "journal"
 	ScreenReglages = "reglages"
+	ScreenMesures  = "mesures"
 )
 
 // Actions des données d'usage (liste fermée, reprise par une contrainte de la table).
@@ -180,3 +181,41 @@ func (s *Store) UsageRows() ([]Usage, error) {
 	}
 	return out, rows.Err()
 }
+
+// ActionStat est une action avec son nombre d'occurrences et son nombre moyen de clics. Avg n'est pas valide quand
+// tous les clics sont inconnus : « inconnu », pas zéro.
+type ActionStat struct {
+	Name string
+	N    int64
+	Avg  sql.NullFloat64
+}
+
+// UsageActionStats rend, par action, le nombre d'occurrences et la moyenne des clics connus entre deux dates
+// (from compris, to exclu), la plus fréquente d'abord.
+func (s *Store) UsageActionStats(from, to time.Time) ([]ActionStat, error) {
+	rows, err := s.db.Query(`SELECT action, COUNT(*) AS n, AVG(clicks) FROM usage_actions WHERE at >= ? AND at < ?
+		GROUP BY action ORDER BY n DESC, action`, utc(from), utc(to))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ActionStat
+	for rows.Next() {
+		var a ActionStat
+		if err := rows.Scan(&a.Name, &a.N, &a.Avg); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// UsageScreenOpens rend le nombre d'ouvertures de chaque écran entre deux dates (from compris, to exclu), le plus
+// ouvert d'abord.
+func (s *Store) UsageScreenOpens(from, to time.Time) ([]UsageCount, error) {
+	return s.usageCounts(`SELECT screen, COUNT(*) AS n FROM usage_actions WHERE action = 'ouvrir_ecran' AND at >= ? AND at < ?
+		GROUP BY screen ORDER BY n DESC, screen`, from, to)
+}
+
+// HasUsage dit si au moins une action d'usage est enregistrée.
+func (s *Store) HasUsage() bool { return s.has("usage_actions") }
