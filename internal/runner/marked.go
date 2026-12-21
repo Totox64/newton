@@ -15,6 +15,11 @@ const maxPasses = 5
 // afterPass est un crochet de test, appelé après chaque passage (numéro à partir de 1). Nil en production.
 var afterPass func(int)
 
+// readEnviron lit l'environnement d'un processus. Variable pour permettre au test de simuler une lecture vide.
+var readEnviron = func(pid int) ([]byte, error) {
+	return os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
+}
+
 // KillMarked arrête tout processus de l'utilisateur dont NEWTON_RUN contient mark (liste séparée par des
 // virgules, élément exact) : ce que l'agent d'une exécution a lancé, même détaché de son groupe
 // (serveur passé par setsid, navigateur). Newton lui-même n'est jamais visé. Recommence tant qu'un passage
@@ -49,7 +54,7 @@ func killPass(mark string) int {
 		if err != nil || pid == os.Getpid() {
 			continue
 		}
-		env, err := os.ReadFile(filepath.Join("/proc", e.Name(), "environ"))
+		env, err := readEnviron(pid)
 		if err != nil {
 			continue // processus d'un autre utilisateur, ou déjà terminé
 		}

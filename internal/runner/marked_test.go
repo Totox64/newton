@@ -223,3 +223,45 @@ func TestKillMarkedList(t *testing.T) {
 		t.Error("marqueur voisin arrêté")
 	}
 }
+
+// Un processus en plein exec montre un environnement lu vide : KillMarked ne doit pas le manquer.
+func TestKillMarkedDuringExec(t *testing.T) {
+	m := mark(t)
+	c := startMarked(t, m)
+	pid := c.Process.Pid
+	first := true
+	defer runner.SetReadEnviron(func(p int, real func(int) ([]byte, error)) ([]byte, error) {
+		if p == pid && first {
+			first = false
+			return []byte{}, nil
+		}
+		return real(p)
+	})()
+	n, _ := runner.KillMarked(m)
+	if n != 1 || !waitDead(pid) {
+		t.Fatalf("tués=%d, vivant=%v", n, alive(pid))
+	}
+	err := c.Wait()
+	if ee, ok := err.(*exec.ExitError); !ok || ee.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Errorf("pas tué par SIGKILL : %v", err)
+	}
+}
+
+// Un environnement vraiment vide n'est pas marqué : le processus est épargné, sans attente longue.
+func TestKillMarkedSparesEmptyEnv(t *testing.T) {
+	c := exec.Command("sleep", "60")
+	c.Env = []string{}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	runner.KillMarked(mark(t))
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("KillMarked a pris %v", d)
+	}
+	if !alive(c.Process.Pid) {
+		t.Error("processus à environnement vide arrêté")
+	}
+}
