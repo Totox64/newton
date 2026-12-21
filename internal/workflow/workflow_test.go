@@ -275,3 +275,26 @@ func TestSendBackFromNoCommit(t *testing.T) {
 		t.Fatal("seul l'étape d'intégration compte")
 	}
 }
+
+func TestDonePRTitle(t *testing.T) {
+	dev := func(title string) workflow.Outcome {
+		return workflow.Outcome{Status: "done", Section: "x", PRTitle: title}
+	}
+	t1 := tk("developpement", "running", "developpeur")
+	if got := workflow.Done(t1, dev("  fix(a): b \n"), false); got.PRTitle != "fix(a): b" {
+		t.Fatalf("proposition non copiée : %q", got.PRTitle)
+	}
+	t1.PRTitle = "ci: ancien"
+	if got := workflow.Done(t1, dev(""), false); got.PRTitle != "ci: ancien" {
+		t.Fatalf("proposition vide : %q", got.PRTitle)
+	}
+	t1.CIFix = true
+	if got := workflow.Done(t1, dev("fix(a): b"), false); got.PRTitle != "ci: ancien" {
+		t.Fatalf("correctif de CI : %q", got.PRTitle)
+	}
+	rel := tk("revue", "running", "relecteur")
+	o := workflow.Outcome{Status: "done", Section: "x", Verdict: "ok", PRTitle: "fix(a): b"}
+	if got := workflow.Done(rel, o, false); got.PRTitle != "" {
+		t.Fatalf("autre agent : %q", got.PRTitle)
+	}
+}

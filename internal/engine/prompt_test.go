@@ -71,6 +71,10 @@ func TestParseOutcome(t *testing.T) {
 	if err != nil || o.Status != "done" || o.Section != "x" || !o.TouchesUI || o.Verdict != "retour" {
 		t.Fatalf("%+v %v", o, err)
 	}
+	d, err := engine.ParseOutcomeForTest(json.RawMessage(`{"status":"done","section":"x","pr_title":"fix(a): b"}`))
+	if err != nil || d.PRTitle != "fix(a): b" {
+		t.Fatalf("%+v %v", d, err)
+	}
 	q, err := engine.ParseOutcomeForTest(json.RawMessage(`{"status":"question","question":"15 minutes ?"}`))
 	if err != nil || q.Question != "15 minutes ?" {
 		t.Fatalf("%+v %v", q, err)
