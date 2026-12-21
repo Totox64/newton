@@ -261,7 +261,41 @@ func TestMigration008(t *testing.T) {
 	}
 	var v int
 	s.db.QueryRow(`PRAGMA user_version`).Scan(&v)
-	if v != 8 || v != len(migrations) {
+	if v < 8 || v != len(migrations) {
 		t.Fatal("version", v)
+	}
+}
+
+// Une base en version 8 gagne la table des mesures sans perdre ses données.
+func TestMigrateV8AddsCommandMeasures(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:8] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version = 8`)
+	db.Exec(`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`)
+	db.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM command_measures`).Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	var v int
+	s.db.QueryRow(`PRAGMA user_version`).Scan(&v)
+	if v != 9 {
+		t.Fatal(v)
+	}
+	if ps, _ := s.Projects(); len(ps) != 1 {
+		t.Fatal(ps)
 	}
 }

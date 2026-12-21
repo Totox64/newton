@@ -1,0 +1,83 @@
+package store_test
+
+import (
+	"path/filepath"
+	"testing"
+	"time"
+
+	"newton/internal/store"
+)
+
+func ptr[T any](v T) *T { return &v }
+
+func TestCommandMeasures(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	s.CreateSubscription("a", "tok")
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	r, _ := s.StartRun(tk.ID, 1, "analyste", "opus")
+	sr, _ := s.StartProjectRun(p.ID, 1, "eclaireur", "haiku")
+	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+
+	// Ajoutées dans le désordre : relues dans l'ordre chronologique.
+	full := store.CommandMeasure{RunID: r.ID, Command: "go test\n./...", StartedAt: t0.Add(2 * time.Second), DurationMS: 1500,
+		PeakBytes: ptr(int64(1 << 20)), CPUMS: ptr(int64(0)), OOMKills: ptr(0)}
+	short := store.CommandMeasure{RunID: r.ID, Command: "ls", StartedAt: t0, DurationMS: 12}
+	for _, m := range []store.CommandMeasure{full, short, {RunID: sr.ID, Command: "pwd", StartedAt: t0, DurationMS: 3}} {
+		if err := s.AddCommandMeasure(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.MeasuresByTicket(tk.ID)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if got[0].Command != "ls" || got[1].Command != "go test\n./..." {
+		t.Fatalf("ordre : %+v", got)
+	}
+	// Inconnu (NULL) reste distinct de zéro.
+	if got[0].PeakBytes != nil || got[0].CPUMS != nil || got[0].OOMKills != nil {
+		t.Fatalf("durée seule : %+v", got[0])
+	}
+	if got[1].PeakBytes == nil || *got[1].PeakBytes != 1<<20 || got[1].CPUMS == nil || *got[1].CPUMS != 0 || got[1].OOMKills == nil || *got[1].OOMKills != 0 {
+		t.Fatalf("complète : %+v", got[1])
+	}
+	if got[0].TicketID != tk.ID || got[0].ProjectID != p.ID || got[0].RunID != r.ID || !got[0].StartedAt.Equal(t0) {
+		t.Fatalf("%+v", got[0])
+	}
+	// Éclaireur : sans ticket.
+	sc, err := s.MeasuresByRun(sr.ID)
+	if err != nil || len(sc) != 1 || sc[0].TicketID != 0 || sc[0].ProjectID != p.ID || sc[0].Command != "pwd" {
+		t.Fatalf("%+v %v", sc, err)
+	}
+	// Une exécution inconnue ne crée rien.
+	s.AddCommandMeasure(store.CommandMeasure{RunID: 999, Command: "x", StartedAt: t0})
+	if all, _ := s.MeasuresByRun(999); len(all) != 0 {
+		t.Fatal(all)
+	}
+}
+
+func TestCommandMeasuresSurviveReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	s, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, _ := s.CreateProject("p", "u", "main")
+	s.CreateSubscription("a", "tok")
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	r, _ := s.StartRun(tk.ID, 1, "analyste", "opus")
+	if err := s.AddCommandMeasure(store.CommandMeasure{RunID: r.ID, Command: "ls", StartedAt: time.Now(), DurationMS: 5, OOMKills: ptr(2)}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got, _ := s.MeasuresByTicket(tk.ID)
+	if len(got) != 1 || got[0].OOMKills == nil || *got[0].OOMKills != 2 || got[0].PeakBytes != nil {
+		t.Fatalf("%+v", got)
+	}
+}
