@@ -120,7 +120,7 @@ func TestMigration004(t *testing.T) {
 	defer s.Close()
 	var v int
 	s.db.QueryRow(`PRAGMA user_version`).Scan(&v)
-	if v != 4 {
+	if v != len(migrations) {
 		t.Fatal("version", v)
 	}
 	if tk, _ := s.Ticket(1); tk.CleanupTries != 0 {
