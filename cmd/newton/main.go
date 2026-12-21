@@ -20,6 +20,7 @@ import (
 	"newton/internal/engine"
 	"newton/internal/forge"
 	"newton/internal/gitops"
+	"newton/internal/quota"
 	"newton/internal/runner"
 	"newton/internal/store"
 	"newton/internal/testmode"
@@ -111,7 +112,10 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 			}
 			return forge.For(remoteURL, cfg.GhBin)
 		},
-		DockerSock: cfg.DockerSock})
+		DockerSock: cfg.DockerSock,
+		// Sans systemd utilisateur ou sans contrôleurs délégués, le gestionnaire est « sans plafond » :
+		// Newton démarre quand même, et les réglages le disent.
+		Quota: quota.Detect(cfg.DataDir)})
 	// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
 	// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
 	if err := eng.Recover(); err != nil {
