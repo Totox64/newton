@@ -116,3 +116,74 @@ kill $(jobs -p) 2>/dev/null
 	}
 	waitState(t, base, `"step":"specification"`)
 }
+
+// Critères 4, 21 : sans plafond posable, les réglages le disent avec la raison ; le réglage se modifie, est enregistré
+// et survit au redémarrage de Newton.
+func TestMachineShareWithoutSystemdAndRestart(t *testing.T) {
+	fake := buildFake(t)
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	data := t.TempDir()
+	cfg := config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: fake}
+	base, stop := start(t, cfg)
+	page := get(t, base+"/reglages")
+	for _, want := range []string{"plafond non appliqué", "systemd utilisateur absent", `value="50"`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("manque %q", want)
+		}
+	}
+	post(t, base, "/reglages/part-machine", url.Values{"cpu": {"30"}, "ram": {"40"}})
+	stop()
+	base, _ = start(t, cfg)
+	page = get(t, base+"/reglages")
+	if !strings.Contains(page, `value="30"`) || !strings.Contains(page, `value="40"`) {
+		t.Fatal("réglage perdu au redémarrage")
+	}
+}
+
+// Critère 11, de bout en bout : un changement de part pose les nouvelles limites sur le groupe de l'instance qui
+// tourne, sans redémarrage.
+func TestRealCapShareChangeAppliesLive(t *testing.T) {
+	data := t.TempDir()
+	m := quota.Detect(data)
+	if st := m.Status(); !st.Applied {
+		t.Skipf("plafond impossible sur cette machine : %s", st.Reason)
+	}
+	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:20001", ClaudeBin: buildFake(t)})
+	if page := get(t, base+"/reglages"); !strings.Contains(page, "plafond appliqué") {
+		t.Fatal("plafond appliqué attendu")
+	}
+	st := m.Status()
+	read := func() string {
+		cg, _ := os.ReadFile("/proc/self/cgroup")
+		slice := quota.SliceName(string(cg), data)
+		out, err := exec.Command("systemctl", "--user", "show", "-p", "MemoryMax", "-p", "CPUQuotaPerSecUSec", slice).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	check := func(cpuPct, ramPct int) {
+		out := read()
+		want := int64(st.MemTotal / 100 * uint64(ramPct))
+		var got int64 = -1
+		for _, l := range strings.Split(out, "\n") {
+			if v, ok := strings.CutPrefix(l, "MemoryMax="); ok {
+				got, _ = strconv.ParseInt(v, 10, 64)
+			}
+		}
+		// systemd arrondit à la page.
+		if d := got - want; d < -4096 || d > 4096 {
+			t.Fatalf("MemoryMax attendu ~%d : %s", want, out)
+		}
+		wantCPU := strconv.FormatFloat(float64(cpuPct*st.NCPU)/100, 'f', -1, 64) + "s"
+		if !strings.Contains(out, "CPUQuotaPerSecUSec="+wantCPU) {
+			t.Fatalf("CPUQuota attendu %s : %s", wantCPU, out)
+		}
+	}
+	post(t, base, "/reglages/part-machine", url.Values{"cpu": {"25"}, "ram": {"35"}})
+	check(25, 35)
+	post(t, base, "/reglages/part-machine", url.Values{"cpu": {"50"}, "ram": {"70"}})
+	check(50, 70)
+}

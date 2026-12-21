@@ -234,3 +234,16 @@ tr.scarce td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
 td.scarce { color: var(--warn); }
 .bar .sub.scarce { color: var(--warn); font-weight: 600; }
 .bar .sub.scarce .dot { background: var(--warn); }
+
+/* Part de machine (ticket #7) */
+.machine { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: .25rem 1.1rem 1rem; max-width: 46rem; }
+.machine form { max-width: none; }
+.shares { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; }
+.share .field { display: flex; align-items: center; gap: .5rem; }
+.share input { width: 5.5rem; text-align: center; }
+.share input[aria-invalid=true] { border-color: var(--error); }
+.share .conc { font-size: .88rem; color: var(--fg); }
+.share .err { font-size: .85rem; color: var(--error); }
+.cap { display: inline-flex; align-items: center; gap: .4rem; font-size: .9rem; }
+.badge.ok { color: var(--ok); background: var(--ok-bg); }
+.badge.stopf { color: var(--error); background: var(--error-bg); }

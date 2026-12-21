@@ -205,6 +205,13 @@ func New(o Options) *Manager {
 }
 
 func (m *Manager) detect(o Options) string {
+	// La mémoire de la machine sert aussi à traduire les pourcentages quand le plafond n'est pas posable.
+	var memErr error
+	if mi, err := os.ReadFile(o.MemInfo); err != nil {
+		memErr = err
+	} else {
+		m.memTotal, memErr = parseMemInfo(string(mi))
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := m.run(ctx, "systemctl", "--user", "show", "-p", "ControlGroup", "--value")
@@ -227,12 +234,8 @@ func (m *Manager) detect(o Options) string {
 			return "contrôleur " + need + " non délégué"
 		}
 	}
-	mi, err := os.ReadFile(o.MemInfo)
-	if err == nil {
-		m.memTotal, err = parseMemInfo(string(mi))
-	}
-	if err != nil {
-		return "mémoire de la machine illisible (" + err.Error() + ")"
+	if memErr != nil {
+		return "mémoire de la machine illisible (" + memErr.Error() + ")"
 	}
 	return ""
 }

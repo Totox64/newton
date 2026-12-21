@@ -42,8 +42,35 @@
     </form>
   </details>
 </section>
+<section id="part-de-machine">
+  <h2>Part de machine</h2>
+  {{with .Machine}}
+  <div class="machine">
+  {{if .Applied}}<p><span class="cap"><span class="badge ok">plafond appliqué</span></span> <span class="muted">— les agents, leurs commandes et leurs conteneurs ne dépassent jamais cette part. Newton lui-même reste hors du plafond : l'interface répond toujours.</span></p>
+  {{else}}<p class="msg warn" role="status"><span class="badge warn">plafond non appliqué</span> Les agents tournent <b>sans plafond</b> : {{.Reason}}. Le réglage ci-dessous reste modifiable et est enregistré ; il s'appliquera dès que la machine le permettra.</p>{{end}}
+  {{if .Fault}}<p class="msg error" role="alert"><span class="badge err">plafond impossible à poser</span> {{.FaultWhere}} a démarré <b>sans plafond</b> : <code>{{.Fault}}</code>. L'erreur est aussi dans le journal de Newton.</p>{{end}}
+  <form method="post" action="/reglages/part-machine" id="part-machine">
+    <div class="shares">
+      <div class="share"><label for="cpu">CPU (10 à 90 %)</label>
+        <div class="field"><input id="cpu" name="cpu" type="number" min="10" max="90" step="1" required value="{{.CPU}}" inputmode="numeric" data-total="{{.NCPU}}" data-unit="cpu"{{if .CPUErr}} aria-invalid="true" aria-describedby="cpu-err"{{end}}> <span>%</span></div>
+        {{if .CPUErr}}<p class="err" id="cpu-err">{{.CPUErr}}</p>{{end}}
+        <p class="conc"><span data-conc="cpu">{{.CPUConc}}</span>{{if not .Applied}} <span class="muted">(non appliqué)</span>{{end}}</p></div>
+      <div class="share"><label for="ram">RAM (10 à 90 %)</label>
+        <div class="field"><input id="ram" name="ram" type="number" min="10" max="90" step="1" required value="{{.RAM}}" inputmode="numeric" data-total="{{.TotalGB}}" data-unit="ram"{{if .RAMErr}} aria-invalid="true" aria-describedby="ram-err"{{end}}> <span>%</span></div>
+        {{if .RAMErr}}<p class="err" id="ram-err">{{.RAMErr}}</p>{{end}}
+        <p class="conc"><span data-conc="ram">{{.RAMConc}}</span>{{if not .Applied}} <span class="muted">(non appliqué)</span>{{end}}</p></div>
+    </div>
+    <p class="muted">Ce plafond est <b>partagé</b> par tous les agents en même temps, pas par agent. Il s'applique <b>tout de suite</b>, exécutions en cours comprises (conteneurs compris), sans redémarrer Newton. Si tu baisses la RAM sous ce que les agents utilisent déjà, le système peut tuer des commandes en cours ; elles sont alors signalées sur leur exécution.</p>
+    <button>Enregistrer</button>
+  </form>
+  <p class="hint">Par défaut 50 % / 50 % : assez pour deux agents, leurs tests et leurs conteneurs, et il reste la moitié de la machine pour ta session.</p>
+  {{if and .Applied .DockerPresent .DockerCapped}}<p><span class="cap"><span class="badge ok">Docker plafonné</span></span> <span class="muted">— les conteneurs des agents sont soumis au même plafond.</span></p>{{end}}
+  </div>
+  {{end}}
+</section>
 <section id="docker">
   <h2>Docker réservé aux agents</h2>
+  {{with .Machine}}{{if and .Applied .DockerPresent (not .DockerCapped)}}<p class="msg warn" role="status"><span class="badge warn">conteneurs non plafonnés</span> {{.DockerWhy}}. Pour le plafonner, relance dans le dépôt de Newton : <code>scripts/docker-agents.sh install</code> (commande exacte dans le README). Newton fonctionne en attendant.</p>{{end}}{{end}}
   {{if .DockerOK}}<p><span class="s run">● disponible</span> <span class="muted">— socket <code>{{.DockerSock}}</code></span></p>
   <p class="muted">Les agents ne voient que ce Docker, jamais le tien. Leurs conteneurs sont supprimés à la fin de chaque exécution.</p>
   {{else}}<p><span class="s stop">absent</span> — les agents n'ont pas de Docker. Ton Docker reste invisible pour eux.</p>
