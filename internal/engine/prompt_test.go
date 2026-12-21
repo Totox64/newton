@@ -126,3 +126,17 @@ func TestBuildPromptFixLimitedToTicketFiles(t *testing.T) {
 		t.Fatalf("liste vide : %s", p)
 	}
 }
+
+func TestBuildPromptLaunchSheet(t *testing.T) {
+	b := brief("testeur")
+	b.LaunchSheet = "make run"
+	if p := engine.BuildPrompt(b); !strings.Contains(p, "# Fiche de lancement du projet") || !strings.Contains(p, "make run") {
+		t.Fatal("fiche absente")
+	}
+	if p := engine.BuildPrompt(brief("developpeur")); !strings.Contains(p, "La fiche de lancement n'est pas encore écrite") {
+		t.Fatal("absence de fiche non signalée")
+	}
+	if p := engine.BuildPrompt(brief("analyste")); strings.Contains(p, "fiche de lancement") {
+		t.Fatal("fiche proposée à l'Analyste")
+	}
+}

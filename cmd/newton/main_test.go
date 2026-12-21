@@ -115,7 +115,7 @@ func scripts(t *testing.T) string {
 		return []byte(`{"type":"system","subtype":"init","session_id":"s"}` + "\n" +
 			`{"type":"result","is_error":false,"result":"ok","structured_output":{"status":"done","section":"PARTIE"` + extra + `},"session_id":"s","duration_ms":10,"total_cost_usd":0.01,"usage":{"input_tokens":1,"output_tokens":2}}` + "\n")
 	}
-	for _, a := range []string{"analyste", "designer", "architecte", "developpeur"} {
+	for _, a := range []string{"analyste", "designer", "architecte", "developpeur", "eclaireur"} {
 		os.WriteFile(filepath.Join(dir, a+".jsonl"), line(""), 0o644)
 	}
 	for _, a := range []string{"relecteur", "testeur"} {
@@ -204,29 +204,40 @@ func TestE2EToTermine(t *testing.T) {
 	if got := git("show", "main:livre.txt"); !strings.HasPrefix(got, "ticket 1") {
 		t.Fatal(got)
 	}
+	// Le nettoyage (branche distante, puis worktree) suit le passage à « Terminé » dans le même travail :
+	// on lui laisse quelques secondes.
+	for i := 0; ; i++ {
+		if _, err := os.Stat(filepath.Join(data, "worktrees", "boutique", "1")); err != nil {
+			break
+		}
+		if i == 100 {
+			t.Fatal("worktree resté")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if branches := git("branch", "--list", "newton/*"); branches != "" {
 		t.Fatal("branche du ticket restée sur le dépôt distant :", branches)
-	}
-	if _, err := os.Stat(filepath.Join(data, "worktrees", "boutique", "1")); err == nil {
-		t.Fatal("worktree resté")
 	}
 }
 
 // L'arrêt de Newton arrête l'agent en cours ; au redémarrage, le ticket repart tout seul.
 func TestRestartResumesWorkflow(t *testing.T) {
-	data, rec := t.TempDir(), filepath.Join(t.TempDir(), "rec.json")
+	data, recDir := t.TempDir(), t.TempDir()
 	fake := buildFake(t)
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
 	t.Setenv("FAKECLAUDE_SLEEP_MS", "60000")
-	t.Setenv("FAKECLAUDE_RECORD", rec)
+	// Un enregistrement par agent : l'Éclaireur du projet tourne en même temps que l'Analyste du ticket.
+	t.Setenv("FAKECLAUDE_RECORD_DIR", recDir)
 	base, stop := start(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: fake})
 	setup(t, base)
 	post(t, base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Filtre"}, "description": {"d"}})
 	var got struct{ Pid int }
 	deadline := time.Now().Add(10 * time.Second)
 	for got.Pid == 0 {
-		if b, err := os.ReadFile(rec); err == nil {
-			json.Unmarshal(b, &got)
+		if recs, _ := filepath.Glob(filepath.Join(recDir, "analyste.*.json")); len(recs) > 0 {
+			if b, err := os.ReadFile(recs[0]); err == nil {
+				json.Unmarshal(b, &got)
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("l'agent n'a pas démarré")
@@ -407,4 +418,52 @@ func TestOrphanAgentIsStoppedAtRestart(t *testing.T) {
 		t.Fatal("l'agent orphelin tourne encore après le redémarrage")
 	}
 	waitState(t, base, `"step":"specification","state":"validation"`) // le ticket est reparti avec un nouvel agent
+}
+
+// L'instance de test : faux CLI, abonnement d'essai, données temporaires supprimées à l'arrêt.
+func TestTestInstanceEndToEnd(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
+	base, stop := start(t, config.Config{Test: true, TempData: true, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t), GhBin: "gh-absent"})
+	if b := get(t, base+"/reglages"); !strings.Contains(b, "essai") || !strings.Contains(b, "Instance de test") {
+		t.Fatal("abonnement d'essai ou bandeau absent")
+	}
+	entries, _ := os.ReadDir(tmp)
+	if len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "newton-test-") {
+		t.Fatal("dossier temporaire :", entries)
+	}
+	src := remote(t)
+	before, _ := exec.Command("git", "-C", src, "rev-parse", "main").Output()
+	post(t, base, "/projets", url.Values{"name": {"boutique"}, "remote_url": {src}})
+	post(t, base, "/projets/1/autonome", url.Values{"on": {"1"}})
+	post(t, base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Livre"}, "description": {"d"}})
+	waitState(t, base, `"step":"termine"`)
+	// Revue finale : la fusion a lieu dans le miroir de l'instance, le dépôt donné n'a rien reçu.
+	if after, _ := exec.Command("git", "-C", src, "rev-parse", "main").Output(); string(after) != string(before) {
+		t.Fatal("l'instance de test a poussé dans le dépôt donné")
+	}
+	if b := get(t, base+"/projets/1"); !strings.Contains(b, "Démarrer") {
+		t.Fatal("fiche de lancement du scénario absente")
+	}
+	stop()
+	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+		t.Fatal("dossier temporaire resté :", entries[0].Name())
+	}
+}
+
+// Revue finale : une instance de test refuse un dossier de données dont un projet pointe hors de ce dossier
+// (copie des données réelles, autre instance) : elle pousserait sur de vrais dépôts.
+func TestTestInstanceRefusesForeignProjects(t *testing.T) {
+	data := t.TempDir()
+	st, err := store.Open(filepath.Join(data, "newton.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.CreateProject("vrai", "git@github.com:exemple/vrai.git", "main")
+	st.Close()
+	err = run(context.Background(), config.Config{Test: true, DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)}, make(chan string, 1))
+	if err == nil || !strings.Contains(err.Error(), "vrai") {
+		t.Fatal(err)
+	}
 }

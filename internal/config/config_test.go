@@ -1,7 +1,9 @@
 package config_test
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"newton/internal/config"
@@ -69,5 +71,60 @@ func TestLoadGhBin(t *testing.T) {
 	c, _ = config.Load(nil, env(map[string]string{"HOME": "/h", "NEWTON_GH_BIN": "/bin/fakegh"}))
 	if c.GhBin != "/bin/fakegh" {
 		t.Fatal(c.GhBin)
+	}
+}
+
+func TestLoadDockerSock(t *testing.T) {
+	c, _ := config.Load(nil, env(map[string]string{"HOME": "/h", "XDG_RUNTIME_DIR": "/run/user/1000"}))
+	if c.DockerSock != "/run/user/1000/newton-docker.sock" {
+		t.Fatal(c.DockerSock)
+	}
+	c, _ = config.Load(nil, env(map[string]string{"HOME": "/h", "NEWTON_DOCKER_SOCK": "/tmp/d.sock"}))
+	if c.DockerSock != "/tmp/d.sock" {
+		t.Fatal(c.DockerSock)
+	}
+}
+
+func TestLoadTestMode(t *testing.T) {
+	base := map[string]string{"HOME": "/h"}
+	c, err := config.Load([]string{"--test"}, env(base))
+	if err != nil || !c.Test || !c.TempData || c.DataDir != "" || c.Addr != "127.0.0.1:7778" || c.ClaudeBin != "" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if c, _ := config.Load([]string{"--test", "--addr", "127.0.0.1:7790", "--data", "/tmp/essai"}, env(base)); c.TempData || c.DataDir != "/tmp/essai" || c.Addr != "127.0.0.1:7790" {
+		t.Fatalf("%+v", c)
+	}
+	// Review Focus 4 : jamais les données réelles, ni par drapeau ni par variable.
+	for _, c := range []struct {
+		args []string
+		env  map[string]string
+	}{
+		{[]string{"--test", "--data", "/h/.local/share/newton"}, base},
+		{[]string{"--test", "--data", "/h/.local/share/newton/"}, base},
+		{[]string{"--test", "--data", "/x/newton"}, map[string]string{"HOME": "/h", "XDG_DATA_HOME": "/x"}},
+	} {
+		if _, err := config.Load(c.args, env(c.env)); err == nil || !strings.Contains(err.Error(), "refuse les données réelles") {
+			t.Errorf("%v : %v", c.args, err)
+		}
+	}
+	if c, _ := config.Load(nil, env(base)); c.Test || c.Addr != "127.0.0.1:7777" || c.ClaudeBin != "claude" {
+		t.Fatalf("%+v", c)
+	}
+}
+
+// Revue finale : en mode test, NEWTON_DATA (celle de l'instance réelle, héritée par un agent) est ignorée,
+// et un lien vers le dossier réel est refusé.
+func TestLoadTestModeIgnoresEnvAndSymlinks(t *testing.T) {
+	c, err := config.Load([]string{"--test"}, env(map[string]string{"HOME": "/h", "NEWTON_DATA": "/srv/newton-reel"}))
+	if err != nil || !c.TempData || c.DataDir != "" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	home := t.TempDir()
+	real := filepath.Join(home, ".local", "share", "newton")
+	os.MkdirAll(real, 0o700)
+	link := filepath.Join(t.TempDir(), "lien")
+	os.Symlink(real, link)
+	if _, err := config.Load([]string{"--test", "--data", link}, env(map[string]string{"HOME": home})); err == nil {
+		t.Fatal("lien vers les données réelles accepté")
 	}
 }

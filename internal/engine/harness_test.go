@@ -138,13 +138,14 @@ func (f *fake) callsOf(agent string) []runner.Spec {
 }
 
 type bench struct {
-	e    *engine.Engine
-	s    *store.Store
-	f    *fake
-	ff   *fakeForge
-	data string
-	mu   sync.Mutex
-	now  time.Time
+	e      *engine.Engine
+	s      *store.Store
+	f      *fake
+	ff     *fakeForge
+	runDir string // dossier des sockets du banc
+	data   string
+	mu     sync.Mutex
+	now    time.Time
 }
 
 func (b *bench) clock() time.Time {
@@ -168,19 +169,20 @@ func newBench(t *testing.T) *bench {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	b := &bench{s: s, data: data, f: &fake{queue: map[string][]runner.Result{}}, ff: &fakeForge{}, now: time.Unix(1797800000, 0)}
+	b := &bench{s: s, data: data, runDir: shortTemp(t), f: &fake{queue: map[string][]runner.Result{}}, ff: &fakeForge{}, now: time.Unix(1797800000, 0)}
 	b.e = engine.New(b.deps())
 	if _, err := gitops.Clone(context.Background(), remote(t), filepath.Join(data, "repos", "boutique")); err != nil {
 		t.Fatal(err)
 	}
 	s.CreateProject("boutique", "inutile", "main")
+	s.SetLaunch(1, "done", "", "") // fiche de lancement déjà écrite : l'Éclaireur ne part pas dans les autres tests
 	s.CreateSubscription("perso", "tok")
 	return b
 }
 
 // deps rend les dépendances du moteur du banc : en construire un second simule un redémarrage de Newton.
 func (b *bench) deps() engine.Deps {
-	return engine.Deps{Store: b.s, DataDir: b.data, ClaudeBin: "claude", Run: b.f.run, Now: b.clock,
+	return engine.Deps{Store: b.s, DataDir: b.data, RunDir: b.runDir, ClaudeBin: "claude", Run: b.f.run, Now: b.clock,
 		Forge: func(string) forge.Forge { return b.ff }}
 }
 
@@ -233,3 +235,5 @@ func strconvQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+func sleepShort() { time.Sleep(10 * time.Millisecond) }

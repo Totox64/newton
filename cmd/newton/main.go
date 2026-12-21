@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -20,12 +21,20 @@ import (
 	"newton/internal/gitops"
 	"newton/internal/runner"
 	"newton/internal/store"
+	"newton/internal/testmode"
+	"newton/internal/update"
 	"newton/internal/web"
+)
+
+// Inscrits par make build (-ldflags -X) : commit de l'exécutable et dépôt source, pour l'avis de mise à jour.
+var (
+	commit    string
+	sourceDir string
 )
 
 func main() {
 	if len(os.Args) < 2 || os.Args[1] != "serve" {
-		fmt.Fprintln(os.Stderr, "usage : newton serve [--data dossier] [--addr 127.0.0.1:7777]")
+		fmt.Fprintln(os.Stderr, "usage : newton serve [--data dossier] [--addr 127.0.0.1:7777] [--test]")
 		os.Exit(2)
 	}
 	cfg, err := config.Load(os.Args[2:], os.Getenv)
@@ -42,6 +51,7 @@ func main() {
 			fmt.Printf("Newton écoute sur http://%s\n", addr)
 		}
 	}()
+	cfg.Commit, cfg.SourceDir = commit, sourceDir
 	if err := run(ctx, cfg, ready); err != nil {
 		fmt.Fprintln(os.Stderr, "newton :", err)
 		os.Exit(1)
@@ -51,6 +61,22 @@ func main() {
 // run démarre Newton, envoie l'adresse d'écoute réelle sur ready, puis sert jusqu'à l'annulation de ctx.
 func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	defer close(ready)
+	if cfg.TempData {
+		dir, err := os.MkdirTemp("", "newton-test-")
+		if err != nil {
+			return fmt.Errorf("dossier de données temporaire : %w", err)
+		}
+		// Enregistré en premier : supprimé après tout le reste, base fermée et agents arrêtés.
+		defer os.RemoveAll(dir)
+		cfg.DataDir = dir
+	}
+	if cfg.Test && cfg.ClaudeBin == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		cfg.ClaudeBin = filepath.Join(filepath.Dir(exe), "fakeclaude")
+	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return fmt.Errorf("dossier de données : %w", err)
 	}
@@ -69,10 +95,21 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		return err
 	}
 	defer st.Close()
+	if cfg.Test {
+		if err := prepareTest(cfg, st); err != nil {
+			return fmt.Errorf("instance de test : %w", err)
+		}
+	}
 
 	eng := engine.New(engine.Deps{Store: st, DataDir: cfg.DataDir, ClaudeBin: cfg.ClaudeBin, Run: runner.Run,
-		Log:   slog.New(slog.NewTextHandler(os.Stderr, nil)),
-		Forge: func(remoteURL string) forge.Forge { return forge.For(remoteURL, cfg.GhBin) }})
+		Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
+		Forge: func(remoteURL string) forge.Forge {
+			if cfg.Test {
+				return forge.Local{} // l'instance de test n'appelle jamais gh
+			}
+			return forge.For(remoteURL, cfg.GhBin)
+		},
+		DockerSock: cfg.DockerSock})
 	// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
 	// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
 	if err := eng.Recover(); err != nil {
@@ -83,8 +120,10 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	if err != nil {
 		return fmt.Errorf("écoute sur %s : %w", cfg.Addr, err)
 	}
+	var notice update.Notice
 	srv := &http.Server{
-		Handler:           web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone}),
+		Handler: web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, Mirror: gitops.Mirror, DockerSock: cfg.DockerSock,
+			Test: cfg.Test, Version: cfg.Commit, Update: notice.Get}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -100,6 +139,8 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		stopEngine()
 		<-engineDone
 	}()
+
+	go watchUpdates(engineCtx, update.Checker{SourceDir: cfg.SourceDir, Commit: cfg.Commit}, &notice)
 
 	ready <- ln.Addr().String()
 
@@ -130,4 +171,60 @@ func lockDataDir(dir string) (unlock func(), err error) {
 		return nil, fmt.Errorf("Newton tourne déjà sur le dossier de données %s", dir)
 	}
 	return func() { f.Close() }, nil
+}
+
+// prepareTest prépare l'instance de test : le scénario du faux CLI et un abonnement d'essai.
+func prepareTest(cfg config.Config, st *store.Store) error {
+	dir, err := testmode.Prepare(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	if os.Getenv("FAKECLAUDE_SCRIPT_DIR") == "" {
+		if err := os.Setenv("FAKECLAUDE_SCRIPT_DIR", dir); err != nil {
+			return err
+		}
+	}
+	// Un projet qui pointe hors du dossier de l'instance (copie des données réelles) recevrait de vrais commits.
+	projects, err := st.Projects()
+	if err != nil {
+		return err
+	}
+	for _, p := range projects {
+		if !strings.HasPrefix(p.RemoteURL, cfg.DataDir+string(filepath.Separator)) {
+			return fmt.Errorf("le projet %q pointe hors des données de l'instance de test (%s) : l'instance de test refuse ces données", p.Name, p.RemoteURL)
+		}
+	}
+	subs, err := st.Subscriptions()
+	if err != nil {
+		return err
+	}
+	if len(subs) == 0 {
+		_, err = st.CreateSubscription("essai", "faux")
+	}
+	if err == nil {
+		fmt.Fprintf(os.Stderr, "Instance de test : données dans %s, faux CLI %s\n", cfg.DataDir, cfg.ClaudeBin)
+	}
+	return err
+}
+
+// watchUpdates regarde main au démarrage puis toutes les 15 minutes. Une erreur (pas de réseau) est journalisée
+// et laisse l'avis tel quel.
+func watchUpdates(ctx context.Context, c update.Checker, n *update.Notice) {
+	if c.Commit == "" || c.SourceDir == "" {
+		return
+	}
+	for {
+		if newer, err := c.Check(ctx); err != nil {
+			if ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "newton : vérification de la version :", err)
+			}
+		} else {
+			n.Set(newer)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(update.Interval):
+		}
+	}
 }

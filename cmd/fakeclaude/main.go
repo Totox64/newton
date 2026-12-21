@@ -10,6 +10,8 @@
 //	                       s'il existe, est lancé par sh dans le dossier courant avant d'écrire la sortie
 //	FAKECLAUDE_RECORD      fichier où écrire arguments, dossier courant, environnement, consigne et pid
 //	FAKECLAUDE_RECORD_DIR  dossier où écrire un enregistrement par appel : <agent>.<n>.json
+//	FAKECLAUDE_SHELL       commande lancée par sh -c, sans lui donner la sortie standard ; ce qu'elle met
+//	                       en arrière-plan continue après elle
 //	FAKECLAUDE_SLEEP_MS    attente avant d'écrire
 //	FAKECLAUDE_STDERR      texte écrit sur la sortie d'erreur
 //	FAKECLAUDE_EXIT        code de sortie
@@ -51,6 +53,12 @@ func main() {
 		os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s.%d.json", agent, call)), record, 0o600)
 	}
 
+	if line := os.Getenv("FAKECLAUDE_SHELL"); line != "" {
+		bg := exec.Command("sh", "-c", line)
+		if err := bg.Run(); err != nil {
+			fmt.Fprintln(os.Stderr, "fakeclaude :", err)
+		}
+	}
 	if ms, _ := strconv.Atoi(os.Getenv("FAKECLAUDE_SLEEP_MS")); ms > 0 {
 		time.Sleep(time.Duration(ms) * time.Millisecond)
 	}

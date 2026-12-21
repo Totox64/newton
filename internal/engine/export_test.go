@@ -23,3 +23,12 @@ func (e *Engine) MemoryEntriesForTest(id int64) bool {
 	_, c := e.cleaned[id]
 	return a || b || c
 }
+
+// AllocPortsForTest expose allocPorts aux tests externes.
+func (e *Engine) AllocPortsForTest(ticketID int64) (int, error) { return e.allocPorts(ticketID) }
+
+// AgentSettingsForTest expose agentSettings aux tests externes.
+var AgentSettingsForTest = agentSettings
+
+// RunDirForTest rend le dossier des sockets des exécutions de cette instance.
+func (e *Engine) RunDirForTest() string { return e.d.RunDir }

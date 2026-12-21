@@ -181,11 +181,24 @@ func (s *server) addProject(w http.ResponseWriter, r *http.Request) {
 		refuse("L'adresse du dépôt est obligatoire.")
 		return
 	}
+	if s.d.Test && !filepath.IsAbs(form.RemoteURL) && !strings.HasPrefix(form.RemoteURL, "file://") {
+		refuse("L'instance de test n'accepte que des dépôts locaux (chemin absolu ou file://) : rien n'est poussé ailleurs.")
+		return
+	}
 	dir := filepath.Join(s.d.DataDir, "repos", form.Name)
 	// Vérifié avant de cloner : le dossier d'un projet existant ne doit jamais être touché.
 	if _, err := os.Stat(dir); err == nil {
 		refuse("Un projet porte déjà ce nom.")
 		return
+	}
+	if s.d.Test {
+		// L'instance de test pousse dans une copie gardée dans ses données, jamais dans le dépôt donné.
+		mirror := filepath.Join(s.d.DataDir, "mirrors", form.Name+".git")
+		if err := s.d.Mirror(r.Context(), form.RemoteURL, mirror); err != nil {
+			refuse("Copie du dépôt impossible : " + err.Error())
+			return
+		}
+		form.RemoteURL = mirror
 	}
 	branch, err := s.d.Clone(r.Context(), form.RemoteURL, dir)
 	if err != nil {
@@ -344,6 +357,24 @@ func (s *server) mergeMethod(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.d.Engine.SetMergeMethod(p.ID, method); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		s.renderBoard(w, http.StatusUnprocessableEntity, p, err.Error(), ticketForm{})
+		return
+	}
+	http.Redirect(w, r, "/projets/"+strconv.FormatInt(p.ID, 10), http.StatusSeeOther)
+}
+
+// redoLaunchSheet demande à l'Éclaireur de réécrire la fiche de lancement du projet.
+func (s *server) redoLaunchSheet(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if err := s.d.Engine.RedoLaunchSheet(p.ID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			http.NotFound(w, r)
 			return

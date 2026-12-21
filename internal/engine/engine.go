@@ -3,6 +3,8 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"newton/internal/agents"
 	"newton/internal/forge"
 	"newton/internal/runner"
 	"newton/internal/store"
@@ -22,12 +25,16 @@ type RunFunc func(context.Context, runner.Spec) (runner.Result, error)
 
 // Deps regroupe ce dont le moteur a besoin.
 type Deps struct {
-	Store     *store.Store
-	DataDir   string
-	ClaudeBin string
-	Run       RunFunc
-	Now       func() time.Time // nil = time.Now
-	Log       *slog.Logger     // nil = slog.Default()
+	Store      *store.Store
+	DataDir    string
+	ClaudeBin  string
+	Run        RunFunc
+	Now        func() time.Time // nil = time.Now
+	Log        *slog.Logger     // nil = slog.Default()
+	DockerSock string           // socket du Docker réservé aux agents
+	RunDir     string           // dossier des sockets des exécutions ; "" = $XDG_RUNTIME_DIR/newton, sinon <données>/run
+	// ModelFor choisit le modèle d'un agent pour un type de ticket. nil = agents.DefaultModel.
+	ModelFor func(agent, kind string) string
 	// Forge rend la plateforme d'un dépôt distant. nil = forge.For(remoteURL, "gh").
 	Forge func(remoteURL string) forge.Forge
 }
@@ -56,6 +63,17 @@ type Engine struct {
 	cleaned    map[int64]time.Time // dernière tentative de nettoyage, par ticket
 
 	repoLocks map[string]*sync.Mutex // opérations git qui modifient un clone, une à la fois par clone
+	portMu    sync.Mutex             // une attribution de plage de ports à la fois
+
+	instance  string // jeton de l'instance, préfixe des marqueurs d'exécution
+	ownRunDir bool   // le dossier des sockets est propre à l'instance : supprimé à l'arrêt
+
+	settingsOnce sync.Once // fichier de réglages des agents, écrit une fois
+	settingsPath string
+	settingsErr  error
+
+	scouting   map[int64]bool // Éclaireurs en cours, par projet
+	scoutTries map[int64]int  // relances de l'Éclaireur, par projet
 }
 
 // running permet d'arrêter l'exécution en cours d'un ticket et d'attendre sa fin.
@@ -72,12 +90,28 @@ func New(d Deps) *Engine {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
+	// Jeton propre à cette instance de Newton : les numéros d'exécution repartent de 1 dans chaque base
+	// (instance de test, tests), le marqueur des processus et le dossier des sockets ne doivent pas coïncider.
+	var raw [8]byte
+	rand.Read(raw[:])
+	instance := hex.EncodeToString(raw[:])
+	ownRunDir := d.RunDir == ""
+	if ownRunDir {
+		base := filepath.Join(d.DataDir, "run")
+		if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
+			base = filepath.Join(x, "newton")
+		}
+		d.RunDir = filepath.Join(base, instance)
+	}
+	if d.ModelFor == nil {
+		d.ModelFor = agents.DefaultModel
+	}
 	if d.Forge == nil {
 		d.Forge = func(remoteURL string) forge.Forge { return forge.For(remoteURL, "gh") }
 	}
-	return &Engine{d: d, wake: make(chan struct{}, 1), runs: map[int64]running{},
+	return &Engine{d: d, instance: instance, ownRunDir: ownRunDir, wake: make(chan struct{}, 1), runs: map[int64]running{},
 		polled: map[int64]time.Time{}, pollErrors: map[int64]int{}, cleaned: map[int64]time.Time{},
-		repoLocks: map[string]*sync.Mutex{}}
+		repoLocks: map[string]*sync.Mutex{}, scouting: map[int64]bool{}, scoutTries: map[int64]int{}}
 }
 
 func (e *Engine) subDir(id int64) string {
@@ -147,7 +181,13 @@ func (e *Engine) Run(ctx context.Context) {
 		}
 	}
 	e.Wait()
+	if e.ownRunDir {
+		e.logErr("suppression du dossier des sockets", os.RemoveAll(e.d.RunDir))
+	}
 }
+
+// mark rend le marqueur des processus d'une exécution, unique entre instances de Newton.
+func (e *Engine) mark(runID int64) string { return e.instance + "-" + strconv.FormatInt(runID, 10) }
 
 // Wake demande un passage d'ordonnancement. Ne bloque jamais.
 func (e *Engine) Wake() {
@@ -221,6 +261,11 @@ func (e *Engine) Tick(ctx context.Context) int {
 		return launched // quota atteint : aucun agent ne démarre avant la réinitialisation
 	}
 
+	// Les Éclaireurs passent avant les tickets : les Testeurs partiront de leur fiche. Ils comptent comme agents.
+	running += e.scouts()
+	n := e.scoutJobs(ctx, projects, sub, workflow.MaxAgents-running)
+	running += n
+	launched += n
 	for _, t := range workflow.Pick(tickets, lastServed, running) {
 		if ok, err := st.Claim(t.ID, "idle"); err != nil || !ok {
 			e.logErr("prise d'un ticket", err)

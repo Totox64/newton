@@ -17,6 +17,13 @@ var funcs = template.FuncMap{
 	"clock":        clock,
 	"step":         func(s string) string { return label(stepLabels, s) },
 	"mergeMethods": func() []string { return store.MergeMethods },
+	"launchStatus": launchStatus,
+	"short": func(sha string) string {
+		if len(sha) > 7 {
+			return sha[:7]
+		}
+		return sha
+	},
 	"runState":     func(s string) string { return label(runLabels, s) },
 	"agent":        agentName,
 	"status":       ticketStatus,
@@ -138,4 +145,23 @@ func clock(unix int64) string {
 		return "—"
 	}
 	return time.Unix(unix, 0).Format("02/01 15:04")
+}
+
+// launchStatus dit où en est la fiche de lancement d'un projet.
+func launchStatus(p store.Project) string {
+	switch p.LaunchState {
+	case "running":
+		return "en cours d'écriture par l'Éclaireur"
+	case "failed":
+		return "l'Éclaireur a échoué"
+	case "done":
+		if p.LaunchUpdatedAt.IsZero() {
+			return "écrite"
+		}
+		return "écrite " + when(p.LaunchUpdatedAt)
+	}
+	if p.LaunchSheet != "" {
+		return "à réécrire, l'Éclaireur va s'en charger"
+	}
+	return "pas encore écrite, l'Éclaireur va s'en charger"
 }

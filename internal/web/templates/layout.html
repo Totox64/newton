@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/newton.css">
 </head>
 <body data-version="{{.Version}}" data-path="{{.Path}}">
+{{if .Test}}<p class="test-banner" role="note">Instance de test — aucun vrai abonnement, aucun dépôt GitHub, données effacées à l'arrêt.</p>{{end}}
 <header class="bar">
   <a class="brand" href="/">Newton</a>
   <nav aria-label="Navigation principale">
@@ -14,6 +15,7 @@
     <a class="tab{{if eq .Active "projets"}} on{{end}}" href="/projets">Projets</a>
   </nav>
   <span class="grow"></span>
+  {{if .Newer}}<a class="update" href="/reglages#version" title="Une version plus récente de Newton est sur main">⬆ nouvelle version</a>{{end}}
   <a class="sub {{.Sub.Class}}" href="/reglages" title="{{.Sub.Title}}"><span class="dot" aria-hidden="true"></span>{{.Sub.Label}}</a>
   <a class="gear{{if eq .Active "reglages"}} on{{end}}" href="/reglages" title="Réglages" aria-label="Réglages">⚙</a>
 </header>

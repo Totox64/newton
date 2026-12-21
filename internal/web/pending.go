@@ -18,6 +18,8 @@ type chrome struct {
 	Path         string // adresse à relire pour mettre la page à jour
 	Keep         bool   // la page porte un message ou une saisie à garder : la mise à jour n'y touche pas
 	Sub          subView
+	Test         bool   // instance de test
+	Newer        string // commit plus récent sur main, "" si à jour
 }
 
 // subView est l'état de l'abonnement montré dans la barre.
@@ -90,7 +92,10 @@ func (s *server) pending() ([]pendingItem, error) {
 
 // frame prépare la barre du haut d'une page et rend aussi la liste de ce qui attend l'utilisateur.
 func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, error) {
-	c := chrome{Title: title, Error: errMsg, Active: active, Keep: errMsg != ""}
+	c := chrome{Title: title, Error: errMsg, Active: active, Keep: errMsg != "", Test: s.d.Test}
+	if s.d.Update != nil {
+		c.Newer = s.d.Update()
+	}
 	// Lue avant le reste : au pire la page se rafraîchit une fois de trop, jamais une fois de moins.
 	version, err := s.d.Store.Changes()
 	if err != nil {

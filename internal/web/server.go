@@ -25,6 +25,7 @@ type Engine interface {
 	SendBack(ticketID int64, comment string) error
 	Retry(ticketID int64) error
 	AllowCIFiles(ticketID int64) error
+	RedoLaunchSheet(projectID int64) error
 	SetMergeMethod(projectID int64, method string) error
 	SetPaused(ticketID int64, paused bool) error
 	SetTicketAutonomous(ticketID int64, mode string) error
@@ -42,6 +43,15 @@ type Deps struct {
 	DataDir string
 	// Clone clone un dépôt dans dir et renvoie sa branche par défaut.
 	Clone func(ctx context.Context, remoteURL, dir string) (defaultBranch string, err error)
+	// DockerSock est le socket du Docker réservé aux agents.
+	DockerSock string
+	// Test : instance de test (bandeau, dépôts locaux seulement, copiés dans les données avant usage).
+	Test bool
+	// Mirror copie un dépôt local en dépôt nu (instance de test).
+	Mirror func(ctx context.Context, src, dst string) error
+	// Version : commit de l'exécutable ("" si inconnu). Update rend le commit plus récent sur main, "" sinon.
+	Version string
+	Update  func() string
 }
 
 //go:embed templates/*.html
@@ -76,6 +86,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /projets/{id}/tickets", s.addTicket)
 	mux.HandleFunc("POST /projets/{id}/autonome", s.projectAutonomous)
 	mux.HandleFunc("POST /projets/{id}/fusion", s.mergeMethod)
+	mux.HandleFunc("POST /projets/{id}/fiche", s.redoLaunchSheet)
 	mux.HandleFunc("GET /tickets/{id}", s.ticket)
 	mux.HandleFunc("GET /tickets/{id}/etat", s.ticketState)
 	mux.HandleFunc("GET /tickets/{id}/journal", s.journal)

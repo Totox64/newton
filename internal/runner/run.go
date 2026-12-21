@@ -45,6 +45,9 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 	}
 	res, parseErr := ParseStream(stdout)
 	waitErr := cmd.Wait()
+	// Rien de ce que l'agent a lancé ne lui survit : son groupe de processus, puis tout ce qui porte son marqueur.
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	KillMarked(s.Mark)
 
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return res, fmt.Errorf("%w (%s)", ErrTimeout, timeout)

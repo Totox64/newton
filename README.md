@@ -4,10 +4,10 @@ Newton est un orchestrateur local qui fait développer des applications par des 
 Chaque demande (feature ou bug) est un ticket, que des agents spécialisés font avancer d'étape en étape.
 Tu réponds à leurs questions et tu valides aux points d'arrêt.
 
-État actuel : socle 4a. Un ticket créé dans le Backlog avance tout seul de la spécification jusqu'à la fusion :
-six agents (Analyste, Designer, Architecte, Développeur, Relecteur, Testeur) le portent jusqu'à la recette,
-puis Newton pousse la branche, ouvre la pull request, suit la CI et fusionne. L'Éclaireur, les ports par ticket,
-le Docker réservé aux agents, l'instance de test et l'avis de mise à jour arrivent avec le socle 4b.
+État actuel : socle 4b, fin de l'étape 1. Un ticket créé dans le Backlog avance tout seul de la spécification jusqu'à
+la fusion : six agents (Analyste, Designer, Architecte, Développeur, Relecteur, Testeur) le portent jusqu'à la recette,
+puis Newton pousse la branche, ouvre la pull request, suit la CI et fusionne. L'Éclaireur écrit la fiche de lancement
+de chaque projet ; chaque ticket a ses ports, et rien de ce qu'un agent lance ne lui survit.
 
 ## Prérequis
 
@@ -16,6 +16,7 @@ le Docker réservé aux agents, l'instance de test et l'avis de mise à jour arr
 - le CLI `claude` (Claude Code)
 - le CLI `gh` (GitHub), connecté au compte qui peut pousser sur les dépôts des projets (`gh auth status`)
 - Linux
+- pour donner Docker aux agents (facultatif) : Docker et `sudo apt install uidmap slirp4netns`, voir plus bas
 
 ## Lancer
 
@@ -32,12 +33,14 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 | `--addr` | `NEWTON_ADDR` | `127.0.0.1:7777` |
 | | `NEWTON_CLAUDE_BIN` | `claude` |
 | | `NEWTON_GH_BIN` | `gh` |
+| | `NEWTON_DOCKER_SOCK` | `$XDG_RUNTIME_DIR/newton-docker.sock` |
+| `--test` | | instance de test, voir plus bas |
 
 ## Premier usage
 
 1. Générer un token d'abonnement dans un terminal : `claude setup-token` (valable un an).
 2. Dans « Réglages », ajouter l'abonnement avec ce token, puis cliquer « Tester ».
-3. Sur la page d'accueil, ajouter un projet par l'adresse de son dépôt.
+3. Sur la page d'accueil, ajouter un projet par l'adresse de son dépôt. L'Éclaireur écrit sa fiche de lancement.
 4. Créer un ticket. Il démarre tout seul.
 
 ## Ce que fait un ticket
@@ -94,11 +97,42 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 Au premier démarrage en socle 4a, les tickets que le socle 3/4 a laissés à l'étape « Intégration » sont poussés,
 ouverts en PR et fusionnés automatiquement. Le CLI `gh` doit donc être installé et connecté avant de démarrer.
 
-### Limite connue jusqu'au socle 4b
+### Fiche de lancement, ports, et ce que Newton arrête
 
-Les agents ne sont pas encore isolés (bac à sable Docker du socle 4b). En attendant, un agent peut appeler
-l'interface locale de Newton, y compris l'autorisation des fichiers de CI (`POST /tickets/{id}/autoriser-ci`) qui
-devrait revenir à l'utilisateur seul, et lire `newton.db`, qui contient les tokens des abonnements.
+- **Éclaireur** (Haiku) : à l'ajout d'un projet, et pour chaque projet qui n'en a pas, il explore le dépôt et écrit
+  la fiche de lancement : prérequis, démarrage, tests, vérification, et « À demander » pour ce qui manque (un secret,
+  un accès). Il ne pose pas de question. La fiche est sur le Kanban, avec « Refaire la fiche ». Le Développeur et
+  le Testeur la reçoivent ; le Testeur la corrige quand elle ne marche plus. L'Éclaireur compte dans les 2 agents.
+- **Ports** : chaque ticket reçoit 10 ports entre 20000 et 29999, libres sur la machine et propres au ticket,
+  donnés aux agents (`NEWTON_PORTS=20000-20009` et dans la consigne). Ils sont gardés jusqu'à la fin du ticket.
+- **Rien ne survit à une exécution** : à la fin de chaque agent, réussite, échec ou délai dépassé, Newton arrête
+  son groupe de processus, puis tout processus qui porte son marqueur (`NEWTON_RUN`), même détaché (`setsid`, `nohup`,
+  un navigateur), puis supprime les conteneurs et réseaux Docker qu'il a créés.
+
+### Docker réservé aux agents
+
+Les agents n'ont pas ton Docker. Ils ont un second démon Docker, sans droits administrateur, lancé par un service
+systemd de ton utilisateur, avec son socket et ses données à lui (`~/.local/share/newton-docker`) :
+
+```bash
+sudo apt install uidmap slirp4netns   # une fois
+scripts/docker-agents.sh install       # écrit et démarre le service newton-docker
+scripts/docker-agents.sh status
+scripts/docker-agents.sh uninstall     # --purge supprime aussi ses images
+```
+
+Le script ne touche ni à ton Docker, ni à ton contexte `docker`, ni à `~/.docker`. Chaque exécution d'agent reçoit
+`DOCKER_HOST` vers un proxy qui lui est propre : il relaie vers le Docker réservé et note ce que l'agent crée, pour le
+supprimer à la fin. Sans Docker réservé, l'agent reçoit une erreur, jamais ton Docker. Les réglages disent s'il répond.
+
+### Ce qui protège Newton des agents, et ce qui ne le protège pas
+
+- Les outils de fichiers des agents (Read, Edit, Write, Glob, Grep) n'ont accès ni à `newton.db` (qui contient les
+  tokens), ni à `subs/`, ni aux identifiants Docker : Newton passe à chaque agent des règles `permissions.deny`.
+- **Limite** : un agent tourne sous ton compte. Par une commande Bash, il peut encore lire `newton.db`, appeler Newton
+  sur 127.0.0.1 (par exemple autoriser lui-même ses fichiers de CI, `POST /tickets/{id}/autoriser-ci`), ou viser `/var/run/docker.sock` si tu es dans le groupe `docker`. Seul un isolement par utilisateur
+  ou par conteneur règle cela ; c'est une étape à venir. Le bac à sable de Claude Code n'est pas utilisé : sous Linux,
+  chaque commande y a son propre `localhost` (un Testeur ne joindrait plus le serveur qu'il vient de démarrer).
 
 ### Les deux interdits des agents
 
@@ -117,10 +151,10 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 |---|---|
 | À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, fichiers de CI modifiés à autoriser, tickets arrêtés. La liste à gauche, le détail et la réponse à droite. C'est l'accueil dès qu'il y a quelque chose à traiter. |
 | Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. C'est l'accueil quand rien ne t'attend. |
-| Kanban d'un projet | Une colonne par étape, une carte par ticket avec son état. On y crée les tickets et on y règle le mode autonome par défaut et la méthode de fusion. La marque « sans CI » y apparaît si le projet n'a pas de CI. |
+| Kanban d'un projet | Une colonne par étape, une carte par ticket avec son état. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. La marque « sans CI » y apparaît si le projet n'a pas de CI. |
 | Fiche d'un ticket | Les six parties en onglets, ouverte sur l'étape en cours. L'interrupteur « Autonome », le journal, et le menu « ⋯ » (pause, passer en premier, annuler). |
 | Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
-| Réglages (icône ⚙) | Les abonnements et leur quota. |
+| Réglages (icône ⚙) | Les abonnements et leur quota, l'état du Docker réservé, la version en service. |
 
 Les pages se mettent à jour seules, environ toutes les 2 secondes, sans jamais écraser un texte en cours de saisie.
 Les parties écrites par les agents sont du Markdown : Newton l'affiche sans exécuter de HTML ni charger d'image extérieure.
@@ -136,18 +170,35 @@ Tout est dans le dossier de données, lisible par toi seul :
 | `repos/<projet>/` | Clone du dépôt, propre à Newton |
 | `worktrees/<projet>/<ticket>/` | Worktree de chaque ticket |
 | `pieces/<ticket>/` | Maquettes et captures d'écran du ticket |
+| `agent-settings.json` | Règles d'accès passées aux agents |
+| `docker-config/` | Configuration Docker vide donnée aux agents |
 
 Newton écrit son journal (erreurs du moteur, échecs de `gh` ou de git) sur la sortie d'erreur.
+
+## Mise à jour
+
+`make build` inscrit dans l'exécutable son commit et le dossier du dépôt. Toutes les 15 minutes, Newton compare avec
+`main` du dépôt distant (`git ls-remote`, sans rien modifier). Si `main` contient des commits absents de l'exécutable,
+la barre affiche « ⬆ nouvelle version », et les réglages donnent la commande : `git pull && make build`, puis
+redémarrer Newton.
 
 ## Développement
 
 ```bash
 make test   # tests
 make lint   # formatage (gofmt) et analyse statique (go vet)
-make check  # lint, tests et construction : ce que lance la CI
+make check  # lint, tests, test des scripts et construction : ce que lance la CI
+make essai  # instance de test
 ```
 
 Les tests n'appellent jamais le vrai CLI : ils utilisent `cmd/fakeclaude`.
+
+**Instance de test** (`make essai`, ou `./bin/newton serve --test`) : sur `127.0.0.1:7778`, dans un dossier de données
+temporaire effacé à l'arrêt, avec le faux CLI (`bin/fakeclaude`) et un abonnement « essai ». Tous les agents réussissent
+et le Développeur commite un fichier. Elle refuse les dépôts qui ne sont pas locaux, le dossier de données réel, et tout dossier de données dont un projet
+pointe ailleurs que dans ce dossier. Un dépôt local ajouté est d'abord copié dans ses données : les fusions vont dans
+cette copie, jamais dans le dépôt donné. Elle n'appelle jamais `gh` et ignore `NEWTON_DATA`.
+Un bandeau rayé la distingue de l'instance réelle. Pour recetter un ticket de Newton sans toucher à ton instance.
 La CI du dépôt (GitHub Actions, `.github/workflows/ci.yml`) lance le lint, les tests avec le détecteur de
 concurrence et la construction, à chaque push sur `main` et sur chaque pull request.
 

@@ -1,0 +1,2 @@
+{"type": "system", "subtype": "init", "session_id": "essai-relecteur"}
+{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "structured_output": {"status": "done", "section": "## Revue\n\nRien à redire (scénario de test).", "verdict": "ok"}, "session_id": "essai-relecteur", "duration_ms": 500, "total_cost_usd": 0, "usage": {"input_tokens": 0, "output_tokens": 0}}

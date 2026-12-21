@@ -20,6 +20,7 @@ type Brief struct {
 	QA        []store.Question  // questions auxquelles l'utilisateur a déjà répondu
 	PiecesDir string            // dossier des pièces jointes du ticket
 
+	LaunchSheet  string   // Développeur et Testeur : fiche de lancement du projet
 	TouchedTests []string // Relecteur : tests existants modifiés ou supprimés par le ticket
 	FixBase      string   // Relecteur d'un correctif de CI : commit à partir duquel relire
 	FixFiles     []string // Relecteur d'un correctif de CI : fichiers du ticket, seuls à relire
@@ -86,6 +87,13 @@ func BuildPrompt(b Brief) string {
 	if t.Feedback != "" {
 		fmt.Fprintf(&s, "\n# %s\n\n%s\n", feedbackTitle(t.FeedbackFrom), t.Feedback)
 	}
+	if b.Agent == "developpeur" || b.Agent == "testeur" {
+		if b.LaunchSheet != "" {
+			fmt.Fprintf(&s, "\n# Fiche de lancement du projet\n\n%s\n", b.LaunchSheet)
+		} else {
+			s.WriteString("\nLa fiche de lancement n'est pas encore écrite : trouve comment démarrer et tester le projet.\n")
+		}
+	}
 	if len(b.TouchedTests) > 0 {
 		s.WriteString("\n# Tests existants modifiés ou supprimés — justifie chacun par la spec\n\n")
 		s.WriteString("Cite chaque chemin ci-dessous dans ta revue avec sa justification. Un cas sans justification est une remarque bloquante.\n\n")
@@ -103,6 +111,9 @@ func BuildPrompt(b Brief) string {
 		}
 		s.WriteString(" La recette n'est pas refaite.\n")
 	}
+	if t.PortBase != 0 {
+		fmt.Fprintf(&s, "\nPorts réservés à ce ticket : %d à %d. N'en utilise pas d'autres.\n", t.PortBase, t.PortBase+9)
+	}
 	fmt.Fprintf(&s, "\nDossier des pièces du ticket (maquettes, captures) : %s\n", b.PiecesDir)
 	fmt.Fprintf(&s, "Ta partie à rendre : « %s »\n", workflow.PartOf(b.Agent))
 	return s.String()
@@ -116,6 +127,7 @@ func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
 		Question  string `json:"question"`
 		TouchesUI bool   `json:"touches_ui"`
 		Verdict   string `json:"verdict"`
+		Launch    string `json:"launch_sheet"`
 	}
 	if len(raw) == 0 || string(raw) == "null" {
 		return workflow.Outcome{}, errors.New("aucun résultat structuré")
@@ -123,5 +135,5 @@ func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
 	if err := json.Unmarshal(raw, &o); err != nil {
 		return workflow.Outcome{}, errors.New("résultat structuré illisible")
 	}
-	return workflow.Outcome{Status: o.Status, Section: o.Section, Question: o.Question, TouchesUI: o.TouchesUI, Verdict: o.Verdict}, nil
+	return workflow.Outcome{Status: o.Status, Section: o.Section, Question: o.Question, TouchesUI: o.TouchesUI, Verdict: o.Verdict, LaunchSheet: o.Launch}, nil
 }

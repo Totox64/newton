@@ -117,3 +117,32 @@ func TestSixAgents(t *testing.T) {
 		t.Fatal(schema.Required)
 	}
 }
+
+func TestEclaireurDefinition(t *testing.T) {
+	d, err := agents.Get("eclaireur")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(d.Tools, "Write") || slices.Contains(d.Tools, "Edit") || !slices.Contains(d.Tools, "Bash") {
+		t.Fatalf("%v", d.Tools)
+	}
+	for _, want := range []string{"## Démarrer", "## Tester", "## À demander", "NEWTON_PORTS"} {
+		if !strings.Contains(d.Prompt, want) {
+			t.Errorf("%q absent des consignes", want)
+		}
+	}
+	if err := agents.CheckModel("eclaireur", agents.DefaultModel("eclaireur", "")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSchemaHasLaunchSheet(t *testing.T) {
+	var s struct {
+		Properties map[string]any `json:"properties"`
+		Required   []string       `json:"required"`
+	}
+	json.Unmarshal([]byte(agents.Schema), &s)
+	if _, ok := s.Properties["launch_sheet"]; !ok || slices.Contains(s.Required, "launch_sheet") {
+		t.Fatal(s)
+	}
+}

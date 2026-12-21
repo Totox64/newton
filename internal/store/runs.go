@@ -8,6 +8,7 @@ import (
 // Run est une exécution d'agent sur un ticket.
 type Run struct {
 	ID, TicketID, SubscriptionID                                                int64
+	ProjectID                                                                   int64 // TicketID vaut 0 pour une exécution de projet (Éclaireur)
 	Agent, Model, SessionID, Status, Error                                      string
 	Verdict                                                                     string // Relecteur et Testeur : "ok" ou "retour"
 	DurationMS, InputTokens, OutputTokens, CacheReadTokens, CacheCreationTokens int64
@@ -22,13 +23,13 @@ type RunOutcome struct {
 	CostUSD                                                                     float64
 }
 
-const runCols = `id, ticket_id, subscription_id, agent, model, session_id, status, error,
+const runCols = `id, COALESCE(ticket_id, 0), project_id, subscription_id, agent, model, session_id, status, error,
 	duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, started_at, ended_at, verdict`
 
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var r Run
 	var started, ended string
-	err := row.Scan(&r.ID, &r.TicketID, &r.SubscriptionID, &r.Agent, &r.Model, &r.SessionID, &r.Status, &r.Error,
+	err := row.Scan(&r.ID, &r.TicketID, &r.ProjectID, &r.SubscriptionID, &r.Agent, &r.Model, &r.SessionID, &r.Status, &r.Error,
 		&r.DurationMS, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.CostUSD,
 		&started, &ended, &r.Verdict)
 	// Une date illisible reste nulle : elle ne doit pas empêcher de lire l'exécution.
@@ -39,8 +40,19 @@ func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 
 // StartRun enregistre une exécution qui démarre.
 func (s *Store) StartRun(ticketID, subscriptionID int64, agent, model string) (Run, error) {
-	res, err := s.db.Exec(`INSERT INTO runs (ticket_id, subscription_id, agent, model, status, started_at)
-		VALUES (?, ?, ?, ?, 'running', ?)`, ticketID, subscriptionID, agent, model, now())
+	res, err := s.db.Exec(`INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at)
+		VALUES (?, (SELECT project_id FROM tickets WHERE id = ?), ?, ?, ?, 'running', ?)`, ticketID, ticketID, subscriptionID, agent, model, now())
+	if err != nil {
+		return Run{}, mapErr(err)
+	}
+	id, _ := res.LastInsertId()
+	return s.Run(id)
+}
+
+// StartProjectRun enregistre une exécution rattachée à un projet et à aucun ticket (Éclaireur).
+func (s *Store) StartProjectRun(projectID, subscriptionID int64, agent, model string) (Run, error) {
+	res, err := s.db.Exec(`INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at)
+		VALUES (NULL, ?, ?, ?, ?, 'running', ?)`, projectID, subscriptionID, agent, model, now())
 	if err != nil {
 		return Run{}, mapErr(err)
 	}
@@ -89,6 +101,9 @@ func (s *Store) InterruptRunning() (int, error) {
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(`UPDATE tickets SET state = 'idle' WHERE state = 'running'`); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(`UPDATE projects SET launch_state = '' WHERE launch_state = 'running'`); err != nil {
 		return 0, err
 	}
 	res, err := tx.Exec(`UPDATE runs SET status = 'interrupted', ended_at = ? WHERE status = 'running'`, now())

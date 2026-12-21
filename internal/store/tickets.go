@@ -35,11 +35,12 @@ type Ticket struct {
 	PushedSHA   string // dernier commit poussé par Newton sur la branche du ticket
 
 	CleanupTries int // essais ratés du nettoyage distant (PR, branche distante) d'un ticket annulé ou terminé
+	PortBase     int // premier port de la plage réservée au ticket, 0 si aucune
 }
 
 const ticketCols = `id, project_id, kind, title, description, step, state, branch, error,
 	agent, autonomous, paused, archived, touches_ui, returns, retries, position, feedback, feedback_from,
-	pr_number, pr_url, ci_since, ci_fix, fix_base, ci_failures, ci_signature, ci_pending, ci_approved, pushed_sha, cleanup_tries`
+	pr_number, pr_url, ci_since, ci_fix, fix_base, ci_failures, ci_signature, ci_pending, ci_approved, pushed_sha, cleanup_tries, port_base`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -48,7 +49,7 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	)
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
-		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries)
+		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -109,6 +110,24 @@ func (s *Store) InIntegration() ([]Ticket, error) {
 	return s.tickets(`SELECT ` + ticketCols + ` FROM tickets WHERE archived = 0 AND step = 'integration' ORDER BY id`)
 }
 
+// PortsInUse rend les premiers ports des plages tenues par les tickets ni annulés ni terminés.
+func (s *Store) PortsInUse() (map[int]bool, error) {
+	rows, err := s.db.Query(`SELECT port_base FROM tickets WHERE archived = 0 AND step != 'termine' AND port_base != 0`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int]bool{}
+	for rows.Next() {
+		var p int
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out[p] = true
+	}
+	return out, rows.Err()
+}
+
 // Claim passe le ticket à l'état "running" si son état courant est dans from.
 // Une seule requête : deux appels simultanés ne peuvent pas réussir tous les deux.
 func (s *Store) Claim(id int64, from ...string) (bool, error) {
@@ -151,11 +170,11 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 	if _, err := tx.Exec(`UPDATE tickets SET step = ?, state = ?, branch = ?, error = ?, agent = ?, autonomous = ?,
 		paused = ?, archived = ?, touches_ui = ?, returns = ?, retries = ?, position = ?, feedback = ?, feedback_from = ?,
 		pr_number = ?, pr_url = ?, ci_since = ?, ci_fix = ?, fix_base = ?, ci_failures = ?, ci_signature = ?,
-		ci_pending = ?, ci_approved = ?, pushed_sha = ?, cleanup_tries = ? WHERE id = ?`,
+		ci_pending = ?, ci_approved = ?, pushed_sha = ?, cleanup_tries = ?, port_base = ? WHERE id = ?`,
 		t.Step, t.State, t.Branch, t.Error, t.Agent, auto,
 		t.Paused, t.Archived, t.TouchesUI, t.Returns, t.Retries, t.Position, t.Feedback, t.FeedbackFrom,
 		t.PRNumber, t.PRURL, t.CISince, t.CIFix, t.FixBase, t.CIFailures, t.CISignature,
-		t.CIPending, t.CIApproved, t.PushedSHA, t.CleanupTries, id); err != nil {
+		t.CIPending, t.CIApproved, t.PushedSHA, t.CleanupTries, t.PortBase, id); err != nil {
 		return Ticket{}, err
 	}
 	return t, tx.Commit()

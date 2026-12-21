@@ -120,7 +120,7 @@ func TestMigration004(t *testing.T) {
 	defer s.Close()
 	var v int
 	s.db.QueryRow(`PRAGMA user_version`).Scan(&v)
-	if v != 4 {
+	if v != len(migrations) {
 		t.Fatal("version", v)
 	}
 	if tk, _ := s.Ticket(1); tk.CleanupTries != 0 {
@@ -129,5 +129,56 @@ func TestMigration004(t *testing.T) {
 	s.UpdateTicket(1, func(x *Ticket) { x.CleanupTries = 3 })
 	if tk, _ := s.Ticket(1); tk.CleanupTries != 3 {
 		t.Fatalf("%+v", tk)
+	}
+}
+
+// La table des exécutions est reconstruite (ticket facultatif) sans rien perdre ni casser les questions.
+func TestMigration005KeepsRuns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:4] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version = 4`)
+	db.Exec(`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`)
+	db.Exec(`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('q','u','main','x')`)
+	db.Exec(`INSERT INTO subscriptions (name, token, created_at) VALUES ('a','tok','x')`)
+	db.Exec(`INSERT INTO tickets (project_id, kind, title, description, created_at) VALUES (2,'bug','t','d','x')`)
+	if _, err := db.Exec(`INSERT INTO runs (ticket_id, subscription_id, agent, model, status, cost_usd, verdict, started_at)
+		VALUES (1, 1, 'testeur', 'sonnet', 'done', 0.5, 'ok', '2026-12-20T10:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Exec(`INSERT INTO questions (ticket_id, run_id, text, asked_at) VALUES (1, 1, 'Q ?', 'x')`)
+	db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	r, err := s.Run(1)
+	if err != nil || r.TicketID != 1 || r.ProjectID != 2 || r.CostUSD != 0.5 || r.Verdict != "ok" || r.Agent != "testeur" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if q, found, err := s.QuestionByRun(1); err != nil || !found || q.Text != "Q ?" {
+		t.Fatal(q, found, err)
+	}
+	rows, _ := s.db.Query(`PRAGMA foreign_key_check`)
+	if rows.Next() {
+		t.Fatal("clé étrangère cassée après la migration")
+	}
+	rows.Close()
+	var fk int
+	s.db.QueryRow(`PRAGMA foreign_keys`).Scan(&fk)
+	if fk != 1 {
+		t.Fatal("clés étrangères non réactivées")
+	}
+	if p, _ := s.Project(1); p.LaunchState != "" || p.LaunchSheet != "" {
+		t.Fatalf("%+v", p)
 	}
 }

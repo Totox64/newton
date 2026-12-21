@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -53,6 +54,7 @@ func (f *fakeEngine) Answer(id int64, a string) error { return f.log("Answer %d 
 func (f *fakeEngine) Validate(id int64) error         { return f.log("Validate %d", id) }
 func (f *fakeEngine) Retry(id int64) error            { return f.log("Retry %d", id) }
 func (f *fakeEngine) AllowCIFiles(id int64) error     { return f.log("AllowCIFiles %d", id) }
+func (f *fakeEngine) RedoLaunchSheet(id int64) error  { return f.log("RedoLaunchSheet %d", id) }
 func (f *fakeEngine) SetMergeMethod(id int64, m string) error {
 	return f.log("SetMergeMethod %d %s", id, m)
 }
@@ -363,6 +365,36 @@ func TestRejectsForeignHost(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		if rec.Code != want {
 			t.Errorf("%s: %d", host, rec.Code)
+		}
+	}
+}
+
+func TestSettingsShowsDocker(t *testing.T) {
+	h, _, _, _ := app(t)
+	b := do(h, "GET", "/reglages", nil).Body.String()
+	if !strings.Contains(b, "Docker réservé aux agents") || !strings.Contains(b, "scripts/docker-agents.sh install") {
+		t.Fatal("état du Docker réservé absent")
+	}
+}
+
+func TestBarShowsUpdate(t *testing.T) {
+	data := t.TempDir()
+	s, _ := store.Open(filepath.Join(data, "newton.db"))
+	t.Cleanup(func() { s.Close() })
+	newer := ""
+	h := web.New(web.Deps{Store: s, Engine: &fakeEngine{data: data}, DataDir: data, Version: "1234567abcdef",
+		Update: func() string { return newer }})
+	if b := do(h, "GET", "/projets", nil).Body.String(); strings.Contains(b, "nouvelle version") {
+		t.Fatal("avis sans nouvelle version")
+	}
+	newer = "89abcdef0123"
+	if b := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(b, "nouvelle version") || !strings.Contains(b, `href="/reglages#version"`) {
+		t.Fatal("avis absent de la barre")
+	}
+	b := html.UnescapeString(do(h, "GET", "/reglages", nil).Body.String())
+	for _, want := range []string{"1234567", "89abcde", "git pull && make build", `id="version"`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("%q absent des réglages", want)
 		}
 	}
 }
