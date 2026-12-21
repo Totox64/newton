@@ -31,6 +31,9 @@ const (
 	LabelRun  = "newton.run"
 )
 
+// build repère la construction d'une image.
+var build = regexp.MustCompile(`^(?:/v[0-9.]+)?/build$`)
+
 // requestTimeout borne chaque requête de nettoyage : une suppression lente n'empêche pas les suivantes.
 var requestTimeout = 30 * time.Second
 
@@ -48,6 +51,7 @@ type Proxy struct {
 	ln     net.Listener
 
 	labels  map[string]string // étiquettes ajoutées aux créations
+	cgroup  string            // groupe parent imposé aux conteneurs et aux constructions d'image, vide pour aucun
 	pending sync.WaitGroup    // créations en cours dans le démon
 
 	mu         sync.Mutex
@@ -72,6 +76,20 @@ func Start(socketPath, daemonSock string) (*Proxy, error) {
 // StartLabeled est Start, avec des étiquettes ajoutées à tout conteneur, réseau et volume créé. À la fermeture,
 // ce qui porte l'étiquette newton.run est supprimé, même si sa création n'a fini qu'après la fin de l'exécution.
 func StartLabeled(socketPath, daemonSock string, labels map[string]string) (*Proxy, error) {
+	return StartWith(socketPath, daemonSock, Options{Labels: labels})
+}
+
+// Options règle un proxy.
+type Options struct {
+	Labels map[string]string // étiquettes ajoutées à tout ce qui est créé
+	// CgroupParent : groupe de processus (slice systemd) imposé à tout conteneur créé et à toute construction
+	// d'image, quoi que demande l'agent. Vide : rien n'est imposé.
+	CgroupParent string
+}
+
+// StartWith est StartLabeled avec toutes les options.
+func StartWith(socketPath, daemonSock string, o Options) (*Proxy, error) {
+	labels := o.Labels
 	os.Remove(socketPath)
 	ln, err := net.Listen("unix", socketPath)
 	if err != nil {
@@ -81,7 +99,7 @@ func StartLabeled(socketPath, daemonSock string, labels map[string]string) (*Pro
 		ln.Close()
 		return nil, fmt.Errorf("proxy Docker : %w", err)
 	}
-	p := &Proxy{path: socketPath, daemon: daemonSock, ln: ln, labels: labels}
+	p := &Proxy{path: socketPath, daemon: daemonSock, ln: ln, labels: labels, cgroup: o.CgroupParent}
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL.Scheme, r.Out.URL.Host, r.Out.Host = "http", "docker", "docker"
@@ -111,6 +129,11 @@ func unavailable(w http.ResponseWriter, _ *http.Request, _ error) {
 // handler enveloppe le relais : les créations reçoivent les étiquettes, et sont suivies jusqu'à la réponse du démon.
 func (p *Proxy) handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && p.cgroup != "" && build.MatchString(r.URL.Path) {
+			q := r.URL.Query()
+			q.Set("cgroupparent", p.cgroup)
+			r.URL.RawQuery = q.Encode()
+		}
 		if r.Method != http.MethodPost || !created.MatchString(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
@@ -124,8 +147,12 @@ func (p *Proxy) handler(next http.Handler) http.Handler {
 		p.pending.Add(1)
 		p.mu.Unlock()
 		defer p.pending.Done()
-		if len(p.labels) > 0 {
-			addLabels(r, p.labels)
+		cgroup := ""
+		if p.cgroup != "" && strings.HasSuffix(r.URL.Path, "/containers/create") {
+			cgroup = p.cgroup
+		}
+		if len(p.labels) > 0 || cgroup != "" {
+			rewriteCreate(r, p.labels, cgroup)
 		}
 		// Le démon finit sa création même si l'agent coupe sa requête : Close l'attend, puis la supprime.
 		next.ServeHTTP(noNotify{w}, r.WithContext(context.WithoutCancel(r.Context())))
@@ -137,9 +164,10 @@ type noNotify struct{ http.ResponseWriter }
 
 func (n noNotify) Unwrap() http.ResponseWriter { return n.ResponseWriter }
 
-// addLabels ajoute labels au champ Labels du corps JSON de la requête, en gardant ceux de l'agent.
+// rewriteCreate ajoute labels au champ Labels du corps JSON de la requête, en gardant ceux de l'agent, et impose
+// cgroup (s'il n'est pas vide) comme HostConfig.CgroupParent, écrasant la valeur de l'agent.
 // Un corps illisible ou trop gros est relayé tel quel.
-func addLabels(r *http.Request, labels map[string]string) {
+func rewriteCreate(r *http.Request, labels map[string]string, cgroup string) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxCreateBody+1))
 	r.Body.Close()
 	set := func(b []byte) {
@@ -167,7 +195,20 @@ func addLabels(r *http.Request, labels map[string]string) {
 	for k, v := range labels {
 		own[k] = v
 	}
-	body["Labels"], _ = json.Marshal(own)
+	if len(labels) > 0 {
+		body["Labels"], _ = json.Marshal(own)
+	}
+	if cgroup != "" {
+		host := map[string]json.RawMessage{}
+		if h, ok := body["HostConfig"]; ok && string(h) != "null" {
+			if json.Unmarshal(h, &host) != nil {
+				set(raw)
+				return
+			}
+		}
+		host["CgroupParent"], _ = json.Marshal(cgroup)
+		body["HostConfig"], _ = json.Marshal(host)
+	}
 	out, err := json.Marshal(body)
 	if err != nil {
 		set(raw)
@@ -371,6 +412,24 @@ func Sweep(ctx context.Context, daemonSock, dataLabel, keepPrefix string) error 
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Info rend le pilote de cgroup du démon (« systemd » ou « cgroupfs ») et la version de cgroup (« 2 »).
+func Info(daemonSock string) (driver, cgroupVersion string, err error) {
+	c := &http.Client{Transport: &http.Transport{DialContext: dialer(daemonSock)}, Timeout: 3 * time.Second}
+	resp, err := c.Get("http://docker/info")
+	if err != nil {
+		return "", "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("info du démon : code %d", resp.StatusCode)
+	}
+	var v struct{ CgroupDriver, CgroupVersion string }
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&v); err != nil {
+		return "", "", err
+	}
+	return v.CgroupDriver, v.CgroupVersion, nil
 }
 
 // Available dit si le démon répond, en moins de 2 secondes.

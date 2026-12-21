@@ -101,7 +101,7 @@ func TestHelperProcess(t *testing.T) {
 // procs liste les processus de la slice et de ses sous-groupes (les scopes), un par ligne.
 func procs(m *Manager, slice string) string {
 	var out []string
-	filepath.WalkDir(filepath.Join(m.root, slicePath(slice)), func(path string, d os.DirEntry, err error) error {
+	filepath.WalkDir(filepath.Join(m.root, SlicePath(slice)), func(path string, d os.DirEntry, err error) error {
 		if err == nil && d.Name() == "cgroup.procs" {
 			if b, _ := os.ReadFile(path); len(bytes.TrimSpace(b)) > 0 {
 				out = append(out, strings.TrimSpace(string(b)))
@@ -237,7 +237,7 @@ func TestCapSharedBetweenRuns(t *testing.T) {
 }
 
 func memoryMax(m *Manager) string {
-	b, _ := os.ReadFile(filepath.Join(m.root, slicePath(m.instance), "memory.max"))
+	b, _ := os.ReadFile(filepath.Join(m.root, SlicePath(m.instance), "memory.max"))
 	return strings.TrimSpace(string(b))
 }
 
@@ -263,7 +263,7 @@ func TestCapApplyChangesLiveGroup(t *testing.T) {
 	if got := memoryMax(m); got != want(20) {
 		t.Fatalf("memory.max = %s après la baisse, attendu %s", got, want(20))
 	}
-	if cpu, err := os.ReadFile(filepath.Join(m.root, slicePath(m.instance), "cpu.max")); err != nil ||
+	if cpu, err := os.ReadFile(filepath.Join(m.root, SlicePath(m.instance), "cpu.max")); err != nil ||
 		!strings.HasPrefix(string(cpu), fmt.Sprintf("%d ", 50*st.NCPU*1000)) {
 		t.Fatalf("cpu.max = %q %v", cpu, err)
 	}

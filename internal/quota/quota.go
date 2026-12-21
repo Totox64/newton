@@ -92,9 +92,9 @@ func SliceName(procCgroup, dataDir string) string {
 	return strings.TrimSuffix(parent, ".slice") + "-" + h + ".slice"
 }
 
-// slicePath donne le chemin d'une slice sous la racine du gestionnaire utilisateur : systemd range
+// SlicePath donne le chemin d'une slice sous la racine du gestionnaire utilisateur : systemd range
 // newton-a-b.slice dans newton-a.slice, lui-même dans newton.slice.
-func slicePath(name string) string {
+func SlicePath(name string) string {
 	parts := strings.Split(strings.TrimSuffix(name, ".slice"), "-")
 	var out []string
 	for i := 1; i <= len(parts); i++ {
@@ -327,7 +327,7 @@ func (m *Manager) FinishRun(slice string) int {
 		return 0
 	}
 	n := 0
-	if b, err := os.ReadFile(filepath.Join(m.root, slicePath(slice), "memory.events")); err == nil {
+	if b, err := os.ReadFile(filepath.Join(m.root, SlicePath(slice), "memory.events")); err == nil {
 		n = parseOOMKills(string(b))
 	}
 	m.ctl("stop", slice)

@@ -63,11 +63,11 @@ func TestSliceName(t *testing.T) {
 }
 
 func TestSlicePath(t *testing.T) {
-	if got := slicePath("newton-abcd1234-r7-ef012345.slice"); got !=
+	if got := SlicePath("newton-abcd1234-r7-ef012345.slice"); got !=
 		"newton.slice/newton-abcd1234.slice/newton-abcd1234-r7.slice/newton-abcd1234-r7-ef012345.slice" {
 		t.Fatal(got)
 	}
-	if got := slicePath("newton-abcd1234.slice"); got != "newton.slice/newton-abcd1234.slice" {
+	if got := SlicePath("newton-abcd1234.slice"); got != "newton.slice/newton-abcd1234.slice" {
 		t.Fatal(got)
 	}
 }
@@ -237,7 +237,7 @@ func TestFinishRunReadsOOMThenStops(t *testing.T) {
 	m := New(o)
 	h := dirHash("/data/x")
 	slice := "newton-" + h + "-r7.slice"
-	dir := filepath.Join(o.Sysfs, "user.slice/user-1.slice/user@1.service", slicePath(slice))
+	dir := filepath.Join(o.Sysfs, "user.slice/user-1.slice/user@1.service", SlicePath(slice))
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "memory.events"), []byte("low 0\noom 2\noom_kill 2\n"), 0o644)
 	if n := m.FinishRun(slice); n != 2 {
