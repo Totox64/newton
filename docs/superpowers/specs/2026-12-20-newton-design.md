@@ -323,17 +323,31 @@ connaître le quota restant sans rien compter lui-même.
 
 - Quand un abonnement atteint sa limite, Newton note l'heure de
   réinitialisation et met l'exécution en pause.
-- Si un autre abonnement autorisé est disponible, l'exécution reprend dessus.
-  Sinon elle reprend automatiquement à la réinitialisation.
+- Une exécution coupée par le quota n'est pas un échec et ne compte pas dans les
+  tentatives. Au passage suivant, elle suit la règle d'un lancement (poids,
+  expiration, épuisement, arbitrage de rareté) : si un autre abonnement autorisé
+  est utilisable, elle reprend tout de suite dessus. Sinon elle attend, puis
+  reprend seule à la réinitialisation du premier abonnement qui se libère.
 - La reprise se fait sur la même session, pour ne pas recommencer le travail.
-  Le CLI prévoit la reprise sous un autre compte (`--allow-account-switch`) et
-  accepte un chemin de transcript pour `--resume`. Ce cas n'a pas pu être essayé
-  avec un seul abonnement : à vérifier à l'étape 2.
+  Le transcript reste dans le dossier de l'abonnement où la session est née. Sur
+  ce même abonnement, la reprise se fait par identifiant de session. Sur un autre,
+  elle se fait par le chemin du transcript, avec `--allow-account-switch`, et la
+  consigne « Reprends là où tu t'es arrêté. ».
+- **Repli.** Le changement de compte n'a pas été prouvé (voir section 17). Si la
+  reprise sous un autre abonnement se termine par une erreur du CLI autre qu'un
+  quota atteint, l'exécution refusée reste dans l'historique (état « refused »,
+  avec son message), sans échec ni tentative comptée, et l'agent repart aussitôt
+  sur le même abonnement avec une session neuve : consigne complète (fiche du
+  ticket), worktree dans son état courant. Ce repli n'a lieu qu'une fois par
+  coupure ; un transcript introuvable sous un autre abonnement mène directement à
+  la session neuve.
 
 ### Comptage
 
 Chaque exécution enregistre ses tokens, son coût, sa durée, son modèle, son
-abonnement, son projet et son ticket.
+abonnement, son projet et son ticket. Chaque morceau d'une session reprise sous un
+autre abonnement est une exécution distincte, comptée sur l'abonnement qui l'a
+fait tourner.
 
 ## 10. Ressources de la machine
 
@@ -598,7 +612,7 @@ Faits le 2026-12-20 sur la machine cible, CLI 2.1.353.
 | Isolation des skills | Vérifié. Un dossier de configuration vide ne charge que les skills natifs, aucun plugin personnel et aucun connecteur. |
 | Attente longue dans le hook | Vérifié. Une commande a attendu 11 minutes avant de passer, sans erreur ni coût en tokens pendant l'attente. |
 | Token d'abonnement avec dossier vide | Non essayé (il faut un token). Documenté comme supporté. |
-| Reprise sous un autre abonnement | Non essayé (il faut deux abonnements). |
+| Reprise sous un autre abonnement | Partiel (CLI 2.1.353, essai du 2026-12-21 avec deux dossiers de configuration vides, sans connexion). L'identifiant de session seul est refusé dans un autre dossier (`No conversation found with session ID`), avec ou sans `--allow-account-switch`. Le chemin du transcript est accepté et charge la session, avec le même identifiant. La suite s'écrit dans le fichier d'origine, sous l'abonnement où la session est née. **Non prouvé** : le contrôle du compte par le CLI quand la session a été commencée sous un autre abonnement (il faut deux abonnements réels). Newton couvre ce risque par un repli en session neuve (section 9). |
 | Comportement exact à la limite de quota | Non essayé (impossible à provoquer). |
 
 ## 18. Point d'attention hors technique

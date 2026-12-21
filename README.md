@@ -194,11 +194,27 @@ make essai  # instance de test
 Les tests n'appellent jamais le vrai CLI : ils utilisent `cmd/fakeclaude`.
 
 **Instance de test** (`make essai`, ou `./bin/newton serve --test`) : sur `127.0.0.1:7778`, dans un dossier de données
-temporaire effacé à l'arrêt, avec le faux CLI (`bin/fakeclaude`) et un abonnement « essai ». Tous les agents réussissent
+temporaire effacé à l'arrêt, avec le faux CLI (`bin/fakeclaude`) et deux abonnements, « essai » et « essai 2 ». Tous les agents réussissent
 et le Développeur commite un fichier. Elle refuse les dépôts qui ne sont pas locaux, le dossier de données réel, et tout dossier de données dont un projet
 pointe ailleurs que dans ce dossier. Un dépôt local ajouté est d'abord copié dans ses données : les fusions vont dans
 cette copie, jamais dans le dépôt donné. Elle n'appelle jamais `gh` et ignore `NEWTON_DATA`.
 Un bandeau rayé la distingue de l'instance réelle. Pour recetter un ticket de Newton sans toucher à ton instance.
+
+*Rejouer une bascule d'abonnement.* Le dossier de données est affiché au démarrage ; son sous-dossier `scenario/`
+accepte deux fichiers témoins, consommés à l'usage :
+
+- `touch <données>/scenario/coupure` : le prochain appel d'un agent de ticket est coupé par le quota (l'Éclaireur
+  n'est pas touché). Le fichier peut contenir le nombre de secondes avant la réinitialisation (120 par défaut), par
+  exemple `echo 60 > <données>/scenario/coupure`. Avec les deux abonnements autorisés, la reprise part aussitôt sur
+  « essai 2 », dans la même session (chemin du transcript et `--allow-account-switch`).
+- `touch <données>/scenario/refus` en plus : la reprise sous l'autre abonnement est refusée. Le journal du ticket montre
+  l'exécution refusée, puis une session neuve sur le même abonnement.
+- Sans autre abonnement : mets le poids d'« essai 2 » à 0 pour le projet (page du projet, « Abonnements »), puis pose
+  `coupure`. Le ticket attend la réinitialisation, puis reprend seul sur « essai », par identifiant de session.
+
+Chaque appel du faux CLI est enregistré dans `<données>/scenario/appels/<agent>.<n>.json` (arguments, dossier de
+configuration, token) : on y lit le chemin du transcript, `--allow-account-switch` et l'abonnement utilisé.
+Sans ces fichiers témoins, tous les agents réussissent.
 La CI du dépôt (GitHub Actions, `.github/workflows/ci.yml`) lance le lint, les tests avec le détecteur de
 concurrence et la construction, à chaque push sur `main` et sur chaque pull request.
 
