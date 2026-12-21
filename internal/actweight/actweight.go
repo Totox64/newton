@@ -1,0 +1,231 @@
+// Package actweight contient la règle des actions et de leur poids appris.
+// Elle est pure (sans base ni horloge) : l'écran d'un projet s'en sert pour lister ses actions.
+package actweight
+
+import (
+	"math"
+	"sort"
+	"strings"
+
+	"newton/internal/store"
+)
+
+const (
+	// Capacity est la capacité totale de la machine, en points.
+	Capacity = 10
+	// StartWeight est le poids d'une action sans mesure exploitable.
+	StartWeight = 3
+	// AgentWeight est le poids fixe d'un agent en cours d'exécution (défini, pas encore utilisé).
+	AgentWeight = 1
+	// History est le nombre de mesures exploitables gardées pour apprendre le poids d'une action.
+	History = 10
+	// HeavyLoad est la charge (fraction de la part de machine) au-dessus de laquelle une action est « trop lourde ».
+	HeavyLoad = 0.50
+	// maxWeight est le poids le plus haut.
+	maxWeight = 5
+)
+
+// unweighed est la liste des commandes instantanées, qui ne forment pas d'action : le premier mot,
+// ou les deux premiers pour git. C'est le seul endroit où elle est définie.
+var unweighed = map[string]bool{
+	"ls": true, "cd": true, "pwd": true, "echo": true, "printf": true, "cat": true, "head": true, "tail": true,
+	"wc": true, "grep": true, "rg": true, "find": true, "sort": true, "uniq": true, "cut": true, "sed": true,
+	"awk": true, "jq": true, "which": true, "mkdir": true, "rm": true, "cp": true, "mv": true, "touch": true,
+	"true": true, "test": true, "[": true,
+	"git status": true, "git diff": true, "git log": true, "git show": true, "git branch": true,
+	"git add": true, "git rev-parse": true,
+}
+
+// isUnweighed dit si un segment (déjà aux blancs réduits) est une commande non pesée.
+func isUnweighed(segment string) bool {
+	words := strings.Fields(segment)
+	if len(words) == 0 {
+		return true
+	}
+	if words[0] == "git" && len(words) > 1 && unweighed["git "+words[1]] {
+		return true
+	}
+	return unweighed[words[0]]
+}
+
+func isBoundary(c byte) bool {
+	switch c {
+	case '/', ' ', '\t', '\n', '\r', '"', '\'', ';', '&', '|':
+		return true
+	}
+	return false
+}
+
+// replaceDir remplace le dossier de travail par « . », seulement en limite de chemin.
+func replaceDir(cmd, dir string) string {
+	dir = strings.TrimRight(dir, "/")
+	if dir == "" {
+		return cmd
+	}
+	var b strings.Builder
+	for i := 0; i < len(cmd); {
+		if strings.HasPrefix(cmd[i:], dir) && (i+len(dir) == len(cmd) || isBoundary(cmd[i+len(dir)])) {
+			b.WriteByte('.')
+			i += len(dir)
+			continue
+		}
+		b.WriteByte(cmd[i])
+		i++
+	}
+	return b.String()
+}
+
+// segments réduit les blancs hors guillemets et coupe sur && || ; | hors guillemets.
+func segments(cmd string) []string {
+	var out []string
+	var cur strings.Builder
+	flush := func() {
+		if s := strings.TrimSpace(cur.String()); s != "" {
+			out = append(out, s)
+		}
+		cur.Reset()
+	}
+	var quote byte
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		switch {
+		case quote != 0:
+			cur.WriteByte(c)
+			if c == '\\' && quote == '"' && i+1 < len(cmd) {
+				i++
+				cur.WriteByte(cmd[i])
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '\\' && i+1 < len(cmd):
+			cur.WriteByte(c)
+			i++
+			cur.WriteByte(cmd[i])
+		case c == '\'' || c == '"':
+			quote = c
+			cur.WriteByte(c)
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			if s := cur.String(); s != "" && !strings.HasSuffix(s, " ") {
+				cur.WriteByte(' ')
+			}
+		case c == ';' || c == '|':
+			if c == '|' && i+1 < len(cmd) && cmd[i+1] == '|' {
+				i++
+			}
+			flush()
+		case c == '&' && i+1 < len(cmd) && cmd[i+1] == '&':
+			i++
+			flush()
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	flush()
+	return out
+}
+
+// Normalize rend la forme normalisée d'une commande lancée dans workdir. ok est faux si la commande
+// n'est composée que de commandes non pesées : elle ne crée alors aucune action.
+func Normalize(cmd, workdir string) (string, bool) {
+	var kept []string
+	for _, s := range segments(replaceDir(cmd, workdir)) {
+		if !isUnweighed(s) {
+			kept = append(kept, s)
+		}
+	}
+	if len(kept) == 0 {
+		return "", false
+	}
+	return strings.Join(kept, " && "), true
+}
+
+// Share est la part de machine : de quoi calculer la charge d'une mesure.
+type Share struct {
+	RAMBytes float64 // RAM totale × part de RAM
+	CPUCores float64 // cœurs × part de CPU
+}
+
+// Load rend la charge d'une mesure, en fraction de la part de machine (la plus forte des deux ressources).
+// ok est faux si le pic de RAM ou le temps CPU est inconnu, ou si aucune ressource n'est calculable.
+func Load(m store.CommandMeasure, sh Share) (load float64, ok bool) {
+	if m.PeakBytes == nil || m.CPUMS == nil {
+		return 0, false
+	}
+	if sh.RAMBytes > 0 {
+		load, ok = float64(*m.PeakBytes)/sh.RAMBytes, true
+	}
+	if m.DurationMS > 0 && sh.CPUCores > 0 {
+		cpu := float64(*m.CPUMS) / float64(m.DurationMS) / sh.CPUCores
+		if !ok || cpu > load {
+			load = cpu
+		}
+		ok = true
+	}
+	return load, ok
+}
+
+// Band rend la tranche (1 à 5) d'une charge : 1 jusqu'à 10 %, 2 jusqu'à 20 %… 5 au-delà. Une borne exacte est dans la tranche basse.
+func Band(load float64) int {
+	b := int(math.Ceil(load*Capacity - 1e-9))
+	if b < 1 {
+		return 1
+	}
+	if b > maxWeight {
+		return maxWeight
+	}
+	return b
+}
+
+// Learn rend le poids d'une action à partir des charges de ses mesures exploitables, de la plus ancienne à la plus récente.
+// Seules les History dernières comptent. samples est le nombre de charges prises en compte.
+func Learn(loads []float64) (weight, samples int, heavy bool) {
+	if len(loads) > History {
+		loads = loads[len(loads)-History:]
+	}
+	n := len(loads)
+	if n == 0 {
+		return StartWeight, 0, false
+	}
+	sorted := append([]float64(nil), loads...)
+	sort.Float64s(sorted)
+	high := sorted[(9*n+9)/10-1]
+	if last := loads[n-1]; last > high {
+		high = last
+	}
+	return Band(high), n, high > HeavyLoad
+}
+
+// Action est une commande normalisée d'un projet avec son poids appris.
+type Action struct {
+	Command string
+	Weight  int
+	Samples int
+	Heavy   bool
+}
+
+// Learned dit si le poids vient de mesures (et non du poids de départ).
+func (a Action) Learned() bool { return a.Samples > 0 }
+
+// Actions regroupe les mesures d'un projet (de la plus ancienne à la plus récente) en actions, triées par commande.
+// workdir donne le dossier de travail de la mesure.
+func Actions(ms []store.CommandMeasure, workdir func(store.CommandMeasure) string, sh Share) []Action {
+	loads := map[string][]float64{}
+	for _, m := range ms {
+		cmd, ok := Normalize(m.Command, workdir(m))
+		if !ok {
+			continue
+		}
+		l := loads[cmd]
+		if v, ok := Load(m, sh); ok {
+			l = append(l, v)
+		}
+		loads[cmd] = l
+	}
+	out := make([]Action, 0, len(loads))
+	for cmd, l := range loads {
+		w, n, heavy := Learn(l)
+		out = append(out, Action{Command: cmd, Weight: w, Samples: n, Heavy: heavy})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Command < out[j].Command })
+	return out
+}
