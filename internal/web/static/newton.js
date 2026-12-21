@@ -5,6 +5,9 @@
   "use strict";
 
   var PERIOD = 2000;
+  var IDLE = 30 * 60 * 1000;   // sans geste pendant ce temps, un nouveau parcours commence
+  var SENT_TTL = 10 * 60 * 1000; // validité du drapeau « la page qui vient suit une action »
+  var NAV_TTL = 30 * 1000;       // validité du drapeau « ce chargement suit un clic sur un lien »
   var seen = Number(document.body.getAttribute("data-version")); // version connue du serveur
   var staleBar = false;  // la barre du haut n'est plus à jour
   var staleMain = false; // le contenu n'est plus à jour
@@ -44,7 +47,7 @@
     var path = document.body.getAttribute("data-path") || location.href;
     fetch(path, { cache: "no-store" })
       .then(function (r) {
-        if (r.status === 404) { location.href = "/"; return null; } // la page n'existe plus (ticket annulé)
+        if (r.status === 404) { usageAuto(); location.href = "/"; return null; } // la page n'existe plus (ticket annulé)
         return r.ok ? r.text() : null;
       })
       .then(function (html) {
@@ -113,6 +116,117 @@
       ? "= " + fmt(x) + (x <= 1 ? " cœur" : " cœurs") + " sur " + fmt(total)
       : "= " + fmt(x) + " Go sur " + fmt(total) + " Go";
   });
+
+  // Données d'usage (voir la section 13 du design). Le parcours de l'onglet (identifiant, rang, clics) vit dans
+  // sessionStorage, propre à chaque onglet. La page signale ses ouvertures par une balise, et joint le parcours à
+  // chaque formulaire par le paramètre _u. Rien de ce qui est saisi n'y entre. Sans stockage, rien n'est envoyé.
+  var KEY = "newton-usage";
+
+  function hex(n) {
+    var a = new Uint8Array(n), out = "";
+    crypto.getRandomValues(a);
+    for (var i = 0; i < a.length; i++) out += ("0" + a[i].toString(16)).slice(-2);
+    return out;
+  }
+
+  // Renvoie l'état du parcours de cet onglet, ou null si le stockage est inutilisable. Un état qui n'est pas celui
+  // de l'onglet (copié par sessionStorage à l'ouverture d'un nouvel onglet : window.name ne le suit pas) ou resté
+  // trop longtemps sans geste est remplacé par un parcours neuf.
+  function usageState(now) {
+    try {
+      var s = JSON.parse(sessionStorage.getItem(KEY) || "null");
+      if (!s || !window.name || s.tab !== window.name || now - s.last > IDLE) {
+        var tab = s && window.name && s.tab === window.name ? s.tab : "n" + hex(6);
+        window.name = tab;
+        s = { tab: tab, id: hex(8), rank: 0, clicks: 0, last: now, sent: 0, nav: 0 };
+      }
+      return s;
+    } catch (e) { return null; }
+  }
+  function usageSave(s) {
+    try { sessionStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {}
+  }
+  function screen() { return document.body.getAttribute("data-ecran") || ""; }
+  function journey(s) { return s.id + "." + s.rank + "." + s.clicks + "." + screen(); }
+
+  // Une ouverture (écran, pièce, PR) : le rang monte, les clics ne repartent pas de zéro.
+  function usageOpen(action, s) {
+    if (!screen()) return;
+    s.rank++;
+    var f = new URLSearchParams();
+    f.set("a", action);
+    f.set("u", journey(s));
+    ["partie:part", "projet:project", "ticket:ticket"].forEach(function (p) {
+      var v = document.body.getAttribute("data-" + p.split(":")[0]);
+      if (v) f.set(p.split(":")[1], v);
+    });
+    try { navigator.sendBeacon("/usage", f); } catch (e) {}
+  }
+
+  // Arrivée sur une page (chargement, ou retour depuis le cache du navigateur).
+  function usageArrive() {
+    var now = Date.now();
+    var s = usageState(now);
+    if (!s) return;
+    if (s.sent && now - s.sent < SENT_TTL) {
+      // La page qui suit une action : ni clic ni ouverture, l'action seule est comptée.
+      s.sent = 0; s.nav = 0;
+    } else {
+      // Un chargement qui ne suit pas un clic sur un lien de cet onglet (retour, rechargement, adresse saisie,
+      // première arrivée) compte pour un clic.
+      if (!(s.nav && now - s.nav < NAV_TTL)) s.clicks++;
+      s.sent = 0; s.nav = 0;
+      usageOpen("ouvrir_ecran", s);
+    }
+    s.last = now;
+    usageSave(s);
+  }
+
+  // Un changement de page fait par la mise à jour en direct n'est pas un geste de l'utilisateur.
+  function usageAuto() {
+    var s = usageState(Date.now());
+    if (!s) return;
+    s.sent = Date.now();
+    usageSave(s);
+  }
+
+  document.addEventListener("click", function (e) {
+    var el = e.target && e.target.closest ? e.target.closest("a[href], button, summary, [type=submit]") : null;
+    if (!el || el.disabled) return;
+    var now = Date.now();
+    var s = usageState(now);
+    if (!s) return;
+    s.clicks++;
+    s.last = now;
+    if (el.matches("a[href]")) {
+      var sameTab = e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && (!el.target || el.target === "_self");
+      var onlyHash = el.pathname === location.pathname && el.search === location.search && el.hash;
+      if (sameTab && !onlyHash) s.nav = now;
+      var action = el.getAttribute("data-usage");
+      if (action === "ouvrir_piece" || action === "ouvrir_pr") usageOpen(action, s);
+    }
+    usageSave(s);
+  }, true);
+
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (!form || form.tagName !== "FORM" || String(form.method).toLowerCase() !== "post" || !screen()) return;
+    var now = Date.now();
+    var s = usageState(now);
+    if (!s) return;
+    s.rank++;
+    var u = journey(s);
+    s.clicks = 0; // après une action, les clics repartent de zéro
+    s.sent = now;
+    s.last = now;
+    usageSave(s);
+    var url = new URL(form.getAttribute("action") || location.pathname, location.href);
+    url.searchParams.set("_u", u);
+    form.setAttribute("action", url.pathname + url.search);
+  }, true);
+
+  window.addEventListener("pageshow", function (e) { if (e.persisted) usageArrive(); });
+  usageArrive();
 
   setInterval(check, PERIOD);
   document.addEventListener("visibilitychange", check);

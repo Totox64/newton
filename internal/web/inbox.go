@@ -58,6 +58,7 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 	}
 	data := inboxData{chrome: frame, Items: items}
 	data.Path = "/a-traiter"
+	data.usage(store.ScreenATraiter, "", 0, 0)
 	if len(items) > 0 {
 		// Le ticket demandé peut ne plus rien attendre : on montre alors le premier.
 		selected := items[0]
@@ -76,6 +77,7 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 		data.Selected = &selected
 		// La page se met à jour sur l'élément affiché : il ne change pas sous les yeux quand un autre arrive en tête.
 		data.Path = "/a-traiter?ticket=" + strconv.FormatInt(selected.Ticket.ID, 10)
+		data.usage(store.ScreenATraiter, "", selected.Ticket.ProjectID, selected.Ticket.ID)
 		data.Body = sections[selected.Kind] // "spec" et "recette" sont aussi des noms de partie
 		data.Action = s.actionFor(selected.Ticket, sections, "/a-traiter")
 	}

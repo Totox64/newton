@@ -116,6 +116,7 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 	}
 	data := overviewData{chrome: frame, Form: form}
 	data.Path = "/projets"
+	data.usage(store.ScreenProjets, "", 0, 0)
 	subs, err := st.Subscriptions()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -376,6 +377,7 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 	}
 	data.WeightsSum = strings.Join(sum, ", ")
 	data.Path = "/projets/" + strconv.FormatInt(p.ID, 10)
+	data.usage(store.ScreenKanban, "", p.ID, 0)
 	if len(scoutRuns) > 0 {
 		names, err := s.subNames()
 		if err != nil {

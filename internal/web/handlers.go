@@ -203,6 +203,7 @@ func (s *server) renderSettingsWith(w http.ResponseWriter, status int, errMsg, n
 		return
 	}
 	frame.Path = "/reglages"
+	frame.usage(store.ScreenReglages, "", 0, 0)
 	frame.Keep = frame.Keep || notice != ""
 	form.chrome, form.Notice, form.Subscriptions = frame, notice, rows
 	form.DockerOK, form.DockerSock, form.Version = s.dockerUp(), s.d.DockerSock, s.d.Version

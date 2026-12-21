@@ -26,6 +26,7 @@ import (
 	"newton/internal/store"
 	"newton/internal/testmode"
 	"newton/internal/update"
+	"newton/internal/usage"
 	"newton/internal/web"
 )
 
@@ -117,6 +118,9 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		return err
 	}
 	defer st.Close()
+	// Données d'usage de l'interface : purgées ici (90 jours), puis une fois par jour. Arrêté avant la fermeture de la base.
+	usageRec := usage.Start(st, slog.New(slog.NewTextHandler(os.Stderr, nil)), usage.Options{})
+	defer usageRec.Stop()
 	if cfg.Test {
 		if err := prepareTest(cfg, st); err != nil {
 			return fmt.Errorf("instance de test : %w", err)
@@ -151,7 +155,7 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	var notice update.Notice
 	srv := &http.Server{
 		Handler: web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, Mirror: gitops.Mirror, DockerSock: cfg.DockerSock,
-			Test: cfg.Test, TempData: cfg.TempData, Version: cfg.Commit, Update: notice.Get}),
+			Test: cfg.Test, TempData: cfg.TempData, Version: cfg.Commit, Update: notice.Get, Usage: usageRec}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

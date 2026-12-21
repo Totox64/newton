@@ -26,6 +26,15 @@ type chrome struct {
 	Test         bool       // instance de test
 	TempData     bool       // ses données sont temporaires
 	Newer        string     // commit plus récent sur main, "" si à jour
+
+	// Ce que la page dit d'elle-même aux données d'usage (attributs de <body>, voir usage.go).
+	UScreen, UPart    string // écran, et partie de la fiche affichée
+	UProject, UTicket int64  // projet et ticket de la page, 0 si aucun
+}
+
+// usage fixe ce que la page signale quand elle s'ouvre.
+func (c *chrome) usage(screen, part string, project, ticket int64) {
+	c.UScreen, c.UPart, c.UProject, c.UTicket = screen, part, project, ticket
 }
 
 // subView est l'état de l'abonnement montré dans la barre.

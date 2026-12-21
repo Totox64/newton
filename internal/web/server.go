@@ -66,9 +66,14 @@ type Deps struct {
 	// Version : commit de l'exécutable ("" si inconnu). Update rend le commit plus récent sur main, "" sinon.
 	Version string
 	Update  func() string
+	// Usage reçoit les actions de l'utilisateur dans l'interface (nul : aucune collecte).
+	Usage UsageSink
 	// Log reçoit les erreurs du serveur (slog.Default() si nul). Celles de niveau Error vont aussi au journal technique.
 	Log *slog.Logger
 }
+
+// UsageSink est ce que les pages demandent à l'enregistreur des données d'usage. Record ne bloque jamais.
+type UsageSink interface{ Record(store.Usage) }
 
 //go:embed templates/*.html
 var templateFS embed.FS
@@ -136,31 +141,32 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /a-traiter", s.inbox)
 	mux.HandleFunc("GET /projets", s.overview)
 	mux.HandleFunc("GET /projets/{id}", s.board)
-	mux.HandleFunc("POST /projets", s.addProject)
-	mux.HandleFunc("POST /projets/{id}/tickets", s.addTicket)
-	mux.HandleFunc("POST /projets/{id}/autonome", s.projectAutonomous)
-	mux.HandleFunc("POST /projets/{id}/fusion", s.mergeMethod)
-	mux.HandleFunc("POST /projets/{id}/fiche", s.redoLaunchSheet)
-	mux.HandleFunc("POST /projets/{id}/poids", s.projectWeights)
+	mux.HandleFunc("POST /projets", s.track(fixedAction(store.ActCreerProjet), store.ScreenProjets, s.addProject))
+	mux.HandleFunc("POST /projets/{id}/tickets", s.track(fixedAction(store.ActCreerTicket), store.ScreenKanban, s.addTicket))
+	mux.HandleFunc("POST /projets/{id}/autonome", s.track(fixedAction(store.ActReglerAutonomeProjet), store.ScreenKanban, s.projectAutonomous))
+	mux.HandleFunc("POST /projets/{id}/fusion", s.track(fixedAction(store.ActReglerFusion), store.ScreenKanban, s.mergeMethod))
+	mux.HandleFunc("POST /projets/{id}/fiche", s.track(fixedAction(store.ActRefaireFicheLancement), store.ScreenKanban, s.redoLaunchSheet))
+	mux.HandleFunc("POST /projets/{id}/poids", s.track(fixedAction(store.ActReglerPoids), store.ScreenKanban, s.projectWeights))
 	mux.HandleFunc("GET /tickets/{id}", s.ticket)
 	mux.HandleFunc("GET /tickets/{id}/etat", s.ticketState)
 	mux.HandleFunc("GET /tickets/{id}/journal", s.journal)
 	mux.HandleFunc("GET /tickets/{id}/pieces/{fichier}", s.piece)
-	mux.HandleFunc("POST /tickets/{id}/repondre", s.answer)
-	mux.HandleFunc("POST /tickets/{id}/valider", s.validate)
-	mux.HandleFunc("POST /tickets/{id}/modifier", s.requestChange)
-	mux.HandleFunc("POST /tickets/{id}/renvoyer", s.sendBack)
-	mux.HandleFunc("POST /tickets/{id}/relancer", s.retry)
-	mux.HandleFunc("POST /tickets/{id}/autoriser-ci", s.allowCIFiles)
-	mux.HandleFunc("POST /tickets/{id}/pause", s.pause)
-	mux.HandleFunc("POST /tickets/{id}/autonome", s.ticketAutonomous)
-	mux.HandleFunc("POST /tickets/{id}/premier", s.moveFirst)
-	mux.HandleFunc("POST /tickets/{id}/annuler", s.cancel)
+	mux.HandleFunc("POST /tickets/{id}/repondre", s.track(fixedAction(store.ActRepondre), store.ScreenFiche, s.answer))
+	mux.HandleFunc("POST /tickets/{id}/valider", s.track(fixedAction(store.ActValider), store.ScreenFiche, s.validate))
+	mux.HandleFunc("POST /tickets/{id}/modifier", s.track(fixedAction(store.ActDemanderModification), store.ScreenFiche, s.requestChange))
+	mux.HandleFunc("POST /tickets/{id}/renvoyer", s.track(fixedAction(store.ActRenvoyer), store.ScreenFiche, s.sendBack))
+	mux.HandleFunc("POST /tickets/{id}/relancer", s.track(fixedAction(store.ActRelancer), store.ScreenFiche, s.retry))
+	mux.HandleFunc("POST /tickets/{id}/autoriser-ci", s.track(fixedAction(store.ActAutoriserCI), store.ScreenFiche, s.allowCIFiles))
+	mux.HandleFunc("POST /tickets/{id}/pause", s.track(pauseAction, store.ScreenFiche, s.pause))
+	mux.HandleFunc("POST /tickets/{id}/autonome", s.track(fixedAction(store.ActReglerAutonomeTicket), store.ScreenFiche, s.ticketAutonomous))
+	mux.HandleFunc("POST /tickets/{id}/premier", s.track(fixedAction(store.ActPasserPremier), store.ScreenFiche, s.moveFirst))
+	mux.HandleFunc("POST /tickets/{id}/annuler", s.track(fixedAction(store.ActAnnuler), store.ScreenFiche, s.cancel))
+	mux.HandleFunc("POST /usage", s.usageBeacon)
 	mux.HandleFunc("GET /reglages", s.settings)
-	mux.HandleFunc("POST /reglages/part-machine", s.setMachineShare)
-	mux.HandleFunc("POST /reglages/abonnements", s.addSubscription)
-	mux.HandleFunc("POST /reglages/abonnements/{id}/tester", s.testSubscription)
-	mux.HandleFunc("POST /reglages/abonnements/{id}/token", s.replaceToken)
+	mux.HandleFunc("POST /reglages/part-machine", s.track(fixedAction(store.ActReglerPartMachine), store.ScreenReglages, s.setMachineShare))
+	mux.HandleFunc("POST /reglages/abonnements", s.track(fixedAction(store.ActAjouterAbonnement), store.ScreenReglages, s.addSubscription))
+	mux.HandleFunc("POST /reglages/abonnements/{id}/tester", s.track(fixedAction(store.ActTesterAbonnement), store.ScreenReglages, s.testSubscription))
+	mux.HandleFunc("POST /reglages/abonnements/{id}/token", s.track(fixedAction(store.ActRemplacerToken), store.ScreenReglages, s.replaceToken))
 
 	// Newton lance des agents qui exécutent des commandes : une page web ouverte ailleurs
 	// ne doit pas pouvoir le piloter, ni par une requête intersite, ni par un nom de domaine
