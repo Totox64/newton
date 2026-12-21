@@ -368,3 +368,10 @@ func (s *Store) Snapshot() (map[string][]string, error) {
 	}
 	return out, nil
 }
+
+// MesuresProjectExists dit si un projet existe, sans lire aucune de ses colonnes de texte.
+func (s *Store) MesuresProjectExists(id int64) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM projects WHERE id = ?`, id).Scan(&n)
+	return n > 0, err
+}
