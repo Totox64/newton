@@ -253,11 +253,40 @@ type journalQA struct{ Agent, Text, Answer string }
 
 type journalData struct {
 	chrome
-	Ticket                                store.Ticket
-	Project                               store.Project
+	Ticket  store.Ticket
+	Project store.Project
+	RunTable
+	QA []journalQA
+}
+
+// RunTable est le tableau des exécutions et ses totaux, partagé par le journal d'un ticket et le Kanban.
+type RunTable struct {
 	Runs                                  []journalRun
 	TotalDuration, TotalTokens, TotalCost string
-	QA                                    []journalQA
+}
+
+// runRows prépare les lignes d'un tableau d'exécutions et ses totaux.
+func runRows(runs []store.Run) RunTable {
+	var t RunTable
+	var ms, in, out int64
+	var usd float64
+	for _, run := range runs {
+		d := run.DurationMS
+		if d == 0 && !run.EndedAt.IsZero() { // exécution coupée : le CLI n'a pas donné sa durée
+			d = run.EndedAt.Sub(run.StartedAt).Milliseconds()
+		}
+		label := duration(d)
+		if run.Status == "running" {
+			label = "—"
+		}
+		t.Runs = append(t.Runs, journalRun{Run: run, Duration: label})
+		ms += d
+		in += run.InputTokens + run.CacheReadTokens + run.CacheCreationTokens
+		out += run.OutputTokens
+		usd += run.CostUSD
+	}
+	t.TotalDuration, t.TotalTokens, t.TotalCost = duration(ms), fmt.Sprintf("%d / %d", in, out), cost(usd)
+	return t
 }
 
 // journal affiche le détail des exécutions d'un ticket et les questions posées.
@@ -281,26 +310,11 @@ func (s *server) journal(w http.ResponseWriter, r *http.Request) {
 	data := journalData{chrome: frame, Ticket: t}
 	data.Path = ticketPath(t.ID) + "/journal"
 	data.Project, _ = st.Project(t.ProjectID)
-	var ms, in, out int64
-	var usd float64
+	data.RunTable = runRows(runs)
 	agentOf := map[int64]string{}
 	for _, run := range runs {
 		agentOf[run.ID] = run.Agent
-		d := run.DurationMS
-		if d == 0 && !run.EndedAt.IsZero() { // exécution coupée : le CLI n'a pas donné sa durée
-			d = run.EndedAt.Sub(run.StartedAt).Milliseconds()
-		}
-		label := duration(d)
-		if run.Status == "running" {
-			label = "—"
-		}
-		data.Runs = append(data.Runs, journalRun{Run: run, Duration: label})
-		ms += d
-		in += run.InputTokens + run.CacheReadTokens + run.CacheCreationTokens
-		out += run.OutputTokens
-		usd += run.CostUSD
 	}
-	data.TotalDuration, data.TotalTokens, data.TotalCost = duration(ms), fmt.Sprintf("%d / %d", in, out), cost(usd)
 	answered, err := st.AnsweredQuestions(t.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

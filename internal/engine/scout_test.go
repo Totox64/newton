@@ -2,6 +2,8 @@ package engine_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"newton/internal/engine"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,4 +137,59 @@ func waitCalls(t *testing.T, f *fake, n int) {
 		sleepShort()
 	}
 	t.Fatalf("%d lancements au lieu de %d", len(f.all()), n)
+}
+
+func TestScoutHoldsPorts(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		b := newBench(t)
+		b.sheetless()
+		tk := b.ticket(t, "bug", "a")
+		var env []string
+		var held int
+		var other int
+		b.f.do("eclaireur", func(string) {
+			held = b.e.HeldPortsForTest()
+			other, _ = b.e.AllocPortsForTest(tk.ID)
+		})
+		res := runner.Result{SessionID: "s", Structured: json.RawMessage(`{"status":"done","section":"x"}`)}
+		if fail {
+			res = runner.Result{IsError: true, Text: "plantage"}
+		}
+		b.f.set("eclaireur", res)
+		b.drain()
+		c := b.f.callsOf("eclaireur")
+		if len(c) == 0 {
+			t.Fatal("pas d'appel")
+		}
+		env = c[0].Env
+		var a, z int
+		for _, kv := range env {
+			if v, ok := strings.CutPrefix(kv, "NEWTON_PORTS="); ok {
+				fmt.Sscanf(v, "%d-%d", &a, &z)
+			}
+		}
+		if a == 0 || z-a+1 != engine.PortSpan || a%engine.PortSpan != 0 {
+			t.Fatalf("NEWTON_PORTS absent ou faux : %q", env)
+		}
+		if held != 1 || other == a {
+			t.Errorf("plage non tenue : held=%d, ticket=%d, éclaireur=%d", held, other, a)
+		}
+		if n := b.e.HeldPortsForTest(); n != 0 {
+			t.Errorf("plage non rendue (fail=%v) : %d", fail, n)
+		}
+	}
+}
+
+func TestTesterKeepsRunningLaunchState(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	b.f.do("testeur", func(string) { b.s.SetLaunch(1, "", "", ""); b.s.ClaimLaunch(1) })
+	b.f.set("testeur", out(`,"verdict":"ok","launch_sheet":"## Démarrer\n\ncorrigée"`))
+	b.ticket(t, "feature", "a")
+	b.drain()
+	p, _ := b.s.Project(1)
+	if p.LaunchState != "running" || p.LaunchSheet != "## Démarrer\n\ncorrigée" {
+		t.Fatalf("%+v", p)
+	}
 }

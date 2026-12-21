@@ -51,4 +51,9 @@
   </section>
   {{end}}
 </div>
+{{if .ScoutRuns.Runs}}
+<h2>Exécutions de l'Éclaireur</h2>
+{{template "runs" .ScoutRuns}}
+<p class="muted">Les tokens d'entrée comptent ceux relus depuis le cache.</p>
+{{end}}
 {{end}}

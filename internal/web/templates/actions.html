@@ -118,3 +118,21 @@
 {{else if eq .Kind "arrete"}}{{template "action-retry" .}}
 {{end}}
 {{end}}
+
+{{define "runs"}}
+<div class="scroll">
+<table class="journal">
+  <thead><tr><th>Début</th><th>Agent</th><th>Modèle</th><th>État</th><th class="n">Durée</th><th class="n">Tokens entrée / sortie</th><th class="n">Coût</th></tr></thead>
+  <tbody>
+  {{range .Runs}}
+  <tr>
+    <td>{{when .StartedAt}}</td><td>{{agent .Agent}}</td><td>{{.Model}}</td>
+    <td><span class="s {{.Status}}">{{runState .Status}}</span>{{if .Error}}<div class="err">{{.Error}}</div>{{end}}</td>
+    <td class="n">{{.Duration}}</td><td class="n">{{tokens .Run}}</td><td class="n">{{cost .CostUSD}}</td>
+  </tr>
+  {{end}}
+  </tbody>
+  <tfoot><tr><th colspan="4">Total</th><td class="n">{{.TotalDuration}}</td><td class="n">{{.TotalTokens}}</td><td class="n">{{.TotalCost}}</td></tr></tfoot>
+</table>
+</div>
+{{end}}

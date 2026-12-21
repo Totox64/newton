@@ -162,3 +162,54 @@ func slicesContains(list []string, v string) bool {
 	}
 	return false
 }
+
+// startMarked lance un sleep dont NEWTON_RUN vaut env.
+func startMarked(t *testing.T, env string) *exec.Cmd {
+	t.Helper()
+	c := exec.Command("sleep", "60")
+	c.Env = append(os.Environ(), "NEWTON_RUN="+env)
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+	return c
+}
+
+func TestKillMarkedRepeatsPasses(t *testing.T) {
+	m := mark(t)
+	var late *exec.Cmd
+	defer runner.SetAfterPass(func(pass int) {
+		if pass == 1 {
+			late = startMarked(t, m)
+		}
+	})()
+	first := startMarked(t, m)
+	n, _ := runner.KillMarked(m)
+	if late == nil || n < 2 {
+		t.Fatalf("tués=%d, second lancé=%v", n, late != nil)
+	}
+	for _, c := range []*exec.Cmd{first, late} {
+		err := c.Wait()
+		if ee, ok := err.(*exec.ExitError); !ok || ee.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+			t.Errorf("pas tué par SIGKILL : %v", err)
+		}
+	}
+}
+
+func TestKillMarkedList(t *testing.T) {
+	ext, m := mark(t), mark(t)
+	for _, which := range []string{ext, m} {
+		c := startMarked(t, ext+","+m)
+		runner.KillMarked(which)
+		if !waitDead(c.Process.Pid) {
+			t.Errorf("KillMarked(%q) n'a pas arrêté NEWTON_RUN=%s,%s", which, ext, m)
+		}
+		c.Wait()
+	}
+	other := startMarked(t, m+"x")
+	runner.KillMarked(m)
+	time.Sleep(100 * time.Millisecond)
+	if !alive(other.Process.Pid) {
+		t.Error("marqueur voisin arrêté")
+	}
+}

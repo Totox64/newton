@@ -3,6 +3,7 @@ package engine_test
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -62,5 +63,34 @@ func TestRunGetsSettings(t *testing.T) {
 	}
 	if fi, _ := os.Stat(sp.Settings); fi.Mode().Perm() != 0o600 {
 		t.Fatal(fi.Mode())
+	}
+}
+
+func TestAgentSettingsProtectsItself(t *testing.T) {
+	b, _ := engine.AgentSettingsForTest("/srv/essai", "/home/u")
+	deny := denyRules(t, b)
+	for _, want := range []string{"Read(//srv/essai/agent-settings.json)", "Edit(//srv/essai/agent-settings.json)"} {
+		if !slices.Contains(deny, want) {
+			t.Errorf("%s absent", want)
+		}
+	}
+}
+
+func TestSettingsFileRetriesAfterError(t *testing.T) {
+	b := newBench(t)
+	path := filepath.Join(b.data, "agent-settings.json")
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.e.SettingsFileForTest(); err == nil {
+		t.Fatal("erreur attendue")
+	}
+	os.Remove(path)
+	got, err := b.e.SettingsFileForTest()
+	if err != nil || got != path {
+		t.Fatal(got, err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
 	}
 }

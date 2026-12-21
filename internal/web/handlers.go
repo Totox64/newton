@@ -8,7 +8,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"newton/internal/dockerproxy"
 	"newton/internal/store"
 	"newton/internal/workflow"
 )
@@ -190,7 +189,7 @@ func (s *server) renderSettingsWith(w http.ResponseWriter, status int, errMsg, n
 	frame.Path = "/reglages"
 	frame.Keep = frame.Keep || notice != ""
 	form.chrome, form.Notice, form.Subscriptions = frame, notice, rows
-	form.DockerOK, form.DockerSock, form.Version = s.d.DockerSock != "" && dockerproxy.Available(s.d.DockerSock), s.d.DockerSock, s.d.Version
+	form.DockerOK, form.DockerSock, form.Version = s.dockerUp(), s.d.DockerSock, s.d.Version
 	form.DefaultDate = defaultExpiry(now)
 	if form.AddDate == "" {
 		form.AddDate = form.DefaultDate

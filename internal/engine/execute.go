@@ -241,7 +241,7 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	}
 	outcome.Verdict = o.Verdict
 	if agent == "testeur" && strings.TrimSpace(o.LaunchSheet) != "" {
-		e.logErr("fiche de lancement corrigée par le Testeur", st.SetLaunch(p.ID, "done", strings.TrimSpace(o.LaunchSheet), ""))
+		e.logErr("fiche de lancement corrigée par le Testeur", st.CorrectLaunch(p.ID, strings.TrimSpace(o.LaunchSheet)))
 	}
 	if err := st.PutSection(ticketID, workflow.PartOf(agent), o.Section); err != nil {
 		finish("failed", err.Error())

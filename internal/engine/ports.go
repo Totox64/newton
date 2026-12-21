@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"strconv"
+	"syscall"
 
 	"newton/internal/store"
 )
@@ -34,26 +35,69 @@ func (e *Engine) allocPorts(ticketID int64) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	base, err := e.freeBase(used)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := e.d.Store.UpdateTicket(ticketID, func(x *store.Ticket) { x.PortBase = base }); err != nil {
+		return 0, err
+	}
+	return base, nil
+}
+
+// freeBase rend la plus petite plage absente de used, non tenue par l'Éclaireur et libre sur la machine.
+// À appeler sous portMu.
+func (e *Engine) freeBase(used map[int]bool) (int, error) {
 	for base := PortFirst; base+PortSpan-1 <= PortLast; base += PortSpan {
-		if used[base] || !portsFree(base) {
+		if used[base] || e.heldPorts[base] || !portsFree(base) {
 			continue
-		}
-		if _, err := e.d.Store.UpdateTicket(ticketID, func(x *store.Ticket) { x.PortBase = base }); err != nil {
-			return 0, err
 		}
 		return base, nil
 	}
 	return 0, errNoPorts
 }
 
-// portsFree dit si tous les ports de la plage peuvent être ouverts en écoute sur 127.0.0.1.
+// holdPorts tient une plage libre pour l'Éclaireur le temps de son exécution : aucun ticket ne la reçoit.
+// release la rend ; elle est sûre à appeler plusieurs fois.
+func (e *Engine) holdPorts() (base int, release func(), err error) {
+	e.portMu.Lock()
+	defer e.portMu.Unlock()
+	used, err := e.d.Store.PortsInUse()
+	if err != nil {
+		return 0, nil, err
+	}
+	if base, err = e.freeBase(used); err != nil {
+		return 0, nil, err
+	}
+	if e.heldPorts == nil {
+		e.heldPorts = map[int]bool{}
+	}
+	e.heldPorts[base] = true
+	return base, func() {
+		e.portMu.Lock()
+		delete(e.heldPorts, base)
+		e.portMu.Unlock()
+	}, nil
+}
+
+// listen est net.Listen ; les tests le remplacent.
+var listen = net.Listen
+
+// portsFree dit si tous les ports de la plage peuvent être ouverts en écoute sur 127.0.0.1, [::1] et 0.0.0.0 :
+// Node écoute sur [::1] pour « localhost », et une écoute sur [::1] n'empêche pas d'ouvrir 127.0.0.1.
+// Sans IPv6 sur la machine, l'absence de [::1] ne compte pas comme un port pris.
 func portsFree(base int) bool {
 	for p := base; p < base+PortSpan; p++ {
-		ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(p))
-		if err != nil {
-			return false
+		for _, host := range []string{"127.0.0.1", "[::1]", "0.0.0.0"} {
+			ln, err := listen("tcp", host+":"+strconv.Itoa(p))
+			if err != nil {
+				if host == "[::1]" && (errors.Is(err, syscall.EADDRNOTAVAIL) || errors.Is(err, syscall.EAFNOSUPPORT)) {
+					continue
+				}
+				return false
+			}
+			ln.Close()
 		}
-		ln.Close()
 	}
 	return true
 }

@@ -98,3 +98,45 @@ func TestInterruptRunningResetsLaunch(t *testing.T) {
 		t.Fatal(got.LaunchState)
 	}
 }
+
+func TestCorrectLaunch(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	s.ClaimLaunch(p.ID)
+	if err := s.CorrectLaunch(p.ID, "corrigée"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Project(p.ID)
+	if got.LaunchState != "running" || got.LaunchSheet != "corrigée" {
+		t.Fatalf("%+v", got)
+	}
+	s.ResetLaunch(p.ID)
+	if ok, _ := s.ClaimLaunch(p.ID); ok {
+		t.Fatal("second Éclaireur pris pendant l'exécution")
+	}
+	for _, from := range []string{"done", "failed", ""} {
+		s.SetLaunch(p.ID, from, "ancienne", "erreur")
+		if err := s.CorrectLaunch(p.ID, "nouvelle"); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := s.Project(p.ID)
+		if got.LaunchState != "done" || got.LaunchSheet != "nouvelle" || got.LaunchError != "" {
+			t.Fatalf("depuis %q : %+v", from, got)
+		}
+	}
+}
+
+func TestRunsByProject(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	q, _ := s.CreateProject("q", "u", "main")
+	sub, _ := s.CreateSubscription("a", "t")
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	s.StartRun(tk.ID, sub.ID, "analyste", "m")
+	s.StartProjectRun(q.ID, sub.ID, "eclaireur", "m")
+	r, _ := s.StartProjectRun(p.ID, sub.ID, "eclaireur", "m")
+	runs, err := s.RunsByProject(p.ID)
+	if err != nil || len(runs) != 1 || runs[0].ID != r.ID {
+		t.Fatalf("%+v %v", runs, err)
+	}
+}
