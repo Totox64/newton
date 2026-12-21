@@ -3,6 +3,7 @@ package dockerproxy_test
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -188,9 +189,13 @@ func TestProxyDaemonMissing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	b, _ := io.ReadAll(r.Body)
 	r.Body.Close()
-	if r.StatusCode != http.StatusBadGateway {
-		t.Fatal(r.StatusCode)
+	// Le CLI docker affiche le champ message tel quel : il doit dire quoi faire, et surtout quoi ne pas faire.
+	var v struct{ Message string }
+	if r.StatusCode != http.StatusServiceUnavailable || json.Unmarshal(b, &v) != nil ||
+		!strings.Contains(v.Message, "Docker réservé aux agents") || !strings.Contains(v.Message, "N'utilise pas d'autre Docker") {
+		t.Fatal(r.StatusCode, string(b))
 	}
 }
 

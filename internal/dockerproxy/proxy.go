@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -59,10 +60,23 @@ func Start(socketPath, daemonSock string) (*Proxy, error) {
 		Transport:      &http.Transport{DialContext: dialer(daemonSock)},
 		FlushInterval:  -1, // journaux et attachements en flux : rien n'est retenu
 		ModifyResponse: p.record,
+		ErrorHandler:   unavailable,
+		ErrorLog:       log.New(io.Discard, "", 0), // une ligne par appel de l'agent noierait le journal de Newton
 	}
 	p.srv = &http.Server{Handler: rp, ReadHeaderTimeout: 10 * time.Second}
 	go p.srv.Serve(ln)
 	return p, nil
+}
+
+// unavailableMessage est affiché par le CLI docker (« Error response from daemon: … ») quand le démon ne répond pas.
+const unavailableMessage = "Le Docker réservé aux agents de Newton n'est pas installé ou est arrêté " +
+	"(scripts/docker-agents.sh install). N'utilise pas d'autre Docker : fais sans, ou signale-le dans ta partie."
+
+// unavailable répond à l'agent quand le Docker réservé ne répond pas, dans le format d'erreur de l'API Docker.
+func unavailable(w http.ResponseWriter, _ *http.Request, _ error) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	json.NewEncoder(w).Encode(map[string]string{"message": unavailableMessage})
 }
 
 // record note l'identifiant de ce que l'agent vient de créer.
