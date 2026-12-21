@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -48,7 +49,7 @@ func TestMigration016KeepsAudits(t *testing.T) {
 		t.Fatal(err)
 	}
 	tk, err := s.Ticket(1)
-	if err != nil || tk.Origin.Pass != "tokens" {
+	if err != nil || tk.Capture != "" || tk.Origin.Pass != "tokens" {
 		t.Fatalf("%+v %v", tk, err)
 	}
 	fresh := openStore(t, filepath.Join(t.TempDir(), "neuve.db"))
@@ -86,5 +87,36 @@ func TestErgonomieIsTheLastPass(t *testing.T) {
 	s.FinishPass(b.ID, nil, 0, true, auditAt)
 	if got, _ := s.Audit(b.ID); got.State != AuditDone || got.Pass != PassTokens {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// Attach reçoit le numéro de la proposition et range sa capture ; son erreur n'en crée aucune.
+func TestFinishPassAttachesCapture(t *testing.T) {
+	s := auditStore(t)
+	a := newAudit(t, s)
+	claim(t, s, a.ID)
+	var got []int64
+	attach := func(id int64) error { got = append(got, id); return nil }
+	bad := []NewProposal{{Kind: "bug", Title: "a", Description: "d", Attach: attach},
+		{Kind: "bug", Title: "b", Description: "d", Attach: func(int64) error { return errors.New("disque plein") }}}
+	if err := s.FinishPass(a.ID, bad, 0, false, auditAt); err == nil {
+		t.Fatal("erreur d'Attach ignorée")
+	}
+	tickets, _ := s.TicketsByProject(1)
+	if x, _ := s.Audit(a.ID); len(tickets) != 0 || x.State != AuditRunning || x.Created != 0 {
+		t.Fatalf("%+v %+v", tickets, x)
+	}
+	got = nil
+	if err := s.FinishPass(a.ID, []NewProposal{{Kind: "bug", Title: "a", Description: "d", Attach: attach}, {Kind: "bug", Title: "sans", Description: "d"}}, 0, false, auditAt); err != nil {
+		t.Fatal(err)
+	}
+	tickets, _ = s.TicketsByProject(1)
+	if len(tickets) != 2 || fmt.Sprint(got) != fmt.Sprint([]int64{tickets[0].ID}) || tickets[0].Capture != CaptureName || tickets[1].Capture != "" {
+		t.Fatal(got, tickets)
+	}
+	// Elle reste après validation et après rejet.
+	s.AcceptProposal(tickets[0].ID)
+	if tk, _ := s.Ticket(tickets[0].ID); tk.Capture != CaptureName {
+		t.Fatalf("%+v", tk)
 	}
 }

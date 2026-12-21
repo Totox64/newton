@@ -10,6 +10,13 @@ import (
 // des étapes du workflow : une proposition ne démarre jamais.
 const StepPropositions = "propositions"
 
+// CaptureName est le nom du fichier de la capture jointe à une proposition, dans le dossier CaptureSub des
+// pièces du ticket : à part des captures de recette.
+const (
+	CaptureName = "capture.png"
+	CaptureSub  = "auditeur"
+)
+
 // Bornes, en caractères, du titre et de la description d'un ticket.
 const (
 	MaxTitle       = 200
