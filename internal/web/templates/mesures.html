@@ -1,0 +1,80 @@
+{{define "content"}}
+<nav class="fam" aria-label="Familles de mesures">{{range .FamLinks}}<a{{if .On}} class="on"{{end}} href="{{.URL}}">{{.Label}}</a>{{end}}</nav>
+{{if eq .Family "runs"}}
+{{if .Detail}}
+<p class="crumb"><a href="{{.BackURL}}">Exécutions et actions</a> · par {{.AxisLabel}} · {{.PeriodLabel}}</p>
+<h1>{{.DetailTitle}}{{if .Lines}} <span class="muted" style="font-weight:400">· {{.Pager.Total}} exécutions</span>{{end}}</h1>
+{{else}}
+<h1>Exécutions et actions</h1>
+{{end}}
+{{if ne .Empty "new"}}
+<div class="pick">
+ {{if not .Detail}}<div class="grp">Par <span class="pills">{{range .AxisLinks}}<a{{if .On}} class="on"{{end}} href="{{.URL}}">{{.Label}}</a>{{end}}</span></div>{{end}}
+ <div class="grp">Période <span class="pills">{{range .PeriodLinks}}<a{{if .On}} class="on"{{end}} href="{{.URL}}">{{.Label}}</a>{{end}}</span></div>
+</div>
+{{end}}
+{{if eq .Empty "new"}}
+<div class="empty"><h2>Rien à montrer pour l'instant</h2><p class="muted">Aucune exécution n'a encore eu lieu. Les mesures apparaîtront ici dès que les agents auront travaillé.</p></div>
+{{else if eq .Empty "period"}}
+<div class="empty" style="padding:2.5rem 1rem"><p>Aucune exécution sur cette période ({{.PeriodLabel}}). Choisis une autre période ci-dessus{{range .PeriodLinks}}{{if or (eq .Label "7 jours") (eq .Label "Tout")}}{{if not .On}} · <a href="{{.URL}}">{{.Label}}</a>{{end}}{{end}}{{end}}.</p></div>
+{{else if .Detail}}
+<p class="note">{{.PeriodNote}} Du plus récent au plus ancien. Le détail (texte des commandes, erreurs, réponses) se lit sur le ticket.</p>
+<div class="scroll"><table class="journal"><thead><tr><th>Début</th><th>Projet</th><th>Ticket</th><th>Agent</th><th>Abonnement</th><th>Modèle</th><th>État</th><th class="n">Durée</th><th class="n">Entrée</th><th class="n">Sortie</th><th class="n">Coût</th></tr></thead><tbody>
+{{range .Lines}}<tr><td>{{.When}}</td><td>{{if .Project.URL}}<a href="{{.Project.URL}}">{{.Project.Name}}</a>{{end}}</td>
+<td>{{if .Ticket.Canceled}}{{.Ticket.Text}} <span class="badge">annulé</span>{{else if .Ticket.URL}}<a href="{{.Ticket.URL}}">{{.Ticket.Text}}</a>{{end}}</td>
+<td>{{.Agent}}</td><td>{{.Subscription}}</td><td>{{.Model}}</td><td class="s {{.StateClass}}">{{.State}}</td><td class="n">{{.Duration}}</td><td class="n">{{.In}}</td><td class="n">{{.Out}}</td><td class="n">{{.Cost}}</td></tr>
+{{end}}</tbody></table></div>
+{{template "pager" .Pager}}
+{{else}}
+<p class="note">{{.PeriodNote}} Une exécution compte par sa date de début. Les commandes (CPU, RAM, poids, attente) sont celles de ces exécutions. <span class="part-mark">◐</span> = chiffre calculé sur les valeurs connues seulement.</p>
+{{if .ReturnsNote}}<p class="note">Allers-retours : sur cet axe, seuls les retours rattachés à une exécution (Relecteur, Testeur) sont comptés. Ceux venant de la CI, d'un conflit ou de toi n'y figurent pas.</p>{{end}}
+<div class="scroll"><table class="axis">
+<thead>
+<tr class="grp"><th></th><th colspan="4" class="sep">Exécutions</th><th colspan="2" class="sep">Tokens</th><th colspan="2" class="sep">Échanges</th><th colspan="4" class="sep">Commandes</th></tr>
+<tr><th>{{.AxisLabel}}</th><th class="n sep">Nb</th><th class="n">Durée</th><th>Résultat</th><th class="n">Coût</th><th class="n sep">Entrée</th><th class="n">Sortie</th><th class="n sep">Questions</th><th class="n">Allers-retours</th><th class="n sep">CPU</th><th class="n">RAM max</th><th class="n">Poids moy.</th><th class="n">Attente</th></tr>
+</thead><tbody>
+{{range .Rows}}<tr><td class="nm"><a href="{{.URL}}">{{.Label}}</a></td>{{template "axiscells" .}}</tr>
+{{end}}</tbody><tfoot><tr><th>Total</th>{{template "axiscells" .Total}}</tr></tfoot></table></div>
+<p class="note">Cliquer sur un nom ouvre la liste de ses exécutions. Une exécution en cours est comptée sans durée.</p>
+{{end}}
+
+{{else if eq .Family "tech"}}
+<h1>Technique</h1>
+{{if eq .Empty "new"}}
+<div class="empty"><h2>Rien à montrer pour l'instant</h2><p class="muted">Aucun événement technique n'est enregistré. Les erreurs, relances et pauses pour quota apparaîtront ici.</p></div>
+{{else}}
+<p class="note">Le journal technique ne garde que les 90 derniers jours. Du plus récent au plus ancien.</p>
+<div class="scroll"><table class="journal ev"><thead><tr><th>Date</th><th>Type</th><th>Message</th><th>Projet</th><th>Abonnement</th><th>Ticket</th></tr></thead><tbody>
+{{range .Events}}<tr><td class="t">{{.When}}</td><td><span class="badge t-{{.Tone}}">{{.Kind}}</span></td><td class="msg-c">{{.Message}}</td>
+<td>{{if .Project.URL}}<a href="{{.Project.URL}}">{{.Project.Name}}</a>{{else}}<span class="muted">—</span>{{end}}</td>
+<td>{{if .Subscription}}{{.Subscription}}{{else}}<span class="muted">—</span>{{end}}</td>
+<td>{{if .Ticket.Canceled}}{{.Ticket.Text}} <span class="badge">annulé</span>{{else if .Ticket.URL}}<a href="{{.Ticket.URL}}">{{.Ticket.Text}}</a>{{else}}<span class="muted">—</span>{{end}}</td></tr>
+{{end}}</tbody></table></div>
+{{template "pager" .Pager}}
+{{end}}
+
+{{else}}
+<h1>Usage de l'interface</h1>
+{{if eq .Empty "new"}}
+<div class="empty"><h2>Rien à montrer pour l'instant</h2><p class="muted">Aucune utilisation de l'interface n'est encore enregistrée. Les actions et les écrans les plus utilisés apparaîtront ici.</p></div>
+{{else}}
+<div class="pick"><div class="grp">Période <span class="pills">{{range .PeriodLinks}}<a{{if .On}} class="on"{{end}} href="{{.URL}}">{{.Label}}</a>{{end}}</span></div></div>
+{{if eq .Empty "period"}}
+<div class="empty" style="padding:2.5rem 1rem"><p>Aucune utilisation sur cette période ({{.PeriodLabel}}). Choisis une autre période ci-dessus.</p></div>
+{{else}}
+<p class="note">{{.PeriodNote}} Les données d'usage ne sont gardées que 90 jours. Clics : moyenne pour arriver à l'action, les mesures inconnues sont écartées.</p>
+<div class="usage">
+<div><h2>Actions les plus utilisées</h2><ol class="rank">
+{{range .Actions}}<li><span>{{.Name}}</span><b class="n">{{.Count}}</b><span class="c">{{if .Unknown}}<span class="unk">inconnu</span>{{else}}{{.Detail}}{{end}}</span><span class="bar2"><i style="width:{{.Width}}%"></i></span></li>
+{{end}}</ol></div>
+<div><h2>Écrans les plus ouverts</h2><ol class="rank">
+{{range .Screens}}<li><span>{{.Name}}</span><b class="n">{{.Count}}</b><span class="c">{{.Detail}}</span><span class="bar2"><i style="width:{{.Width}}%"></i></span></li>
+{{end}}</ol></div></div>
+{{end}}
+{{end}}
+{{end}}
+{{end}}
+
+{{define "pager"}}<div class="pager">{{if .Prev}}<a href="{{.Prev}}">← Précédente</a>{{else}}<span class="off">← Précédente</span>{{end}}<span>Page {{.Page}} sur {{.Pages}} · 50 par page</span>{{if .Next}}<a href="{{.Next}}">Suivante →</a>{{else}}<span class="off">Suivante →</span>{{end}}</div>{{end}}
+
+{{define "axiscells"}}<td class="n sep">{{.Runs}}</td><td class="n">{{.Duration}}</td><td><div class="res">{{range .Status}}<span class="s {{.Class}}">{{.Text}}</span>{{end}}</div></td><td class="n">{{.Cost}}</td><td class="n sep">{{.In}}</td><td class="n">{{.Out}}</td><td class="n sep">{{.Questions}}</td><td class="n">{{.Returns}}</td><td class="n sep">{{.CPU}}</td><td class="n">{{.Peak}}</td><td class="n">{{.Weight}}</td><td class="n">{{.Wait}}</td>{{end}}
