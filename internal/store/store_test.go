@@ -329,3 +329,53 @@ func TestRunDates(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// La date d'expiration survit à la fermeture ; CreateSubscription propose aujourd'hui + 1 an.
+func TestSubscriptionExpiry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	s, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := s.AddSubscription("a", "tok", "2027-06-01")
+	if err != nil || sub.ExpiresOn != "2027-06-01" {
+		t.Fatalf("%+v %v", sub, err)
+	}
+	def, err := s.CreateSubscription("b", "tok2")
+	if want := time.Now().AddDate(1, 0, 0).Format("2006-01-02"); err != nil || def.ExpiresOn != want {
+		t.Fatalf("%+v %v, attendu %s", def, err, want)
+	}
+	s.Close()
+	s, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got, _ := s.Subscription(sub.ID); got.ExpiresOn != "2027-06-01" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// Remplacer le token garde la ligne : id, nom, quota et exécutions restent.
+func TestReplaceToken(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	sub, _ := s.AddSubscription("a", "ancien", "2026-12-25")
+	s.UpdateQuota(sub.ID, store.QuotaUpdate{Status: "allowed", FiveHourUtil: 0.3})
+	r, _ := s.StartRun(tk.ID, sub.ID, "analyste", "opus")
+	if err := s.ReplaceToken(sub.ID, "nouveau", "2027-12-21"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Subscription(sub.ID)
+	if got.ID != sub.ID || got.Token != "nouveau" || got.ExpiresOn != "2027-12-21" || got.Name != "a" ||
+		got.QuotaStatus != "allowed" || got.FiveHourUtil != 0.3 {
+		t.Fatalf("%+v", got)
+	}
+	if run, _ := s.Run(r.ID); run.SubscriptionID != sub.ID {
+		t.Fatalf("%+v", run)
+	}
+	if err := s.ReplaceToken(999, "x", "2027-01-01"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal(err)
+	}
+}
