@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html/template"
 	"math"
+	"net/url"
 	"strings"
 	"time"
 
@@ -11,11 +12,13 @@ import (
 )
 
 var funcs = template.FuncMap{
-	"percent":      percent,
-	"duration":     duration,
-	"cost":         cost,
-	"clock":        clock,
-	"step":         func(s string) string { return label(stepLabels, s) },
+	"percent":  percent,
+	"duration": duration,
+	"cost":     cost,
+	"clock":    clock,
+	"step":     func(s string) string { return label(stepLabels, s) },
+	// pathSegment encode un nom de fichier pour un lien : « # », « ? » et « % » restent dans le nom.
+	"pathSegment":  url.PathEscape,
 	"mergeMethods": func() []string { return store.MergeMethods },
 	"launchStatus": launchStatus,
 	"short": func(sha string) string {

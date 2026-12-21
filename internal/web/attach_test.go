@@ -3,12 +3,14 @@ package web_test
 import (
 	"bytes"
 	"fmt"
+	"html"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -301,5 +303,42 @@ func TestAttachmentsCountOnceAndNameNothing(t *testing.T) {
 	postMultipart(h, "/projets/1/tickets", okForm, []part{{"secret.zip", []byte("x")}}, nav)
 	if rows := sink.all(); len(rows) != 2 || rows[1].Result != store.UsageRefusee || strings.Contains(fmt.Sprintf("%+v", rows), "secret") {
 		t.Fatalf("%+v", rows)
+	}
+}
+
+// Le lien rendu sur la fiche est suivi comme le ferait un navigateur : « # » ouvre un fragment, « ? » une requête.
+func TestUserPieceLinksOpen(t *testing.T) {
+	h, s, _, _ := app(t)
+	s.CreateProject("boutique", "u", "main")
+	names := []string{"bug #12.png", "quoi?.txt", "50%25.txt", "100%.txt", "été a.png", "a&b=c+d;e:f.txt"}
+	var files []part
+	for _, n := range names {
+		files = append(files, part{n, []byte("contenu de " + n)})
+	}
+	if rec := postMultipart(h, "/projets/1/tickets", okForm, files); rec.Code != 303 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	links := regexp.MustCompile(`href="(/tickets/1/jointes/[^"]*)"`).FindAllStringSubmatch(do(h, "GET", "/tickets/1", nil).Body.String(), -1)
+	if len(links) != len(names) {
+		t.Fatal(links)
+	}
+	var got []string
+	for _, l := range links {
+		u, err := url.Parse(html.UnescapeString(l[1]))
+		if err != nil {
+			t.Errorf("%s : %v", l[1], err)
+			continue
+		}
+		rec := do(h, "GET", u.EscapedPath(), nil)
+		if rec.Code != 200 {
+			t.Errorf("%s : %d", l[1], rec.Code)
+			continue
+		}
+		got = append(got, strings.TrimPrefix(rec.Body.String(), "contenu de "))
+	}
+	slices.Sort(names)
+	slices.Sort(got)
+	if !slices.Equal(got, names) {
+		t.Errorf("ouverts : %q", got)
 	}
 }
