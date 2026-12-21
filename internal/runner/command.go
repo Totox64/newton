@@ -32,8 +32,9 @@ type Spec struct {
 	Settings string
 }
 
-// removedPrefixes liste les variables héritées qui changeraient le compte ou la configuration utilisés.
-var removedPrefixes = []string{"ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "CLAUDECODE=", "CLAUDE_CODE_", "CLAUDE_CONFIG_"}
+// removedPrefixes liste les variables héritées qui changeraient le compte ou la configuration utilisés,
+// et les réglages de l'instance réelle de Newton (NEWTON_*), qui n'ont rien à faire chez un agent.
+var removedPrefixes = []string{"ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "CLAUDECODE=", "CLAUDE_CODE_", "CLAUDE_CONFIG_", "NEWTON_"}
 
 // Command construit la commande sans la lancer. environ est l'environnement hérité (os.Environ()).
 // La consigne passe par l'entrée standard : ni sa taille ni son premier caractère ne touchent les arguments.
@@ -62,15 +63,26 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 	cmd.Dir = s.WorkDir
 	cmd.Stdin = strings.NewReader(s.Prompt)
 	cmd.Env = []string{}
+	inherited := ""
 	for _, kv := range environ {
+		if v, ok := strings.CutPrefix(kv, "NEWTON_RUN="); ok {
+			inherited = v
+		}
 		if !hasAnyPrefix(kv, removedPrefixes) {
 			cmd.Env = append(cmd.Env, kv)
 		}
 	}
 	cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+s.ConfigDir, "CLAUDE_CODE_OAUTH_TOKEN="+s.Token)
 	cmd.Env = append(cmd.Env, s.Env...)
-	if s.Mark != "" {
+	// Le marqueur de l'exécution englobante (instance de test lancée par un agent) reste transmis :
+	// NEWTON_RUN est une liste séparée par des virgules.
+	switch {
+	case s.Mark != "" && inherited != "":
+		cmd.Env = append(cmd.Env, "NEWTON_RUN="+inherited+","+s.Mark)
+	case s.Mark != "":
 		cmd.Env = append(cmd.Env, "NEWTON_RUN="+s.Mark)
+	case inherited != "":
+		cmd.Env = append(cmd.Env, "NEWTON_RUN="+inherited)
 	}
 	return cmd
 }

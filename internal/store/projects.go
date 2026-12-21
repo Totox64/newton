@@ -117,6 +117,17 @@ func (s *Store) SetLaunch(id int64, state, sheet, errMsg string) error {
 	return err
 }
 
+// CorrectLaunch enregistre une fiche corrigée par le Testeur. L'état passe à « done », sauf s'il vaut
+// « running » : un Éclaireur écrit alors la fiche, et un second ne doit pas pouvoir partir.
+func (s *Store) CorrectLaunch(id int64, sheet string) error {
+	_, err := s.db.Exec(`UPDATE projects SET
+		launch_state = CASE WHEN launch_state = 'running' THEN 'running' ELSE 'done' END,
+		launch_error = CASE WHEN launch_state = 'running' THEN launch_error ELSE '' END,
+		launch_updated_at = CASE WHEN launch_sheet = ? THEN launch_updated_at ELSE ? END, launch_sheet = ? WHERE id = ?`,
+		sheet, now(), sheet, id)
+	return err
+}
+
 // ResetLaunch demande une nouvelle écriture de la fiche de lancement.
 func (s *Store) ResetLaunch(id int64) error {
 	_, err := s.db.Exec(`UPDATE projects SET launch_state = '' WHERE id = ? AND launch_state != 'running'`, id)

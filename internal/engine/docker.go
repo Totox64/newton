@@ -10,9 +10,19 @@ import (
 	"newton/internal/dockerproxy"
 )
 
+// dataLabel est la valeur de l'étiquette newton.data : le dossier de données, absolu. Il est verrouillé par
+// une seule instance, donc tout ce qui porte cette étiquette est à l'instance en cours ou à une précédente.
+func (e *Engine) dataLabel() string {
+	if abs, err := filepath.Abs(e.d.DataDir); err == nil {
+		return abs
+	}
+	return e.d.DataDir
+}
+
 // dockerFor démarre le proxy Docker d'une exécution : l'agent ne voit que lui (DOCKER_HOST), jamais le Docker
-// de l'utilisateur, et ses identifiants Docker lui sont cachés (DOCKER_CONFIG vide). stop supprime ensuite
-// les conteneurs et les réseaux que l'exécution a créés.
+// de l'utilisateur, et ses identifiants Docker lui sont cachés (DOCKER_CONFIG vide). Tout ce que l'exécution
+// crée porte les étiquettes newton.data et newton.run ; stop supprime ensuite les conteneurs, les réseaux
+// et les volumes de l'exécution, sans limite de durée globale (chaque suppression a la sienne).
 func (e *Engine) dockerFor(runID int64) (env []string, stop func(), err error) {
 	if err := os.MkdirAll(e.d.RunDir, 0o700); err != nil {
 		return nil, nil, err
@@ -25,14 +35,28 @@ func (e *Engine) dockerFor(runID int64) (env []string, stop func(), err error) {
 		return nil, nil, err
 	}
 	sock := filepath.Join(e.d.RunDir, "docker-"+strconv.FormatInt(runID, 10)+".sock")
-	px, err := dockerproxy.Start(sock, e.d.DockerSock)
+	labels := map[string]string{dockerproxy.LabelData: e.dataLabel(), dockerproxy.LabelRun: e.mark(runID)}
+	px, err := dockerproxy.StartLabeled(sock, e.d.DockerSock, labels)
 	if err != nil {
-		return nil, nil, err
+		// Un autre Newton a pu supprimer le dossier vide entre-temps : on le refait et on réessaie une fois.
+		if mkErr := os.MkdirAll(e.d.RunDir, 0o700); mkErr != nil {
+			return nil, nil, err
+		}
+		if px, err = dockerproxy.StartLabeled(sock, e.d.DockerSock, labels); err != nil {
+			return nil, nil, err
+		}
 	}
-	stop = func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		e.logErr("suppression des conteneurs de l'exécution", px.Close(ctx))
-	}
+	stop = func() { e.logErr("suppression des conteneurs de l'exécution", px.Close(context.Background())) }
 	return []string{"DOCKER_HOST=unix://" + sock, "DOCKER_CONFIG=" + config}, stop, nil
+}
+
+// sweepDocker supprime ce qu'une instance précédente de ce dossier de données a laissé dans le Docker réservé
+// (arrêt brutal). Sans Docker réservé, ne fait rien et ne bloque pas.
+func (e *Engine) sweepDocker() {
+	if e.d.DockerSock == "" || !dockerproxy.Available(e.d.DockerSock) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	e.logErr("nettoyage du Docker réservé au démarrage", dockerproxy.Sweep(ctx, e.d.DockerSock, e.dataLabel(), e.instance+"-"))
 }

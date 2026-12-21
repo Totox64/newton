@@ -92,6 +92,25 @@ func (s *Store) RunsByTicket(ticketID int64) ([]Run, error) {
 	return out, rows.Err()
 }
 
+// RunsByProject liste les exécutions d'un projet qui n'ont pas de ticket (Éclaireur), de la plus ancienne
+// à la plus récente.
+func (s *Store) RunsByProject(projectID int64) ([]Run, error) {
+	rows, err := s.db.Query(`SELECT `+runCols+` FROM runs WHERE ticket_id IS NULL AND project_id = ? ORDER BY id`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Run
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // InterruptRunning marque interrompues les exécutions restées "running" après un arrêt de Newton,
 // et remet leurs tickets en attente : ils repartiront seuls. Renvoie le nombre d'exécutions concernées.
 func (s *Store) InterruptRunning() (int, error) {

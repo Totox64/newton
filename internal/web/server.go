@@ -10,7 +10,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
+	"time"
 
+	"newton/internal/dockerproxy"
 	"newton/internal/runner"
 	"newton/internal/store"
 )
@@ -47,6 +50,8 @@ type Deps struct {
 	DockerSock string
 	// Test : instance de test (bandeau, dépôts locaux seulement, copiés dans les données avant usage).
 	Test bool
+	// TempData : les données de l'instance de test sont effacées à l'arrêt.
+	TempData bool
 	// Mirror copie un dépôt local en dépôt nu (instance de test).
 	Mirror func(ctx context.Context, src, dst string) error
 	// Version : commit de l'exécutable ("" si inconnu). Update rend le commit plus récent sur main, "" sinon.
@@ -63,6 +68,29 @@ var staticFS embed.FS
 type server struct {
 	d     Deps
 	pages map[string]*template.Template
+
+	dockerMu sync.Mutex // cache de l'état du Docker réservé : le sonder coûte jusqu'à 2 s
+	dockerAt time.Time
+	dockerOK bool
+}
+
+// dockerTTL est la durée pendant laquelle l'état du Docker réservé est gardé : un changement
+// apparaît sur la page Réglages en moins de 30 secondes.
+var dockerTTL = 5 * time.Second
+
+// dockerUp dit si le Docker réservé répond, d'après une valeur gardée dockerTTL.
+func (s *server) dockerUp() bool {
+	if s.d.DockerSock == "" {
+		return false
+	}
+	s.dockerMu.Lock()
+	defer s.dockerMu.Unlock()
+	if !s.dockerAt.IsZero() && time.Since(s.dockerAt) < dockerTTL {
+		return s.dockerOK
+	}
+	s.dockerOK = dockerproxy.Available(s.d.DockerSock)
+	s.dockerAt = time.Now()
+	return s.dockerOK
 }
 
 // New construit le routeur HTTP.

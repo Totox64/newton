@@ -236,6 +236,8 @@ type boardData struct {
 	Columns []boardColumn
 	Form    ticketForm
 	Total   int
+	// ScoutRuns : exécutions de l'Éclaireur, sans ticket ; vide s'il n'y en a pas.
+	ScoutRuns RunTable
 }
 
 // renderBoard affiche le Kanban d'un projet.
@@ -256,8 +258,16 @@ func (s *server) renderBoard(w http.ResponseWriter, status int, p store.Project,
 		return
 	}
 	until := quotaUntil(subs, time.Now())
+	scoutRuns, err := s.d.Store.RunsByProject(p.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	data := boardData{chrome: frame, Project: p, Form: form, Total: len(tickets)}
 	data.Path = "/projets/" + strconv.FormatInt(p.ID, 10)
+	if len(scoutRuns) > 0 {
+		data.ScoutRuns = runRows(scoutRuns)
+	}
 	for _, step := range boardSteps {
 		col := boardColumn{Step: step}
 		for _, t := range tickets {

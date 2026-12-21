@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"net"
 
 	"newton/internal/store"
 )
@@ -32,3 +33,32 @@ var AgentSettingsForTest = agentSettings
 
 // RunDirForTest rend le dossier des sockets des exécutions de cette instance.
 func (e *Engine) RunDirForTest() string { return e.d.RunDir }
+
+// PortsFreeForTest expose portsFree aux tests externes.
+var PortsFreeForTest = portsFree
+
+// SetListenForTest remplace net.Listen dans portsFree et rend de quoi le remettre.
+func SetListenForTest(f func(network, addr string) (net.Listener, error)) func() {
+	old := listen
+	listen = f
+	return func() { listen = old }
+}
+
+// HeldPortsForTest rend le nombre de plages tenues hors tickets.
+func (e *Engine) HeldPortsForTest() int {
+	e.portMu.Lock()
+	defer e.portMu.Unlock()
+	return len(e.heldPorts)
+}
+
+// SettingsFileForTest expose settingsFile aux tests externes.
+func (e *Engine) SettingsFileForTest() (string, error) { return e.settingsFile() }
+
+// DockerForTest expose dockerFor aux tests externes.
+func (e *Engine) DockerForTest(runID int64) ([]string, func(), error) { return e.dockerFor(runID) }
+
+// MarkForTest rend le marqueur d'une exécution de cette instance.
+func (e *Engine) MarkForTest(runID int64) string { return e.mark(runID) }
+
+// CleanRunDirsForTest expose cleanRunDirs aux tests externes.
+var CleanRunDirsForTest = cleanRunDirs
