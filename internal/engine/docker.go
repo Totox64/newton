@@ -23,7 +23,10 @@ func (e *Engine) dataLabel() string {
 // de l'utilisateur, et ses identifiants Docker lui sont cachés (DOCKER_CONFIG vide). Tout ce que l'exécution
 // crée porte les étiquettes newton.data et newton.run ; stop supprime ensuite les conteneurs, les réseaux
 // et les volumes de l'exécution, sans limite de durée globale (chaque suppression a la sienne).
-func (e *Engine) dockerFor(runID int64) (env []string, stop func(), err error) {
+//
+// slice est la slice de l'exécution (vide sans plafond) : si le démon réservé peut y ranger ses conteneurs,
+// le proxy l'impose à chaque création, de sorte que leur mémoire et leur CPU comptent dans la part de machine.
+func (e *Engine) dockerFor(runID int64, slice string) (env []string, stop func(), err error) {
 	if err := os.MkdirAll(e.d.RunDir, 0o700); err != nil {
 		return nil, nil, err
 	}
@@ -36,13 +39,21 @@ func (e *Engine) dockerFor(runID int64) (env []string, stop func(), err error) {
 	}
 	sock := filepath.Join(e.d.RunDir, "docker-"+strconv.FormatInt(runID, 10)+".sock")
 	labels := map[string]string{dockerproxy.LabelData: e.dataLabel(), dockerproxy.LabelRun: e.mark(runID)}
-	px, err := dockerproxy.StartLabeled(sock, e.d.DockerSock, labels)
+	opts := dockerproxy.Options{Labels: labels}
+	if slice != "" && e.d.DockerSock != "" {
+		if why := e.dockerCapProblem(); why == "" {
+			opts.CgroupParent = slice
+		} else if dockerproxy.Available(e.d.DockerSock) {
+			e.d.Log.Warn("conteneurs de l'exécution non plafonnés", "exécution", runID, "raison", why)
+		}
+	}
+	px, err := dockerproxy.StartWith(sock, e.d.DockerSock, opts)
 	if err != nil {
 		// Un autre Newton a pu supprimer le dossier vide entre-temps : on le refait et on réessaie une fois.
 		if mkErr := os.MkdirAll(e.d.RunDir, 0o700); mkErr != nil {
 			return nil, nil, err
 		}
-		if px, err = dockerproxy.StartLabeled(sock, e.d.DockerSock, labels); err != nil {
+		if px, err = dockerproxy.StartWith(sock, e.d.DockerSock, opts); err != nil {
 			return nil, nil, err
 		}
 	}

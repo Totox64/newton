@@ -109,6 +109,49 @@ ouverts en PR et fusionnés automatiquement. Le CLI `gh` doit donc être install
   son groupe de processus, puis tout processus qui porte son marqueur (`NEWTON_RUN`), même détaché (`setsid`, `nohup`,
   un navigateur), puis supprime les conteneurs et réseaux Docker qu'il a créés.
 
+### Part de machine : le plafond des agents
+
+Les agents, tout ce qu'ils lancent (tests, builds, serveurs, processus détachés) et leurs conteneurs Docker partagent
+**une part de la machine**, réglée dans Réglages › « Part de machine » : un pourcentage de CPU et un pourcentage de RAM,
+de 10 à 90, **50 % et 50 % par défaut** (assez pour deux agents, leurs tests et leurs conteneurs, et il reste la moitié
+de la machine pour ta session). Le CPU est une part de tous les cœurs (50 % de 8 cœurs = 4 cœurs pleins), la RAM une part
+de la mémoire physique. Le plafond est **commun à tous les agents**, pas par agent, et le système le garantit : Newton
+demande au systemd de ton utilisateur (cgroups v2) un groupe `newton-<empreinte>.slice` par instance, dont chaque
+exécution reçoit un sous-groupe. Une commande qui dépasse la RAM est **tuée par le système** (jamais de swap) ; le CPU
+est borné. Le serveur Newton reste hors du groupe : l'interface répond toujours.
+
+- **Prise d'effet** : tout de suite, y compris pour les exécutions et conteneurs en cours, sans redémarrer Newton. Baisser
+  la RAM sous ce que les agents utilisent déjà peut faire tuer des commandes en cours.
+- **Arrêts forcés** : une exécution dont des processus ont été tués par le plafond mémoire montre un badge
+  « mémoire ×N » dans le journal du ticket, qui survit au redémarrage. Si le CLI de l'agent lui-même est tué,
+  l'exécution échoue avec « CLI tué : plafond mémoire atteint (RAM 50 % = 7,8 Go) » ; la règle d'échec habituelle
+  s'applique (une relance, puis arrêt du ticket). Une exécution sans arrêt forcé n'affiche rien de plus.
+- **Machine qui ne le permet pas** : sans systemd utilisateur, ou sans les contrôleurs `cpu` et `memory` délégués à ton
+  utilisateur (cas d'une CI), Newton démarre quand même et lance les agents **sans plafond** ; les réglages le disent,
+  avec la raison. Le réglage reste modifiable et enregistré. Une erreur de systemd sur une exécution est journalisée et
+  affichée dans les réglages avec le numéro de l'exécution : le plafond n'est jamais ignoré en silence.
+- **Plusieurs instances** : chaque dossier de données a son réglage et son groupe. Une instance lancée par un agent
+  (la recette du Testeur) s'imbrique dans le groupe de l'exécution qui l'a lancée : elle ne fait pas sortir ses propres
+  agents du plafond. L'instance de test (`--test`) ne touche jamais au Docker réservé de l'instance réelle.
+- **Limite** : un agent qui appelle lui-même `systemd-run --user` peut sortir du groupe. Seul un isolement par
+  utilisateur ou par conteneur (voir plus bas) règle cela.
+
+**Conteneurs.** Le proxy Docker de chaque exécution impose `CgroupParent` (et `cgroupparent` pour `docker build`) : le
+conteneur est rangé dans le groupe de l'exécution, quoi que demande l'agent, donc sa mémoire et son CPU comptent dans
+la part, et un conteneur qui dépasse la RAM est tué. Cela demande que le Docker réservé ait le pilote cgroup `systemd` en
+cgroup v2, ce qui est le cas d'une installation par `scripts/docker-agents.sh` sous Debian 13. **Le service n'est pas
+modifié par ce plafond : sur une machine où le Docker réservé est déjà installé, il n'y a rien à relancer.** Pour le
+vérifier :
+
+```bash
+docker -H unix://$XDG_RUNTIME_DIR/newton-docker.sock info --format '{{.CgroupDriver}} {{.CgroupVersion}}'   # attendu : systemd 2
+```
+
+Si la réponse est autre (« cgroupfs 1 » par exemple), les réglages affichent « conteneurs non plafonnés » avec le pilote
+trouvé, et Newton fonctionne en attendant. Pour y remédier, avec cgroup v2 : mets
+`{"exec-opts": ["native.cgroupdriver=systemd"]}` dans `~/.config/newton-docker/daemon.json`, puis relance
+`systemctl --user restart newton-docker`.
+
 ### Docker réservé aux agents
 
 Les agents n'ont pas ton Docker. Ils ont un second démon Docker, sans droits administrateur, lancé par un service
@@ -154,7 +197,7 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | Kanban d'un projet | Une colonne par étape, une carte par ticket avec son état. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. La marque « sans CI » y apparaît si le projet n'a pas de CI. |
 | Fiche d'un ticket | Les six parties en onglets, ouverte sur l'étape en cours. L'interrupteur « Autonome », le journal, et le menu « ⋯ » (pause, passer en premier, annuler). |
 | Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
-| Réglages (icône ⚙) | Les abonnements et leur quota, l'état du Docker réservé, la version en service. |
+| Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), l'état du Docker réservé, la version en service. |
 
 Les pages se mettent à jour seules, environ toutes les 2 secondes, sans jamais écraser un texte en cours de saisie.
 Les parties écrites par les agents sont du Markdown : Newton l'affiche sans exécuter de HTML ni charger d'image extérieure.
@@ -192,6 +235,13 @@ make essai  # instance de test
 ```
 
 Les tests n'appellent jamais le vrai CLI : ils utilisent `cmd/fakeclaude`.
+
+Les tests du plafond réel (systemd utilisateur, cgroups, Docker réservé) se sautent d'eux-mêmes, avec la raison, sur une
+machine qui ne les permet pas (CI comprise). Pour les lancer, avec des `--- PASS` et non des `--- SKIP` :
+
+```bash
+go test -count=1 -v -run 'Cap|Real' ./internal/quota ./internal/engine ./internal/dockerproxy ./cmd/newton
+```
 
 **Instance de test** (`make essai`, ou `./bin/newton serve --test`) : sur `127.0.0.1:7778`, dans un dossier de données
 temporaire effacé à l'arrêt, avec le faux CLI (`bin/fakeclaude`) et deux abonnements, « essai » et « essai 2 ». Tous les agents réussissent

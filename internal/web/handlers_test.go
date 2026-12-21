@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 
+	"newton/internal/engine"
 	"newton/internal/runner"
 	"newton/internal/store"
 	"newton/internal/web"
@@ -30,6 +31,7 @@ type fakeEngine struct {
 	test    runner.Result
 	testErr error
 	data    string
+	qs      engine.QuotaState // état du plafond rendu par QuotaStatus
 }
 
 func (f *fakeEngine) log(format string, args ...any) error {

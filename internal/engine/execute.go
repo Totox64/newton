@@ -145,18 +145,25 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 			fail(err.Error())
 			return
 		}
-		dockerEnv, stopDocker, err := e.dockerFor(run.ID)
+		slice := e.startQuota(run.ID)
+		dockerEnv, stopDocker, err := e.dockerFor(run.ID, slice)
 		if err != nil {
+			e.finishQuota(slice)
 			e.logErr("clôture de l'exécution", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
 			fail(err.Error())
 			return
 		}
 		runSpec := spec
 		runSpec.Env = append(append([]string(nil), spec.Env...), dockerEnv...)
+		runSpec.Wrap = e.d.Quota.Wrap(slice)
 		res, runErr = e.d.Run(ctx, runSpec)
 		stopDocker()
+		oomKills := e.finishQuota(slice)
+		if errors.Is(runErr, runner.ErrKilled) && oomKills > 0 {
+			runErr = errors.New(e.memoryKillMessage())
+		}
 		e.recordQuota(sub.ID, res)
-		outcome = store.RunOutcome{
+		outcome = store.RunOutcome{OOMKills: oomKills,
 			SessionID: res.SessionID, DurationMS: res.DurationMS, CostUSD: res.CostUSD,
 			InputTokens: res.Usage.Input, OutputTokens: res.Usage.Output,
 			CacheReadTokens: res.Usage.CacheRead, CacheCreationTokens: res.Usage.CacheCreation,

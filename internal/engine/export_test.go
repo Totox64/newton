@@ -55,10 +55,15 @@ func (e *Engine) HeldPortsForTest() int {
 func (e *Engine) SettingsFileForTest() (string, error) { return e.settingsFile() }
 
 // DockerForTest expose dockerFor aux tests externes.
-func (e *Engine) DockerForTest(runID int64) ([]string, func(), error) { return e.dockerFor(runID) }
+func (e *Engine) DockerForTest(runID int64) ([]string, func(), error) { return e.dockerFor(runID, "") }
 
 // MarkForTest rend le marqueur d'une exécution de cette instance.
 func (e *Engine) MarkForTest(runID int64) string { return e.mark(runID) }
 
 // CleanRunDirsForTest expose cleanRunDirs aux tests externes.
 var CleanRunDirsForTest = cleanRunDirs
+
+// DockerForSliceForTest est DockerForTest pour une exécution placée dans une slice plafonnée.
+func (e *Engine) DockerForSliceForTest(runID int64, slice string) ([]string, func(), error) {
+	return e.dockerFor(runID, slice)
+}

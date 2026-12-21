@@ -230,3 +230,38 @@ func TestMigration006(t *testing.T) {
 		t.Fatal("version", v)
 	}
 }
+
+// Une base en version 7 passe en version 8 : la part de machine se lit et les exécutions ont un compteur d'arrêts forcés.
+func TestMigration008(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:7] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version = 7`)
+	db.Exec(`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`)
+	db.Exec(`INSERT INTO subscriptions (name, token, created_at) VALUES ('a','tok','x')`)
+	db.Exec(`INSERT INTO runs (project_id, subscription_id, agent, model, status, started_at) VALUES (1,1,'dev','m','done','x')`)
+	db.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if r, err := s.Run(1); err != nil || r.OOMKills != 0 || r.Agent != "dev" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if cpu, mem, err := s.MachineShare(); err != nil || cpu != 50 || mem != 50 {
+		t.Fatal(cpu, mem, err)
+	}
+	var v int
+	s.db.QueryRow(`PRAGMA user_version`).Scan(&v)
+	if v != 8 || v != len(migrations) {
+		t.Fatal("version", v)
+	}
+}

@@ -155,15 +155,16 @@ type settingsData struct {
 	chrome
 	Notice        string
 	Subscriptions []subRow
-	DockerOK      bool   // le Docker réservé aux agents répond
-	DockerSock    string // son socket
-	Version       string // commit de l'exécutable
-	DefaultDate   string // date proposée : un an après aujourd'hui
-	AddName       string // saisie gardée après un ajout refusé
-	AddDate       string // date saisie gardée après un ajout refusé, sinon DefaultDate
-	AddOpen       bool   // le formulaire d'ajout reste ouvert
-	ReplaceID     int64  // abonnement dont le formulaire de remplacement reste ouvert après un refus
-	ReplaceDate   string // date saisie dans ce formulaire
+	DockerOK      bool         // le Docker réservé aux agents répond
+	DockerSock    string       // son socket
+	Version       string       // commit de l'exécutable
+	DefaultDate   string       // date proposée : un an après aujourd'hui
+	AddName       string       // saisie gardée après un ajout refusé
+	AddDate       string       // date saisie gardée après un ajout refusé, sinon DefaultDate
+	AddOpen       bool         // le formulaire d'ajout reste ouvert
+	ReplaceID     int64        // abonnement dont le formulaire de remplacement reste ouvert après un refus
+	ReplaceDate   string       // date saisie dans ce formulaire
+	Machine       *machineView // section « Part de machine » ; renseignée par un refus, sinon préparée au rendu
 }
 
 func (s *server) renderSettings(w http.ResponseWriter, status int, errMsg, notice string) {
@@ -205,6 +206,14 @@ func (s *server) renderSettingsWith(w http.ResponseWriter, status int, errMsg, n
 	frame.Keep = frame.Keep || notice != ""
 	form.chrome, form.Notice, form.Subscriptions = frame, notice, rows
 	form.DockerOK, form.DockerSock, form.Version = s.dockerUp(), s.d.DockerSock, s.d.Version
+	if form.Machine == nil {
+		m, err := s.machine("", "")
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		form.Machine = &m
+	}
 	form.DefaultDate = defaultExpiry(now)
 	if form.AddDate == "" {
 		form.AddDate = form.DefaultDate

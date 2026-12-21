@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"newton/internal/dockerproxy"
+	"newton/internal/engine"
 	"newton/internal/runner"
 	"newton/internal/store"
 )
@@ -37,6 +38,9 @@ type Engine interface {
 	Cancel(ctx context.Context, ticketID int64) error
 	TestSubscription(ctx context.Context, subscriptionID int64) (runner.Result, error)
 	PiecesDir(ticketID int64) string
+	// SetShare enregistre la part de machine (pourcentages de CPU et de RAM) et l'applique tout de suite.
+	SetShare(cpu, mem int) error
+	QuotaStatus() engine.QuotaState
 }
 
 // Deps regroupe ce dont les pages ont besoin.
@@ -131,6 +135,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /tickets/{id}/premier", s.moveFirst)
 	mux.HandleFunc("POST /tickets/{id}/annuler", s.cancel)
 	mux.HandleFunc("GET /reglages", s.settings)
+	mux.HandleFunc("POST /reglages/part-machine", s.setMachineShare)
 	mux.HandleFunc("POST /reglages/abonnements", s.addSubscription)
 	mux.HandleFunc("POST /reglages/abonnements/{id}/tester", s.testSubscription)
 	mux.HandleFunc("POST /reglages/abonnements/{id}/token", s.replaceToken)

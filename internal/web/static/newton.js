@@ -97,6 +97,23 @@
       .catch(function () {});
   }
 
+  // Part de machine : la valeur concrète (cœurs, Go) se recalcule à la frappe. Délégué au document : le contenu
+  // de la page est remplacé à chaque mise à jour en direct.
+  function fmt(n) { return n.toFixed(1).replace(".", ",").replace(/,0$/, ""); }
+  document.addEventListener("input", function (e) {
+    var i = e.target;
+    if (!i.matches || !i.matches("#part-machine input[data-unit]")) return;
+    var out = document.querySelector('[data-conc="' + i.dataset.unit + '"]');
+    var total = parseFloat(i.dataset.total);
+    if (!out || isNaN(total)) return;
+    var v = /^[0-9]+$/.test(i.value.trim()) ? parseInt(i.value, 10) : NaN;
+    if (isNaN(v) || v < 10 || v > 90) { out.textContent = "valeur entière de 10 à 90 attendue"; return; }
+    var x = total * v / 100;
+    out.textContent = i.dataset.unit === "cpu"
+      ? "= " + fmt(x) + (x <= 1 ? " cœur" : " cœurs") + " sur " + fmt(total)
+      : "= " + fmt(x) + " Go sur " + fmt(total) + " Go";
+  });
+
   setInterval(check, PERIOD);
   document.addEventListener("visibilitychange", check);
 })();
