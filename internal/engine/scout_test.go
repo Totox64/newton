@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"newton/internal/runner"
+	"newton/internal/workflow"
 )
 
 // sheetless remet le projet du banc sans fiche de lancement (le banc en donne une par défaut).
@@ -83,17 +84,28 @@ func TestScoutFailureRetriesOnceThenFails(t *testing.T) {
 	}
 }
 
+// L'Éclaireur compte dans la limite des agents (workflow.MaxAgents) : avec un Éclaireur et plus de tickets
+// candidats que de places, un seul tour lance exactement MaxAgents agents, dont l'Éclaireur.
 func TestScoutCountsInAgentLimit(t *testing.T) {
 	b := newBench(t)
 	b.sheetless()
 	b.happy()
+	b.project(t, "second")
 	release := b.f.hold()
-	defer release()
-	b.ticket(t, "feature", "a")
-	b.ticket(t, "feature", "b")
-	b.e.Tick(t.Context())
-	waitCalls(t, b.f, 2)
-	if n := len(b.f.callsOf("analyste")); n != 1 || len(b.f.callsOf("eclaireur")) != 1 {
+	// Enregistré après les nettoyages de newBench, donc exécuté avant eux : le moteur a fini d'écrire dans le
+	// dossier de données quand celui-ci est supprimé.
+	t.Cleanup(func() { release(); b.e.Wait() })
+	// 3 tickets au plus par projet entrent en cours : 5 candidats pour 4 places derrière l'Éclaireur.
+	for _, title := range []string{"a", "b", "c"} {
+		b.ticket(t, "feature", title)
+	}
+	b.ticketOf(t, 2, "d")
+	b.ticketOf(t, 2, "e")
+	if n := b.e.Tick(t.Context()); n != workflow.MaxAgents {
+		t.Fatalf("%d agents lancés, limite %d", n, workflow.MaxAgents)
+	}
+	waitCalls(t, b.f, workflow.MaxAgents)
+	if n := len(b.f.callsOf("analyste")); n != workflow.MaxAgents-1 || len(b.f.callsOf("eclaireur")) != 1 {
 		t.Fatalf("%d analystes, %d éclaireurs", n, len(b.f.callsOf("eclaireur")))
 	}
 }
