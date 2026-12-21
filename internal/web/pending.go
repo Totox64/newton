@@ -16,7 +16,7 @@ import (
 // chrome porte ce que toutes les pages affichent : le titre, une erreur éventuelle et la barre du haut.
 type chrome struct {
 	Title, Error string
-	Active       string // onglet actif : "a-traiter", "projets", "reglages" ou rien
+	Active       string // onglet actif : "a-traiter", "projets", "mesures", "reglages" ou rien
 	Pending      int    // nombre de tickets qui attendent l'utilisateur
 	Version      int64  // compteur de changements de la base au moment du rendu
 	Path         string // adresse à relire pour mettre la page à jour

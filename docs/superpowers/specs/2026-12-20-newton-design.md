@@ -619,12 +619,14 @@ une commande dédiée.
 
 ### Usage de l'interface **[choix de rédaction]**
 
-Table `usage_actions` (migration 012), une ligne par action de l'utilisateur. Aucun écran
-ne la montre : les données se lisent dans la base (onglet « Mesures » et commande de lecture
-viennent ensuite).
+Table `usage_actions` (migration 012), une ligne par action de l'utilisateur. L'onglet
+« Mesures » (vue « Usage de l'interface ») en montre le classement des actions et des écrans,
+avec le nombre moyen de clics ; la commande de lecture pour les agents vient ensuite.
 
 - **Champs.** `at` (date UTC, RFC 3339) ; `screen` : `a_traiter`, `projets`, `kanban`,
-  `fiche`, `journal` ou `reglages` ; `part` : la partie de la fiche affichée (`spec`,
+  `fiche`, `journal`, `reglages` ou `mesures` (migration 013 ; l'onglet « Mesures » compte
+  une ouverture d'écran par vue, quels que soient la famille, l'axe, la période ou la page) ;
+  `part` : la partie de la fiche affichée (`spec`,
   `design`, `architecture`, `developpement`, `revue`, `recette`) quand l'écran est la fiche,
   sinon vide ; `action` (liste ci-dessous) ; `result` : `acceptee` ou `refusee` (formulaire
   invalide, ticket qui n'attend plus cette action) ; `project_id` et `ticket_id` quand il y

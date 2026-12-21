@@ -52,7 +52,7 @@ func TestMigration012KeepsData(t *testing.T) {
 	defer s.Close()
 	var v int
 	s.db.QueryRow(`PRAGMA user_version`).Scan(&v)
-	if v != 12 {
+	if v != len(migrations) {
 		t.Fatal("version", v)
 	}
 	var nt, ne int
@@ -246,5 +246,58 @@ func TestConcurrentWritesStillMoveChanges(t *testing.T) {
 	after, _ := s.Changes()
 	if after-before < int64(created) {
 		t.Fatalf("Changes a monté de %d pour %d projets créés", after-before, created)
+	}
+}
+
+// Une base en version 12 garde toutes ses lignes d'usage après la migration 013, et accepte ensuite l'écran « mesures ».
+func TestMigration013KeepsUsage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:12] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version = 12`)
+	for _, q := range []string{
+		`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`,
+		`INSERT INTO tickets (project_id, kind, title, description, created_at) VALUES (1,'bug','t','d','x')`,
+		`INSERT INTO usage_actions (at, screen, part, action, result, project_id, ticket_id, journey, rank, clicks)
+			VALUES ('2026-12-20T10:00:00Z','fiche','spec','valider','acceptee',1,1,'ab12',2,3)`,
+		`INSERT INTO usage_actions (at, screen, action, result) VALUES ('2026-12-20T11:00:00Z','projets','ouvrir_ecran','acceptee')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows, err := s.UsageRows()
+	if err != nil || len(rows) != 2 {
+		t.Fatal(rows, err)
+	}
+	if r := rows[0]; r.Screen != ScreenFiche || r.Part != "spec" || r.Action != ActValider || r.TicketID != 1 || r.Journey != "ab12" || r.Rank != 2 || r.Clicks != 3 {
+		t.Fatalf("%+v", r)
+	}
+	if rows[1].Rank != UsageUnknown || rows[1].Clicks != UsageUnknown {
+		t.Fatalf("%+v", rows[1])
+	}
+	if err := s.AddUsage(Usage{Screen: ScreenMesures, Action: ActOuvrirEcran, Result: UsageAcceptee, Rank: 1, Clicks: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddUsage(Usage{Screen: "autre", Action: ActOuvrirEcran, Result: UsageAcceptee}); err == nil {
+		t.Fatal("un écran hors liste doit être refusé")
+	}
+	var idx int
+	s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name IN ('usage_actions_at','runs_started','ticket_returns_at','questions_run')`).Scan(&idx)
+	if idx != 4 {
+		t.Fatal("index manquants", idx)
 	}
 }
