@@ -265,3 +265,21 @@ func TestKillMarkedSparesEmptyEnv(t *testing.T) {
 		t.Error("processus à environnement vide arrêté")
 	}
 }
+
+// Un processus qui a reçu SIGKILL peut montrer encore son environnement au passage suivant :
+// il ne compte qu'une fois.
+func TestKillMarkedCountsDyingProcessOnce(t *testing.T) {
+	m := mark(t)
+	c := startMarked(t, m)
+	pid := c.Process.Pid
+	defer runner.SetReadEnviron(func(p int, real func(int) ([]byte, error)) ([]byte, error) {
+		if p == pid {
+			return []byte("NEWTON_RUN=" + m + "\x00"), nil
+		}
+		return real(p)
+	})()
+	if n, _ := runner.KillMarked(m); n != 1 {
+		t.Fatalf("tués=%d, attendu 1", n)
+	}
+	c.Wait()
+}

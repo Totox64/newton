@@ -6,6 +6,11 @@
   </div>
   <span class="grow"></span>
   <button id="nouveau-ticket-ouvrir" type="button" aria-haspopup="dialog">Nouveau ticket</button>
+  {{with .Audit}}
+  <form class="inline" method="post" action="/projets/{{$.Project.ID}}/audit">
+    <button class="quiet"{{if .Disabled}} disabled title="{{.Disabled}}"{{end}}>Lancer un audit</button>
+  </form>
+  {{end}}
   <form class="inline" method="post" action="/projets/{{.Project.ID}}/fusion">
     <label title="Comment Newton fusionne les PR de ce projet.">Fusion
       <select name="methode">
@@ -68,6 +73,26 @@
     <div class="actions"><button type="submit">Créer le ticket</button><button class="quiet" type="button" data-modal-close>Annuler</button></div>
   </form>
 </dialog>
+{{with .Audit}}
+<section class="audit" aria-label="Audit">
+  <div class="audit-h"><h2>Audit</h2>
+    {{if .Audit}}<span class="badge {{.BadgeClass}}">{{.Badge}}</span><span class="muted">Audit {{.Audit.ID}} · {{.When}}</span>
+    {{else}}<span class="muted">Aucun audit pour l'instant</span>{{end}}
+  </div>
+  {{if not .Audit}}
+  <p><span class="muted">Un audit part seul au plus une fois par semaine, quand le tableau est vide. Tu peux aussi le lancer maintenant.</span></p>
+  {{else}}
+  {{template "passes" .Passes}}
+  {{if eq .Kind "running"}}<p>Passe <b>{{.Pass}}</b> {{if .Audit.Tries}}relancée après un échec{{else}}en cours{{end}} · {{created .Audit.Created}} sur {{.Max}} au plus.</p>
+  {{else if eq .Kind "waiting"}}<p>La passe <b>{{.Pass}}</b>{{if .Audit.Tries}}, en échec une fois,{{end}} {{if .Why}}attend : <span class="s {{.WhyClass}}">{{.Why}}</span>. Elle partira seule.{{else}}part au prochain passage. Elle partira seule.{{end}}</p>
+  {{else if eq .Kind "failed"}}<p>Passe <b>{{.Pass}}</b> en échec deux fois · {{proposals .Audit.Created}} {{if gt .Audit.Created 1}}gardées{{else}}gardée{{end}}. <a href="/a-traiter?audit={{.Audit.ID}}">Voir dans « À traiter » →</a></p>
+  {{else if eq .Kind "abandoned"}}<p>{{created .Audit.Created}}, {{if gt .Audit.Created 1}}gardées{{else}}gardée{{end}}.</p>
+  {{else if and (eq .Audit.Created 0) (eq .Audit.Discarded 0)}}<p><b>Rien à proposer.</b> Aucun ticket créé.</p>
+  {{else}}<p><b>{{if .Audit.Created}}{{created .Audit.Created}}{{else}}Aucune proposition créée{{end}}</b>, {{discarded .Audit.Discarded}}.{{if .Capped}} Plafond atteint : les passes suivantes n'ont pas été lancées.{{end}}</p>
+  {{end}}
+  {{end}}
+</section>
+{{end}}
 {{if not .Total}}<p class="muted">Aucun ticket. Crée le premier : il partira tout seul.</p>{{end}}
 <div class="board">
   {{range .Columns}}
@@ -108,6 +133,11 @@
 {{if .ScoutRuns.Runs}}
 <h2>Exécutions de l'Éclaireur</h2>
 {{template "runs" .ScoutRuns}}
+<p class="muted">Les tokens d'entrée comptent ceux relus depuis le cache.</p>
+{{end}}
+{{if .AuditRuns.Runs}}
+<h2>Exécutions de l'Auditeur</h2>
+{{template "runs" .AuditRuns}}
 <p class="muted">Les tokens d'entrée comptent ceux relus depuis le cache.</p>
 {{end}}
 {{end}}

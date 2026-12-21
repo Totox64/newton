@@ -24,32 +24,33 @@ var readEnviron = func(pid int) ([]byte, error) {
 // KillMarked arrête tout processus de l'utilisateur dont NEWTON_RUN contient mark (liste séparée par des
 // virgules, élément exact) : ce que l'agent d'une exécution a lancé, même détaché de son groupe
 // (serveur passé par setsid, navigateur). Newton lui-même n'est jamais visé. Recommence tant qu'un passage
-// a arrêté quelque chose, 5 passages au plus. Rend le nombre de processus arrêtés. Sans /proc, ne fait rien.
+// a arrêté quelque chose, 5 passages au plus. Rend le nombre de processus arrêtés, chacun compté une fois.
+// Sans /proc, ne fait rien.
 func KillMarked(mark string) (int, error) {
 	if mark == "" {
 		return 0, nil
 	}
-	total := 0
+	// Un processus qui a reçu SIGKILL peut rester lisible dans /proc au passage suivant.
+	killed := map[int]bool{}
 	for pass := 1; pass <= maxPasses; pass++ {
-		n := killPass(mark)
-		total += n
+		before := len(killed)
+		killPass(mark, killed)
 		if afterPass != nil {
 			afterPass(pass)
 		}
-		if n == 0 {
+		if len(killed) == before {
 			break
 		}
 	}
-	return total, nil
+	return len(killed), nil
 }
 
-// killPass fait un passage dans /proc et rend le nombre de processus arrêtés.
-func killPass(mark string) int {
+// killPass fait un passage dans /proc et ajoute à killed les processus arrêtés.
+func killPass(mark string, killed map[int]bool) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return 0
+		return
 	}
-	killed := 0
 	var uncertain []int
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
@@ -66,10 +67,10 @@ func killPass(mark string) int {
 			continue
 		}
 		if hasMark(env, mark) && syscall.Kill(pid, syscall.SIGKILL) == nil {
-			killed++
+			killed[pid] = true
 		}
 	}
-	return killed + recheck(mark, uncertain)
+	recheck(mark, uncertain, killed)
 }
 
 // Relecture des environnements lus vides : 20 tentatives espacées de 5 ms, pour toute la liste.
@@ -80,8 +81,7 @@ const (
 
 // recheck relit l'environnement des pid incertains et tue ceux qui portent le marqueur. Un pid est
 // abandonné s'il disparaît, devient zombie ou montre un environnement non vide sans le marqueur.
-func recheck(mark string, pids []int) int {
-	killed := 0
+func recheck(mark string, pids []int, killed map[int]bool) {
 	for try := 0; try < recheckTries && len(pids) > 0; try++ {
 		if try > 0 {
 			time.Sleep(recheckDelay)
@@ -95,12 +95,11 @@ func recheck(mark string, pids []int) int {
 			if len(env) == 0 {
 				still = append(still, pid)
 			} else if hasMark(env, mark) && syscall.Kill(pid, syscall.SIGKILL) == nil {
-				killed++
+				killed[pid] = true
 			}
 		}
 		pids = still
 	}
-	return killed
 }
 
 // zombie dit si le processus est zombie ou introuvable : l'état suit la dernière parenthèse de stat.

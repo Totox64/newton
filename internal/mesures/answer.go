@@ -159,7 +159,7 @@ func groupKey(by, agent, model string, project int64) string {
 		switch agent {
 		case "":
 			return noRun
-		case "eclaireur":
+		case "eclaireur", "auditeur":
 			return noStage
 		}
 		if p := workflow.PartOf(agent); p != "" {

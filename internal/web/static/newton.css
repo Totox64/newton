@@ -108,7 +108,7 @@ code { font: .88em ui-monospace, SFMono-Regular, Menlo, monospace; background: v
 .item:hover { background: var(--sunk); text-decoration: none; }
 .item.on { background: var(--accent-bg); border-left-color: var(--accent); }
 .item .k { display: block; font-size: .78rem; color: var(--warn); }
-.item .k.arrete, .item .k.nocommit { color: var(--error); }
+.item .k.arrete, .item .k.nocommit, .item .k.audit-arrete { color: var(--error); }
 .item b { font-weight: 600; overflow-wrap: anywhere; }
 .inbox-detail { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.35rem; min-width: 0; }
 .empty { text-align: center; padding: 4rem 1rem; }
@@ -392,3 +392,22 @@ dialog .actions{display:flex;gap:.6rem;align-items:center}
 .card-actions { display: grid; gap: .4rem; margin-top: .25rem; }
 .card-actions button, .card-actions summary { min-height: 2rem; padding: .25rem .1rem; font-size: .76rem; }
 .card.proposition .t { color: var(--fg); }
+
+/* Audit */
+.audit { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: .7rem 1rem; margin: 0 0 .5rem; }
+.audit-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }
+.audit-h h2 { margin: 0; }
+.audit p { margin: .35rem 0 0; }
+.passes { display: flex; flex-wrap: wrap; gap: .25rem .5rem; margin: .45rem 0 0; padding: 0; list-style: none; font-size: .85rem; }
+.passes li { padding: .1rem .65rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.passes li.done { color: var(--ok); border-color: var(--ok); }
+.passes li.done::before { content: "✓ "; }
+.passes li.now { color: var(--on-accent); background: var(--accent); border-color: var(--accent); font-weight: 600; }
+.passes li.now::before { content: "● "; }
+.passes li.fail { color: var(--error); background: var(--error-bg); border-color: var(--error); font-weight: 600; }
+.passes li.fail::before { content: "✕ "; }
+.passes li.skip { border-style: dashed; }
+.pair { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.pair form { margin: 0; }
+button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
+.project-head > form button:disabled:hover { background: var(--card); }

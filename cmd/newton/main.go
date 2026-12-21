@@ -164,7 +164,9 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		DockerSock: cfg.DockerSock,
 		// Sans systemd utilisateur ou sans contrôleurs délégués, le gestionnaire est « sans plafond » :
 		// Newton démarre quand même, et les réglages le disent.
-		Quota: q})
+		Quota: q,
+		// L'instance de test ne lance un audit qu'à la demande : sinon il partirait dès l'ajout du projet Newton.
+		NoAutoAudit: cfg.Test})
 	// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
 	// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
 	if err := eng.Recover(); err != nil {

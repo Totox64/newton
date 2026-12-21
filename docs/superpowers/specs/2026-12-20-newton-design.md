@@ -736,21 +736,34 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
 
 ### Auditeur
 
-- **Déclenchement** : quand le tableau du projet Newton est vide, à intervalle
-  régulier (hebdomadaire par défaut **[choix de rédaction]**), ou à la demande.
-- **Quatre passes séparées**, chacune une exécution distincte :
-  - ergonomie : il parcourt l'interface réelle dans un navigateur ;
+- **Déclenchement** : à la demande (bouton du projet Newton, même si le tableau
+  n'est pas vide), ou automatiquement, au plus une fois par semaine : au plus tôt
+  7 jours après la fin ou l'abandon du dernier audit, quel qu'il soit, et
+  seulement quand aucun ticket non archivé du projet Newton n'est entre Backlog
+  et Intégration (en pause compris, propositions exclues). Sans audit passé, il
+  part dès que le tableau est vide. Il n'y a jamais deux audits à la fois.
+- **Passes séparées**, chacune une exécution distincte, jouées l'une après
+  l'autre dans cet ordre :
   - fiabilité : il lit les erreurs et les échecs d'agents ;
   - usage : il lit les métriques (features les plus utilisées, nombre de clics) ;
   - tokens : il lit la consommation par agent, par étape, par modèle et par
     projet (contexte de base, part de cache, allers-retours, relances), et
     propose comment la réduire : consignes plus courtes, outils retirés,
     modèle plus léger pour un agent, découpage différent d'une étape.
+  - La passe **ergonomie** (il parcourt l'interface réelle dans un navigateur)
+    viendra dans un ticket suivant.
 - **Sortie** : des tickets dans la colonne « Propositions ». L'utilisateur
   valide (le ticket passe au Backlog) ou rejette avec un motif.
-- **Garde-fous** : un nombre maximal de propositions par audit (5 par défaut
-  **[choix de rédaction]**), et la mémoire des rejets avec leur motif pour ne
-  pas reproposer la même chose.
+- **Garde-fous** : 5 propositions au plus par audit, toutes passes confondues.
+  Chaque passe reçoit ce qui reste, les premières servies d'abord ; au plafond,
+  les suivantes ne partent pas. La consigne porte les rejets avec leur motif,
+  les propositions en attente et les tickets ouverts, et Newton écarte un titre
+  identique à un rejet (casse et espaces de début et de fin ignorés).
+- **Échec** : une passe en échec (erreur, durée dépassée, résultat mal formé ou
+  question) est relancée une fois. Au second échec l'audit s'arrête : les passes
+  suivantes ne partent pas, les propositions créées restent, et « À traiter »
+  propose « Relancer » (à la passe en échec) ou « Abandonner ». Une coupure de
+  quota ou un arrêt de Newton n'est pas un échec.
 
 ### Mise à jour de Newton par lui-même
 

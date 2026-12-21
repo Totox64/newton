@@ -59,6 +59,9 @@ func (f *fakeEngine) ValidateProposal(id int64) error { return f.log("ValidatePr
 func (f *fakeEngine) RejectProposal(id int64, reason string) error {
 	return f.log("RejectProposal %d %s", id, reason)
 }
+func (f *fakeEngine) StartAudit(id int64) error      { return f.log("StartAudit %d", id) }
+func (f *fakeEngine) RetryAudit(id int64) error      { return f.log("RetryAudit %d", id) }
+func (f *fakeEngine) AbandonAudit(id int64) error    { return f.log("AbandonAudit %d", id) }
 func (f *fakeEngine) Retry(id int64) error           { return f.log("Retry %d", id) }
 func (f *fakeEngine) AllowCIFiles(id int64) error    { return f.log("AllowCIFiles %d", id) }
 func (f *fakeEngine) RedoLaunchSheet(id int64) error { return f.log("RedoLaunchSheet %d", id) }

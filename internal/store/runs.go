@@ -127,6 +127,9 @@ func (s *Store) InterruptRunning() (int, error) {
 	if _, err := tx.Exec(`UPDATE projects SET launch_state = '' WHERE launch_state = 'running'`); err != nil {
 		return 0, err
 	}
+	if _, err := tx.Exec(`UPDATE audits SET state = 'idle' WHERE state = 'running'`); err != nil {
+		return 0, err
+	}
 	res, err := tx.Exec(`UPDATE runs SET status = 'interrupted', ended_at = ? WHERE status = 'running'`, now())
 	if err != nil {
 		return 0, err

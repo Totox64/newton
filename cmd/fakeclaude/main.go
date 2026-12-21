@@ -8,6 +8,10 @@
 //	FAKECLAUDE_SCRIPT_DIR  dossier de scripts par agent : <NEWTON_AGENT>.<n>.jsonl pour le n-ième appel
 //	                       de cet agent s'il existe, sinon <NEWTON_AGENT>.jsonl ; <agent>.<n>.sh ou <agent>.sh,
 //	                       s'il existe, est lancé par sh dans le dossier courant avant d'écrire la sortie
+//	                       Avec NEWTON_PASSE (passe d'audit), <agent>.<passe>.jsonl passe avant <agent>.jsonl.
+//	                       Deux témoins de l'Auditeur, valables tant que le fichier existe :
+//	                       audit-vide   la passe ne propose rien
+//	                       audit-echec  la passe échoue : toutes les passes, ou la seule écrite dans le fichier
 //	                       Deux fichiers témoins posés dans ce dossier, consommés à l'usage :
 //	                       coupure  le prochain appel d'un ticket (NEWTON_TICKET, hors Éclaireur) est coupé par le
 //	                                quota : session « essai-<agent>-<ticket>-<n> », événement de quota « rejected »,
@@ -49,7 +53,7 @@ func main() {
 
 	cwd, _ := os.Getwd()
 	env := map[string]string{}
-	for _, k := range []string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "NEWTON_AGENT", "NEWTON_TICKET"} {
+	for _, k := range []string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "NEWTON_AGENT", "NEWTON_TICKET", "NEWTON_PASSE"} {
 		if v, ok := os.LookupEnv(k); ok {
 			env[k] = v
 		}
@@ -100,7 +104,9 @@ func main() {
 			fmt.Fprintln(os.Stderr, "fakeclaude : script", sh, ":", err)
 		}
 	}
-	if path := scriptPath(agent, call); path != "" {
+	if line, ok := auditWitness(agent); ok {
+		fmt.Println(line)
+	} else if path := scriptPath(agent, call); path != "" {
 		b, err := os.ReadFile(path)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "fakeclaude :", err)
@@ -143,7 +149,30 @@ func scriptPath(agent string, call int) string {
 	if _, err := os.Stat(numbered); err == nil {
 		return numbered
 	}
+	if pass := os.Getenv("NEWTON_PASSE"); pass != "" {
+		byPass := filepath.Join(dir, agent+"."+pass+".jsonl")
+		if _, err := os.Stat(byPass); err == nil {
+			return byPass
+		}
+	}
 	return filepath.Join(dir, agent+".jsonl")
+}
+
+// auditWitness rend la sortie imposée à l'Auditeur par un fichier témoin, s'il y en a un.
+func auditWitness(agent string) (string, bool) {
+	dir := os.Getenv("FAKECLAUDE_SCRIPT_DIR")
+	if dir == "" || agent != "auditeur" {
+		return "", false
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "audit-echec")); err == nil {
+		if only := strings.TrimSpace(string(b)); only == "" || only == os.Getenv("NEWTON_PASSE") {
+			return `{"type":"result","subtype":"success","is_error":true,"result":"échec rejoué par le témoin audit-echec","session_id":"essai-auditeur"}`, true
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "audit-vide")); err == nil {
+		return `{"type":"result","subtype":"success","is_error":false,"result":"ok","structured_output":{"status":"done","proposals":[]},"session_id":"essai-auditeur","duration_ms":500,"total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0}}`, true
+	}
+	return "", false
 }
 
 // shellPath choisit le script shell à lancer avant la sortie, ou rien.

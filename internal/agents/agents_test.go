@@ -166,3 +166,40 @@ func TestMesuresHint(t *testing.T) {
 		t.Fatal("_mesures ne doit pas être un agent")
 	}
 }
+
+func TestAuditeurDefinition(t *testing.T) {
+	d, err := agents.Get("auditeur")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Name != "auditeur" || !slices.Equal(d.Tools, []string{"Read", "Glob", "Grep", "Bash"}) {
+		t.Fatalf("%+v", d)
+	}
+	for _, want := range []string{agents.MesuresHint(), "jamais la base", "l'emportent sur les règles communes", "aucune question",
+		"proposals", "fiabilité", "usage", "tokens", "Constaté", "Attendu", "Hors périmètre", "liste vide", "Ne modifie rien"} {
+		if !strings.Contains(d.Prompt, want) {
+			t.Errorf("%q absent des consignes", want)
+		}
+	}
+	if slices.Contains(agents.Names(), "auditeur") {
+		t.Error("l'Auditeur n'est pas un agent du workflow")
+	}
+}
+
+func TestAuditSchema(t *testing.T) {
+	var s struct {
+		Properties map[string]any `json:"properties"`
+		Required   []string       `json:"required"`
+	}
+	if err := json.Unmarshal([]byte(agents.AuditSchema), &s); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"status", "section", "proposals"} {
+		if _, ok := s.Properties[k]; !ok {
+			t.Errorf("propriété %s absente", k)
+		}
+	}
+	if !slices.Equal(s.Required, []string{"status", "proposals"}) {
+		t.Fatal(s.Required)
+	}
+}

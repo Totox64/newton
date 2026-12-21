@@ -45,6 +45,9 @@ const (
 	ActRemplacerToken        = "remplacer_token"
 	ActValiderProposition    = "valider_proposition"
 	ActRejeterProposition    = "rejeter_proposition"
+	ActLancerAudit           = "lancer_audit"
+	ActRelancerAudit         = "relancer_audit"
+	ActAbandonnerAudit       = "abandonner_audit"
 )
 
 // Résultats d'une action.

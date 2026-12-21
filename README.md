@@ -76,8 +76,26 @@ Le Kanban du projet Newton a une colonne « Propositions », avant le Backlog. U
 ne démarre jamais seule et ne compte ni dans les tickets en cours ni dans les places d'agent. Depuis le Kanban, la fiche
 ou « À traiter », tu la **valides** (elle entre au Backlog, en dernier) ou tu la **rejettes** avec un motif obligatoire.
 Une proposition rejetée est archivée avec son motif et sa date, jamais effacée. Elle n'a ni pause ni annulation ;
-« Passer en premier » la met en tête de la colonne, et le mode autonome ne prend effet qu'après validation. Rien ne
-crée encore de proposition dans l'instance réelle.
+« Passer en premier » la met en tête de la colonne, et le mode autonome ne prend effet qu'après validation. Les
+propositions viennent de l'Auditeur.
+
+### L'audit (projet Newton seulement)
+
+L'**Auditeur** (Opus) regarde Newton lui-même à partir de ses mesures et dépose des propositions. Il tourne au niveau du
+projet, sans ticket, dans un dossier de travail temporaire sur la branche principale, supprimé ensuite. Un audit joue
+trois passes, chacune une exécution distincte, dans cet ordre : **fiabilité**, **usage**, **tokens**.
+
+- **Plafond.** 5 propositions au plus par audit, toutes passes confondues, les premières passes servies d'abord. Au
+  plafond, les passes suivantes ne partent pas. Un titre identique à celui d'une proposition rejetée (casse et espaces
+  de début et de fin ignorés) est écarté et ne compte pas.
+- **Lancement.** Le bouton « Lancer un audit » de la page du projet marche même si le tableau n'est pas vide ; il est
+  désactivé tant qu'un audit est en cours, en attente ou arrêté.
+- **Automatique.** Au plus un audit par semaine : au plus tôt 7 jours après la fin (ou l'abandon) du dernier audit, quel
+  qu'il soit, et seulement quand aucun ticket non archivé du projet n'est entre Backlog et Intégration (en pause compris,
+  propositions exclues). S'il n'y a jamais eu d'audit, il part dès que le tableau est vide.
+- **Règles habituelles.** Abonnements, quota, points, plafond de machine ; une coupure de quota ou un arrêt de Newton
+  n'est pas un échec. Une passe en échec est relancée une fois ; au second échec l'audit s'arrête et « À traiter »
+  propose « Relancer » (à la passe en échec) ou « Abandonner ». Les propositions déjà créées restent.
 
 **Comment Newton reconnaît son projet.** Le dépôt du projet est le même que l'`origin` du dossier source inscrit dans
 l'exécutable par `make build`. Les écritures `git@hôte:chemin`, `https://` et `ssh://`, avec ou sans `.git` ou barre
@@ -236,7 +254,7 @@ compris, fin exclue ; **par défaut les 7 derniers jours**, rappelés dans la so
 le projet de l'exécution qui appelle), `--agent <nom>` (pas pour `usage`), `--par` (vue `tokens`), `--limite N`
 (**50 lignes de détail** par défaut ; la sortie donne le total et le nombre de lignes omises, les comptes et totaux portent
 toujours sur toute la période) et `--json` (une ligne JSON compacte). « Par étape » désigne la partie de fiche de
-l'agent (spec, design, architecture, développement, revue, recette) ; l'Éclaireur est compté « hors étape ». Part de
+l'agent (spec, design, architecture, développement, revue, recette) ; l'Éclaireur et l'Auditeur sont comptés « hors étape ». Part de
 cache : cache lu sur (entrée + cache lu + cache créé). Une période sans donnée le dit et rend le code 0.
 
 **Ce qu'elle ne donne jamais** : un token d'abonnement, un secret de fiche de lancement, un texte saisi (noms et titres :
@@ -256,8 +274,8 @@ Hors d'un agent (terminal de l'utilisateur) la commande refuse : « se lance dep
 4 secondes au plus. Un appel n'attend jamais dans la file d'attente des commandes pesées (`newton mesures` est une commande
 non pesée). Codes : 0 réussite, 1 erreur de lecture, 2 arguments invalides, 3 Newton injoignable ou appel refusé.
 
-**Consigne.** Le texte court qui annonce la commande est `agents.MesuresHint()` (`internal/agents/defs/_mesures.md`). Il
-n'est rattaché à aucun des sept agents actuels : l'Auditeur le recevra.
+**Consigne.** Le texte court qui annonce la commande est `agents.MesuresHint()` (`internal/agents/defs/_mesures.md`). Seul
+l'Auditeur le reçoit.
 
 **Limite.** Un agent peut toujours lire `newton.db` par une commande Bash (voir « Ce qui protège Newton des agents ») : la
 commande garantit seulement qu'elle ne donne pas ces données.
@@ -302,9 +320,9 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 
 | Écran | Ce qu'on y fait |
 |---|---|
-| À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés. La liste à gauche, le détail et la réponse à droite. C'est l'accueil dès qu'il y a quelque chose à traiter. |
+| À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés, audit arrêté. La liste à gauche, le détail et la réponse à droite. C'est l'accueil dès qu'il y a quelque chose à traiter. |
 | Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. C'est l'accueil quand rien ne t'attend. |
-| Kanban d'un projet | Une colonne par étape (dont « Propositions » sur le projet Newton), une carte par ticket avec son état. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. La marque « sans CI » y apparaît si le projet n'a pas de CI. |
+| Kanban d'un projet | Une colonne par étape (dont « Propositions » sur le projet Newton), une carte par ticket avec son état. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. Sur le projet Newton, on y lance un audit et on y lit son état. La marque « sans CI » y apparaît si le projet n'a pas de CI. |
 | Fiche d'un ticket | Les six parties en onglets, ouverte sur l'étape en cours. L'interrupteur « Autonome », le journal, et le menu « ⋯ » (pause, passer en premier, annuler). |
 | Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), l'état du Docker réservé, la version en service. |
@@ -321,7 +339,7 @@ Tout est dans le dossier de données, lisible par toi seul :
 | `newton.db` | Base SQLite : projets, tickets, fiches, exécutions, abonnements et leurs tokens |
 | `subs/<id>/` | Dossier de configuration Claude propre à chaque abonnement |
 | `repos/<projet>/` | Clone du dépôt, propre à Newton |
-| `worktrees/<projet>/<ticket>/` | Worktree de chaque ticket |
+| `worktrees/<projet>/<ticket>/` | Worktree de chaque ticket (`eclaireur/` et `auditeur/` : temporaires) |
 | `pieces/<ticket>/` | Maquettes et captures d'écran du ticket |
 | `agent-settings.json` | Règles d'accès passées aux agents |
 | `docker-config/` | Configuration Docker vide donnée aux agents |
@@ -359,7 +377,8 @@ et le Développeur commite un fichier. Elle refuse les dépôts qui ne sont pas 
 pointe ailleurs que dans ce dossier. Un dépôt local ajouté est d'abord copié dans ses données : les fusions vont dans
 cette copie, jamais dans le dépôt donné. Elle n'appelle jamais `gh` et ignore `NEWTON_DATA`.
 Ajouter le projet Newton (le dossier source, ou un dépôt local qui a le même `origin`) y crée une proposition
-d'exemple, une seule fois. Un bandeau rayé la distingue de l'instance réelle. Pour recetter un ticket de Newton sans toucher à ton instance.
+d'exemple, une seule fois. Elle ne lance **aucun audit automatique** (l'automatique est couvert par les tests du
+moteur). Un bandeau rayé la distingue de l'instance réelle. Pour recetter un ticket de Newton sans toucher à ton instance.
 
 *Rejouer une bascule d'abonnement.* Le dossier de données est affiché au démarrage ; son sous-dossier `scenario/`
 accepte deux fichiers témoins, consommés à l'usage :
@@ -376,6 +395,15 @@ accepte deux fichiers témoins, consommés à l'usage :
 Chaque appel du faux CLI est enregistré dans `<données>/scenario/appels/<agent>.<n>.json` (arguments, dossier de
 configuration, token) : on y lit le chemin du transcript, `--allow-account-switch` et l'abonnement utilisé.
 Sans ces fichiers témoins, tous les agents réussissent.
+
+*Rejouer un audit.* Sur l'instance de test, ajoute le projet Newton puis clique sur « Lancer un audit » : trois
+exécutions de l'Auditeur se suivent et deux propositions apparaissent, une de la passe fiabilité et une de la passe
+tokens (la passe usage ne propose rien). Deux fichiers témoins de `<données>/scenario/`, valables tant qu'ils existent :
+
+- `touch <données>/scenario/audit-vide` : aucune passe ne propose rien (« Rien à proposer »).
+- `touch <données>/scenario/audit-echec` : toutes les passes échouent ; `echo usage > <données>/scenario/audit-echec`
+  ne fait échouer que la passe usage (`fiabilite`, `usage` ou `tokens`). Après le second échec, supprime le fichier puis
+  clique sur « Relancer » dans « À traiter ».
 La CI du dépôt (GitHub Actions, `.github/workflows/ci.yml`) lance le lint, les tests avec le détecteur de
 concurrence et la construction, à chaque push sur `main` et sur chaque pull request.
 

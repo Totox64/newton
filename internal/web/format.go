@@ -27,6 +27,9 @@ var funcs = template.FuncMap{
 		}
 		return sha
 	},
+	"proposals":    func(n int) string { return plural(n, "proposition", "propositions") },
+	"created":      func(n int) string { return plural(n, "proposition créée", "propositions créées") },
+	"discarded":    func(n int) string { return plural(n, "écartée", "écartées") },
 	"runState":     func(s string) string { return label(runLabels, s) },
 	"agent":        agentName,
 	"status":       ticketStatus,
@@ -52,7 +55,7 @@ var stepLabels = map[string]string{
 
 var agentNames = map[string]string{
 	"analyste": "Analyste", "designer": "Designer", "architecte": "Architecte",
-	"developpeur": "Développeur", "relecteur": "Relecteur", "testeur": "Testeur", "eclaireur": "Éclaireur",
+	"developpeur": "Développeur", "relecteur": "Relecteur", "testeur": "Testeur", "eclaireur": "Éclaireur", "auditeur": "Auditeur",
 }
 
 func label(m map[string]string, key string) string {

@@ -55,7 +55,8 @@ type measurer struct {
 type runInfo struct {
 	ProjectID   int64
 	ProjectName string
-	TicketID    int64 // 0 : Éclaireur
+	Agent       string // agent d'une exécution de projet (Éclaireur, Auditeur)
+	TicketID    int64  // 0 : exécution de projet
 	Step, Kind  string
 	Position    int64
 	Workdir     string
@@ -561,7 +562,7 @@ func (m *measurer) snapshot() SchedState {
 	st.Over = st.Used > st.Capacity
 	for _, c := range m.counted {
 		st.Running = append(st.Running, SchedCmd{TicketID: c.info.TicketID, ProjectID: c.info.ProjectID, Scout: c.info.TicketID == 0,
-			Command: c.command, Weight: c.weight, Since: c.since, Forced: c.forced})
+			Agent: c.info.Agent, Command: c.command, Weight: c.weight, Since: c.since, Forced: c.forced})
 	}
 	sort.Slice(st.Running, func(i, j int) bool { return st.Running[i].Since.Before(st.Running[j].Since) })
 	bySeq := map[int64]*waiter{}
@@ -570,7 +571,7 @@ func (m *measurer) snapshot() SchedState {
 	}
 	for _, c := range workflow.Order(m.queueCmds(), m.served) {
 		w := bySeq[c.Seq]
-		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Command: w.command, Weight: c.Weight, Since: w.since})
+		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Agent: w.run.info.Agent, Command: w.command, Weight: c.Weight, Since: w.since})
 	}
 	return st
 }

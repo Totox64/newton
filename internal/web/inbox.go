@@ -5,7 +5,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
+	"newton/internal/engine"
 	"newton/internal/store"
 )
 
@@ -47,6 +49,15 @@ type inboxData struct {
 	Selected *pendingItem
 	Body     string // partie de fiche à lire avant de décider, en Markdown
 	Action   actionView
+	Audit    *inboxAudit // détail d'un audit arrêté
+}
+
+// inboxAudit est le détail d'un audit arrêté.
+type inboxAudit struct {
+	Passes        []passChip
+	Pass, Origin  string
+	Started       time.Time
+	Free, Created int
 }
 
 // inbox affiche ce qui bloque sur l'utilisateur : la liste, et le détail d'un élément.
@@ -60,26 +71,36 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 	data.Path = "/a-traiter"
 	data.usage(store.ScreenATraiter, "", 0, 0)
 	if len(items) > 0 {
-		// Le ticket demandé peut ne plus rien attendre : on montre alors le premier.
+		// L'élément demandé peut ne plus rien attendre : on montre alors le premier.
 		selected := items[0]
-		if id, err := strconv.ParseInt(r.URL.Query().Get("ticket"), 10, 64); err == nil {
-			for _, it := range items {
-				if it.Ticket.ID == id {
-					selected = it
-				}
+		q := r.URL.Query()
+		for _, it := range items {
+			if (it.Audit != nil && q.Get("audit") == strconv.FormatInt(it.Audit.ID, 10)) ||
+				(it.Audit == nil && q.Get("ticket") == strconv.FormatInt(it.Ticket.ID, 10)) {
+				selected = it
 			}
-		}
-		sections, err := s.d.Store.Sections(selected.Ticket.ID)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
 		}
 		data.Selected = &selected
 		// La page se met à jour sur l'élément affiché : il ne change pas sous les yeux quand un autre arrive en tête.
-		data.Path = "/a-traiter?ticket=" + strconv.FormatInt(selected.Ticket.ID, 10)
-		data.usage(store.ScreenATraiter, "", selected.Ticket.ProjectID, selected.Ticket.ID)
-		data.Body = sections[selected.Kind] // "spec" et "recette" sont aussi des noms de partie
-		data.Action = s.actionFor(selected.Ticket, sections, "/a-traiter")
+		data.Path = selected.URL()
+		if a := selected.Audit; a != nil {
+			data.usage(store.ScreenATraiter, "", a.ProjectID, 0)
+			origin := "à la demande"
+			if a.Auto {
+				origin = "automatiquement"
+			}
+			data.Audit = &inboxAudit{Passes: passChips(*a), Pass: store.PassName(a.Pass), Origin: origin, Started: a.StartedAt,
+				Free: engine.MaxAuditProposals - a.Created, Created: a.Created}
+		} else {
+			sections, err := s.d.Store.Sections(selected.Ticket.ID)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			data.usage(store.ScreenATraiter, "", selected.Ticket.ProjectID, selected.Ticket.ID)
+			data.Body = sections[selected.Kind] // "spec" et "recette" sont aussi des noms de partie
+			data.Action = s.actionFor(selected.Ticket, sections, "/a-traiter")
+		}
 	}
 	s.render(w, http.StatusOK, "a-traiter", data)
 }

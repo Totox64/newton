@@ -46,6 +46,8 @@ type Deps struct {
 	// Self est le chemin de l'exécutable newton, appelé par le hook et par les commandes des agents.
 	// "" = l'exécutable courant.
 	Self string
+	// NoAutoAudit coupe l'audit automatique (instance de test).
+	NoAutoAudit bool
 }
 
 // tickInterval est le délai entre deux passages quand rien ne réveille la boucle :
@@ -88,6 +90,7 @@ type Engine struct {
 
 	scouting   map[int64]bool // Éclaireurs en cours, par projet
 	scoutTries map[int64]int  // relances de l'Éclaireur, par projet
+	auditing   int            // passes d'audit en cours
 }
 
 // running permet d'arrêter l'exécution en cours d'un ticket et d'attendre sa fin.
@@ -333,15 +336,22 @@ func (e *Engine) Tick(ctx context.Context) int {
 		}
 	}
 	pending := workflow.Pending(tickets)
-	var scoutProjects []int64
+	var projectRuns []int64
 	for _, p := range projects {
 		if p.LaunchState == "" {
-			scoutProjects = append(scoutProjects, p.ID)
+			projectRuns = append(projectRuns, p.ID)
 		}
+	}
+	e.autoAudit(projects, subs, weights, now)
+	// La passe d'audit en attente demande, elle aussi, un abonnement.
+	if a, ok, err := st.OpenAudit(); err != nil {
+		e.logErr("lecture de l'audit", err)
+	} else if ok && a.State == store.AuditIdle && byID[a.ProjectID].IsNewton {
+		projectRuns = append(projectRuns, a.ProjectID)
 	}
 	// Près de la limite d'un abonnement (rareté), ses tokens restants vont d'abord aux projets de plus gros poids
 	// dont le prochain lancement irait dessus ; un projet plus faible se replie sur un autre abonnement, ou attend.
-	claims := subpick.Demand(pending, scoutProjects, subs, weights, now)
+	claims := subpick.Demand(pending, projectRuns, subs, weights, now)
 	// L'abonnement de chaque projet est choisi à chaque passage ; rien n'est réservé.
 	choice := map[int64]store.Subscription{}
 	for _, p := range projects {
@@ -355,8 +365,12 @@ func (e *Engine) Tick(ctx context.Context) int {
 	}
 
 	// Les Éclaireurs passent avant les tickets : les Testeurs partiront de leur fiche. Ils comptent comme agents.
-	running += e.scouts()
+	running += e.scouts() + e.audits()
 	n := e.scoutJobs(ctx, projects, choose, workflow.AgentSlots(running, e.measure.points()))
+	running += n
+	launched += n
+	// La passe d'audit part après les Éclaireurs et avant les tickets. Elle compte comme un agent.
+	n = e.auditJobs(ctx, projects, choose, workflow.AgentSlots(running, e.measure.points()))
 	running += n
 	launched += n
 	// Chaque ticket candidat reçoit son abonnement. Un ticket sans abonnement utilisable n'est pas candidat :

@@ -10,6 +10,12 @@ import (
 // des étapes du workflow : une proposition ne démarre jamais.
 const StepPropositions = "propositions"
 
+// Bornes, en caractères, du titre et de la description d'un ticket.
+const (
+	MaxTitle       = 200
+	MaxDescription = 20_000
+)
+
 // Origin dit ce qui a produit une proposition : la référence de l'audit et la passe.
 type Origin struct{ Audit, Pass string }
 
@@ -23,21 +29,27 @@ type Rejection struct {
 // CreateProposal crée une proposition, en dernier des tickets de son projet. kind vaut "feature" ou "bug".
 func (s *Store) CreateProposal(projectID int64, kind, title, description string, origin Origin) (Ticket, error) {
 	var id int64
-	err := s.inTx(func(tx *sql.Tx) error {
-		res, err := tx.Exec(`INSERT INTO tickets (project_id, kind, title, description, step, created_at, position)
-			VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tickets WHERE project_id = ?))`,
-			projectID, kind, title, description, StepPropositions, now(), projectID)
-		if err != nil {
-			return err
-		}
-		id, _ = res.LastInsertId()
-		_, err = tx.Exec(`INSERT INTO proposals (ticket_id, origin_audit, origin_pass) VALUES (?, ?, ?)`, id, origin.Audit, origin.Pass)
+	err := s.inTx(func(tx *sql.Tx) (err error) {
+		id, err = insertProposal(tx, projectID, kind, title, description, origin)
 		return err
 	})
 	if err != nil {
 		return Ticket{}, fmt.Errorf("création de la proposition : %w", mapErr(err))
 	}
 	return s.Ticket(id)
+}
+
+// insertProposal crée une proposition dans la transaction tx et rend son numéro.
+func insertProposal(tx *sql.Tx, projectID int64, kind, title, description string, origin Origin) (int64, error) {
+	res, err := tx.Exec(`INSERT INTO tickets (project_id, kind, title, description, step, created_at, position)
+		VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tickets WHERE project_id = ?))`,
+		projectID, kind, title, description, StepPropositions, now(), projectID)
+	if err != nil {
+		return 0, err
+	}
+	id, _ := res.LastInsertId()
+	_, err = tx.Exec(`INSERT INTO proposals (ticket_id, origin_audit, origin_pass) VALUES (?, ?, ?)`, id, origin.Audit, origin.Pass)
+	return id, err
 }
 
 // AcceptProposal fait entrer la proposition au Backlog, en dernier. Elle rend false si le ticket n'est pas une

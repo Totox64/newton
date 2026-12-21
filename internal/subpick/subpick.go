@@ -164,8 +164,8 @@ func (c Claims) Add(subID, project int64, weight int) {
 
 // Demand calcule la demande de chaque abonnement. Un projet ne demande que l'abonnement qu'il prendrait pour son prochain
 // lancement (règle de Choose, sans arbitrage) : pour une session coupée par le quota, celui où elle doit reprendre.
-// pending est le travail en attente des tickets, lastRuns leurs dernières exécutions, scoutProjects les projets dont l'Éclaireur est à lancer.
-func Demand(pending []store.Ticket, scoutProjects []int64, subs []store.Subscription, weights map[int64]map[int64]int, now time.Time) Claims {
+// pending est le travail en attente des tickets, lastRuns leurs dernières exécutions, projectRuns les projets qui attendent une exécution sans ticket (Éclaireur, passe d'audit).
+func Demand(pending []store.Ticket, projectRuns []int64, subs []store.Subscription, weights map[int64]map[int64]int, now time.Time) Claims {
 	claims := Claims{}
 	for _, t := range pending {
 		w := weights[t.ProjectID]
@@ -173,7 +173,7 @@ func Demand(pending []store.Ticket, scoutProjects []int64, subs []store.Subscrip
 			claims.Add(s.ID, t.ProjectID, w[s.ID])
 		}
 	}
-	for _, id := range scoutProjects {
+	for _, id := range projectRuns {
 		if s, ok := Choose(subs, weights[id], now); ok {
 			claims.Add(s.ID, id, weights[id][s.ID])
 		}
