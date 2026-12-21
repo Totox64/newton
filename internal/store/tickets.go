@@ -36,11 +36,14 @@ type Ticket struct {
 
 	CleanupTries int // essais ratés du nettoyage distant (PR, branche distante) d'un ticket annulé ou terminé
 	PortBase     int // premier port de la plage réservée au ticket, 0 si aucune
+
+	// PRTitle : titre de PR proposé par le Développeur (type(scope): description), vide si aucun.
+	PRTitle string
 }
 
 const ticketCols = `id, project_id, kind, title, description, step, state, branch, error,
 	agent, autonomous, paused, archived, touches_ui, returns, retries, position, feedback, feedback_from,
-	pr_number, pr_url, ci_since, ci_fix, fix_base, ci_failures, ci_signature, ci_pending, ci_approved, pushed_sha, cleanup_tries, port_base`
+	pr_number, pr_url, ci_since, ci_fix, fix_base, ci_failures, ci_signature, ci_pending, ci_approved, pushed_sha, cleanup_tries, port_base, pr_title`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -49,7 +52,7 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	)
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
-		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase)
+		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -170,11 +173,11 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 	if _, err := tx.Exec(`UPDATE tickets SET step = ?, state = ?, branch = ?, error = ?, agent = ?, autonomous = ?,
 		paused = ?, archived = ?, touches_ui = ?, returns = ?, retries = ?, position = ?, feedback = ?, feedback_from = ?,
 		pr_number = ?, pr_url = ?, ci_since = ?, ci_fix = ?, fix_base = ?, ci_failures = ?, ci_signature = ?,
-		ci_pending = ?, ci_approved = ?, pushed_sha = ?, cleanup_tries = ?, port_base = ? WHERE id = ?`,
+		ci_pending = ?, ci_approved = ?, pushed_sha = ?, cleanup_tries = ?, port_base = ?, pr_title = ? WHERE id = ?`,
 		t.Step, t.State, t.Branch, t.Error, t.Agent, auto,
 		t.Paused, t.Archived, t.TouchesUI, t.Returns, t.Retries, t.Position, t.Feedback, t.FeedbackFrom,
 		t.PRNumber, t.PRURL, t.CISince, t.CIFix, t.FixBase, t.CIFailures, t.CISignature,
-		t.CIPending, t.CIApproved, t.PushedSHA, t.CleanupTries, t.PortBase, id); err != nil {
+		t.CIPending, t.CIApproved, t.PushedSHA, t.CleanupTries, t.PortBase, t.PRTitle, id); err != nil {
 		return Ticket{}, err
 	}
 	return t, tx.Commit()
