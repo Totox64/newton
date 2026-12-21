@@ -71,3 +71,14 @@ func TestLoadGhBin(t *testing.T) {
 		t.Fatal(c.GhBin)
 	}
 }
+
+func TestLoadDockerSock(t *testing.T) {
+	c, _ := config.Load(nil, env(map[string]string{"HOME": "/h", "XDG_RUNTIME_DIR": "/run/user/1000"}))
+	if c.DockerSock != "/run/user/1000/newton-docker.sock" {
+		t.Fatal(c.DockerSock)
+	}
+	c, _ = config.Load(nil, env(map[string]string{"HOME": "/h", "NEWTON_DOCKER_SOCK": "/tmp/d.sock"}))
+	if c.DockerSock != "/tmp/d.sock" {
+		t.Fatal(c.DockerSock)
+	}
+}

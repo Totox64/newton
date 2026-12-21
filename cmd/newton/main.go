@@ -71,8 +71,9 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	defer st.Close()
 
 	eng := engine.New(engine.Deps{Store: st, DataDir: cfg.DataDir, ClaudeBin: cfg.ClaudeBin, Run: runner.Run,
-		Log:   slog.New(slog.NewTextHandler(os.Stderr, nil)),
-		Forge: func(remoteURL string) forge.Forge { return forge.For(remoteURL, cfg.GhBin) }})
+		Log:        slog.New(slog.NewTextHandler(os.Stderr, nil)),
+		Forge:      func(remoteURL string) forge.Forge { return forge.For(remoteURL, cfg.GhBin) },
+		DockerSock: cfg.DockerSock})
 	// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
 	// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
 	if err := eng.Recover(); err != nil {
@@ -84,7 +85,7 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		return fmt.Errorf("écoute sur %s : %w", cfg.Addr, err)
 	}
 	srv := &http.Server{
-		Handler:           web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone}),
+		Handler:           web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, DockerSock: cfg.DockerSock}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

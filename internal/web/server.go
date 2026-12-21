@@ -43,6 +43,8 @@ type Deps struct {
 	DataDir string
 	// Clone clone un dépôt dans dir et renvoie sa branche par défaut.
 	Clone func(ctx context.Context, remoteURL, dir string) (defaultBranch string, err error)
+	// DockerSock est le socket du Docker réservé aux agents.
+	DockerSock string
 }
 
 //go:embed templates/*.html

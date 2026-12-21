@@ -6,15 +6,18 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
+	"strconv"
 )
 
 // Config regroupe les réglages de lancement.
 type Config struct {
-	DataDir   string // dossier de données
-	Addr      string // adresse d'écoute, toujours locale
-	ClaudeBin string // exécutable du CLI Claude
-	GhBin     string // exécutable du CLI GitHub
+	DataDir    string // dossier de données
+	Addr       string // adresse d'écoute, toujours locale
+	ClaudeBin  string // exécutable du CLI Claude
+	GhBin      string // exécutable du CLI GitHub
+	DockerSock string // socket du Docker réservé aux agents
 }
 
 const defaultAddr = "127.0.0.1:7777"
@@ -22,10 +25,11 @@ const defaultAddr = "127.0.0.1:7777"
 // Load lit les drapeaux puis les variables d'environnement. Les drapeaux priment.
 func Load(args []string, getenv func(string) string) (Config, error) {
 	c := Config{
-		DataDir:   getenv("NEWTON_DATA"),
-		Addr:      getenv("NEWTON_ADDR"),
-		ClaudeBin: getenv("NEWTON_CLAUDE_BIN"),
-		GhBin:     getenv("NEWTON_GH_BIN"),
+		DataDir:    getenv("NEWTON_DATA"),
+		Addr:       getenv("NEWTON_ADDR"),
+		ClaudeBin:  getenv("NEWTON_CLAUDE_BIN"),
+		GhBin:      getenv("NEWTON_GH_BIN"),
+		DockerSock: getenv("NEWTON_DOCKER_SOCK"),
 	}
 	fs := flag.NewFlagSet("newton serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -61,6 +65,13 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	}
 	if c.GhBin == "" {
 		c.GhBin = "gh"
+	}
+	if c.DockerSock == "" {
+		runtime := getenv("XDG_RUNTIME_DIR")
+		if runtime == "" {
+			runtime = filepath.Join("/run/user", strconv.Itoa(os.Getuid()))
+		}
+		c.DockerSock = filepath.Join(runtime, "newton-docker.sock")
 	}
 	host, _, err := net.SplitHostPort(c.Addr)
 	if err != nil {

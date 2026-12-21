@@ -23,12 +23,14 @@ type RunFunc func(context.Context, runner.Spec) (runner.Result, error)
 
 // Deps regroupe ce dont le moteur a besoin.
 type Deps struct {
-	Store     *store.Store
-	DataDir   string
-	ClaudeBin string
-	Run       RunFunc
-	Now       func() time.Time // nil = time.Now
-	Log       *slog.Logger     // nil = slog.Default()
+	Store      *store.Store
+	DataDir    string
+	ClaudeBin  string
+	Run        RunFunc
+	Now        func() time.Time // nil = time.Now
+	Log        *slog.Logger     // nil = slog.Default()
+	DockerSock string           // socket du Docker réservé aux agents
+	RunDir     string           // dossier des sockets des exécutions ; "" = $XDG_RUNTIME_DIR/newton, sinon <données>/run
 	// ModelFor choisit le modèle d'un agent pour un type de ticket. nil = agents.DefaultModel.
 	ModelFor func(agent, kind string) string
 	// Forge rend la plateforme d'un dépôt distant. nil = forge.For(remoteURL, "gh").
@@ -78,6 +80,13 @@ func New(d Deps) *Engine {
 	}
 	if d.Log == nil {
 		d.Log = slog.Default()
+	}
+	if d.RunDir == "" {
+		if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
+			d.RunDir = filepath.Join(x, "newton")
+		} else {
+			d.RunDir = filepath.Join(d.DataDir, "run")
+		}
 	}
 	if d.ModelFor == nil {
 		d.ModelFor = agents.DefaultModel

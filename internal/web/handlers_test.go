@@ -367,3 +367,11 @@ func TestRejectsForeignHost(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsShowsDocker(t *testing.T) {
+	h, _, _, _ := app(t)
+	b := do(h, "GET", "/reglages", nil).Body.String()
+	if !strings.Contains(b, "Docker réservé aux agents") || !strings.Contains(b, "scripts/docker-agents.sh install") {
+		t.Fatal("état du Docker réservé absent")
+	}
+}

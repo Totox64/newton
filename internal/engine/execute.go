@@ -130,6 +130,14 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		return
 	}
 	spec.Mark = strconv.FormatInt(run.ID, 10)
+	dockerEnv, stopDocker, err := e.dockerFor(run.ID)
+	if err != nil {
+		e.logErr("clôture de l'exécution", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
+		fail(err.Error())
+		return
+	}
+	defer stopDocker()
+	spec.Env = append(spec.Env, dockerEnv...)
 	res, runErr := e.d.Run(ctx, spec)
 	e.recordQuota(sub.ID, res)
 	outcome := store.RunOutcome{
