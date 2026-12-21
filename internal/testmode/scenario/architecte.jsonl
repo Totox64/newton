@@ -1,0 +1,2 @@
+{"type": "system", "subtype": "init", "session_id": "essai-architecte"}
+{"type": "result", "subtype": "success", "is_error": false, "result": "ok", "structured_output": {"status": "done", "section": "## Plan\n\nScénario de l'instance de test : un fichier `livre.txt`."}, "session_id": "essai-architecte", "duration_ms": 500, "total_cost_usd": 0, "usage": {"input_tokens": 0, "output_tokens": 0}}

@@ -408,3 +408,29 @@ func TestOrphanAgentIsStoppedAtRestart(t *testing.T) {
 	}
 	waitState(t, base, `"step":"specification","state":"validation"`) // le ticket est reparti avec un nouvel agent
 }
+
+// L'instance de test : faux CLI, abonnement d'essai, données temporaires supprimées à l'arrêt.
+func TestTestInstanceEndToEnd(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
+	base, stop := start(t, config.Config{Test: true, TempData: true, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t), GhBin: "gh-absent"})
+	if b := get(t, base+"/reglages"); !strings.Contains(b, "essai") || !strings.Contains(b, "Instance de test") {
+		t.Fatal("abonnement d'essai ou bandeau absent")
+	}
+	entries, _ := os.ReadDir(tmp)
+	if len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "newton-test-") {
+		t.Fatal("dossier temporaire :", entries)
+	}
+	post(t, base, "/projets", url.Values{"name": {"boutique"}, "remote_url": {remote(t)}})
+	post(t, base, "/projets/1/autonome", url.Values{"on": {"1"}})
+	post(t, base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Livre"}, "description": {"d"}})
+	waitState(t, base, `"step":"termine"`)
+	if b := get(t, base+"/projets/1"); !strings.Contains(b, "Démarrer") {
+		t.Fatal("fiche de lancement du scénario absente")
+	}
+	stop()
+	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+		t.Fatal("dossier temporaire resté :", entries[0].Name())
+	}
+}

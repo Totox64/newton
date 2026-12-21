@@ -181,6 +181,10 @@ func (s *server) addProject(w http.ResponseWriter, r *http.Request) {
 		refuse("L'adresse du dépôt est obligatoire.")
 		return
 	}
+	if s.d.Test && !filepath.IsAbs(form.RemoteURL) && !strings.HasPrefix(form.RemoteURL, "file://") {
+		refuse("L'instance de test n'accepte que des dépôts locaux (chemin absolu ou file://) : rien n'est poussé ailleurs.")
+		return
+	}
 	dir := filepath.Join(s.d.DataDir, "repos", form.Name)
 	// Vérifié avant de cloner : le dossier d'un projet existant ne doit jamais être touché.
 	if _, err := os.Stat(dir); err == nil {

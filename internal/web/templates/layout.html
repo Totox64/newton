@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/static/newton.css">
 </head>
 <body data-version="{{.Version}}" data-path="{{.Path}}">
+{{if .Test}}<p class="test-banner" role="note">Instance de test — aucun vrai abonnement, aucun dépôt GitHub, données effacées à l'arrêt.</p>{{end}}
 <header class="bar">
   <a class="brand" href="/">Newton</a>
   <nav aria-label="Navigation principale">

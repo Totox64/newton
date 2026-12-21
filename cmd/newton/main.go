@@ -20,12 +20,13 @@ import (
 	"newton/internal/gitops"
 	"newton/internal/runner"
 	"newton/internal/store"
+	"newton/internal/testmode"
 	"newton/internal/web"
 )
 
 func main() {
 	if len(os.Args) < 2 || os.Args[1] != "serve" {
-		fmt.Fprintln(os.Stderr, "usage : newton serve [--data dossier] [--addr 127.0.0.1:7777]")
+		fmt.Fprintln(os.Stderr, "usage : newton serve [--data dossier] [--addr 127.0.0.1:7777] [--test]")
 		os.Exit(2)
 	}
 	cfg, err := config.Load(os.Args[2:], os.Getenv)
@@ -51,6 +52,22 @@ func main() {
 // run démarre Newton, envoie l'adresse d'écoute réelle sur ready, puis sert jusqu'à l'annulation de ctx.
 func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	defer close(ready)
+	if cfg.TempData {
+		dir, err := os.MkdirTemp("", "newton-test-")
+		if err != nil {
+			return fmt.Errorf("dossier de données temporaire : %w", err)
+		}
+		// Enregistré en premier : supprimé après tout le reste, base fermée et agents arrêtés.
+		defer os.RemoveAll(dir)
+		cfg.DataDir = dir
+	}
+	if cfg.Test && cfg.ClaudeBin == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		cfg.ClaudeBin = filepath.Join(filepath.Dir(exe), "fakeclaude")
+	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return fmt.Errorf("dossier de données : %w", err)
 	}
@@ -69,6 +86,11 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		return err
 	}
 	defer st.Close()
+	if cfg.Test {
+		if err := prepareTest(cfg, st); err != nil {
+			return fmt.Errorf("instance de test : %w", err)
+		}
+	}
 
 	eng := engine.New(engine.Deps{Store: st, DataDir: cfg.DataDir, ClaudeBin: cfg.ClaudeBin, Run: runner.Run,
 		Log:        slog.New(slog.NewTextHandler(os.Stderr, nil)),
@@ -85,7 +107,8 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		return fmt.Errorf("écoute sur %s : %w", cfg.Addr, err)
 	}
 	srv := &http.Server{
-		Handler:           web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, DockerSock: cfg.DockerSock}),
+		Handler: web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, DockerSock: cfg.DockerSock,
+			Test: cfg.Test}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -131,4 +154,28 @@ func lockDataDir(dir string) (unlock func(), err error) {
 		return nil, fmt.Errorf("Newton tourne déjà sur le dossier de données %s", dir)
 	}
 	return func() { f.Close() }, nil
+}
+
+// prepareTest prépare l'instance de test : le scénario du faux CLI et un abonnement d'essai.
+func prepareTest(cfg config.Config, st *store.Store) error {
+	dir, err := testmode.Prepare(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	if os.Getenv("FAKECLAUDE_SCRIPT_DIR") == "" {
+		if err := os.Setenv("FAKECLAUDE_SCRIPT_DIR", dir); err != nil {
+			return err
+		}
+	}
+	subs, err := st.Subscriptions()
+	if err != nil {
+		return err
+	}
+	if len(subs) == 0 {
+		_, err = st.CreateSubscription("essai", "faux")
+	}
+	if err == nil {
+		fmt.Fprintf(os.Stderr, "Instance de test : données dans %s, faux CLI %s\n", cfg.DataDir, cfg.ClaudeBin)
+	}
+	return err
 }

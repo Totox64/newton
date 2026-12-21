@@ -1,7 +1,13 @@
-.PHONY: build test vet lint check test-scripts
+.PHONY: build test vet lint check test-scripts essai
 
+# build construit Newton et le faux CLI de l'instance de test.
 build:
 	go build -o bin/newton ./cmd/newton
+	go build -o bin/fakeclaude ./cmd/fakeclaude
+
+# essai lance une instance de test (127.0.0.1:7778, données temporaires, faux CLI). ARGS pour d'autres drapeaux.
+essai: build
+	./bin/newton serve --test $(ARGS)
 
 test:
 	go test ./...

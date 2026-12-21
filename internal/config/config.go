@@ -18,9 +18,15 @@ type Config struct {
 	ClaudeBin  string // exécutable du CLI Claude
 	GhBin      string // exécutable du CLI GitHub
 	DockerSock string // socket du Docker réservé aux agents
+
+	Test     bool // instance de test : faux CLI, abonnement d'essai, dépôts locaux seulement
+	TempData bool // instance de test sans dossier donné : dossier temporaire supprimé à l'arrêt
 }
 
-const defaultAddr = "127.0.0.1:7777"
+const (
+	defaultAddr = "127.0.0.1:7777"
+	testAddr    = "127.0.0.1:7778"
+)
 
 // Load lit les drapeaux puis les variables d'environnement. Les drapeaux priment.
 func Load(args []string, getenv func(string) string) (Config, error) {
@@ -35,6 +41,7 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	fs.SetOutput(io.Discard)
 	data := fs.String("data", "", "dossier de données")
 	addr := fs.String("addr", "", "adresse d'écoute locale")
+	test := fs.Bool("test", false, "instance de test")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -44,24 +51,36 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	if *addr != "" {
 		c.Addr = *addr
 	}
-	if c.DataDir == "" {
-		if x := getenv("XDG_DATA_HOME"); x != "" {
-			c.DataDir = filepath.Join(x, "newton")
-		} else {
-			c.DataDir = filepath.Join(getenv("HOME"), ".local", "share", "newton")
+	c.Test = *test
+	real := filepath.Join(getenv("HOME"), ".local", "share", "newton")
+	if x := getenv("XDG_DATA_HOME"); x != "" {
+		real = filepath.Join(x, "newton")
+	}
+	switch {
+	case c.DataDir == "" && c.Test:
+		c.TempData = true // créé et supprimé par Newton
+	case c.DataDir == "":
+		c.DataDir = real
+	}
+	if c.DataDir != "" {
+		// Les worktrees et le CLI sont lancés depuis d'autres dossiers : le chemin doit être absolu.
+		abs, err := filepath.Abs(c.DataDir)
+		if err != nil {
+			return Config{}, fmt.Errorf("dossier de données %q : %w", c.DataDir, err)
 		}
+		c.DataDir = abs
 	}
-	// Les worktrees et le CLI sont lancés depuis d'autres dossiers : le chemin doit être absolu.
-	abs, err := filepath.Abs(c.DataDir)
-	if err != nil {
-		return Config{}, fmt.Errorf("dossier de données %q : %w", c.DataDir, err)
+	if c.Test && c.DataDir == filepath.Clean(real) {
+		return Config{}, fmt.Errorf("l'instance de test refuse les données réelles (%s) : donne un autre dossier ou aucun", real)
 	}
-	c.DataDir = abs
 	if c.Addr == "" {
 		c.Addr = defaultAddr
+		if c.Test {
+			c.Addr = testAddr
+		}
 	}
-	if c.ClaudeBin == "" {
-		c.ClaudeBin = "claude"
+	if c.ClaudeBin == "" && !c.Test {
+		c.ClaudeBin = "claude" // en test : le faux CLI à côté de Newton, choisi au démarrage
 	}
 	if c.GhBin == "" {
 		c.GhBin = "gh"

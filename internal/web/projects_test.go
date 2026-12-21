@@ -1,7 +1,12 @@
 package web_test
 
 import (
+	"context"
+	"html"
+	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -9,6 +14,7 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/web"
 )
 
 // row rend la ligne du tableau des projets qui porte ce nom, sans ses balises.
@@ -227,5 +233,49 @@ func TestKanbanLaunchSheet(t *testing.T) {
 	rec := do(h, "POST", "/projets/1/fiche", nil)
 	if rec.Code != 303 || !slices.Contains(fe.got(), "RedoLaunchSheet 1") {
 		t.Fatal(rec.Code, fe.got())
+	}
+}
+
+func testApp(t *testing.T) (http.Handler, *store.Store, *[]string) {
+	t.Helper()
+	data := t.TempDir()
+	s, err := store.Open(filepath.Join(data, "newton.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	var cloned []string
+	clone := func(_ context.Context, url, dir string) (string, error) {
+		cloned = append(cloned, url)
+		return "main", os.MkdirAll(dir, 0o755)
+	}
+	return web.New(web.Deps{Store: s, Engine: &fakeEngine{data: data}, DataDir: data, Clone: clone, Test: true}), s, &cloned
+}
+
+// Review Focus 4 : l'instance de test ne touche à aucun dépôt GitHub.
+func TestTestModeRefusesGitHub(t *testing.T) {
+	h, _, cloned := testApp(t)
+	for _, u := range []string{"git@github.com:a/b.git", "https://github.com/a/b", "ssh://git@exemple.org/b.git"} {
+		rec := do(h, "POST", "/projets", url.Values{"name": {"demo"}, "remote_url": {u}})
+		if rec.Code != 422 || !strings.Contains(html.UnescapeString(rec.Body.String()), "L'instance de test n'accepte que des dépôts locaux") {
+			t.Errorf("%s : %d", u, rec.Code)
+		}
+	}
+	if len(*cloned) != 0 {
+		t.Fatal("clone tenté :", *cloned)
+	}
+	if rec := do(h, "POST", "/projets", url.Values{"name": {"demo"}, "remote_url": {"/tmp/depot.git"}}); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+}
+
+func TestTestBanner(t *testing.T) {
+	h, _, _ := testApp(t)
+	if b := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(b, "Instance de test") {
+		t.Fatal("bandeau absent")
+	}
+	h2, _, _, _ := app(t)
+	if b := do(h2, "GET", "/projets", nil).Body.String(); strings.Contains(b, "Instance de test") {
+		t.Fatal("bandeau sur l'instance réelle")
 	}
 }

@@ -45,6 +45,8 @@ type Deps struct {
 	Clone func(ctx context.Context, remoteURL, dir string) (defaultBranch string, err error)
 	// DockerSock est le socket du Docker réservé aux agents.
 	DockerSock string
+	// Test : instance de test (bandeau, dépôts locaux seulement).
+	Test bool
 }
 
 //go:embed templates/*.html

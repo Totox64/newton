@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"newton/internal/config"
@@ -80,5 +81,33 @@ func TestLoadDockerSock(t *testing.T) {
 	c, _ = config.Load(nil, env(map[string]string{"HOME": "/h", "NEWTON_DOCKER_SOCK": "/tmp/d.sock"}))
 	if c.DockerSock != "/tmp/d.sock" {
 		t.Fatal(c.DockerSock)
+	}
+}
+
+func TestLoadTestMode(t *testing.T) {
+	base := map[string]string{"HOME": "/h"}
+	c, err := config.Load([]string{"--test"}, env(base))
+	if err != nil || !c.Test || !c.TempData || c.DataDir != "" || c.Addr != "127.0.0.1:7778" || c.ClaudeBin != "" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if c, _ := config.Load([]string{"--test", "--addr", "127.0.0.1:7790", "--data", "/tmp/essai"}, env(base)); c.TempData || c.DataDir != "/tmp/essai" || c.Addr != "127.0.0.1:7790" {
+		t.Fatalf("%+v", c)
+	}
+	// Review Focus 4 : jamais les données réelles, ni par drapeau ni par variable.
+	for _, c := range []struct {
+		args []string
+		env  map[string]string
+	}{
+		{[]string{"--test", "--data", "/h/.local/share/newton"}, base},
+		{[]string{"--test", "--data", "/h/.local/share/newton/"}, base},
+		{[]string{"--test"}, map[string]string{"HOME": "/h", "NEWTON_DATA": "/h/.local/share/newton"}},
+		{[]string{"--test", "--data", "/x/newton"}, map[string]string{"HOME": "/h", "XDG_DATA_HOME": "/x"}},
+	} {
+		if _, err := config.Load(c.args, env(c.env)); err == nil || !strings.Contains(err.Error(), "refuse les données réelles") {
+			t.Errorf("%v : %v", c.args, err)
+		}
+	}
+	if c, _ := config.Load(nil, env(base)); c.Test || c.Addr != "127.0.0.1:7777" || c.ClaudeBin != "claude" {
+		t.Fatalf("%+v", c)
 	}
 }
