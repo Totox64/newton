@@ -170,7 +170,11 @@ func TestWeightsPanelExhaustedBeforeForbidden(t *testing.T) {
 	h, s, _, _ := scarce(t)
 	s.SetWeights(2, map[int64]int{1: 0})
 	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
-	if text := page(h, "/projets/2"); !strings.Contains(text, "épuisé") {
-		t.Errorf("épuisé attendu : %s", text)
+	text := page(h, "/projets/2")
+	if !strings.Contains(text, "épuisé reprise à") { // texte propre au panneau, le voyant de la barre dit « perso épuisé »
+		t.Errorf("épuisé attendu dans le panneau des poids : %s", text)
+	}
+	if strings.Contains(text, "interdit poids 0") {
+		t.Errorf("« interdit » ne doit pas s'afficher pour un abonnement épuisé : %s", text)
 	}
 }
