@@ -14,6 +14,7 @@ const (
 	ScreenFiche    = "fiche"
 	ScreenJournal  = "journal"
 	ScreenReglages = "reglages"
+	ScreenMesures  = "mesures"
 )
 
 // Actions des données d'usage (liste fermée, reprise par une contrainte de la table).

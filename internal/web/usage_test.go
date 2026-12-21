@@ -403,3 +403,17 @@ func TestNonActionRequestsLeaveNothing(t *testing.T) {
 		t.Fatalf("%+v", sink.all())
 	}
 }
+
+// Une balise de l'écran « mesures » est enregistrée avec son parcours, son rang et ses clics.
+func TestBeaconMesures(t *testing.T) {
+	sink := &memSink{}
+	h, _, _ := usageApp(t, sink)
+	form := url.Values{"a": {"ouvrir_ecran"}, "u": {"0123456789abcdef.3.2.mesures"}}
+	if rec := beacon(h, form, same); rec.Code != 204 {
+		t.Fatal(rec.Code)
+	}
+	rows := sink.all()
+	if len(rows) != 1 || rows[0].Screen != store.ScreenMesures || rows[0].Journey != "0123456789abcdef" || rows[0].Rank != 3 || rows[0].Clicks != 2 {
+		t.Fatalf("%+v", rows)
+	}
+}
