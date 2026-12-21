@@ -70,6 +70,20 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   Après un arrêt brutal, les agents restés seuls sont arrêtés au démarrage suivant.
 - **Une seule instance** par dossier de données : une seconde refuse de démarrer.
 
+### Propositions (projet Newton seulement)
+
+Le Kanban du projet Newton a une colonne « Propositions », avant le Backlog. Une proposition y attend ta décision : elle
+ne démarre jamais seule et ne compte ni dans les tickets en cours ni dans les places d'agent. Depuis le Kanban, la fiche
+ou « À traiter », tu la **valides** (elle entre au Backlog, en dernier) ou tu la **rejettes** avec un motif obligatoire.
+Une proposition rejetée est archivée avec son motif et sa date, jamais effacée. Elle n'a ni pause ni annulation ;
+« Passer en premier » la met en tête de la colonne, et le mode autonome ne prend effet qu'après validation. Rien ne
+crée encore de proposition dans l'instance réelle.
+
+**Comment Newton reconnaît son projet.** Le dépôt du projet est le même que l'`origin` du dossier source inscrit dans
+l'exécutable par `make build`. Les écritures `git@hôte:chemin`, `https://` et `ssh://`, avec ou sans `.git` ou barre
+finale, sans tenir compte de la casse, désignent le même dépôt. Sans dossier source (exécutable construit hors du
+Makefile, dossier absent ou sans `origin`), aucun projet n'est reconnu.
+
 ### L'intégration
 
 - Newton pousse la branche du ticket, ouvre la pull request avec `gh`, lit l'état de la CI toutes les 30 secondes,
@@ -288,9 +302,9 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 
 | Écran | Ce qu'on y fait |
 |---|---|
-| À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, fichiers de CI modifiés à autoriser, tickets arrêtés. La liste à gauche, le détail et la réponse à droite. C'est l'accueil dès qu'il y a quelque chose à traiter. |
+| À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés. La liste à gauche, le détail et la réponse à droite. C'est l'accueil dès qu'il y a quelque chose à traiter. |
 | Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. C'est l'accueil quand rien ne t'attend. |
-| Kanban d'un projet | Une colonne par étape, une carte par ticket avec son état. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. La marque « sans CI » y apparaît si le projet n'a pas de CI. |
+| Kanban d'un projet | Une colonne par étape (dont « Propositions » sur le projet Newton), une carte par ticket avec son état. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. La marque « sans CI » y apparaît si le projet n'a pas de CI. |
 | Fiche d'un ticket | Les six parties en onglets, ouverte sur l'étape en cours. L'interrupteur « Autonome », le journal, et le menu « ⋯ » (pause, passer en premier, annuler). |
 | Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), l'état du Docker réservé, la version en service. |
@@ -344,7 +358,8 @@ temporaire effacé à l'arrêt, avec le faux CLI (`bin/fakeclaude`) et deux abon
 et le Développeur commite un fichier. Elle refuse les dépôts qui ne sont pas locaux, le dossier de données réel, et tout dossier de données dont un projet
 pointe ailleurs que dans ce dossier. Un dépôt local ajouté est d'abord copié dans ses données : les fusions vont dans
 cette copie, jamais dans le dépôt donné. Elle n'appelle jamais `gh` et ignore `NEWTON_DATA`.
-Un bandeau rayé la distingue de l'instance réelle. Pour recetter un ticket de Newton sans toucher à ton instance.
+Ajouter le projet Newton (le dossier source, ou un dépôt local qui a le même `origin`) y crée une proposition
+d'exemple, une seule fois. Un bandeau rayé la distingue de l'instance réelle. Pour recetter un ticket de Newton sans toucher à ton instance.
 
 *Rejouer une bascule d'abonnement.* Le dossier de données est affiché au démarrage ; son sous-dossier `scenario/`
 accepte deux fichiers témoins, consommés à l'usage :

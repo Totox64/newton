@@ -86,6 +86,36 @@ func (e *Engine) Validate(ticketID int64) error {
 	return e.transition(ticketID, workflow.Validate)
 }
 
+// ValidateProposal fait entrer une proposition au Backlog.
+func (e *Engine) ValidateProposal(ticketID int64) error {
+	return e.decideProposal(ticketID, func() (bool, error) { return e.d.Store.AcceptProposal(ticketID) })
+}
+
+// RejectProposal archive une proposition avec son motif, obligatoire.
+func (e *Engine) RejectProposal(ticketID int64, reason string) error {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return errors.New("le motif est obligatoire")
+	}
+	return e.decideProposal(ticketID, func() (bool, error) { return e.d.Store.RejectProposal(ticketID, reason) })
+}
+
+// decideProposal applique une décision atomique à une proposition en attente, puis réveille la boucle.
+func (e *Engine) decideProposal(ticketID int64, decide func() (bool, error)) error {
+	if _, err := e.activeTicket(ticketID); err != nil {
+		return err
+	}
+	ok, err := decide()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return workflow.ErrNotWaiting
+	}
+	e.Wake()
+	return nil
+}
+
 // RequestChange demande, au premier point d'arrêt, de refaire une partie de la fiche avec un commentaire.
 // Les parties en aval sont effacées : elles seront refaites.
 func (e *Engine) RequestChange(ticketID int64, part, comment string) error {
@@ -136,6 +166,9 @@ func (e *Engine) Retry(ticketID int64) error {
 // SetPaused met un ticket en pause ou le reprend. L'exécution en cours, s'il y en a une, se termine.
 func (e *Engine) SetPaused(ticketID int64, paused bool) error {
 	return e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) {
+		if t.Step == store.StepPropositions {
+			return t, workflow.ErrProposal
+		}
 		t.Paused = paused
 		return t, nil
 	})
@@ -216,8 +249,12 @@ func (e *Engine) MoveFirst(ticketID int64) error {
 // l'arrêt de l'agent. Le nettoyage (PR, branches, worktree) se fait ensuite en tâche de fond, par la boucle :
 // l'annulation ne fait aucun appel à la plateforme ni à git.
 func (e *Engine) Cancel(ctx context.Context, ticketID int64) error {
-	if _, err := e.activeTicket(ticketID); err != nil {
+	t, err := e.activeTicket(ticketID)
+	if err != nil {
 		return err
+	}
+	if t.Step == store.StepPropositions {
+		return workflow.ErrProposal
 	}
 	// Archivé d'abord : dès cet instant, plus rien n'est lancé ni écrit pour ce ticket.
 	if _, err := e.d.Store.UpdateTicket(ticketID, func(x *store.Ticket) { x.Archived = true }); err != nil {

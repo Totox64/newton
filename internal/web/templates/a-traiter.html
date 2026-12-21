@@ -22,6 +22,10 @@
     {{with .Selected}}
     <h1><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</h1>
     <p class="muted">{{.Project.Name}} · #{{.Ticket.ID}} · {{step .Ticket.Step}}{{if .Ticket.Agent}} · {{agent .Ticket.Agent}}{{end}}</p>
+    {{if eq .Kind "proposition"}}
+    {{template "origine" .Ticket.Origin}}
+    {{if .Ticket.Description}}<div class="prose">{{markdown .Ticket.Description}}</div>{{else}}<p class="muted">Aucune description.</p>{{end}}
+    {{end}}
     {{end}}
     {{if .Body}}<div class="prose">{{markdown .Body}}</div>{{end}}
     {{template "action" .Action}}

@@ -44,17 +44,19 @@ type subView struct{ Label, Class, Title string }
 type pendingItem struct {
 	Ticket  store.Ticket
 	Project store.Project
-	Kind    string // "question", "spec", "recette", "cifiles" ou "arrete"
+	Kind    string // "question", "spec", "recette", "cifiles", "arrete", "nocommit" ou "proposition"
 }
 
 // stepRank classe les étapes : la plus proche de la fin d'abord.
-var stepRank = map[string]int{"backlog": 0, "specification": 1, "developpement": 2, "revue": 3, "recette": 4, "integration": 5, "termine": 6}
+var stepRank = map[string]int{store.StepPropositions: -1, "backlog": 0, "specification": 1, "developpement": 2, "revue": 3, "recette": 4, "integration": 5, "termine": 6}
 
 // pendingKind dit ce qu'un ticket attend de l'utilisateur, ou rien.
 func pendingKind(t store.Ticket) string {
 	switch {
 	case t.Archived:
 		return ""
+	case t.Step == store.StepPropositions:
+		return "proposition"
 	case t.State == "question":
 		return "question"
 	case t.State == "validation" && t.Step == "specification":
@@ -73,7 +75,7 @@ func pendingKind(t store.Ticket) string {
 
 var pendingLabels = map[string]string{
 	"question": "Question", "spec": "Spec à valider", "recette": "Recette à valider", "arrete": "Arrêté", "nocommit": "Arrêté",
-	"cifiles": "Fichiers de CI modifiés",
+	"cifiles": "Fichiers de CI modifiés", "proposition": "Proposition",
 }
 
 // pending liste ce qui bloque sur l'utilisateur, tous projets confondus, le plus avancé d'abord.
