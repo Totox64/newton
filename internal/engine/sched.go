@@ -9,8 +9,9 @@ import (
 
 // SchedCmd est une commande pesée vue de l'écran : en cours, ou en attente de points libres.
 type SchedCmd struct {
-	TicketID  int64 // 0 : Éclaireur
+	TicketID  int64 // 0 : exécution de projet
 	ProjectID int64
+	Agent     string // agent d'une exécution de projet ("" pour un ticket)
 	Scout     bool
 	Command   string
 	Weight    int

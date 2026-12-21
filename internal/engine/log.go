@@ -47,8 +47,11 @@ func (e *Engine) closeRun(ctx context.Context, run store.Run, status string, o s
 
 // agentLabel nomme un agent dans les messages du journal.
 func agentLabel(agent string) string {
-	if agent == "eclaireur" {
+	switch agent {
+	case "eclaireur":
 		return "l'Éclaireur"
+	case "auditeur":
+		return "l'Auditeur"
 	}
 	return agent
 }
