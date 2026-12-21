@@ -179,3 +179,17 @@ func TestScoutHoldsPorts(t *testing.T) {
 		}
 	}
 }
+
+func TestTesterKeepsRunningLaunchState(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	b.f.do("testeur", func(string) { b.s.SetLaunch(1, "", "", ""); b.s.ClaimLaunch(1) })
+	b.f.set("testeur", out(`,"verdict":"ok","launch_sheet":"## Démarrer\n\ncorrigée"`))
+	b.ticket(t, "feature", "a")
+	b.drain()
+	p, _ := b.s.Project(1)
+	if p.LaunchState != "running" || p.LaunchSheet != "## Démarrer\n\ncorrigée" {
+		t.Fatalf("%+v", p)
+	}
+}

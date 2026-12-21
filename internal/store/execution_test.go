@@ -98,3 +98,30 @@ func TestInterruptRunningResetsLaunch(t *testing.T) {
 		t.Fatal(got.LaunchState)
 	}
 }
+
+func TestCorrectLaunch(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	s.ClaimLaunch(p.ID)
+	if err := s.CorrectLaunch(p.ID, "corrigée"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Project(p.ID)
+	if got.LaunchState != "running" || got.LaunchSheet != "corrigée" {
+		t.Fatalf("%+v", got)
+	}
+	s.ResetLaunch(p.ID)
+	if ok, _ := s.ClaimLaunch(p.ID); ok {
+		t.Fatal("second Éclaireur pris pendant l'exécution")
+	}
+	for _, from := range []string{"done", "failed", ""} {
+		s.SetLaunch(p.ID, from, "ancienne", "erreur")
+		if err := s.CorrectLaunch(p.ID, "nouvelle"); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := s.Project(p.ID)
+		if got.LaunchState != "done" || got.LaunchSheet != "nouvelle" || got.LaunchError != "" {
+			t.Fatalf("depuis %q : %+v", from, got)
+		}
+	}
+}
