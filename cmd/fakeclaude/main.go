@@ -8,6 +8,13 @@
 //	FAKECLAUDE_SCRIPT_DIR  dossier de scripts par agent : <NEWTON_AGENT>.<n>.jsonl pour le n-ième appel
 //	                       de cet agent s'il existe, sinon <NEWTON_AGENT>.jsonl ; <agent>.<n>.sh ou <agent>.sh,
 //	                       s'il existe, est lancé par sh dans le dossier courant avant d'écrire la sortie
+//	                       Deux fichiers témoins posés dans ce dossier, consommés à l'usage :
+//	                       coupure  le prochain appel d'un ticket (NEWTON_TICKET, hors Éclaireur) est coupé par le
+//	                                quota : session « essai-<agent>-<ticket>-<n> », événement de quota « rejected »,
+//	                                résultat en erreur, transcript écrit sous $CLAUDE_CONFIG_DIR/projects/. Le contenu
+//	                                du fichier est le nombre de secondes avant la réinitialisation (120 par défaut).
+//	                       refus    le prochain appel avec --allow-account-switch est refusé, comme une session
+//	                                introuvable : « No conversation found » sur la sortie d'erreur, code 1.
 //	FAKECLAUDE_RECORD      fichier où écrire arguments, dossier courant, environnement, consigne et pid
 //	FAKECLAUDE_RECORD_DIR  dossier où écrire un enregistrement par appel : <agent>.<n>.json
 //	FAKECLAUDE_SHELL       commande lancée par sh -c, sans lui donner la sortie standard ; ce qu'elle met
@@ -51,6 +58,17 @@ func main() {
 	}
 	if dir := os.Getenv("FAKECLAUDE_RECORD_DIR"); dir != "" && agent != "" {
 		os.WriteFile(filepath.Join(dir, fmt.Sprintf("%s.%d.json", agent, call)), record, 0o600)
+	}
+
+	if hasArg("--allow-account-switch") && consume("refus") {
+		fmt.Fprintln(os.Stderr, "No conversation found with session ID:", resumeArg())
+		os.Exit(1)
+	}
+	if agent != "eclaireur" && os.Getenv("NEWTON_TICKET") != "" {
+		if secs, ok := consumeWithContent("coupure"); ok {
+			quotaCut(agent, call, cwd, secs)
+			os.Exit(1)
+		}
 	}
 
 	if line := os.Getenv("FAKECLAUDE_SHELL"); line != "" {
@@ -140,4 +158,71 @@ func nextCall(dir, agent string) int {
 	f.Seek(0, 0)
 	fmt.Fprint(f, n)
 	return n
+}
+
+func hasArg(name string) bool {
+	for _, a := range os.Args[1:] {
+		if a == name {
+			return true
+		}
+	}
+	return false
+}
+
+// resumeArg rend la valeur de --resume, pour le message de refus.
+func resumeArg() string {
+	for i, a := range os.Args[1:] {
+		if a == "--resume" && i+2 < len(os.Args) {
+			return os.Args[i+2]
+		}
+	}
+	return ""
+}
+
+// consume supprime le fichier témoin du dossier de scénario et dit s'il existait.
+func consume(name string) bool {
+	_, ok := consumeWithContent(name)
+	return ok
+}
+
+func consumeWithContent(name string) (string, bool) {
+	dir := os.Getenv("FAKECLAUDE_SCRIPT_DIR")
+	if dir == "" {
+		return "", false
+	}
+	path := filepath.Join(dir, name)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	// Un seul appel emporte le fichier, même si plusieurs faux CLI tournent en même temps.
+	if err := os.Remove(path); err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(string(b)), true
+}
+
+// quotaCut écrit ce que le vrai CLI écrit quand le quota est atteint, et le transcript de la session.
+func quotaCut(agent string, call int, cwd, secs string) {
+	n, _ := strconv.Atoi(secs)
+	if n <= 0 {
+		n = 120
+	}
+	session := fmt.Sprintf("essai-%s-%s-%d", agent, os.Getenv("NEWTON_TICKET"), call)
+	if cfg := os.Getenv("CLAUDE_CONFIG_DIR"); cfg != "" {
+		dir := filepath.Join(cfg, "projects", strings.Map(func(r rune) rune {
+			if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+				return r
+			}
+			return '-'
+		}, cwd))
+		if os.MkdirAll(dir, 0o700) == nil {
+			os.WriteFile(filepath.Join(dir, session+".jsonl"),
+				[]byte(fmt.Sprintf(`{"type":"user","sessionId":%q}`+"\n", session)), 0o600)
+		}
+	}
+	fmt.Printf(`{"type":"system","subtype":"init","session_id":%q}`+"\n", session)
+	fmt.Printf(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":%d},"session_id":%q}`+"\n",
+		time.Now().Add(time.Duration(n)*time.Second).Unix(), session)
+	fmt.Printf(`{"type":"result","subtype":"success","is_error":true,"result":"You've hit your session limit","session_id":%q}`+"\n", session)
 }
