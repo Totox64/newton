@@ -37,11 +37,12 @@
       <thead><tr><th>Abonnement</th><th>État</th><th>Poids (0–5)</th></tr></thead>
       <tbody>
       {{range .Weights}}
-      <tr{{if eq .State "forbidden"}} class="zero"{{end}}>
+      <tr{{if eq .State "forbidden"}} class="zero"{{else if eq .State "scarce"}} class="scarce"{{end}}>
         <td><b>{{.Sub.Name}}</b></td>
         <td class="state">{{if eq .State "expired"}}<span class="badge err">expiré</span> <span class="muted">depuis le {{day .Sub.ExpiresOn}} : ne sera pas choisi</span>
           {{else if eq .State "forbidden"}}<span class="badge zero">interdit</span> <span class="muted">poids 0</span>
           {{else if eq .State "exhausted"}}<span class="badge pause">épuisé</span> <span class="muted">reprise à {{hour .Sub.ExhaustedUntil}}</span>
+          {{else if eq .State "scarce"}}<span class="badge scarce">en rareté</span> <span class="muted">{{.Windows}}{{if .Blocker}} · <b>{{.Blocker}}</b> ({{.BlockerWeight}}) d'abord{{end}}</span>
           {{else}}<span class="run">● disponible</span>{{end}}</td>
         <td><input type="number" name="w-{{.Sub.ID}}" min="0" max="5" step="1" value="{{.Weight}}" aria-label="Poids de {{.Sub.Name}}"></td>
       </tr>

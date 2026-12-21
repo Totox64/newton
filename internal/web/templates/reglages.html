@@ -8,10 +8,10 @@
     <thead><tr><th>Nom</th><th>Token</th><th>Disponibilité</th><th>5 heures</th><th>Réinitialisation</th><th>7 jours</th><th>Réinitialisation</th><th></th></tr></thead>
     <tbody>
     {{range .Subscriptions}}
-    <tr{{if eq .State "soon"}} class="soon"{{else if eq .State "expired"}} class="gone"{{end}}>
+    <tr{{if eq .State "soon"}} class="soon"{{else if eq .State "expired"}} class="gone"{{else if eq .Avail "scarce"}} class="scarce"{{end}}>
       <td>{{.Name}}</td>
       <td>{{if eq .State "soon"}}<span class="badge warn">expire bientôt</span> {{day .ExpiresOn}}{{else if eq .State "expired"}}<span class="badge err">expiré</span> depuis le {{day .ExpiresOn}}{{else if .ExpiresOn}}expire le {{day .ExpiresOn}}{{else}}<span class="muted">—</span>{{end}}</td>
-      <td>{{if eq .Avail "expired"}}<span class="badge err">écarté</span> token expiré{{else if eq .Avail "exhausted"}}<span class="badge pause">épuisé</span> reprise à {{hour .ExhaustedUntil}}{{else}}<span class="run">● disponible</span>{{end}}</td>
+      <td>{{if eq .Avail "expired"}}<span class="badge err">écarté</span> token expiré{{else if eq .Avail "exhausted"}}<span class="badge pause">épuisé</span> reprise à {{hour .ExhaustedUntil}}{{else if eq .Avail "scarce"}}<span class="badge scarce">en rareté</span> <span class="scarce-note">{{.Windows}}</span>{{else}}<span class="run">● disponible</span>{{end}}</td>
       <td>{{percent .FiveHourUtil}}</td><td>{{clock .FiveHourResetsAt}}</td>
       <td>{{percent .SevenDayUtil}}</td><td>{{clock .SevenDayResetsAt}}</td>
       <td class="act">

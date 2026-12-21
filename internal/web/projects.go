@@ -144,8 +144,8 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 			return
 		}
 		row := overviewRow{Project: p, Counts: make([]int, len(boardSteps)-1), Now: "—", NowClass: "muted"}
-		running, queued, resuming := 0, 0, 0
-		var resume waitView
+		running, queued, resuming, scarce := 0, 0, 0, 0
+		var resume, scarceW waitView
 		for _, t := range tickets {
 			if i := stepRank[t.Step]; i < len(row.Counts) {
 				row.Counts[i]++
@@ -164,6 +164,10 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 					resuming++
 					resume = tw
 				}
+				if tw.Reason == "scarce" {
+					scarce++
+					scarceW = tw
+				}
 			}
 		}
 		pw := wc.project(p)
@@ -178,6 +182,8 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 			row.Now, row.NowClass = fmt.Sprintf("%s (%d en attente)", pw.Label, queued), "stop"
 		case resuming > 0:
 			row.Now, row.NowClass = resume.Label, resume.Class
+		case scarce > 0:
+			row.Now, row.NowClass = scarceW.Label, scarceW.Class
 		case n > 0:
 			row.Now, row.NowClass = fmt.Sprintf("%d à traiter", n), "wait"
 		}
@@ -268,12 +274,17 @@ type boardData struct {
 // weightRow est une ligne du panneau des poids : un abonnement, son état pour ce projet et son poids.
 type weightRow struct {
 	Sub    store.Subscription
-	State  string // "ok", "exhausted", "forbidden" ou "expired"
+	State  string // "ok", "scarce", "exhausted", "forbidden" ou "expired"
 	Weight string // valeur du champ : le poids enregistré, ou la saisie refusée
+	// Pour l'état "scarce" : les fenêtres en rareté, et le projet plus fort qui garde les tokens restants (vide s'il ne bloque pas ce projet).
+	Windows       string
+	Blocker       string
+	BlockerWeight int
 }
 
 // weightRows décrit l'état de chaque abonnement pour un projet. typed remplace les valeurs enregistrées après un refus.
-func weightRows(subs []store.Subscription, weights map[int64]int, typed map[int64]string, now time.Time) []weightRow {
+func weightRows(subs []store.Subscription, weights map[int64]int, typed map[int64]string, wc waitCtx) []weightRow {
+	now := wc.now
 	rows := make([]weightRow, len(subs))
 	for i, sub := range subs {
 		sub.Token = ""
@@ -288,6 +299,13 @@ func weightRows(subs []store.Subscription, weights map[int64]int, typed map[int6
 			row.State = "forbidden"
 		case subpick.Exhausted(sub, now):
 			row.State = "exhausted"
+		case subpick.Scarce(sub, now).Any():
+			row.State = "scarce"
+			row.Windows = scarceWindows(subpick.Scarce(sub, now))
+			if subpick.Blocked(sub, weights[sub.ID], wc.claims, now) {
+				c := wc.claims[sub.ID]
+				row.Blocker, row.BlockerWeight = wc.names[c.Project], c.Weight
+			}
 		default:
 			row.State = "ok"
 		}
@@ -318,8 +336,13 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	wc := waitCtx{st: s.d.Store, subs: subs, now: time.Now()}
-	if wc.weights, err = s.d.Store.AllWeights(); err != nil {
+	allWeights, err := s.d.Store.AllWeights()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	wc, err := s.newWaitCtx(subs, allWeights, time.Now())
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -329,7 +352,7 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		return
 	}
 	data := boardData{chrome: frame, Project: p, Form: form, Total: len(tickets)}
-	data.Weights = weightRows(subs, wc.weights[p.ID], typed, wc.now)
+	data.Weights = weightRows(subs, wc.weights[p.ID], typed, wc)
 	data.WeightsNote = note
 	data.WeightsOpen = len(typed) > 0 || note != ""
 	var sum []string

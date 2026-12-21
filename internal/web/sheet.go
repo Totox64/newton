@@ -139,8 +139,13 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		data.PRLink = t.PRURL
 	}
 	_, data.Local = forge.For(data.Project.RemoteURL, "").(forge.Local)
-	wc := waitCtx{st: st, subs: subs, now: time.Now()}
-	if wc.weights, err = st.AllWeights(); err != nil {
+	allWeights, err := st.AllWeights()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	wc, err := s.newWaitCtx(subs, allWeights, time.Now())
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

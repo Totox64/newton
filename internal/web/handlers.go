@@ -146,8 +146,9 @@ type subRow struct {
 	store.Subscription
 	State string // "", "soon" ou "expired"
 	Days  int    // jours restants avant l'expiration (négatif si expiré)
-	// Avail : "ok", "exhausted" (quota atteint jusqu'à ExhaustedUntil) ou "expired" (écarté).
-	Avail string
+	// Avail : "ok", "scarce" (en rareté, voir Windows), "exhausted" (quota atteint jusqu'à ExhaustedUntil) ou "expired" (écarté).
+	Avail   string
+	Windows string // fenêtres en rareté et leur taux, pour Avail "scarce"
 }
 
 type settingsData struct {
@@ -188,6 +189,9 @@ func (s *server) renderSettingsWith(w http.ResponseWriter, status int, errMsg, n
 			rows[i].Avail = "expired"
 		case subpick.Exhausted(sub, now):
 			rows[i].Avail = "exhausted"
+		case subpick.Scarce(sub, now).Any():
+			rows[i].Avail = "scarce"
+			rows[i].Windows = scarceWindows(subpick.Scarce(sub, now))
 		default:
 			rows[i].Avail = "ok"
 		}
