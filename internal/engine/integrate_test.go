@@ -784,3 +784,29 @@ func TestCancelDoesNotWaitForForge(t *testing.T) {
 		t.Fatalf("%+v %v", got, b.ff.calls)
 	}
 }
+
+// Le Relecteur d'un correctif de conflit ne relit que les fichiers du ticket, pas ce qui arrive de main.
+func TestConflictReviewLimitedToTicketFiles(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	b.toCI(t, "Filtre")
+	other := filepath.Join(t.TempDir(), "autre")
+	remote, _ := exec.Command("git", "-C", filepath.Join(b.data, "repos", "boutique"), "remote", "get-url", "origin").Output()
+	git(t, "", "clone", "-q", strings.TrimSpace(string(remote)), other)
+	commitFile(t, other, "sans-rapport.txt", "x\n")
+	git(t, other, "push", "-q", "origin", "HEAD:main")
+	b.ff.set(forge.Status{State: "OPEN", Mergeable: "CONFLICTING"}, open("pending"))
+	b.f.do("developpeur", func(dir string) {
+		git(t, dir, "merge", "-q", "--no-edit", "origin/main")
+		commitFile(t, dir, "correctif.txt", "x\n")
+	})
+	b.poll()
+	rev := b.f.callsOf("relecteur")
+	if len(rev) != 2 {
+		t.Fatalf("%d relectures", len(rev))
+	}
+	p := rev[1].Prompt
+	if !strings.Contains(p, "code.txt") || !strings.Contains(p, "correctif.txt") || strings.Contains(p, "sans-rapport.txt") {
+		t.Fatalf("fichiers à relire : %s", p)
+	}
+}
