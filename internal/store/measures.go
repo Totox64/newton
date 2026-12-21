@@ -53,3 +53,8 @@ func (s *Store) MeasuresByTicket(ticketID int64) ([]CommandMeasure, error) {
 func (s *Store) MeasuresByRun(runID int64) ([]CommandMeasure, error) {
 	return s.measures("run_id", runID)
 }
+
+// MeasuresByProject rend les mesures de toutes les exécutions d'un projet (Éclaireur compris), dans l'ordre chronologique.
+func (s *Store) MeasuresByProject(projectID int64) ([]CommandMeasure, error) {
+	return s.measures("project_id", projectID)
+}

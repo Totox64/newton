@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -104,7 +103,7 @@ func (e *Engine) scout(ctx context.Context, p store.Project, sub store.Subscript
 		return
 	}
 	repo := e.repoDir(p)
-	dir := filepath.Join(e.d.DataDir, "worktrees", p.Name, "eclaireur")
+	dir := WorktreeDir(e.d.DataDir, p.Name, 0)
 	unlock := e.lockRepo(p)
 	err = gitops.Fetch(ctx, repo)
 	if err == nil {
