@@ -51,14 +51,18 @@ func TestRealCapServerStaysResponsive(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "sature")
 	// La demande est calculée d'après la limite réelle (10 % de la RAM) : environ 70 % de celle-ci, tenue par tail.
 	hold := int64(quota.Detect(data).Status().MemTotal/10) * 7 / 10 >> 20
-	// La mémoire d'abord (tenue par tail jusqu'à la fin du tube), puis les boucles qui saturent le CPU.
-	os.WriteFile(filepath.Join(dir, "analyste.sh"), []byte(fmt.Sprintf(`{ head -c %dm /dev/zero; sleep 12; } | tail -n 1 > /dev/null &`, hold)+`
-sleep 3
+	// La mémoire d'abord : un fichier de /dev/shm écrit en gros blocs (coût CPU négligeable, donc indépendant du
+	// plafond CPU du groupe), compté dans la mémoire du groupe. Les boucles qui saturent le CPU ne démarrent
+	// qu'une fois la mémoire tenue (dd est synchrone).
+	shm := filepath.Join("/dev/shm", fmt.Sprintf("newton-essai-%d-%d", os.Getpid(), time.Now().UnixNano()))
+	t.Cleanup(func() { os.Remove(shm) })
+	os.WriteFile(filepath.Join(dir, "analyste.sh"), []byte(fmt.Sprintf(`dd if=/dev/zero of=%s bs=1M count=%d 2>/dev/null
 for i in 1 2 3 4 5 6 7 8; do (while :; do :; done) & done
 sleep 1
-touch `+marker+`
+touch `, shm, hold)+marker+`
 sleep 5
 kill $(jobs -p) 2>/dev/null
+rm -f `+shm+`
 `), 0o644)
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", dir)
 	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:20000", ClaudeBin: buildFake(t)})
