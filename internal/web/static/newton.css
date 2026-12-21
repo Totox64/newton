@@ -74,7 +74,7 @@ code { font: .88em ui-monospace, SFMono-Regular, Menlo, monospace; background: v
 .kind.bug { color: var(--error); background: var(--error-bg); }
 .run, .s.done { color: var(--ok); }
 .wait, .s.question, .s.quota { color: var(--warn); }
-.stop, .s.failed { color: var(--error); }
+.stop, .s.failed, .s.refused { color: var(--error); }
 .s.running { color: var(--ok); }
 .s.interrupted { color: var(--muted); }
 

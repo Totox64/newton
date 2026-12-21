@@ -296,17 +296,7 @@ func (e *Engine) Tick(ctx context.Context) int {
 			}
 		}
 	}
-	// Dernières exécutions des tickets en attente, lues une seule fois par passage.
 	pending := workflow.Pending(tickets)
-	lastRuns := map[int64]store.Run{}
-	for _, t := range pending {
-		if last, found, err := st.LastRun(t.ID); err != nil {
-			e.logErr("lecture de la dernière exécution", err)
-			return launched
-		} else if found {
-			lastRuns[t.ID] = last
-		}
-	}
 	var scoutProjects []int64
 	for _, p := range projects {
 		if p.LaunchState == "" {
@@ -315,7 +305,7 @@ func (e *Engine) Tick(ctx context.Context) int {
 	}
 	// Près de la limite d'un abonnement (rareté), ses tokens restants vont d'abord aux projets de plus gros poids
 	// dont le prochain lancement irait dessus ; un projet plus faible se replie sur un autre abonnement, ou attend.
-	claims := subpick.Demand(pending, lastRuns, scoutProjects, subs, weights, now)
+	claims := subpick.Demand(pending, scoutProjects, subs, weights, now)
 	// L'abonnement de chaque projet est choisi à chaque passage ; rien n'est réservé.
 	choice := map[int64]store.Subscription{}
 	for _, p := range projects {
@@ -334,19 +324,10 @@ func (e *Engine) Tick(ctx context.Context) int {
 	running += n
 	launched += n
 	// Chaque ticket candidat reçoit son abonnement. Un ticket sans abonnement utilisable n'est pas candidat :
-	// il ne prend pas de place dans la limite d'agents. Une exécution coupée par le quota reprend sur son
-	// propre abonnement tant qu'il reste autorisé et non expiré, et attend sa réinitialisation sinon.
+	// il ne prend pas de place dans la limite d'agents. Une exécution coupée par le quota suit la règle d'un
+	// lancement : elle reprend sa session sur l'abonnement choisi (le sien ou un autre), et attend sinon.
 	assigned := map[int64]store.Subscription{}
 	usable := func(t store.Ticket) bool {
-		if last, found := lastRuns[t.ID]; found {
-			if s, waits, ok := subpick.ResumeOn(last, t.Agent, subs, weights[t.ProjectID], now); ok {
-				if waits || subpick.Blocked(s, weights[t.ProjectID][s.ID], claims, now) {
-					return false
-				}
-				assigned[t.ID] = s
-				return true
-			}
-		}
 		s, ok := choose(t.ProjectID)
 		if ok {
 			assigned[t.ID] = s

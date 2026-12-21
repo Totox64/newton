@@ -497,3 +497,38 @@ func TestCleanTestDirs(t *testing.T) {
 		}
 	}
 }
+
+// Instance de test : deux abonnements d'essai, sans doublon à la seconde préparation, appels du faux CLI enregistrés.
+func TestPrepareTestTwoSubscriptions(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
+	t.Setenv("FAKECLAUDE_RECORD_DIR", "")
+	st, err := store.Open(filepath.Join(data, "newton.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	cfg := config.Config{Test: true, DataDir: data, ClaudeBin: "fakeclaude"}
+	for i := 0; i < 2; i++ {
+		if err := prepareTest(cfg, st); err != nil {
+			t.Fatal(err)
+		}
+	}
+	subs, _ := st.Subscriptions()
+	if len(subs) != 2 || subs[0].Name != "essai" || subs[1].Name != "essai 2" || subs[1].Token != "faux-2" {
+		t.Fatalf("%+v", subs)
+	}
+	rec := os.Getenv("FAKECLAUDE_RECORD_DIR")
+	if rec != filepath.Join(data, "scenario", "appels") {
+		t.Fatal("enregistrements :", rec)
+	}
+	if fi, err := os.Stat(rec); err != nil || !fi.IsDir() {
+		t.Fatal("dossier des appels absent")
+	}
+	// Une variable déjà définie est respectée.
+	t.Setenv("FAKECLAUDE_RECORD_DIR", "/ailleurs")
+	prepareTest(cfg, st)
+	if os.Getenv("FAKECLAUDE_RECORD_DIR") != "/ailleurs" {
+		t.Fatal("variable écrasée")
+	}
+}

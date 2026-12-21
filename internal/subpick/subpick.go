@@ -146,24 +146,6 @@ func Block(subs []store.Subscription, weights map[int64]int, now time.Time) (rea
 	return "quota", until
 }
 
-// ResumeOn dit si une exécution coupée par le quota doit reprendre sa session sur son propre abonnement.
-// ok : l'exécution précédente est une coupure de quota de cet agent, avec une session, et son abonnement reste
-// autorisé et non expiré pour le projet. waits : cet abonnement est encore épuisé, le ticket attend sa reprise.
-func ResumeOn(last store.Run, agent string, subs []store.Subscription, weights map[int64]int, now time.Time) (sub store.Subscription, waits, ok bool) {
-	if last.Status != "quota" || last.Agent != agent || last.SessionID == "" {
-		return store.Subscription{}, false, false
-	}
-	for _, s := range subs {
-		if s.ID == last.SubscriptionID {
-			if !authorized(s, weights[s.ID], now) {
-				return store.Subscription{}, false, false
-			}
-			return s, Exhausted(s, now), true
-		}
-	}
-	return store.Subscription{}, false, false
-}
-
 // Claim est la demande la plus forte sur un abonnement : un projet et son poids dessus.
 type Claim struct {
 	Project int64
@@ -183,16 +165,10 @@ func (c Claims) Add(subID, project int64, weight int) {
 // Demand calcule la demande de chaque abonnement. Un projet ne demande que l'abonnement qu'il prendrait pour son prochain
 // lancement (règle de Choose, sans arbitrage) : pour une session coupée par le quota, celui où elle doit reprendre.
 // pending est le travail en attente des tickets, lastRuns leurs dernières exécutions, scoutProjects les projets dont l'Éclaireur est à lancer.
-func Demand(pending []store.Ticket, lastRuns map[int64]store.Run, scoutProjects []int64, subs []store.Subscription, weights map[int64]map[int64]int, now time.Time) Claims {
+func Demand(pending []store.Ticket, scoutProjects []int64, subs []store.Subscription, weights map[int64]map[int64]int, now time.Time) Claims {
 	claims := Claims{}
 	for _, t := range pending {
 		w := weights[t.ProjectID]
-		if last, found := lastRuns[t.ID]; found {
-			if s, _, ok := ResumeOn(last, t.Agent, subs, w, now); ok {
-				claims.Add(s.ID, t.ProjectID, w[s.ID])
-				continue
-			}
-		}
 		if s, ok := Choose(subs, w, now); ok {
 			claims.Add(s.ID, t.ProjectID, w[s.ID])
 		}

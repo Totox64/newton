@@ -123,7 +123,7 @@ func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, err
 
 // waitView est la raison pour laquelle un projet ou un ticket n'a pas d'agent.
 type waitView struct {
-	Reason string // "", "weights", "expired", "quota" ou "resume" (session coupée qui attend son abonnement)
+	Reason string // "", "weights", "expired" ou "quota"
 	Label  string // texte court, pour une carte ou une ligne de tableau
 	Class  string // couleur du texte court
 	Title  string // titre de l'encadré de la fiche
@@ -159,23 +159,31 @@ func projectWait(p store.Project, subs []store.Subscription, weights map[int64]i
 }
 
 // ticketWait dit pourquoi un ticket qui attend un agent ne part pas. last est sa dernière exécution, si elle existe.
-// Une session coupée par le quota attend son propre abonnement, même si le projet en a un autre de libre.
+// Une session coupée par le quota suit la règle d'un lancement : elle attend seulement si aucun abonnement autorisé n'est libre.
 func ticketWait(t store.Ticket, p store.Project, last *store.Run, subs []store.Subscription, weights map[int64]int, now time.Time) waitView {
 	if !needsAgent(t) {
 		return waitView{}
 	}
-	if last != nil {
-		if sub, waits, ok := subpick.ResumeOn(*last, t.Agent, subs, weights, now); ok {
-			if !waits {
-				return waitView{}
-			}
-			return waitView{Reason: "resume", Class: "muted", Until: sub.ExhaustedUntil,
-				Label:  "⏳ quota, reprise de sa session à " + hour(sub.ExhaustedUntil) + " sur " + sub.Name,
-				Title:  "Pause pour quota",
-				Detail: "La session coupée reprendra à " + hour(sub.ExhaustedUntil) + " sur « " + sub.Name + " », son abonnement, même si le projet en a un autre de libre. Si cet abonnement n'est plus autorisé ou a expiré d'ici là, l'agent repartira depuis le début sur un autre abonnement."}
+	w := projectWait(p, subs, weights, now)
+	if w.Reason != "quota" {
+		return w
+	}
+	who := ""
+	for _, s := range subs {
+		if weights[s.ID] > 0 && !subpick.Expired(s.ExpiresOn, now) && s.ExhaustedUntil == w.Until {
+			who = s.Name
+			break
 		}
 	}
-	return projectWait(p, subs, weights, now)
+	w.Detail = "Aucun abonnement autorisé pour « " + p.Name + " » n'est libre. Le ticket repart seul à " + hour(w.Until)
+	if who != "" {
+		w.Detail += " (abonnement « " + who + " », le premier à se réinitialiser)"
+	}
+	if last != nil && last.Status == "quota" && last.Agent == t.Agent {
+		w.Detail += ", dans la même session"
+	}
+	w.Detail += "."
+	return w
 }
 
 // waitCtx réunit ce qu'il faut pour dire pourquoi un ticket attend : les abonnements et leurs poids.
@@ -234,7 +242,7 @@ func (s *server) newWaitCtx(subs []store.Subscription, weights map[int64]map[int
 	for _, t := range pending {
 		pendingIDs[t.ID] = true
 	}
-	claims := subpick.Demand(pending, lastRuns, scoutProjects, subs, weights, now)
+	claims := subpick.Demand(pending, scoutProjects, subs, weights, now)
 	return waitCtx{st: st, subs: subs, weights: weights, now: now, claims: claims, names: names, pending: pendingIDs, lastRun: lastRuns}, nil
 }
 
@@ -262,22 +270,13 @@ func (c waitCtx) ticket(t store.Ticket, p store.Project) (waitView, error) {
 	if !c.pending[t.ID] {
 		return waitView{}, nil // retenu par la limite de tickets en cours : la rareté n'est pas la raison
 	}
-	return c.scarceWait(t, p, last), nil
+	return c.scarceWait(p), nil
 }
 
 // scarceWait dit si un ticket attend parce que l'abonnement qu'il prendrait est en rareté et réservé à un projet de plus gros poids.
 // Un ticket qui peut partir sur un autre abonnement n'attend pas pour cette raison.
-func (c waitCtx) scarceWait(t store.Ticket, p store.Project, last *store.Run) waitView {
+func (c waitCtx) scarceWait(p store.Project) waitView {
 	w := c.weights[p.ID]
-	var sub store.Subscription
-	if last != nil {
-		if s, _, ok := subpick.ResumeOn(*last, t.Agent, c.subs, w, c.now); ok {
-			if !subpick.Blocked(s, w[s.ID], c.claims, c.now) {
-				return waitView{}
-			}
-			return c.scarceView(s, w[s.ID])
-		}
-	}
 	if _, ok := subpick.ChooseOpen(c.subs, w, c.claims, c.now); ok {
 		return waitView{}
 	}

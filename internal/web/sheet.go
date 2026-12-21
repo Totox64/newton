@@ -156,7 +156,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	data.Status = ticketStatus(t)
 	_, data.StatusClass = cardState(t, data.Wait)
 	switch data.Wait.Reason {
-	case "quota", "resume":
+	case "quota":
 		data.Status = "⏳ quota atteint, reprise " + hour(data.Wait.Until)
 	}
 
@@ -262,6 +262,8 @@ func (s *server) piece(w http.ResponseWriter, r *http.Request) {
 type journalRun struct {
 	store.Run
 	Duration string
+	Sub      string // nom de l'abonnement sur lequel l'exécution a tourné
+	Note     string // « reprise de la session » ou « session neuve », d'après l'exécution précédente du même agent
 }
 
 type journalQA struct{ Agent, Text, Answer string }
@@ -281,10 +283,13 @@ type RunTable struct {
 }
 
 // runRows prépare les lignes d'un tableau d'exécutions et ses totaux.
-func runRows(runs []store.Run) RunTable {
+// subNames donne le nom de chaque abonnement. Une exécution qui suit une coupure de quota du même agent est une reprise de
+// la session ; celle qui suit une reprise refusée repart en session neuve.
+func runRows(runs []store.Run, subNames map[int64]string) RunTable {
 	var t RunTable
 	var ms, in, out int64
 	var usd float64
+	prev := map[string]string{} // dernier état de chaque agent
 	for _, run := range runs {
 		d := run.DurationMS
 		if d == 0 && !run.EndedAt.IsZero() { // exécution coupée : le CLI n'a pas donné sa durée
@@ -294,7 +299,19 @@ func runRows(runs []store.Run) RunTable {
 		if run.Status == "running" {
 			label = "—"
 		}
-		t.Runs = append(t.Runs, journalRun{Run: run, Duration: label})
+		note := ""
+		switch prev[run.Agent] {
+		case "quota":
+			note = "reprise de la session"
+		case "refused":
+			note = "session neuve"
+		}
+		prev[run.Agent] = run.Status
+		name := subNames[run.SubscriptionID]
+		if name == "" {
+			name = "#" + strconv.FormatInt(run.SubscriptionID, 10)
+		}
+		t.Runs = append(t.Runs, journalRun{Run: run, Duration: label, Sub: name, Note: note})
 		ms += d
 		in += run.InputTokens + run.CacheReadTokens + run.CacheCreationTokens
 		out += run.OutputTokens
@@ -322,10 +339,15 @@ func (s *server) journal(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	names, err := s.subNames()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	data := journalData{chrome: frame, Ticket: t}
 	data.Path = ticketPath(t.ID) + "/journal"
 	data.Project, _ = st.Project(t.ProjectID)
-	data.RunTable = runRows(runs)
+	data.RunTable = runRows(runs, names)
 	agentOf := map[int64]string{}
 	for _, run := range runs {
 		agentOf[run.ID] = run.Agent
@@ -346,3 +368,16 @@ func (s *server) journal(w http.ResponseWriter, r *http.Request) {
 
 // ticketPath rend l'adresse de la fiche d'un ticket.
 func ticketPath(id int64) string { return "/tickets/" + strconv.FormatInt(id, 10) }
+
+// subNames donne le nom de chaque abonnement, par numéro.
+func (s *server) subNames() (map[int64]string, error) {
+	subs, err := s.d.Store.Subscriptions()
+	if err != nil {
+		return nil, err
+	}
+	names := map[int64]string{}
+	for _, sub := range subs {
+		names[sub.ID] = sub.Name
+	}
+	return names, nil
+}

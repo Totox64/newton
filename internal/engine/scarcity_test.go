@@ -209,29 +209,39 @@ func TestScarceScouts(t *testing.T) {
 	}
 }
 
-// Une session coupée par le quota attend son abonnement, sans passer sur un autre, tant qu'un projet plus fort le demande.
-func TestScarceResumeWaitsOnItsSubscription(t *testing.T) {
-	b := newBench(t)
-	b.happy()
-	b.project(t, "second")
-	b.twoSubs(t)
-	b.weights(t, 1, map[int64]int{1: 5, 2: 0})
-	b.weights(t, 2, map[int64]int{1: 2, 2: 1})
-	b.weights(t, 1, map[int64]int{1: 0, 2: 0}) // A n'a rien à lancer pour l'instant
-	reset := b.clock().Add(time.Hour).Unix()
-	b.f.set("analyste", quotaCut("sq", reset), out(""))
-	b.ticketOf(t, 2, "B")
-	b.drain()
-	if runs, _ := b.s.RunsByTicket(1); len(runs) != 1 || runs[0].SubscriptionID != 1 || runs[0].Status != "quota" {
-		t.Fatalf("%+v", runs)
-	}
-	b.advance(2 * time.Hour)
-	b.weights(t, 1, map[int64]int{1: 5, 2: 0})
-	b.heat(t, 1, 0.85)
-	b.ticketOf(t, 1, "A")
-	b.tickHeld()
-	if len(b.callsFor("second")) != 1 {
-		t.Fatalf("la reprise de B aurait dû attendre : %+v", b.callsFor("second"))
+// Une session coupée par le quota suit la règle d'un lancement (critères 1 et 3) : en rareté de A, réservé à un projet
+// plus fort, elle part sur B si le projet y est autorisé, sinon elle attend.
+func TestScarceCutSessionFollowsLaunchRule(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		bW    int
+		calls int
+	}{{"B autorisé : bascule", 1, 2}, {"B à 0 : attente", 0, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newBench(t)
+			b.happy()
+			b.project(t, "second")
+			b.twoSubs(t)
+			b.weights(t, 1, map[int64]int{1: 0, 2: 0}) // A n'a rien à lancer pour l'instant
+			b.weights(t, 2, map[int64]int{1: 2, 2: 0})
+			reset := b.clock().Add(time.Hour).Unix()
+			b.f.set("analyste", quotaCut("sq", reset), out(""))
+			b.ticketOf(t, 2, "B")
+			b.drain()
+			if runs, _ := b.s.RunsByTicket(1); len(runs) != 1 || runs[0].SubscriptionID != 1 || runs[0].Status != "quota" {
+				t.Fatalf("%+v", runs)
+			}
+			b.advance(2 * time.Hour)
+			b.weights(t, 1, map[int64]int{1: 5, 2: 0})
+			b.weights(t, 2, map[int64]int{1: 2, 2: tc.bW})
+			b.heat(t, 1, 0.85)
+			b.ticketOf(t, 1, "A")
+			b.tickHeld()
+			c := b.callsFor("second")
+			if len(c) != tc.calls || (tc.calls == 2 && c[1].Token != "tokB") {
+				t.Fatalf("%+v", c)
+			}
+		})
 	}
 }
 

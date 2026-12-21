@@ -99,41 +99,6 @@ func TestBlock(t *testing.T) {
 	}
 }
 
-func TestResumeOn(t *testing.T) {
-	later := now.Add(time.Hour).Unix()
-	cut := store.Run{SubscriptionID: 1, Agent: "testeur", Status: "quota", SessionID: "s"}
-	a := sub(1, nil)
-	b := sub(2, nil)
-	w := map[int64]int{1: 3, 2: 3}
-	if s, waits, ok := ResumeOn(cut, "testeur", []store.Subscription{a, b}, w, now); !ok || waits || s.ID != 1 {
-		t.Fatal("reprise sur A", s, waits, ok)
-	}
-	ex := sub(1, func(s *store.Subscription) { s.ExhaustedUntil = later })
-	if s, waits, ok := ResumeOn(cut, "testeur", []store.Subscription{ex, b}, w, now); !ok || !waits || s.ID != 1 {
-		t.Fatal("attente de A", s, waits, ok)
-	}
-	if _, _, ok := ResumeOn(cut, "testeur", []store.Subscription{a, b}, map[int64]int{1: 0, 2: 3}, now); ok {
-		t.Fatal("poids 0 : plus de reprise")
-	}
-	old := sub(1, func(s *store.Subscription) { s.ExpiresOn = "2020-01-01" })
-	if _, _, ok := ResumeOn(cut, "testeur", []store.Subscription{old, b}, w, now); ok {
-		t.Fatal("expiré : plus de reprise")
-	}
-	if _, _, ok := ResumeOn(cut, "relecteur", []store.Subscription{a, b}, w, now); ok {
-		t.Fatal("autre agent")
-	}
-	other := cut
-	other.Status = "done"
-	if _, _, ok := ResumeOn(other, "testeur", []store.Subscription{a, b}, w, now); ok {
-		t.Fatal("pas coupée")
-	}
-	other = cut
-	other.SessionID = ""
-	if _, _, ok := ResumeOn(other, "testeur", []store.Subscription{a, b}, w, now); ok {
-		t.Fatal("sans session")
-	}
-}
-
 func TestScarce(t *testing.T) {
 	future := now.Add(time.Hour).Unix()
 	past := now.Add(-time.Hour).Unix()
@@ -185,7 +150,7 @@ func TestBlockedByStrongerProject(t *testing.T) {
 	s1 := sub(1, hot)
 	subs := []store.Subscription{s1}
 	w := map[int64]map[int64]int{1: {1: 5}, 2: {1: 2}}
-	claims := Demand([]store.Ticket{ticketOf(1, 1), ticketOf(2, 2)}, nil, nil, subs, w, now)
+	claims := Demand([]store.Ticket{ticketOf(1, 1), ticketOf(2, 2)}, nil, subs, w, now)
 	if !Blocked(s1, 2, claims, now) || Blocked(s1, 5, claims, now) {
 		t.Fatalf("%+v", claims)
 	}
@@ -198,7 +163,7 @@ func TestBlockedByStrongerProject(t *testing.T) {
 		t.Fatal("bloqué sous le seuil")
 	}
 	// sans demande d'un projet plus fort
-	if c := Demand([]store.Ticket{ticketOf(2, 2)}, nil, nil, subs, w, now); Blocked(s1, 2, c, now) {
+	if c := Demand([]store.Ticket{ticketOf(2, 2)}, nil, subs, w, now); Blocked(s1, 2, c, now) {
 		t.Fatal("bloqué sans projet plus fort")
 	}
 }
@@ -206,7 +171,7 @@ func TestBlockedByStrongerProject(t *testing.T) {
 func TestBlockedFallsBackToOtherSubscription(t *testing.T) {
 	subs := []store.Subscription{sub(1, hot), sub(2, nil)}
 	w := map[int64]map[int64]int{1: {1: 5}, 2: {1: 2, 2: 1}}
-	claims := Demand([]store.Ticket{ticketOf(1, 1), ticketOf(2, 2)}, nil, nil, subs, w, now)
+	claims := Demand([]store.Ticket{ticketOf(1, 1), ticketOf(2, 2)}, nil, subs, w, now)
 	if s, ok := ChooseOpen(subs, w[2], claims, now); !ok || s.ID != 2 {
 		t.Fatal(s, ok)
 	}
@@ -221,7 +186,7 @@ func TestBlockedFallsBackToOtherSubscription(t *testing.T) {
 func TestStrongerProjectLeavingElsewhereDoesNotBlock(t *testing.T) {
 	subs := []store.Subscription{sub(1, hot), sub(2, func(s *store.Subscription) { s.FiveHourUtil = 0.1 })}
 	w := map[int64]map[int64]int{1: {1: 5, 2: 5}, 2: {1: 2}}
-	claims := Demand([]store.Ticket{ticketOf(1, 1), ticketOf(2, 2)}, nil, nil, subs, w, now)
+	claims := Demand([]store.Ticket{ticketOf(1, 1), ticketOf(2, 2)}, nil, subs, w, now)
 	if c, ok := claims[2]; !ok || c.Project != 1 {
 		t.Fatalf("%+v", claims)
 	}
@@ -233,30 +198,23 @@ func TestStrongerProjectLeavingElsewhereDoesNotBlock(t *testing.T) {
 func TestEqualWeightsDoNotBlock(t *testing.T) {
 	s1 := sub(1, hot)
 	w := map[int64]map[int64]int{1: {1: 3}, 2: {1: 3}}
-	claims := Demand([]store.Ticket{ticketOf(1, 1), ticketOf(2, 2)}, nil, nil, []store.Subscription{s1}, w, now)
+	claims := Demand([]store.Ticket{ticketOf(1, 1), ticketOf(2, 2)}, nil, []store.Subscription{s1}, w, now)
 	if Blocked(s1, 3, claims, now) {
 		t.Fatal("poids égaux")
 	}
 }
 
-func TestDemandCountsScoutAndResume(t *testing.T) {
+func TestDemandCountsScout(t *testing.T) {
 	s1 := sub(1, hot)
 	subs := []store.Subscription{s1, sub(2, nil)}
 	w := map[int64]map[int64]int{1: {1: 5, 2: 5}, 2: {1: 2}}
 	// Éclaireur : le projet 1 prendrait S2 (moins consommé) : pas de demande sur S1
-	if c := Demand(nil, nil, []int64{1}, subs, w, now); c[1].Weight != 0 || c[2].Project != 1 {
-		t.Fatalf("%+v", c)
-	}
-	// session coupée sur S1 : demande sur S1 malgré S2
-	last := map[int64]store.Run{1: {Status: "quota", Agent: "analyste", SessionID: "s", SubscriptionID: 1}}
-	tk := ticketOf(1, 1)
-	tk.Agent = "analyste"
-	if c := Demand([]store.Ticket{tk}, last, nil, subs, w, now); c[1].Project != 1 || c[1].Weight != 5 {
+	if c := Demand(nil, []int64{1}, subs, w, now); c[1].Weight != 0 || c[2].Project != 1 {
 		t.Fatalf("%+v", c)
 	}
 	// projet seul sur S1 : l'Éclaireur compte
 	w1 := map[int64]map[int64]int{1: {1: 5}}
-	if c := Demand(nil, nil, []int64{1}, subs, w1, now); c[1].Weight != 5 {
+	if c := Demand(nil, []int64{1}, subs, w1, now); c[1].Weight != 5 {
 		t.Fatalf("%+v", c)
 	}
 }
