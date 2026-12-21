@@ -10,7 +10,7 @@ import (
 
 // pointsCmd est une commande pesée vue sur la page Projets.
 type pointsCmd struct {
-	Ticket   string // « boutique #12 » ou « Éclaireur · boutique »
+	Ticket   string // « boutique #12 », « Éclaireur · boutique » ou « Auditeur · newton »
 	TicketID int64  // 0 : Éclaireur
 	Command  string
 	Weight   int
@@ -56,7 +56,11 @@ func pointsOf(st engine.SchedState, names map[int64]string, now time.Time) point
 	}
 	label := func(c engine.SchedCmd) string {
 		if c.Scout || c.TicketID == 0 {
-			return "Éclaireur · " + names[c.ProjectID]
+			agent := c.Agent
+			if agent == "" {
+				agent = "eclaireur"
+			}
+			return agentName(agent) + " · " + names[c.ProjectID]
 		}
 		return fmt.Sprintf("%s #%d", names[c.ProjectID], c.TicketID)
 	}

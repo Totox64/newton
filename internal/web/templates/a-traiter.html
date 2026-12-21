@@ -12,13 +12,28 @@
 <div class="inbox">
   <ul class="inbox-list" aria-label="Ce qui attend ta décision">
     {{range .Items}}
-    <li><a class="item{{if eq .Ticket.ID $.Selected.Ticket.ID}} on{{end}}" href="/a-traiter?ticket={{.Ticket.ID}}"{{if eq .Ticket.ID $.Selected.Ticket.ID}} aria-current="true"{{end}}>
+    <li><a class="item{{if eq .URL $.Selected.URL}} on{{end}}" href="{{.URL}}"{{if eq .URL $.Selected.URL}} aria-current="true"{{end}}>
       <span class="k {{.Kind}}">{{pendingLabel .Kind}} · {{.Project.Name}}</span>
-      <b>{{.Ticket.Title}}</b>
+      <b>{{.Title}}</b>
     </a></li>
     {{end}}
   </ul>
   <section class="inbox-detail">
+    {{if .Audit}}
+    <h1>{{.Selected.Title}}</h1>
+    <p class="muted">{{.Selected.Project.Name}} · lancé {{.Audit.Origin}} le {{.Audit.Started.Local.Format "02/01 à 15:04"}} · Auditeur</p>
+    {{template "passes" .Audit.Passes}}
+    <section class="callout stop">
+      <h2>Audit arrêté</h2>
+      <p class="msg error">Passe {{.Audit.Pass}} : {{.Selected.Audit.Error}}</p>
+      <p class="muted">« Relancer » reprend à la passe {{.Audit.Pass}}, avec {{.Audit.Free}} propositions encore permises. « Abandonner » clôt l'audit. Dans les deux cas, les propositions déjà créées ({{.Audit.Created}}) restent. Tant que l'audit est arrêté, aucun autre ne peut partir.</p>
+      <div class="pair">
+        <form method="post" action="/projets/{{.Selected.Project.ID}}/audit/relancer"><input type="hidden" name="retour" value="/a-traiter"><button>Relancer</button></form>
+        <form method="post" action="/projets/{{.Selected.Project.ID}}/audit/abandonner"><input type="hidden" name="retour" value="/a-traiter"><button class="quiet">Abandonner</button></form>
+      </div>
+    </section>
+    <p><a href="/projets/{{.Selected.Project.ID}}">Ouvrir le projet {{.Selected.Project.Name}}</a></p>
+    {{else}}
     {{with .Selected}}
     <h1><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</h1>
     <p class="muted">{{.Project.Name}} · #{{.Ticket.ID}} · {{step .Ticket.Step}}{{if .Ticket.Agent}} · {{agent .Ticket.Agent}}{{end}}</p>
@@ -30,6 +45,7 @@
     {{if .Body}}<div class="prose">{{markdown .Body}}</div>{{end}}
     {{template "action" .Action}}
     <p><a href="/tickets/{{.Selected.Ticket.ID}}">Ouvrir la fiche</a></p>
+    {{end}}
   </section>
 </div>
 {{else}}

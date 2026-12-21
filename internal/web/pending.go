@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,11 +41,40 @@ func (c *chrome) usage(screen, part string, project, ticket int64) {
 // subView est l'état de l'abonnement montré dans la barre.
 type subView struct{ Label, Class, Title string }
 
-// pendingItem est un ticket qui attend quelque chose de l'utilisateur.
+// pendingItem est un ticket, ou un audit arrêté, qui attend quelque chose de l'utilisateur.
 type pendingItem struct {
-	Ticket  store.Ticket
+	Ticket  store.Ticket // vide pour un audit
 	Project store.Project
-	Kind    string // "question", "spec", "recette", "cifiles", "arrete", "nocommit" ou "proposition"
+	Kind    string // "question", "spec", "recette", "cifiles", "arrete", "nocommit", "proposition" ou "audit-arrete"
+	Audit   *store.Audit
+}
+
+// Title est le titre de la ligne.
+func (i pendingItem) Title() string {
+	if i.Audit != nil {
+		return fmt.Sprintf("Audit %d : passe %s en échec", i.Audit.ID, store.PassName(i.Audit.Pass))
+	}
+	return i.Ticket.Title
+}
+
+// URL est l'adresse qui affiche l'élément dans « À traiter ».
+func (i pendingItem) URL() string {
+	if i.Audit != nil {
+		return "/a-traiter?audit=" + strconv.FormatInt(i.Audit.ID, 10)
+	}
+	return "/a-traiter?ticket=" + strconv.FormatInt(i.Ticket.ID, 10)
+}
+
+// rank place l'élément dans la liste : les tickets les plus avancés d'abord, puis le Backlog, les audits arrêtés
+// et les propositions.
+func (i pendingItem) rank() int {
+	switch {
+	case i.Audit != nil:
+		return -1
+	case i.Ticket.Step == store.StepPropositions:
+		return -2
+	}
+	return stepRank[i.Ticket.Step]
 }
 
 // stepRank classe les étapes : la plus proche de la fin d'abord.
@@ -75,7 +105,7 @@ func pendingKind(t store.Ticket) string {
 
 var pendingLabels = map[string]string{
 	"question": "Question", "spec": "Spec à valider", "recette": "Recette à valider", "arrete": "Arrêté", "nocommit": "Arrêté",
-	"cifiles": "Fichiers de CI modifiés", "proposition": "Proposition",
+	"cifiles": "Fichiers de CI modifiés", "proposition": "Proposition", "audit-arrete": "Audit arrêté",
 }
 
 // pending liste ce qui bloque sur l'utilisateur, tous projets confondus, le plus avancé d'abord.
@@ -98,8 +128,13 @@ func (s *server) pending() ([]pendingItem, error) {
 			items = append(items, pendingItem{Ticket: t, Project: byID[t.ProjectID], Kind: kind})
 		}
 	}
+	if a, ok, err := s.d.Store.OpenAudit(); err != nil {
+		return nil, err
+	} else if ok && a.State == store.AuditFailed {
+		items = append(items, pendingItem{Project: byID[a.ProjectID], Kind: "audit-arrete", Audit: &a})
+	}
 	slices.SortStableFunc(items, func(a, b pendingItem) int {
-		if d := stepRank[b.Ticket.Step] - stepRank[a.Ticket.Step]; d != 0 {
+		if d := b.rank() - a.rank(); d != 0 {
 			return d
 		}
 		return cmp.Compare(a.Ticket.ID, b.Ticket.ID)
@@ -236,10 +271,10 @@ func (s *server) newWaitCtx(subs []store.Subscription, weights map[int64]map[int
 	if err != nil {
 		return waitCtx{}, err
 	}
-	names := map[int64]string{}
+	names, newton := map[int64]string{}, map[int64]bool{}
 	var scoutProjects []int64
 	for _, p := range projects {
-		names[p.ID] = p.Name
+		names[p.ID], newton[p.ID] = p.Name, p.IsNewton
 		if p.LaunchState == "" {
 			scoutProjects = append(scoutProjects, p.ID)
 		}
@@ -256,6 +291,12 @@ func (s *server) newWaitCtx(subs []store.Subscription, weights map[int64]map[int
 	pendingIDs := map[int64]bool{}
 	for _, t := range pending {
 		pendingIDs[t.ID] = true
+	}
+	// La passe d'audit en attente demande, elle aussi, un abonnement : même calcul que le moteur.
+	if a, ok, err := st.OpenAudit(); err != nil {
+		return waitCtx{}, err
+	} else if ok && a.State == store.AuditIdle && newton[a.ProjectID] {
+		scoutProjects = append(scoutProjects, a.ProjectID)
 	}
 	claims := subpick.Demand(pending, scoutProjects, subs, weights, now)
 	return waitCtx{st: st, subs: subs, weights: weights, now: now, claims: claims, names: names, pending: pendingIDs, lastRun: lastRuns,

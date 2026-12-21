@@ -303,7 +303,8 @@ var allActions = []string{store.ActOuvrirEcran, store.ActOuvrirPiece, store.ActO
 	store.ActValider, store.ActDemanderModification, store.ActRenvoyer, store.ActRelancer, store.ActAutoriserCI, store.ActMettreEnPause,
 	store.ActReprendre, store.ActReglerAutonomeTicket, store.ActPasserPremier, store.ActAnnuler, store.ActReglerAutonomeProjet, store.ActReglerFusion,
 	store.ActRefaireFicheLancement, store.ActReglerPoids, store.ActReglerPartMachine, store.ActAjouterAbonnement, store.ActTesterAbonnement, store.ActRemplacerToken,
-	store.ActValiderProposition, store.ActRejeterProposition}
+	store.ActValiderProposition, store.ActRejeterProposition,
+	store.ActLancerAudit, store.ActRelancerAudit, store.ActAbandonnerAudit}
 
 var allScreens = []string{store.ScreenATraiter, store.ScreenProjets, store.ScreenKanban, store.ScreenFiche, store.ScreenJournal, store.ScreenReglages, store.ScreenMesures}
 

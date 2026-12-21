@@ -136,6 +136,7 @@ var actionLabels = map[string]string{
 	store.ActRefaireFicheLancement: "Refaire la fiche de lancement", store.ActReglerPoids: "Régler les poids", store.ActReglerPartMachine: "Régler la part de machine",
 	store.ActAjouterAbonnement: "Ajouter un abonnement", store.ActTesterAbonnement: "Tester un abonnement", store.ActRemplacerToken: "Remplacer un token",
 	store.ActValiderProposition: "Valider une proposition", store.ActRejeterProposition: "Rejeter une proposition",
+	store.ActLancerAudit: "Lancer un audit", store.ActRelancerAudit: "Relancer un audit", store.ActAbandonnerAudit: "Abandonner un audit",
 }
 
 var screenLabels = map[string]string{

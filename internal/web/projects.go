@@ -147,7 +147,7 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 	}
 	waitingUser := map[int64]int{}
 	for _, it := range items {
-		waitingUser[it.Ticket.ProjectID]++
+		waitingUser[it.Project.ID]++
 	}
 	for _, p := range projects {
 		tickets, err := st.TicketsByProject(p.ID)
@@ -309,6 +309,9 @@ type boardData struct {
 	MaxFiles, MaxSize                     int
 	// ScoutRuns : exécutions de l'Éclaireur, sans ticket ; vide s'il n'y en a pas.
 	ScoutRuns RunTable
+	// Audit : le bloc « Audit », nil hors du projet Newton. AuditRuns : les exécutions de l'Auditeur.
+	Audit     *auditView
+	AuditRuns RunTable
 
 	Weights     []weightRow // poids des abonnements pour ce projet
 	WeightsNote string      // « Poids enregistrés. »
@@ -411,13 +414,44 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 	data.WeightsSum = strings.Join(sum, ", ")
 	data.Path = "/projets/" + strconv.FormatInt(p.ID, 10)
 	data.usage(store.ScreenKanban, "", p.ID, 0)
+	if p.IsNewton {
+		if data.Audit, err = s.auditBlock(p, wc); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
 	if len(scoutRuns) > 0 {
 		names, err := s.subNames()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		data.ScoutRuns = runRows(scoutRuns, names)
+		passes, err := s.d.Store.AuditRuns(p.ID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		var scouts, audits []store.Run
+		for _, r := range scoutRuns {
+			if r.Agent == "auditeur" {
+				audits = append(audits, r)
+			} else {
+				scouts = append(scouts, r)
+			}
+		}
+		if len(scouts) > 0 {
+			data.ScoutRuns = runRows(scouts, names)
+		}
+		if len(audits) > 0 {
+			data.AuditRuns = runRows(audits, names)
+			// La passe remplace la note de reprise : une passe coupée repart d'une session neuve.
+			for i, r := range data.AuditRuns.Runs {
+				data.AuditRuns.Runs[i].Note = ""
+				if ar, ok := passes[r.ID]; ok {
+					data.AuditRuns.Runs[i].Note = fmt.Sprintf("Audit %d · passe %s", ar.Audit, store.PassName(ar.Pass))
+				}
+			}
+		}
 	}
 	steps := boardSteps
 	if p.IsNewton {

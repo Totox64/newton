@@ -35,6 +35,10 @@ type Engine interface {
 	Retry(ticketID int64) error
 	AllowCIFiles(ticketID int64) error
 	RedoLaunchSheet(projectID int64) error
+	// StartAudit, RetryAudit et AbandonAudit pilotent l'audit du projet Newton.
+	StartAudit(projectID int64) error
+	RetryAudit(projectID int64) error
+	AbandonAudit(projectID int64) error
 	SetMergeMethod(projectID int64, method string) error
 	SetPaused(ticketID int64, paused bool) error
 	SetTicketAutonomous(ticketID int64, mode string) error
@@ -151,6 +155,9 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /projets/{id}/fusion", s.track(fixedAction(store.ActReglerFusion), store.ScreenKanban, s.mergeMethod))
 	mux.HandleFunc("POST /projets/{id}/fiche", s.track(fixedAction(store.ActRefaireFicheLancement), store.ScreenKanban, s.redoLaunchSheet))
 	mux.HandleFunc("POST /projets/{id}/poids", s.track(fixedAction(store.ActReglerPoids), store.ScreenKanban, s.projectWeights))
+	mux.HandleFunc("POST /projets/{id}/audit", s.track(fixedAction(store.ActLancerAudit), store.ScreenKanban, s.startAudit))
+	mux.HandleFunc("POST /projets/{id}/audit/relancer", s.track(fixedAction(store.ActRelancerAudit), store.ScreenKanban, s.retryAudit))
+	mux.HandleFunc("POST /projets/{id}/audit/abandonner", s.track(fixedAction(store.ActAbandonnerAudit), store.ScreenKanban, s.abandonAudit))
 	mux.HandleFunc("GET /tickets/{id}", s.ticket)
 	mux.HandleFunc("GET /tickets/{id}/etat", s.ticketState)
 	mux.HandleFunc("GET /tickets/{id}/journal", s.journal)
