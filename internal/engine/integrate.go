@@ -119,12 +119,14 @@ func (e *Engine) job(ctx context.Context, ticketID int64, fn func(context.Contex
 		}()
 		defer func() {
 			if r := recover(); r != nil {
-				e.setTicket(ticketID, func(t store.Ticket) (store.Ticket, bool) {
+				retry := false
+				_, applied := e.setTicket(ticketID, func(t store.Ticket) (store.Ticket, bool) {
 					if t.State != "running" {
 						return t, false
 					}
-					return workflow.Failed(t, fmt.Sprintf("erreur interne : %v", r)), true
+					return failedIn(t, fmt.Sprintf("erreur interne : %v", r), &retry), true
 				})
+				e.noteRetry(ticketID, retry, applied)
 			}
 		}()
 		fn(runCtx)
@@ -132,22 +134,42 @@ func (e *Engine) job(ctx context.Context, ticketID int64, fn func(context.Contex
 }
 
 // setTicket applique fn au ticket s'il n'est pas annulé ; fn dit si elle a changé quelque chose.
-func (e *Engine) setTicket(id int64, fn func(store.Ticket) (store.Ticket, bool)) {
-	_, err := e.d.Store.UpdateTicket(id, func(x *store.Ticket) {
+// Rend le ticket obtenu et dit si fn l'a appliquée.
+func (e *Engine) setTicket(id int64, fn func(store.Ticket) (store.Ticket, bool)) (store.Ticket, bool) {
+	applied := false
+	t, err := e.d.Store.UpdateTicket(id, func(x *store.Ticket) {
 		if x.Archived {
 			return
 		}
 		if next, ok := fn(*x); ok {
 			*x = next
+			applied = true
 		}
 	})
 	e.logErr("mise à jour d'un ticket en intégration", err)
+	return t, applied
+}
+
+// failedIn applique l'échec d'un travail d'intégration (une relance, puis l'arrêt) et note la relance au journal.
+// Doit être appelée depuis fn de setTicket : retry est lu après l'écriture par noteRetry.
+func failedIn(t store.Ticket, msg string, retry *bool) store.Ticket {
+	t = workflow.Failed(t, msg)
+	*retry = t.State == "idle"
+	return t
+}
+
+// noteRetry écrit l'événement « relance » d'un travail d'intégration, si le ticket a été relancé.
+func (e *Engine) noteRetry(id int64, retry bool, applied bool) {
+	if retry && applied {
+		e.event(store.Event{Kind: store.EventRelance, TicketID: id, Message: "Relance automatique de l'intégration après un échec"})
+	}
 }
 
 // integrate prépare un ticket pris à l'étape d'intégration : contrôle des fichiers de CI, push, ouverture de la PR.
 func (e *Engine) integrate(ctx context.Context, id int64) {
 	fail := func(msg string) {
-		e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
+		retry := false
+		_, applied := e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
 			if t.State != "running" {
 				return t, false
 			}
@@ -155,8 +177,9 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 				t.State = "idle" // Newton s'arrête : l'intégration reprendra au démarrage
 				return t, true
 			}
-			return workflow.Failed(t, msg), true
+			return failedIn(t, msg, &retry), true
 		})
+		e.noteRetry(id, retry, applied)
 	}
 	running := func(apply func(store.Ticket) store.Ticket) {
 		e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
@@ -309,25 +332,33 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 		}
 		e.mu.Unlock()
 		if stop {
-			e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
+			retry := false
+			_, applied := e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
 				if t.State != "ci" {
 					return t, false
 				}
-				return workflow.Failed(t, fmt.Sprintf("État de la PR illisible %d fois de suite : %v", maxPollErrors, err)), true
+				return failedIn(t, fmt.Sprintf("État de la PR illisible %d fois de suite : %v", maxPollErrors, err), &retry), true
 			})
+			e.noteRetry(id, retry, applied)
 		}
 		return
 	}
 	e.mu.Lock()
 	delete(e.pollErrors, id)
 	e.mu.Unlock()
-	inCI := func(apply func(store.Ticket) store.Ticket) {
-		e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
+	inCI := func(apply func(store.Ticket) store.Ticket) (store.Ticket, bool) {
+		return e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
 			if t.State != "ci" {
 				return t, false
 			}
 			return apply(t), true
 		})
+	}
+	// back note le retour du ticket au Développeur, sauf si un plafond l'a arrêté à la place.
+	back := func(origin string, t store.Ticket, applied bool) {
+		if applied && t.Agent == "developpeur" && t.State != "failed" {
+			e.logErr("enregistrement du retour", e.d.Store.AddReturn(id, origin, 0))
+		}
 	}
 	since := e.d.Now().Sub(time.Unix(t.CISince, 0))
 	switch d := workflow.Decide(s, since); d {
@@ -342,9 +373,10 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 		if err != nil {
 			logs = "Journaux indisponibles : " + err.Error()
 		}
-		inCI(func(t store.Ticket) store.Ticket {
+		nt, ok := inCI(func(t store.Ticket) store.Ticket {
 			return workflow.CIRed(t, logs, workflow.CISignature(s.Checks), s.HeadSHA)
 		})
+		back(store.ReturnCI, nt, ok)
 	case workflow.Conflicting:
 		// La branche principale a avancé : le Développeur doit en voir l'état à jour.
 		unlock := e.lockRepo(p)
@@ -354,7 +386,8 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 			e.logErr("mise à jour avant un conflit", err)
 			return // nouvel essai à la lecture suivante
 		}
-		inCI(func(t store.Ticket) store.Ticket { return workflow.Conflict(t, p.DefaultBranch, s.HeadSHA) })
+		nt, ok := inCI(func(t store.Ticket) store.Ticket { return workflow.Conflict(t, p.DefaultBranch, s.HeadSHA) })
+		back(store.ReturnConflit, nt, ok)
 	case workflow.MergedOutside:
 		e.finish(ctx, p, t)
 	case workflow.Closed:
@@ -394,7 +427,8 @@ func (e *Engine) merge(ctx context.Context, p store.Project, t store.Ticket, s f
 		}
 	}
 	if err != nil {
-		e.setTicket(t.ID, func(x store.Ticket) (store.Ticket, bool) {
+		retry := false
+		_, applied := e.setTicket(t.ID, func(x store.Ticket) (store.Ticket, bool) {
 			if x.State != "running" {
 				return x, false
 			}
@@ -402,8 +436,9 @@ func (e *Engine) merge(ctx context.Context, p store.Project, t store.Ticket, s f
 				x.State = "idle"
 				return x, true
 			}
-			return workflow.Failed(x, err.Error()), true
+			return failedIn(x, err.Error(), &retry), true
 		})
+		e.noteRetry(t.ID, retry, applied)
 		return
 	}
 	e.logErr("marque « sans CI » du projet", e.d.Store.SetNoCI(p.ID, noCI))

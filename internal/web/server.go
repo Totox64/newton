@@ -4,17 +4,20 @@ package web
 import (
 	"context"
 	"embed"
+	"fmt"
 	"html/template"
 	"io"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"newton/internal/dockerproxy"
 	"newton/internal/engine"
+	"newton/internal/journal"
 	"newton/internal/runner"
 	"newton/internal/store"
 )
@@ -63,6 +66,8 @@ type Deps struct {
 	// Version : commit de l'exécutable ("" si inconnu). Update rend le commit plus récent sur main, "" sinon.
 	Version string
 	Update  func() string
+	// Log reçoit les erreurs du serveur (slog.Default() si nul). Celles de niveau Error vont aussi au journal technique.
+	Log *slog.Logger
 }
 
 //go:embed templates/*.html
@@ -73,6 +78,8 @@ var staticFS embed.FS
 
 type server struct {
 	d     Deps
+	log   *slog.Logger
+	jr    *journal.Recorder // nul sans base (tests)
 	pages map[string]*template.Template
 
 	dockerMu sync.Mutex // cache de l'état du Docker réservé : le sonder coûte jusqu'à 2 s
@@ -99,9 +106,22 @@ func (s *server) dockerUp() bool {
 	return s.dockerOK
 }
 
+// newServer prépare le serveur : son logger recopie les erreurs dans le journal technique (quand il y a une base).
+func newServer(d Deps) *server {
+	if d.Log == nil {
+		d.Log = slog.Default()
+	}
+	s := &server{d: d, log: d.Log, pages: map[string]*template.Template{}}
+	if d.Store != nil {
+		s.jr = journal.New(d.Store, d.Log)
+		s.log = slog.New(journal.Handler(d.Log.Handler(), s.jr))
+	}
+	return s
+}
+
 // New construit le routeur HTTP.
 func New(d Deps) http.Handler {
-	s := &server{d: d, pages: map[string]*template.Template{}}
+	s := newServer(d)
 	for _, page := range []string{"a-traiter", "projets", "kanban", "ticket", "journal", "reglages"} {
 		s.pages[page] = template.Must(template.New("layout.html").Funcs(funcs).
 			ParseFS(templateFS, "templates/layout.html", "templates/actions.html", "templates/"+page+".html"))
@@ -145,7 +165,7 @@ func New(d Deps) http.Handler {
 	// Newton lance des agents qui exécutent des commandes : une page web ouverte ailleurs
 	// ne doit pas pouvoir le piloter, ni par une requête intersite, ni par un nom de domaine
 	// qui pointerait vers 127.0.0.1, ni en l'affichant dans un cadre.
-	return localOnly(noFraming(http.NewCrossOriginProtection().Handler(mux)))
+	return localOnly(noFraming(s.record500(http.NewCrossOriginProtection().Handler(mux))))
 }
 
 // localOnly refuse les requêtes dont l'hôte demandé n'est pas la machine locale.
@@ -182,6 +202,49 @@ func (s *server) render(w http.ResponseWriter, status int, page string, data any
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := s.pages[page].ExecuteTemplate(w, "layout.html", data); err != nil {
-		slog.Error("rendu de page", "page", page, "erreur", err)
+		s.log.Error("rendu de page", "page", page, "erreur", err)
 	}
+}
+
+// body500 est la part du corps d'une réponse 500 recopiée dans le journal technique.
+const body500 = 1000
+
+// statusRecorder relève le code de statut et, pour un 500, le début du corps.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+	body   []byte
+}
+
+func (w *statusRecorder) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusRecorder) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	if w.status == http.StatusInternalServerError && len(w.body) < body500 {
+		w.body = append(w.body, b[:min(len(b), body500-len(w.body))]...)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// record500 écrit au journal technique chaque réponse HTTP 500 (méthode, chemin sans requête, début du corps).
+func (s *server) record500(next http.Handler) http.Handler {
+	if s.jr == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(rec, r)
+		if rec.status == http.StatusInternalServerError {
+			s.jr.ServerError(fmt.Sprintf("HTTP 500 sur %s %s : %s", r.Method, r.URL.Path, strings.TrimSpace(strings.ToValidUTF8(string(rec.body), ""))))
+		}
+	})
 }

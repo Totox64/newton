@@ -20,6 +20,7 @@ import (
 	"newton/internal/engine"
 	"newton/internal/measure"
 	"newton/internal/runner"
+	"newton/internal/store"
 )
 
 // hooker joue ce que fait le CLI d'un agent : appeler le hook (qui peut attendre), puis lancer la commande réécrite.
@@ -524,5 +525,105 @@ func TestSchedStateAndVersion(t *testing.T) {
 	b.drain()
 	if !ok.Load() {
 		t.Fatal("scénario incomplet")
+	}
+}
+
+// Une commande non pesée a un poids de 0 et une attente de 0 ; une commande pesée qui passe tout de suite
+// garde son vrai poids et une attente proche de 0.
+func TestMeasureCarriesWeightAndWait(t *testing.T) {
+	b := scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		for _, c := range []string{"true", "true #w3"} {
+			if cmd := h.run(c); cmd != nil {
+				cmd.Wait()
+			}
+		}
+	})
+	b.ticket(t, "feature", "A")
+	b.drain()
+	runs, _ := b.s.RunsByTicket(1)
+	got := waitMeasures(t, b.s, runs[0].ID, 2)
+	byCmd := map[string]store.CommandMeasure{}
+	for _, m := range got {
+		byCmd[m.Command] = m
+	}
+	free, weighted := byCmd["true"], byCmd["true #w3"]
+	if free.WaitMS == nil || *free.WaitMS != 0 || free.Weight == nil || *free.Weight != 0 {
+		t.Fatalf("non pesée : %+v", free)
+	}
+	if weighted.WaitMS == nil || *weighted.WaitMS < 0 || *weighted.WaitMS > 1000 || weighted.Weight == nil || *weighted.Weight != 3 {
+		t.Fatalf("pesée : %+v", weighted)
+	}
+}
+
+// Une commande passée de force porte l'attente subie et laisse un événement sans son texte.
+func TestForcedCommandWaitAndEvent(t *testing.T) {
+	var b *bench
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		switch ticketOfSpec(sp) {
+		case 1:
+			a := h.run("sleep 2 #w5")
+			a.Wait()
+		case 2:
+			afterRunning(t, b, 1)
+			if c := h.run("echo secret-de-commande #w5"); c != nil {
+				c.Wait()
+			}
+		}
+	})
+	b.e.SetForceAfterForTest(300 * time.Millisecond)
+	b.ticket(t, "feature", "A")
+	b.ticket(t, "feature", "B")
+	b.drain()
+	runs, _ := b.s.RunsByTicket(2)
+	got := waitMeasures(t, b.s, runs[0].ID, 1)
+	m := got[0]
+	if m.WaitMS == nil || *m.WaitMS < 300 || m.Weight == nil || *m.Weight != 5 {
+		t.Fatalf("%+v", m)
+	}
+	evs, _ := b.s.Events()
+	var forced []store.Event
+	for _, e := range evs {
+		if e.Kind == store.EventCommandeForcee && e.RunID == runs[0].ID {
+			forced = append(forced, e)
+		}
+	}
+	if len(forced) != 1 || forced[0].RunID != runs[0].ID || forced[0].TicketID != 2 {
+		t.Fatalf("%+v", evs)
+	}
+	if strings.Contains(forced[0].Message, "secret-de-commande") || !strings.Contains(forced[0].Message, "poids 5") {
+		t.Fatal(forced[0].Message)
+	}
+}
+
+// Une mesure abandonnée (Newton s'arrête pendant l'attente) n'écrit aucune ligne, pas même pour l'attente.
+func TestAbandonedWaitWritesNoMeasure(t *testing.T) {
+	queued := make(chan struct{})
+	var b *bench
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		switch ticketOfSpec(sp) {
+		case 1:
+			h.run("sleep 5 #w5")
+			<-ctx.Done()
+		case 2:
+			afterRunning(t, b, 1)
+			go func() {
+				waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
+				close(queued)
+			}()
+			h.hook("true #w5")
+		}
+	})
+	b.ticket(t, "feature", "A")
+	b.ticket(t, "feature", "B")
+	ctx, cancel := context.WithCancel(context.Background())
+	b.e.Tick(ctx)
+	<-queued
+	b.e.CloseMeasureForTest()
+	cancel()
+	b.e.Wait()
+	for _, tk := range []int64{1, 2} {
+		if ms, _ := b.s.MeasuresByTicket(tk); len(ms) != 0 {
+			t.Fatalf("ticket %d : %+v", tk, ms)
+		}
 	}
 }

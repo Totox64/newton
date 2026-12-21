@@ -15,6 +15,7 @@ import (
 
 	"newton/internal/agents"
 	"newton/internal/forge"
+	"newton/internal/journal"
 	"newton/internal/measure"
 	"newton/internal/quota"
 	"newton/internal/runner"
@@ -83,6 +84,8 @@ type Engine struct {
 
 	measure *measurer // mesure des commandes des agents
 
+	journal *journal.Recorder // journal technique (nul sans base)
+
 	scouting   map[int64]bool // Éclaireurs en cours, par projet
 	scoutTries map[int64]int  // relances de l'Éclaireur, par projet
 }
@@ -126,7 +129,13 @@ func New(d Deps) *Engine {
 	if d.Self == "" {
 		d.Self = measure.Self()
 	}
-	e := &Engine{d: d, instance: instance, ownRunDir: ownRunDir, runBase: runBase, wake: make(chan struct{}, 1), runs: map[int64]running{},
+	var jr *journal.Recorder
+	if d.Store != nil {
+		// Le logger du moteur recopie ses erreurs dans le journal technique ; le logger d'origine reste sur la sortie d'erreur.
+		jr = journal.New(d.Store, d.Log)
+		d.Log = slog.New(journal.Handler(d.Log.Handler(), jr))
+	}
+	e := &Engine{d: d, journal: jr, instance: instance, ownRunDir: ownRunDir, runBase: runBase, wake: make(chan struct{}, 1), runs: map[int64]running{},
 		polled: map[int64]time.Time{}, pollErrors: map[int64]int{}, cleaned: map[int64]time.Time{},
 		repoLocks: map[string]*sync.Mutex{}, scouting: map[int64]bool{}, scoutTries: map[int64]int{}}
 	e.measure = newMeasurer(e)
@@ -300,6 +309,7 @@ func (e *Engine) Tick(ctx context.Context) int {
 				e.logErr("fin de la pause de quota", err)
 				continue
 			}
+			e.resumeSub(s)
 			subs[i].ExhaustedUntil = 0
 		}
 	}
@@ -428,7 +438,14 @@ func (e *Engine) Recover() error {
 	if _, err := runner.KillOrphans(filepath.Join(e.d.DataDir, "subs")); err != nil {
 		return err
 	}
+	// Le journal technique ne garde que EventRetention : purge une fois, au démarrage.
+	e.logErr("purge du journal technique", e.purgeEvents())
 	_, err := e.d.Store.InterruptRunning()
+	return err
+}
+
+func (e *Engine) purgeEvents() error {
+	_, err := e.d.Store.PurgeEvents(e.d.Now().Add(-store.EventRetention))
 	return err
 }
 
@@ -454,7 +471,11 @@ func (e *Engine) TestSubscription(ctx context.Context, subscriptionID int64) (ru
 	e.recordQuota(sub.ID, res)
 	if err == nil && !res.IsError {
 		// Un essai réussi prouve que le quota est de nouveau disponible.
-		e.logErr("fin de la pause de quota", e.d.Store.SetExhaustedUntil(sub.ID, 0))
+		err := e.d.Store.SetExhaustedUntil(sub.ID, 0)
+		e.logErr("fin de la pause de quota", err)
+		if err == nil && sub.ExhaustedUntil > 0 {
+			e.resumeSub(sub)
+		}
 		e.Wake()
 	}
 	return res, err

@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 )
@@ -326,7 +327,107 @@ func TestMigrateV9AddsPRTitle(t *testing.T) {
 	}
 	var v int
 	s.db.QueryRow(`PRAGMA user_version`).Scan(&v)
-	if v != 10 {
+	if v != len(migrations) {
 		t.Fatal(v)
+	}
+}
+
+// dumpSchema rend (type, nom, sql) de tout le schéma, pour comparer une base neuve et une base migrée.
+func dumpSchema(t *testing.T, db *sql.DB) []string {
+	t.Helper()
+	rows, err := db.Query(`SELECT type || '|' || name || '|' || COALESCE(sql, '') FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var l string
+		rows.Scan(&l)
+		out = append(out, l)
+	}
+	return out
+}
+
+// Une base en version 10 migre vers 11 sans rien perdre, et son schéma est celui d'une base neuve.
+func TestMigration011KeepsData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:10] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version = 10`)
+	for _, q := range []string{
+		`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`,
+		`INSERT INTO subscriptions (name, token, created_at) VALUES ('a','tok','x')`,
+		`INSERT INTO tickets (project_id, kind, title, description, created_at) VALUES (1,'bug','t','d','x')`,
+		`INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, cost_usd, started_at) VALUES (1,1,1,'testeur','sonnet','done',0.5,'2026-12-20T10:00:00Z')`,
+		`INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at) VALUES (1,1,1,'analyste','sonnet','done','2026-12-20T11:00:00Z')`,
+		`INSERT INTO questions (ticket_id, run_id, text, asked_at) VALUES (1,1,'Q1 ?','x')`,
+		`INSERT INTO questions (ticket_id, run_id, text, asked_at) VALUES (1,1,'Q2 ?','x')`,
+		`INSERT INTO command_measures (run_id, ticket_id, project_id, command, started_at, duration_ms, peak_bytes, cpu_ms, oom_kills)
+			VALUES (1,1,1,'ls','2026-12-20T10:00:01Z',12,100,5,0)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap := func(db *sql.DB) string {
+		var out string
+		for _, tbl := range []string{"runs", "command_measures", "questions", "tickets", "projects", "subscriptions"} {
+			rows, err := db.Query(`SELECT * FROM ` + tbl + ` ORDER BY id`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cols, _ := rows.Columns()
+			for rows.Next() {
+				vals := make([]any, len(cols))
+				ptrs := make([]any, len(cols))
+				for i := range vals {
+					ptrs[i] = &vals[i]
+				}
+				rows.Scan(ptrs...)
+				// Les colonnes ajoutées par la migration (en fin de table) ne comptent pas dans la comparaison.
+				out += tbl + fmt.Sprint(vals[:len(cols)-map[bool]int{true: 2, false: 0}[tbl == "command_measures" && len(cols) > 10]]) + "\n"
+			}
+			rows.Close()
+		}
+		return out
+	}
+	before := snap(db)
+	db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if after := snap(s.db); after != before {
+		t.Fatalf("données changées :\n%s\n---\n%s", before, after)
+	}
+	ms, _ := s.MeasuresByRun(1)
+	if len(ms) != 1 || ms[0].WaitMS != nil || ms[0].Weight != nil {
+		t.Fatalf("%+v", ms)
+	}
+	if n, _ := s.RunQuestions(1); n != 2 {
+		t.Fatal("questions", n)
+	}
+	if n, _ := s.RunQuestions(2); n != 0 {
+		t.Fatal("questions", n)
+	}
+
+	fresh, err := Open(filepath.Join(t.TempDir(), "neuve.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	a, b := dumpSchema(t, s.db), dumpSchema(t, fresh.db)
+	if fmt.Sprint(a) != fmt.Sprint(b) {
+		t.Fatalf("schémas différents :\n%v\n%v", a, b)
 	}
 }

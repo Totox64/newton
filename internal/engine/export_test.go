@@ -101,3 +101,6 @@ func (e *Engine) SchedForTest() SchedState { return e.Sched() }
 
 // WaitedForTest rend le temps d'attente cumulé d'une exécution.
 func (e *Engine) WaitedForTest(mark string) time.Duration { return e.measure.waited(mark) }
+
+// LogErrForTest appelle logErr, pour vérifier que l'erreur arrive dans le journal technique.
+func (e *Engine) LogErrForTest(what string, err error) { e.logErr(what, err) }

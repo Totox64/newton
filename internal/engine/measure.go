@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -77,6 +78,8 @@ type measuredRun struct {
 type pendingCmd struct {
 	run     measuredRun
 	command string
+	weight  int   // poids avec lequel la commande a été comptée (0 : non pesée)
+	waitMS  int64 // temps passé dans la file d'attente
 }
 
 // waiter est une commande pesée qui attend dans le hook.
@@ -280,7 +283,7 @@ func (m *measurer) admitLocked(agents int) {
 // pass laisse passer une commande en attente : jeton rendu, points comptés. Sous m.mu.
 func (m *measurer) pass(w *waiter, forced bool) {
 	tok := newToken()
-	m.pending[tok] = pendingCmd{run: w.run, command: w.command}
+	m.pending[tok] = pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds()}
 	m.counted[tok] = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
 	if !forced {
 		m.stamp++
@@ -385,10 +388,18 @@ func (m *measurer) Hook(ctx context.Context, marker, command string) string {
 			return w.token
 		case <-timer.C:
 			m.mu.Lock()
-			if m.dequeue(w) {
+			forced := m.dequeue(w)
+			var waited time.Duration
+			if forced {
 				m.pass(w, true)
+				waited = time.Since(w.since)
 			}
 			m.mu.Unlock()
+			if forced {
+				// Le texte de la commande n'est pas écrit : seulement la durée et le poids.
+				m.e.event(store.Event{Kind: store.EventCommandeForcee, RunID: w.run.id,
+					Message: fmt.Sprintf("Commande passée de force après %d ms d'attente (poids %d)", waited.Milliseconds(), w.cmd.Weight)})
+			}
 		case <-ctx.Done():
 			return m.abandon(w)
 		case <-quit:
@@ -456,7 +467,8 @@ func (m *measurer) Start(token string, pid int) {
 	go func() {
 		defer m.watches.Done()
 		defer m.release(token) // fin normale, signal, délai de l'outil Bash, plafond mémoire, mesure abandonnée
-		meas := store.CommandMeasure{RunID: p.run.id, Command: p.command, StartedAt: began}
+		wait, weight := p.waitMS, p.weight
+		meas := store.CommandMeasure{RunID: p.run.id, Command: p.command, StartedAt: began, WaitMS: &wait, Weight: &weight}
 		if g != nil {
 			defer g.Remove()
 			u, err := g.Wait(ctx)

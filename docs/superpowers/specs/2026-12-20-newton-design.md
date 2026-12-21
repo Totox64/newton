@@ -581,6 +581,37 @@ poids, au suivi des quotas et à l'auto-amélioration.
 Accès : l'utilisateur par l'onglet « Mesures », les agents en lecture seule par
 une commande dédiée.
 
+### Journal technique, retours et attentes **[choix de rédaction]**
+
+- **Attente des commandes.** Chaque mesure de commande porte le temps passé dans
+  la file d'attente (en millisecondes) et le poids avec lequel elle a été comptée.
+  Une commande non pesée a 0 et 0. Les mesures d'avant la migration ont ces deux
+  valeurs « inconnues », distinctes de zéro.
+- **Événements.** Chacun a une date, un type, un message, et le projet, le ticket,
+  l'exécution et l'abonnement quand ils existent. Types (liste fermée) :
+  `erreur_serveur`, `echec`, `relance`, `pause_quota` (avec l'abonnement et
+  l'heure de reprise), `reprise_quota`, `bascule`, `repli_session_neuve`,
+  `arret_plafond` (un par exécution, avec le nombre d'arrêts) et
+  `commande_forcee` (avec la durée d'attente et le poids). Un arrêt voulu (arrêt
+  de Newton, annulation du ticket) n'est ni un échec ni une relance.
+- **Aucun texte recopié.** Les messages sont rédigés par Newton. Ils ne
+  contiennent ni texte du CLI, de git ou de gh, ni commande, ni fiche de
+  lancement, ni journaux de CI : un échec renvoie à son exécution, dont l'erreur
+  est dans `runs.error`. Seule exception, une erreur interne du serveur garde son
+  texte, avec la valeur exacte de chaque token d'abonnement masquée. Les erreurs
+  continuent d'aller aussi sur la sortie d'erreur.
+- **Retours vers le Développeur.** Chaque retour est enregistré avec sa date, son
+  ticket et son origine : Relecteur, Testeur, CI, conflit ou utilisateur (action
+  « Renvoyer au développement »). Pour le Relecteur et le Testeur, l'exécution
+  du verdict est référencée. Un ticket arrêté par un plafond au lieu d'être
+  renvoyé ne produit pas de retour. « Relancer » remet le compteur du ticket à
+  zéro sans effacer ces retours. Le nombre de questions d'une exécution se lit
+  par la vue `run_questions`.
+- **Conservation.** Les événements du journal technique sont gardés **90 jours**
+  (constante `store.EventRetention`) ; Newton supprime les plus anciens au
+  démarrage, et seulement à ce moment. Les mesures, les exécutions, les
+  questions et les retours datés ne sont pas purgés.
+
 ## 14. Auto-amélioration (projet Newton seulement)
 
 ### Auditeur

@@ -25,29 +25,48 @@ const resumePrompt = "Reprends là où tu t'es arrêté."
 func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscription) {
 	st := e.d.Store
 	// update applique une transition au ticket. fn ne doit pas appeler la base.
-	update := func(fn func(store.Ticket) store.Ticket) {
-		_, err := st.UpdateTicket(ticketID, func(x *store.Ticket) { *x = fn(*x) })
+	update := func(fn func(store.Ticket) store.Ticket) store.Ticket {
+		t, err := st.UpdateTicket(ticketID, func(x *store.Ticket) { *x = fn(*x) })
 		e.logErr("mise à jour du ticket", err)
+		return t
+	}
+	var lastRun int64 // dernière exécution lancée, pour relier la relance à l'échec
+	// relaunched note au journal une relance automatique : le ticket est revenu « idle » après un échec.
+	relaunched := func(t store.Ticket) {
+		e.event(store.Event{Kind: store.EventRelance, TicketID: ticketID, RunID: lastRun, SubscriptionID: sub.ID,
+			Message: fmt.Sprintf("Relance automatique de %s après un échec", agentLabel(t.Agent))})
 	}
 	fail := func(msg string) {
-		update(func(t store.Ticket) store.Ticket {
+		retry := false
+		t := update(func(t store.Ticket) store.Ticket {
 			if ctx.Err() != nil {
 				// Newton s'arrête ou le ticket est annulé : ce n'est pas un échec de l'agent.
 				t.State = "idle"
 				return t
 			}
-			return workflow.Failed(t, msg)
+			t = workflow.Failed(t, msg)
+			retry = t.State == "idle"
+			return t
 		})
+		if retry {
+			relaunched(t)
+		}
 	}
 	// Filet : quoi qu'il arrive, un ticket ne reste pas « en cours » après la fin de son exécution.
 	defer func() {
 		if r := recover(); r != nil {
-			update(func(t store.Ticket) store.Ticket {
+			retry := false
+			t := update(func(t store.Ticket) store.Ticket {
 				if t.State != "running" {
 					return t
 				}
-				return workflow.Failed(t, fmt.Sprintf("erreur interne : %v", r))
+				t = workflow.Failed(t, fmt.Sprintf("erreur interne : %v", r))
+				retry = t.State == "idle"
+				return t
 			})
+			if retry {
+				relaunched(t)
+			}
 		}
 	}()
 
@@ -136,13 +155,24 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 			fail(err.Error())
 			return
 		}
+		var origin int64 // abonnement sous lequel la session reprise a été coupée
+		if switched {
+			if last, ok, _ := st.LastRun(t.ID); ok {
+				origin = last.SubscriptionID
+			}
+		}
 		if run, err = st.StartRun(t.ID, sub.ID, agent, model); err != nil {
 			fail(err.Error())
 			return
 		}
+		lastRun = run.ID
+		if switched {
+			e.event(store.Event{Kind: store.EventBascule, RunID: run.ID, SubscriptionID: sub.ID,
+				Message: fmt.Sprintf("Bascule de l'abonnement « %s » vers « %s » : la session est reprise", e.subName(origin), sub.Name)})
+		}
 		spec.Mark = e.mark(run.ID)
 		if spec.Settings, err = e.settingsFile(); err != nil {
-			e.logErr("clôture de l'exécution", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
+			e.logErr("clôture de l'exécution", e.closeRun(ctx, run, "failed", store.RunOutcome{Error: err.Error()}))
 			fail(err.Error())
 			return
 		}
@@ -150,7 +180,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		dockerEnv, stopDocker, err := e.dockerFor(run.ID, slice)
 		if err != nil {
 			e.finishQuota(slice)
-			e.logErr("clôture de l'exécution", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
+			e.logErr("clôture de l'exécution", e.closeRun(ctx, run, "failed", store.RunOutcome{Error: err.Error()}))
 			fail(err.Error())
 			return
 		}
@@ -176,7 +206,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		}
 		finish = func(status, msg string) {
 			outcome.Error = msg
-			e.logErr("clôture de l'exécution", st.FinishRun(run.ID, status, outcome))
+			e.logErr("clôture de l'exécution", e.closeRun(ctx, run, status, outcome))
 		}
 		if switched && !fresh && refusedResume(ctx, res, runErr) {
 			if cur, err := st.Ticket(ticketID); err == nil && !cur.Archived {
@@ -188,6 +218,8 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 					msg = "le CLI a refusé la reprise de la session"
 				}
 				finish("refused", msg)
+				e.event(store.Event{Kind: store.EventRepliSessionNeuve, RunID: run.ID, SubscriptionID: sub.ID,
+					Message: "Reprise de la session refusée par le CLI : l'exécution repart d'une session neuve"})
 				continue
 			}
 		}
@@ -216,7 +248,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		if res.Quota != nil && res.Quota.ResetsAt > e.d.Now().Unix() {
 			until = res.Quota.ResetsAt
 		}
-		e.logErr("pause de quota", st.SetExhaustedUntil(sub.ID, until))
+		e.logErr("pause de quota", e.pauseSub(sub, until, run.ID))
 		finish("quota", res.Text)
 		update(idle)
 	case runErr != nil:
@@ -236,7 +268,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 
 // applyOutcome applique le résultat structuré rendu par l'agent.
 func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Ticket, agent string, runID int64, res runner.Result,
-	outcome *store.RunOutcome, finish func(status, msg string), fail func(string), update func(func(store.Ticket) store.Ticket)) {
+	outcome *store.RunOutcome, finish func(status, msg string), fail func(string), update func(func(store.Ticket) store.Ticket) store.Ticket) {
 	st := e.d.Store
 	ticketID := t.ID
 	o, err := parseOutcome(res.Structured)
@@ -294,13 +326,17 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	} else {
 		e.logErr("relecture du projet", err)
 	}
-	update(func(t store.Ticket) store.Ticket {
+	after := update(func(t store.Ticket) store.Ticket {
 		t = workflow.Done(t, o, workflow.Autonomous(t, p))
 		if ciFiles != "" && ciHash != t.CIApproved {
 			t = workflow.StopForCIFiles(t, ciHash, ciFiles)
 		}
 		return t
 	})
+	// Un retour effectif vers le Développeur est daté ; le plafond d'allers-retours (état « failed ») n'en fait pas un.
+	if (agent == "relecteur" || agent == "testeur") && o.Verdict == "retour" && after.Agent == "developpeur" && after.State != "failed" {
+		e.logErr("enregistrement du retour", st.AddReturn(ticketID, agent, runID))
+	}
 }
 
 // sessionID : un identifiant de session est un nom simple, jamais un motif de recherche ni un chemin.
