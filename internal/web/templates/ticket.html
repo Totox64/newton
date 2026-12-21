@@ -38,6 +38,14 @@
     </details>
   </div>
 
+  {{if .Wait.Reason}}
+  <section class="callout{{if eq .Wait.Class "blocked"}} stop{{end}}" id="attente">
+    <h2>{{.Wait.Title}}</h2>
+    <p>{{.Wait.Detail}}</p>
+    {{if eq .Wait.Link "poids"}}<p><a href="/projets/{{.Project.ID}}#poids">Régler les poids du projet</a></p>{{end}}
+    {{if eq .Wait.Link "reglages"}}<p><a href="/reglages">Remplacer le token dans les réglages</a></p>{{end}}
+  </section>
+  {{end}}
   <details id="demande-{{.Ticket.ID}}" class="request"{{if not .Part}} open{{end}}>
     <summary>Demande d'origine</summary>
     {{if .Ticket.Description}}<div class="prose">{{markdown .Ticket.Description}}</div>{{else}}<p class="muted">Aucune description.</p>{{end}}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/subpick"
 )
 
 // expiryWarnDays est le nombre de jours avant la date d'expiration où Newton prévient.
@@ -29,7 +30,7 @@ func expiryOf(expiresOn string, now time.Time) (state string, days int) {
 	}
 	days = int(on.Sub(civil(now)) / (24 * time.Hour))
 	switch {
-	case days < 0:
+	case subpick.Expired(expiresOn, now):
 		return "expired", days
 	case days <= expiryWarnDays:
 		return "soon", days

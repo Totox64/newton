@@ -115,6 +115,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /projets/{id}/autonome", s.projectAutonomous)
 	mux.HandleFunc("POST /projets/{id}/fusion", s.mergeMethod)
 	mux.HandleFunc("POST /projets/{id}/fiche", s.redoLaunchSheet)
+	mux.HandleFunc("POST /projets/{id}/poids", s.projectWeights)
 	mux.HandleFunc("GET /tickets/{id}", s.ticket)
 	mux.HandleFunc("GET /tickets/{id}/etat", s.ticketState)
 	mux.HandleFunc("GET /tickets/{id}/journal", s.journal)

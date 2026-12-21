@@ -2,7 +2,7 @@
 {{if .Alerts}}
 <ul class="alerts" aria-label="Abonnements à renouveler">
   {{range .Alerts}}
-  {{if eq .State "expired"}}<li class="msg expired" role="alert"><span>⛔ L'abonnement <b>{{.Name}}</b> est <b>expiré</b> depuis le {{day .On}}. Newton continue de l'utiliser tant que le CLI l'accepte.</span><a href="/reglages">Remplacer le token →</a></li>
+  {{if eq .State "expired"}}<li class="msg expired" role="alert"><span>⛔ L'abonnement <b>{{.Name}}</b> est <b>expiré</b> depuis le {{day .On}}. Newton ne l'utilise plus : remplace le token.</span><a href="/reglages">Remplacer le token →</a></li>
   {{else}}<li class="msg warn" role="status"><span>⚠ Le token de l'abonnement <b>{{.Name}}</b> expire le <b>{{day .On}}</b> ({{if eq .Days 0}}aujourd'hui{{else if eq .Days 1}}demain{{else}}dans {{.Days}} jours{{end}}).</span><a href="/reglages">Remplacer le token →</a></li>
   {{end}}
   {{end}}

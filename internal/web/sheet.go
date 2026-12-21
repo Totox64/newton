@@ -37,8 +37,9 @@ type ticketData struct {
 	Project     store.Project
 	Status      string // où en est le ticket, en clair
 	StatusClass string
-	Autonomous  bool   // mode effectif
-	Mode        string // "oui", "non" ou "projet"
+	Wait        waitView // pourquoi aucun agent ne prend le ticket, si c'est le cas
+	Autonomous  bool     // mode effectif
+	Mode        string   // "oui", "non" ou "projet"
 	Tabs        []tabView
 	Part        string   // partie affichée, vide au Backlog
 	Content     string   // son contenu, en Markdown
@@ -138,11 +139,20 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		data.PRLink = t.PRURL
 	}
 	_, data.Local = forge.For(data.Project.RemoteURL, "").(forge.Local)
-	until := quotaUntil(subs, time.Now())
+	wc := waitCtx{st: st, subs: subs, now: time.Now()}
+	if wc.weights, err = st.AllWeights(); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if data.Wait, err = wc.ticket(t, data.Project); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	data.Status = ticketStatus(t)
-	_, data.StatusClass = cardState(t, until)
-	if until != 0 && needsAgent(t) {
-		data.Status = "⏳ quota atteint, reprise à " + hour(until)
+	_, data.StatusClass = cardState(t, data.Wait)
+	switch data.Wait.Reason {
+	case "quota", "resume":
+		data.Status = "⏳ quota atteint, reprise " + hour(data.Wait.Until)
 	}
 
 	working := ""
