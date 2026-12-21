@@ -32,14 +32,14 @@ type Options struct {
 
 // Recorder écrit les actions dans le Sink et purge les données de plus de store.UsageRetention.
 type Recorder struct {
-	sink Sink
-	log  *slog.Logger
-	now  func() time.Time
-	q    chan store.Usage
-	stop chan struct{}
-	done chan struct{}
-	once sync.Once
-	full atomic.Bool // la file vient d'être trouvée pleine (un seul message par épisode)
+	sink     Sink
+	log      *slog.Logger
+	now      func() time.Time
+	q        chan store.Usage
+	stop     chan struct{}
+	done     chan struct{}
+	once     sync.Once
+	lastFull atomic.Int64 // dernier message « file pleine » (nanosecondes Unix) : au plus un par minute
 }
 
 // Start purge d'abord les données trop anciennes (avant de rendre la main), puis lance la goroutine
@@ -104,9 +104,9 @@ func (r *Recorder) Record(u store.Usage) {
 	}
 	select {
 	case r.q <- u:
-		r.full.Store(false)
 	default:
-		if r.full.CompareAndSwap(false, true) {
+		now := r.now().UnixNano()
+		if last := r.lastFull.Load(); (last == 0 || now-last > int64(time.Minute)) && r.lastFull.CompareAndSwap(last, now) {
 			r.log.Error("file des données d'usage pleine : des actions sont abandonnées")
 		}
 	}

@@ -86,7 +86,7 @@ func TestRecordNeverBlocksEvenWhenSinkIsBlockedAndQueueFull(t *testing.T) {
 		t.Fatal("abandon non signalé :", logs.String())
 	}
 	if strings.Count(logs.String(), "pleine") != 1 {
-		t.Fatal("un message par épisode :", logs.String())
+		t.Fatal("un message à la fois :", logs.String())
 	}
 	close(sink.block)
 	r.Stop()
