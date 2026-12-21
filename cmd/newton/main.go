@@ -22,6 +22,7 @@ import (
 	"newton/internal/gitops"
 	"newton/internal/measure"
 	"newton/internal/mesures"
+	"newton/internal/navigateur"
 	"newton/internal/quota"
 	"newton/internal/runner"
 	"newton/internal/self"
@@ -61,6 +62,9 @@ func main() {
 				sock, rest = rest[0], rest[1:]
 			}
 			os.Exit(mesures.Client(sock, rest, os.Environ(), os.Stdout, os.Stderr))
+		case "navigateur":
+			// Le navigateur de l'Auditeur, sur la copie isolée de la passe ergonomie.
+			os.Exit(navigateur.Command(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
 		case "start-cmd":
 			if len(os.Args) >= 4 {
 				measure.StartCmd(os.Args[2], os.Args[3])
