@@ -21,6 +21,7 @@ import (
 	"newton/internal/forge"
 	"newton/internal/gitops"
 	"newton/internal/measure"
+	"newton/internal/mesures"
 	"newton/internal/quota"
 	"newton/internal/runner"
 	"newton/internal/store"
@@ -48,6 +49,17 @@ func main() {
 			}
 			measure.Hook(os.Stdin, os.Stdout, sock, os.Environ(), measure.Self())
 			os.Exit(0)
+		case "lire-mesures", "mesures":
+			// Lecture des mesures par un agent. lire-mesures est appelé par le lanceur « newton » de l'instance
+			// (avec son socket) ; « mesures » seul, lancé directement, n'a aucune instance à lire.
+			sock, rest := "", os.Args[2:]
+			if os.Args[1] == "lire-mesures" {
+				if len(rest) == 0 {
+					os.Exit(mesures.CodeNoNews)
+				}
+				sock, rest = rest[0], rest[1:]
+			}
+			os.Exit(mesures.Client(sock, rest, os.Environ(), os.Stdout, os.Stderr))
 		case "start-cmd":
 			if len(os.Args) >= 4 {
 				measure.StartCmd(os.Args[2], os.Args[3])
