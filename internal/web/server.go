@@ -47,6 +47,9 @@ type Deps struct {
 	DockerSock string
 	// Test : instance de test (bandeau, dépôts locaux seulement).
 	Test bool
+	// Version : commit de l'exécutable ("" si inconnu). Update rend le commit plus récent sur main, "" sinon.
+	Version string
+	Update  func() string
 }
 
 //go:embed templates/*.html

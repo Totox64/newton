@@ -18,6 +18,12 @@ var funcs = template.FuncMap{
 	"step":         func(s string) string { return label(stepLabels, s) },
 	"mergeMethods": func() []string { return store.MergeMethods },
 	"launchStatus": launchStatus,
+	"short": func(sha string) string {
+		if len(sha) > 7 {
+			return sha[:7]
+		}
+		return sha
+	},
 	"runState":     func(s string) string { return label(runLabels, s) },
 	"agent":        agentName,
 	"status":       ticketStatus,

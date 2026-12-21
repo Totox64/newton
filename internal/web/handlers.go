@@ -146,6 +146,7 @@ type settingsData struct {
 	Subscriptions []store.Subscription
 	DockerOK      bool   // le Docker réservé aux agents répond
 	DockerSock    string // son socket
+	Version       string // commit de l'exécutable
 }
 
 func (s *server) renderSettings(w http.ResponseWriter, status int, errMsg, notice string) {
@@ -166,7 +167,8 @@ func (s *server) renderSettings(w http.ResponseWriter, status int, errMsg, notic
 	frame.Path = "/reglages"
 	frame.Keep = frame.Keep || notice != ""
 	s.render(w, status, "reglages", settingsData{chrome: frame, Notice: notice, Subscriptions: subs,
-		DockerOK: s.d.DockerSock != "" && dockerproxy.Available(s.d.DockerSock), DockerSock: s.d.DockerSock})
+		DockerOK: s.d.DockerSock != "" && dockerproxy.Available(s.d.DockerSock), DockerSock: s.d.DockerSock,
+		Version: s.d.Version})
 }
 
 func (s *server) settings(w http.ResponseWriter, _ *http.Request) {

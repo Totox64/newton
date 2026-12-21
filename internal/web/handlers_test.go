@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -373,5 +374,27 @@ func TestSettingsShowsDocker(t *testing.T) {
 	b := do(h, "GET", "/reglages", nil).Body.String()
 	if !strings.Contains(b, "Docker réservé aux agents") || !strings.Contains(b, "scripts/docker-agents.sh install") {
 		t.Fatal("état du Docker réservé absent")
+	}
+}
+
+func TestBarShowsUpdate(t *testing.T) {
+	data := t.TempDir()
+	s, _ := store.Open(filepath.Join(data, "newton.db"))
+	t.Cleanup(func() { s.Close() })
+	newer := ""
+	h := web.New(web.Deps{Store: s, Engine: &fakeEngine{data: data}, DataDir: data, Version: "1234567abcdef",
+		Update: func() string { return newer }})
+	if b := do(h, "GET", "/projets", nil).Body.String(); strings.Contains(b, "nouvelle version") {
+		t.Fatal("avis sans nouvelle version")
+	}
+	newer = "89abcdef0123"
+	if b := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(b, "nouvelle version") || !strings.Contains(b, `href="/reglages#version"`) {
+		t.Fatal("avis absent de la barre")
+	}
+	b := html.UnescapeString(do(h, "GET", "/reglages", nil).Body.String())
+	for _, want := range []string{"1234567", "89abcde", "git pull && make build", `id="version"`} {
+		if !strings.Contains(b, want) {
+			t.Errorf("%q absent des réglages", want)
+		}
 	}
 }

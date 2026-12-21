@@ -21,6 +21,9 @@ type Config struct {
 
 	Test     bool // instance de test : faux CLI, abonnement d'essai, dépôts locaux seulement
 	TempData bool // instance de test sans dossier donné : dossier temporaire supprimé à l'arrêt
+
+	Commit    string // commit de l'exécutable (inscrit à la construction)
+	SourceDir string // dépôt source de Newton (inscrit à la construction)
 }
 
 const (

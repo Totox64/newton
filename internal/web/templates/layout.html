@@ -15,6 +15,7 @@
     <a class="tab{{if eq .Active "projets"}} on{{end}}" href="/projets">Projets</a>
   </nav>
   <span class="grow"></span>
+  {{if .Newer}}<a class="update" href="/reglages#version" title="Une version plus récente de Newton est sur main">⬆ nouvelle version</a>{{end}}
   <a class="sub {{.Sub.Class}}" href="/reglages" title="{{.Sub.Title}}"><span class="dot" aria-hidden="true"></span>{{.Sub.Label}}</a>
   <a class="gear{{if eq .Active "reglages"}} on{{end}}" href="/reglages" title="Réglages" aria-label="Réglages">⚙</a>
 </header>

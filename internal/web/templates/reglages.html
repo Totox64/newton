@@ -36,4 +36,11 @@
   <p class="muted">Pour l'installer (service utilisateur, sans droits administrateur, après <code>sudo apt install uidmap slirp4netns</code>) :
   <code>scripts/docker-agents.sh install</code> depuis le dépôt de Newton.</p>{{end}}
 </section>
+<section id="version">
+  <h2>Version</h2>
+  <p>En service : {{if .Version}}<code>{{short .Version}}</code>{{else}}<span class="muted">inconnue (construit sans <code>make build</code>)</span>{{end}}</p>
+  {{if .Newer}}<p><span class="badge warn">nouvelle version</span> <code>{{short .Newer}}</code> est sur main.</p>
+  <p class="muted">Dans le dépôt de Newton : <code>git pull &amp;&amp; make build</code>, puis redémarre Newton.</p>
+  {{else}}<p class="muted">Newton regarde main toutes les 15 minutes, sans rien modifier.</p>{{end}}
+</section>
 {{end}}

@@ -21,7 +21,14 @@ import (
 	"newton/internal/runner"
 	"newton/internal/store"
 	"newton/internal/testmode"
+	"newton/internal/update"
 	"newton/internal/web"
+)
+
+// Inscrits par make build (-ldflags -X) : commit de l'exécutable et dépôt source, pour l'avis de mise à jour.
+var (
+	commit    string
+	sourceDir string
 )
 
 func main() {
@@ -43,6 +50,7 @@ func main() {
 			fmt.Printf("Newton écoute sur http://%s\n", addr)
 		}
 	}()
+	cfg.Commit, cfg.SourceDir = commit, sourceDir
 	if err := run(ctx, cfg, ready); err != nil {
 		fmt.Fprintln(os.Stderr, "newton :", err)
 		os.Exit(1)
@@ -106,9 +114,10 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	if err != nil {
 		return fmt.Errorf("écoute sur %s : %w", cfg.Addr, err)
 	}
+	var notice update.Notice
 	srv := &http.Server{
 		Handler: web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, DockerSock: cfg.DockerSock,
-			Test: cfg.Test}),
+			Test: cfg.Test, Version: cfg.Commit, Update: notice.Get}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -124,6 +133,8 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		stopEngine()
 		<-engineDone
 	}()
+
+	go watchUpdates(engineCtx, update.Checker{SourceDir: cfg.SourceDir, Commit: cfg.Commit}, &notice)
 
 	ready <- ln.Addr().String()
 
@@ -178,4 +189,26 @@ func prepareTest(cfg config.Config, st *store.Store) error {
 		fmt.Fprintf(os.Stderr, "Instance de test : données dans %s, faux CLI %s\n", cfg.DataDir, cfg.ClaudeBin)
 	}
 	return err
+}
+
+// watchUpdates regarde main au démarrage puis toutes les 15 minutes. Une erreur (pas de réseau) est journalisée
+// et laisse l'avis tel quel.
+func watchUpdates(ctx context.Context, c update.Checker, n *update.Notice) {
+	if c.Commit == "" || c.SourceDir == "" {
+		return
+	}
+	for {
+		if newer, err := c.Check(ctx); err != nil {
+			if ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "newton : vérification de la version :", err)
+			}
+		} else {
+			n.Set(newer)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(update.Interval):
+		}
+	}
 }

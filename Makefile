@@ -1,8 +1,10 @@
 .PHONY: build test vet lint check test-scripts essai
 
 # build construit Newton et le faux CLI de l'instance de test.
+LDFLAGS = -X main.commit=$(shell git rev-parse HEAD 2>/dev/null) -X main.sourceDir=$(CURDIR)
+
 build:
-	go build -o bin/newton ./cmd/newton
+	go build -ldflags "$(LDFLAGS)" -o bin/newton ./cmd/newton
 	go build -o bin/fakeclaude ./cmd/fakeclaude
 
 # essai lance une instance de test (127.0.0.1:7778, données temporaires, faux CLI). ARGS pour d'autres drapeaux.
