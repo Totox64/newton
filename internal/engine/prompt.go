@@ -20,6 +20,9 @@ type Brief struct {
 	QA        []store.Question  // questions auxquelles l'utilisateur a déjà répondu
 	PiecesDir string            // dossier des pièces jointes du ticket
 
+	UserPieces    []string // noms des pièces jointes par l'utilisateur à la création du ticket
+	UserPiecesDir string   // dossier où les lire
+
 	LaunchSheet  string   // Développeur et Testeur : fiche de lancement du projet
 	TouchedTests []string // Relecteur : tests existants modifiés ou supprimés par le ticket
 	FixBase      string   // Relecteur d'un correctif de CI : commit à partir duquel relire
@@ -73,6 +76,12 @@ func BuildPrompt(b Brief) string {
 		fmt.Fprintf(&s, "Branche du ticket : %s\n", t.Branch)
 	}
 	fmt.Fprintf(&s, "\n# Demande de l'utilisateur\n\n%s\n", t.Description)
+	if len(b.UserPieces) > 0 {
+		fmt.Fprintf(&s, "\n# Pièces jointes par l'utilisateur\n\nFichiers fournis par l'utilisateur avec sa demande ; lis-les, ils font partie de la demande. Ils sont dans %s :\n", b.UserPiecesDir)
+		for _, n := range b.UserPieces {
+			fmt.Fprintf(&s, "- %s\n", n)
+		}
+	}
 	if len(b.QA) > 0 {
 		s.WriteString("\n# Questions déjà posées à l'utilisateur, avec ses réponses\n\n")
 		for _, q := range b.QA {

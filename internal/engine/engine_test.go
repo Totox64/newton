@@ -507,3 +507,29 @@ func TestCheckModelAtLaunch(t *testing.T) {
 		t.Fatalf("%+v, %d appels", got, len(b.f.callsOf("developpeur")))
 	}
 }
+
+func TestAgentGetsUserPieces(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	tk := b.ticket(t, "feature", "Avec pièces")
+	dir := b.e.UserPiecesDir(tk.ID)
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "maquette.png"), []byte("x"), 0o444)
+	b.drain()
+	c := b.f.callsOf("analyste")
+	if len(c) == 0 {
+		t.Fatal("analyste non lancé")
+	}
+	if !strings.Contains(c[0].Prompt, "maquette.png") || !strings.Contains(c[0].Prompt, dir) {
+		t.Fatal(c[0].Prompt)
+	}
+	ok := false
+	for _, a := range c[0].AddDirs {
+		if rel, err := filepath.Rel(a, dir); err == nil && !strings.HasPrefix(rel, "..") {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Fatalf("dossier hors --add-dir : %v", c[0].AddDirs)
+	}
+}

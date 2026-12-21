@@ -1,5 +1,5 @@
 // Essai des données d'usage dans un vrai Chrome, piloté par son protocole de débogage. Lancé par TestUsageInBrowser.
-//   node usage.mjs <adresse de Newton> <dépôt git à cloner> <exécutable Chrome> <dossier de données> <port de débogage>
+//   node usage.mjs <adresse de Newton> <dépôt git à cloner> <exécutable Chrome> <dossier de données>
 // Les lignes d'usage se lisent directement dans la base (node:sqlite). Aucune dépendance : Node 24 ou plus.
 // Code de sortie : 0 tout est bon, 1 un contrôle échoue, 77 essai impossible ici.
 import { spawn } from "node:child_process";
@@ -8,7 +8,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const [base, remote, chrome, data, debugPort] = process.argv.slice(2);
+const [base, remote, chrome, data] = process.argv.slice(2);
 if (typeof WebSocket === "undefined") { console.log("Node sans WebSocket intégré"); process.exit(77); }
 let DatabaseSync;
 try { ({ DatabaseSync } = await import("node:sqlite")); } catch { console.log("node:sqlite absent"); process.exit(77); }
@@ -35,13 +35,15 @@ async function until(what, test, ms = 20000) {
 const state = (id, want) => until(`ticket ${id} : ${want}`, async () => (await get(`/tickets/${id}/etat`)).includes(want));
 
 const profile = mkdtempSync(join(tmpdir(), "newton-chrome-"));
-const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=" + debugPort, "--user-data-dir=" + profile, "--no-first-run", "about:blank"], { stdio: "ignore" });
+const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "about:blank"], { stdio: "ignore" });
 const gone = new Promise(r => proc.once("exit", r));
 async function stop() {
   proc.kill("SIGKILL");
   await gone;
   rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
+// Chrome choisit un port libre et l'écrit dans son profil.
+let debugPort;
 const devtools = path => `http://127.0.0.1:${debugPort}${path}`;
 
 // attach pilote un onglet déjà ouvert.
@@ -80,7 +82,10 @@ async function newTab(url = "about:blank") {
 }
 async function waitChrome() {
   for (let i = 0; i < 150; i++) {
-    try { if ((await fetch(devtools("/json/version"))).ok) return; } catch {}
+    try {
+      debugPort = readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0];
+      if ((await fetch(devtools("/json/version"))).ok) return;
+    } catch {}
     await sleep(100);
   }
   console.log("Chrome n'a pas démarré");
@@ -124,10 +129,10 @@ try {
   await tab1.waitFor("projet ouvert", 'location.pathname === "/projets/1" && document.readyState === "complete"');
   r = await lines(2);
   check("ouvrir un projet : kanban, rang 2, 2 clics", show(r[1]).startsWith("ouvrir_ecran/kanban p1 t0 rang 2 clics 2 acceptee"), show(r[1]));
-  await tab1.click("#nouveau-ticket > summary");
+  await tab1.click("#nouveau-ticket-ouvrir");
   await tab1.set("#nouveau-ticket [name=title]", "TITRE-secret-1");
   await tab1.set("#nouveau-ticket [name=description]", "DESCR-secrete-1");
-  await tab1.click("#nouveau-ticket button");
+  await tab1.click("#nouveau-ticket button[type=submit]");
   await tab1.waitFor("fiche du ticket créé", 'location.pathname === "/tickets/2" && document.readyState === "complete"');
   r = await lines(3);
   check("créer un ticket : creer_ticket, 4 clics, rang 3", show(r[2]).startsWith("creer_ticket/kanban p1 t2 rang 3 clics 4 acceptee"), show(r[2]));

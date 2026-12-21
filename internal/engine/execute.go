@@ -415,7 +415,7 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 		return false, err
 	}
 	b := Brief{Project: p, Ticket: t, Agent: t.Agent, Sections: sections, QA: qa, PiecesDir: e.PiecesDir(t.ID),
-		LaunchSheet: p.LaunchSheet}
+		LaunchSheet: p.LaunchSheet, UserPiecesDir: e.UserPiecesDir(t.ID), UserPieces: ListUserPieces(e.UserPiecesDir(t.ID))}
 	if t.Agent == "relecteur" {
 		if b.TouchedTests, err = e.touchedTests(ctx, p, t); err != nil {
 			return false, err

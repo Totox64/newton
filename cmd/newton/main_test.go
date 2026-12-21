@@ -69,7 +69,11 @@ func start(t *testing.T, cfg config.Config) (base string, stop func()) {
 	}
 	t.Cleanup(stop)
 	select {
-	case addr := <-ready:
+	case addr, ok := <-ready:
+		// run ferme ready en sortant : sans adresse, le démarrage a échoué et done dit pourquoi.
+		if !ok {
+			t.Fatal("démarrage :", <-done)
+		}
 		return "http://" + addr, stop
 	case err := <-done:
 		t.Fatal("démarrage :", err)

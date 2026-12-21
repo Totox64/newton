@@ -37,7 +37,7 @@ func TestStartsAndRunsWithoutSystemd(t *testing.T) {
 }
 
 // Critère 6 : pendant qu'une commande d'agent sature le CPU et la mémoire du groupe plafonné, le serveur Newton
-// (hors du groupe) répond. Port 20000 : un des ports réservés aux essais de ce ticket.
+// (hors du groupe) répond.
 func TestRealCapServerStaysResponsive(t *testing.T) {
 	data := t.TempDir()
 	if m := quota.Detect(data); !m.Status().Applied {
@@ -68,7 +68,7 @@ kill $(jobs -p) 2>/dev/null
 rm -f `+shm+`
 `), 0o644)
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", dir)
-	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:20000", ClaudeBin: buildFake(t)})
+	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
 	setup(t, base)
 	post(t, base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Filtre"}, "description": {"d"}})
 	deadline := time.Now().Add(20 * time.Second)
@@ -166,7 +166,7 @@ func TestRealCapShareChangeAppliesLive(t *testing.T) {
 	if st := m.Status(); !st.Applied {
 		t.Skipf("plafond impossible sur cette machine : %s", st.Reason)
 	}
-	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:20001", ClaudeBin: buildFake(t)})
+	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
 	if page := get(t, base+"/reglages"); !strings.Contains(page, "plafond appliqué") {
 		t.Fatal("plafond appliqué attendu")
 	}
@@ -232,16 +232,15 @@ func sliceOf(data string) string {
 }
 
 // Un démarrage qui échoue après la pose du plafond (adresse prise) ne laisse pas le groupe de l'instance.
-// Port 20006 : un des ports réservés aux essais de ce ticket.
 func TestRealCapFailedStartLeavesNoGroup(t *testing.T) {
 	requireRealCap(t)
-	ln, err := net.Listen("tcp", "127.0.0.1:20006")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
 	data := t.TempDir()
-	if err := run(context.Background(), config.Config{DataDir: data, Addr: "127.0.0.1:20006", ClaudeBin: "claude"}, make(chan string, 1)); err == nil {
+	if err := run(context.Background(), config.Config{DataDir: data, Addr: ln.Addr().String(), ClaudeBin: "claude"}, make(chan string, 1)); err == nil {
 		t.Fatal("erreur attendue quand l'adresse est déjà prise")
 	}
 	if sliceActive(t, sliceOf(data)) {
@@ -250,11 +249,15 @@ func TestRealCapFailedStartLeavesNoGroup(t *testing.T) {
 }
 
 // Le groupe d'une instance de test tuée net (SIGKILL) est retiré au démarrage d'une autre instance, même sur un
-// autre dossier de données. Ports 20002 et 20003.
+// autre dossier de données.
 func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
 	requireRealCap(t)
-	cmd := exec.Command(buildNewton(t), "serve", "--test", "--addr", "127.0.0.1:20002")
+	cmd := exec.Command(buildNewton(t), "serve", "--test", "--addr", "127.0.0.1:0")
 	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,6 +265,15 @@ func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cmd.Process.Kill() })
+	baseCh := make(chan string, 1)
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		for sc.Scan() {
+			if addr, ok := strings.CutPrefix(sc.Text(), "Newton écoute sur "); ok {
+				baseCh <- addr
+			}
+		}
+	}()
 	dataCh := make(chan string, 1)
 	go func() {
 		sc := bufio.NewScanner(stderr)
@@ -277,9 +289,15 @@ func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("l'instance de test ne dit pas son dossier de données")
 	}
+	var base string
+	select {
+	case base = <-baseCh:
+	case <-time.After(20 * time.Second):
+		t.Fatal("l'instance de test ne dit pas son adresse")
+	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if r, err := http.Get("http://127.0.0.1:20002/healthz"); err == nil {
+		if r, err := http.Get(base + "/healthz"); err == nil {
 			r.Body.Close()
 			break
 		}
@@ -294,7 +312,7 @@ func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
 	}
 	cmd.Process.Kill()
 	cmd.Wait()
-	_, stop := start(t, config.Config{Test: true, TempData: true, DataDir: t.TempDir(), Addr: "127.0.0.1:20003", ClaudeBin: buildFake(t)})
+	_, stop := start(t, config.Config{Test: true, TempData: true, DataDir: t.TempDir(), Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
 	stop()
 	if sliceActive(t, slice) {
 		systemctl := exec.Command("systemctl", "--user", "stop", slice)
@@ -304,11 +322,11 @@ func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
 }
 
 // Une instance vivante et au repos (groupe vide) garde son groupe et ses limites quand une autre instance
-// démarre puis s'arrête. Ports 20004 et 20005.
+// démarre puis s'arrête.
 func TestRealCapIdleInstanceKeepsGroup(t *testing.T) {
 	requireRealCap(t)
 	dataA := t.TempDir()
-	a := serve(t, config.Config{DataDir: dataA, Addr: "127.0.0.1:20004", ClaudeBin: buildFake(t)})
+	a := serve(t, config.Config{DataDir: dataA, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
 	post(t, a, "/reglages/part-machine", url.Values{"cpu": {"30"}, "ram": {"40"}})
 	slice := sliceOf(dataA)
 	props := func() string {
@@ -322,7 +340,7 @@ func TestRealCapIdleInstanceKeepsGroup(t *testing.T) {
 	if !strings.Contains(before, "MemoryMax=") || strings.Contains(before, "MemoryMax=infinity") {
 		t.Fatalf("limites non posées : %s", before)
 	}
-	_, stopB := start(t, config.Config{DataDir: t.TempDir(), Addr: "127.0.0.1:20005", ClaudeBin: buildFake(t)})
+	_, stopB := start(t, config.Config{DataDir: t.TempDir(), Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
 	stopB()
 	if after := props(); after != before {
 		t.Fatalf("limites changées :\navant %s\naprès %s", before, after)

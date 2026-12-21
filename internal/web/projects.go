@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"newton/internal/engine"
 	"newton/internal/store"
 	"newton/internal/subpick"
 	"newton/internal/testmode"
@@ -294,7 +296,7 @@ type boardColumn struct {
 	Cards []boardCard
 }
 
-type ticketForm struct{ Kind, Title, Description string }
+type ticketForm struct{ Kind, Title, Description, Error string }
 
 type boardData struct {
 	chrome
@@ -302,6 +304,9 @@ type boardData struct {
 	Columns []boardColumn
 	Form    ticketForm
 	Total   int
+	// Bornes des pièces jointes, dites dans la modale et lues par son script.
+	AttachLimits, AttachAccept, AttachExt string
+	MaxFiles, MaxSize                     int
 	// ScoutRuns : exécutions de l'Éclaireur, sans ticket ; vide s'il n'y en a pas.
 	ScoutRuns RunTable
 
@@ -367,6 +372,7 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	frame.Keep = frame.Keep || form.Error != "" // la modale refusée garde sa saisie
 	tickets, err := s.d.Store.TicketsByProject(p.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -392,7 +398,9 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	data := boardData{chrome: frame, Project: p, Form: form, Total: len(tickets)}
+	data := boardData{chrome: frame, Project: p, Form: form, Total: len(tickets),
+		AttachLimits: attachLimits(), AttachAccept: attachAccept(), AttachExt: strings.Join(attachExtList(), ","),
+		MaxFiles: maxAttachments, MaxSize: maxAttachmentSize}
 	data.Weights = weightRows(subs, wc.weights[p.ID], typed, wc)
 	data.WeightsNote = note
 	data.WeightsOpen = len(typed) > 0 || note != ""
@@ -505,9 +513,40 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBody)
+	// Une requête non multipart (sans pièce jointe) reste acceptée.
+	perr := r.ParseMultipartForm(8 << 20)
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
 	form := ticketForm{Kind: r.FormValue("kind"), Title: strings.TrimSpace(r.FormValue("title")),
 		Description: strings.TrimSpace(r.FormValue("description"))}
-	refuse := func(msg string) { s.renderBoard(w, http.StatusUnprocessableEntity, p, msg, form) }
+	var files []*multipart.FileHeader
+	if r.MultipartForm != nil {
+		for _, fh := range r.MultipartForm.File["pieces"] {
+			// Sans fichier choisi, le navigateur envoie quand même une partie vide.
+			if fh.Filename != "" || fh.Size > 0 {
+				files = append(files, fh)
+			}
+		}
+	}
+	refuse := func(msg string) {
+		if len(files) > 0 {
+			msg += " Choisis de nouveau les fichiers à joindre."
+		}
+		form.Error = msg
+		s.renderBoard(w, http.StatusUnprocessableEntity, p, "", form)
+	}
+	if perr != nil && !errors.Is(perr, http.ErrNotMultipart) {
+		var tooBig *http.MaxBytesError
+		if errors.As(perr, &tooBig) {
+			refuse(fmt.Sprintf("L'envoi est trop volumineux : %d fichiers au plus, %d Mo au plus par fichier. Choisis de nouveau les fichiers à joindre.", maxAttachments, maxAttachmentSize>>20))
+			return
+		}
+		refuse("L'envoi est illisible.")
+		return
+	}
+	names, msg := checkAttachments(files)
 	switch {
 	case form.Kind != "feature" && form.Kind != "bug":
 		refuse("Type de ticket invalide.")
@@ -521,11 +560,52 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 	case utf8.RuneCountInString(form.Description) > maxDescription:
 		refuse("La description dépasse 20 000 caractères.")
 		return
+	case msg != "":
+		refuse(msg)
+		return
+	}
+	// Les fichiers sont d'abord écrits dans un dossier provisoire, sur le même disque que le dossier final.
+	stage := ""
+	if len(files) > 0 {
+		root := filepath.Dir(s.d.Engine.PiecesDir(0))
+		var err error
+		if err = os.MkdirAll(root, 0o755); err == nil {
+			stage, err = os.MkdirTemp(root, ".envoi-")
+		}
+		if err == nil {
+			err = os.Chmod(stage, 0o755)
+		}
+		if err == nil {
+			err = stageAttachments(files, names, stage)
+		}
+		if err != nil {
+			if stage != "" {
+				os.RemoveAll(stage)
+			}
+			refuse("Les fichiers n'ont pas pu être enregistrés : " + err.Error() + ".")
+			return
+		}
 	}
 	t, err := s.d.Store.CreateTicket(p.ID, form.Kind, form.Title, form.Description)
 	if err != nil {
+		if stage != "" {
+			os.RemoveAll(stage)
+		}
 		refuse(err.Error())
 		return
+	}
+	if stage != "" {
+		dir := s.d.Engine.PiecesDir(t.ID)
+		err := os.MkdirAll(dir, 0o755)
+		if err == nil {
+			err = os.Rename(stage, filepath.Join(dir, engine.UserPiecesSub))
+		}
+		if err != nil {
+			os.RemoveAll(stage)
+			s.d.Engine.Cancel(r.Context(), t.ID) // le ticket n'a pas ses pièces : il est annulé, rien ne part
+			refuse("Les fichiers n'ont pas pu être enregistrés : " + err.Error() + ".")
+			return
+		}
 	}
 	s.d.Engine.Wake() // le ticket part tout seul, selon les priorités et les limites
 	http.Redirect(w, r, "/tickets/"+strconv.FormatInt(t.ID, 10), http.StatusSeeOther)

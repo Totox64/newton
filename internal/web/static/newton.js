@@ -36,7 +36,7 @@
   // Vrai si le contenu ne doit pas être remplacé maintenant : une saisie est en cours,
   // ou la page porte un message ou un formulaire refusé à garder (data-keep).
   function blocked() {
-    return document.querySelector("main").hasAttribute("data-keep") || typing();
+    return document.querySelector("main").hasAttribute("data-keep") || !!document.querySelector("dialog[open]") || typing();
   }
 
   function refresh() {
@@ -189,6 +189,130 @@
     s.sent = Date.now();
     usageSave(s);
   }
+
+  // Modale « Nouveau ticket » : <dialog> natif, ouvert par showModal() (le reste de la page devient inerte,
+  // Échap ferme). On y ajoute le retour du focus, la liste des fichiers choisis et la vérification avant envoi.
+  // Délégué au document : le contenu de la page est remplacé par la mise à jour en direct. Essayé dans Chrome.
+  function opener() { return document.getElementById("nouveau-ticket-ouvrir"); }
+
+  document.addEventListener("click", function (e) {
+    var t = e.target && e.target.closest ? e.target.closest("#nouveau-ticket-ouvrir, [data-modal-close], [data-retirer]") : null;
+    if (!t) return;
+    if (t.id === "nouveau-ticket-ouvrir") {
+      var d = document.getElementById("nouveau-ticket");
+      if (d && !d.open) d.showModal();
+    } else if (t.hasAttribute("data-modal-close")) {
+      var dlg = t.closest("dialog");
+      if (dlg) dlg.close();
+    } else {
+      var input = document.querySelector('#nouveau-ticket input[type=file]');
+      if (input) { input._chosen.splice(Number(t.getAttribute("data-retirer")), 1); applyChosen(input); }
+    }
+  });
+
+  // Fermer, c'est abandonner la saisie : la modale est vidée, sinon typing() figerait le kanban sans que rien
+  // ne le montre. form.reset() ne suffit pas : après un refus, les valeurs d'origine sont celles du refus.
+  function emptyModal(d) {
+    d.querySelectorAll("input[name=title], textarea").forEach(function (f) { f.value = f.defaultValue = ""; });
+    d.querySelectorAll("select").forEach(function (s) {
+      Array.prototype.forEach.call(s.options, function (o) { o.defaultSelected = false; });
+      s.selectedIndex = 0;
+    });
+    var input = d.querySelector("input[type=file]");
+    if (input) { input._chosen = []; applyChosen(input); }
+    d.querySelectorAll(".msg.error").forEach(function (m) { m.remove(); });
+    // Le refus abandonné ne retient plus la page (data-keep venait de lui).
+    if (d.hasAttribute("data-open")) {
+      d.removeAttribute("data-open");
+      document.querySelector("main").removeAttribute("data-keep");
+    }
+  }
+
+  // À la fermeture : la modale est vidée et le focus revient sur le bouton d'ouverture
+  // (l'événement close ne remonte pas : écoute en capture).
+  document.addEventListener("close", function (e) {
+    // L'événement arrive en différé : une modale déjà rouverte garde ce qu'on y saisit.
+    if (!e.target || e.target.id !== "nouveau-ticket" || e.target.open) return;
+    emptyModal(e.target);
+    if (opener()) opener().focus();
+  }, true);
+
+  function size(n) {
+    if (n < 1024) return n + " o";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1).replace(".", ",") + " Ko";
+    return (n / 1024 / 1024).toFixed(1).replace(".", ",") + " Mo";
+  }
+
+  // Remet dans le champ les fichiers gardés, et redessine la liste.
+  function applyChosen(input) {
+    var dt = new DataTransfer();
+    input._chosen.forEach(function (f) { dt.items.add(f); });
+    input.files = dt.files;
+    var ul = document.getElementById("pieces-choisies");
+    if (!ul) return;
+    ul.textContent = "";
+    input._chosen.forEach(function (f, i) {
+      var li = document.createElement("li");
+      var n = document.createElement("span"); n.className = "n"; n.textContent = f.name;
+      var z = document.createElement("span"); z.className = "sz"; z.textContent = size(f.size);
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "quiet"; b.textContent = "Retirer";
+      b.setAttribute("data-retirer", String(i)); b.setAttribute("aria-label", "Retirer " + f.name);
+      li.appendChild(n); li.appendChild(z); li.appendChild(b);
+      ul.appendChild(li);
+    });
+    clearClientError(input.form);
+  }
+
+  // Les choix successifs s'ajoutent : le navigateur remplace la sélection, on garde la somme.
+  document.addEventListener("change", function (e) {
+    var input = e.target;
+    if (!input || !input.matches || !input.matches("#nouveau-ticket input[type=file]")) return;
+    input._chosen = (input._chosen || []).concat(Array.prototype.slice.call(input.files));
+    applyChosen(input);
+  });
+
+  function clearClientError(form) {
+    var old = form && form.querySelector("[data-client-error]");
+    if (old) old.remove();
+  }
+
+  // Refus avant envoi : mêmes bornes que le serveur (données par data-*), qui reste seul juge.
+  // Enregistré avant l'écouteur d'usage : un envoi refusé ici ne compte aucune action.
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    var input = form && form.querySelector ? form.querySelector("input[type=file][data-max-files]") : null;
+    if (!input) return;
+    var files = Array.prototype.slice.call(input.files);
+    var max = Number(input.dataset.maxFiles), maxSize = Number(input.dataset.maxSize);
+    var exts = input.dataset.ext.split(",");
+    var seen = {}, msg = "";
+    if (files.length > max) msg = files.length + " fichiers joints : la limite est de " + max + " fichiers par ticket.";
+    files.forEach(function (f) {
+      if (msg) return;
+      var dot = f.name.lastIndexOf(".");
+      var ext = dot > 0 ? f.name.slice(dot + 1).toLowerCase() : "";
+      if (exts.indexOf(ext) < 0) msg = "Le fichier « " + f.name + " » n'est pas d'un type accepté. Types acceptés : " + exts.join(", ") + ".";
+      else if (f.size > maxSize) msg = "Le fichier « " + f.name + " » dépasse " + Math.floor(maxSize / 1024 / 1024) + " Mo, la limite par fichier.";
+      else if (seen[f.name.toLowerCase()]) msg = "Deux fichiers portent le nom « " + f.name + " ». Retire-en un avant de les joindre.";
+      seen[f.name.toLowerCase()] = true;
+    });
+    clearClientError(form);
+    if (!msg) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var p = document.createElement("p");
+    p.className = "msg error"; p.setAttribute("role", "alert"); p.setAttribute("data-client-error", "");
+    p.textContent = msg;
+    form.insertBefore(p, form.firstChild);
+    p.scrollIntoView({ block: "nearest" });
+  }, true);
+
+  // Après un envoi refusé par le serveur, la page arrive avec la modale à rouvrir.
+  (function () {
+    var d = document.querySelector("dialog[data-open]");
+    if (d && !d.open) d.showModal();
+  })();
 
   document.addEventListener("click", function (e) {
     var el = e.target && e.target.closest ? e.target.closest("a[href], button, summary, [type=submit]") : null;

@@ -144,3 +144,20 @@ func TestBuildPromptLaunchSheet(t *testing.T) {
 		t.Fatal("fiche proposée à l'Analyste")
 	}
 }
+
+func TestBuildPromptUserPieces(t *testing.T) {
+	for _, agent := range []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"} {
+		b := brief(agent)
+		b.UserPieces, b.UserPiecesDir = []string{"capture.png", "erreur.log"}, "/data/pieces/7/utilisateur"
+		p := engine.BuildPrompt(b)
+		for _, s := range []string{"Pièces jointes par l'utilisateur", "capture.png", "erreur.log", "fournis par l'utilisateur", "/data/pieces/7/utilisateur"} {
+			if !strings.Contains(p, s) {
+				t.Errorf("%s : %q absent", agent, s)
+			}
+		}
+		p = engine.BuildPrompt(brief(agent))
+		if strings.Contains(p, "Pièces jointes") || strings.Contains(p, "fournis par l'utilisateur") {
+			t.Errorf("%s : pièces fantômes", agent)
+		}
+	}
+}
