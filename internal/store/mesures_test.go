@@ -177,3 +177,108 @@ func TestRunSummaryReturnsAndQuestions(t *testing.T) {
 	}
 	_ = fmt.Sprint()
 }
+
+func TestAxisRunsPagedAndOrdered(t *testing.T) {
+	s := seedMesures(t)
+	for i := 0; i < 120; i++ {
+		s.addRun(t, 1, 1, 1, "developpeur", "opus", "done", t0.Add(time.Duration(i)*time.Minute), int64(i))
+	}
+	s.addRun(t, 2, 2, 2, "developpeur", "opus", "done", t0.Add(time.Hour), 7) // autre projet
+	to := t0.Add(24 * time.Hour)
+	lines, total, err := s.AxisRuns(AxisProject, "1", t0, to, 50, 50)
+	if err != nil || total != 120 || len(lines) != 50 {
+		t.Fatal(len(lines), total, err)
+	}
+	// Du plus récent au plus ancien : la page 2 va de la 51e à la 100e plus récente (durées 69 à 20).
+	if lines[0].DurationMS != 69 || lines[49].DurationMS != 20 {
+		t.Fatalf("%d %d", lines[0].DurationMS, lines[49].DurationMS)
+	}
+	l := lines[0]
+	if l.ProjectName != "alpha" || l.TicketID != 1 || l.TicketTitle != "T1" || l.TicketCanceled || l.Agent != "developpeur" ||
+		l.Subscription != "perso" || l.Model != "opus" || l.InputTokens != 150 || l.OutputTokens != 10 || l.CostUSD != 0.5 {
+		t.Fatalf("%+v", l)
+	}
+	if _, total, _ := s.AxisRuns(AxisSubscription, "2", t0, to, 50, 0); total != 1 {
+		t.Fatal(total)
+	}
+	if _, total, _ := s.AxisRuns(AxisAgent, "developpeur", t0, to, 50, 0); total != 121 {
+		t.Fatal(total)
+	}
+}
+
+func TestAxisRunsTicketStates(t *testing.T) {
+	s := seedMesures(t)
+	at := t0.Add(time.Hour)
+	s.addRun(t, 0, 1, 1, "eclaireur", "sonnet", "done", at, 1)
+	s.addRun(t, 2, 2, 1, "developpeur", "opus", "done", at.Add(time.Minute), 1)
+	s.mustExec(t, `UPDATE tickets SET archived = 1 WHERE id = 2`)
+	lines, _, _ := s.AxisRuns(AxisAgent, "eclaireur", t0, t0.Add(24*time.Hour), 50, 0)
+	if len(lines) != 1 || lines[0].TicketID != 0 || lines[0].ProjectID != 1 {
+		t.Fatalf("%+v", lines)
+	}
+	lines, _, _ = s.AxisRuns(AxisAgent, "developpeur", t0, t0.Add(24*time.Hour), 50, 0)
+	if lines[0].TicketID != 2 || lines[0].TicketTitle != "T2" || !lines[0].TicketCanceled {
+		t.Fatalf("%+v", lines)
+	}
+}
+
+func TestEventsPage(t *testing.T) {
+	s := seedMesures(t)
+	for i := 0; i < 120; i++ {
+		s.mustExec(t, `INSERT INTO events (at, kind, message) VALUES (?, 'echec', ?)`, utc(t0.Add(time.Duration(i)*time.Minute)), fmt.Sprint("m", i))
+	}
+	s.mustExec(t, `INSERT INTO events (at, kind, message, project_id, ticket_id, subscription_id) VALUES (?, 'relance', 'avec', 1, 1, 2)`, utc(t0.Add(500*time.Hour)))
+	s.mustExec(t, `UPDATE tickets SET archived = 1 WHERE id = 1`)
+	evs, total, err := s.EventsPage(50, 0)
+	if err != nil || total != 121 || len(evs) != 50 {
+		t.Fatal(len(evs), total, err)
+	}
+	e := evs[0]
+	if e.Kind != EventRelance || e.ProjectName != "alpha" || e.SubscriptionName != "pro" || e.TicketID != 1 || e.TicketTitle != "T1" || !e.TicketCanceled {
+		t.Fatalf("%+v", e)
+	}
+	if evs[1].Message != "m119" || evs[1].TicketID != 0 {
+		t.Fatalf("%+v", evs[1])
+	}
+	evs, _, _ = s.EventsPage(50, 100)
+	if len(evs) != 21 || evs[20].Message != "m0" {
+		t.Fatal(len(evs))
+	}
+}
+
+func TestUsageStatsAndHas(t *testing.T) {
+	s := openUsage(t)
+	if s.HasUsage() || s.HasRuns() || s.HasEvents() {
+		t.Fatal("base neuve")
+	}
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	add := func(screen, action string, clicks int) {
+		if err := s.AddUsage(Usage{At: at, Screen: screen, Action: action, Result: UsageAcceptee, Rank: 1, Clicks: clicks}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(ScreenProjets, ActOuvrirEcran, 1)
+	add(ScreenProjets, ActOuvrirEcran, 3)
+	add(ScreenProjets, ActOuvrirEcran, UsageUnknown)
+	add(ScreenMesures, ActOuvrirEcran, 2)
+	add(ScreenKanban, ActCreerTicket, UsageUnknown)
+	add(ScreenKanban, ActCreerTicket, UsageUnknown)
+	add(ScreenFiche, ActValider, 2)
+	st, err := s.UsageActionStats(at.Add(-time.Hour), at.Add(time.Hour))
+	if err != nil || len(st) != 3 {
+		t.Fatal(st, err)
+	}
+	if st[0].Name != ActOuvrirEcran || st[0].N != 4 || !st[0].Avg.Valid || st[0].Avg.Float64 != 2 {
+		t.Fatalf("%+v", st[0])
+	}
+	if st[1].Name != ActCreerTicket || st[1].N != 2 || st[1].Avg.Valid {
+		t.Fatalf("%+v", st[1])
+	}
+	sc, _ := s.UsageScreenOpens(at.Add(-time.Hour), at.Add(time.Hour))
+	if len(sc) != 2 || sc[0].Name != ScreenProjets || sc[0].N != 3 || sc[1].Name != ScreenMesures {
+		t.Fatalf("%+v", sc)
+	}
+	if !s.HasUsage() {
+		t.Fatal("HasUsage")
+	}
+}

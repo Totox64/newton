@@ -151,3 +151,103 @@ func SumRows(rows []AxisRow) AxisRow {
 	}
 	return t
 }
+
+// RunLine est une exécution de la liste d'une ligne de synthèse. Elle ne porte ni erreur, ni session, ni commande.
+// TicketID vaut 0 pour une exécution de projet (Éclaireur).
+type RunLine struct {
+	ID                        int64
+	StartedAt                 time.Time
+	ProjectID                 int64
+	ProjectName               string
+	TicketID                  int64
+	TicketTitle               string
+	TicketCanceled            bool
+	Agent, Subscription       string // l'abonnement par son nom
+	Model, Status             string
+	DurationMS                int64
+	InputTokens, OutputTokens int64 // l'entrée compte le cache
+	CostUSD                   float64
+}
+
+// AxisRuns rend une page des exécutions d'une valeur d'axe commencées entre from (compris) et to (exclu), de la plus
+// récente à la plus ancienne, et leur nombre total.
+func (s *Store) AxisRuns(axis, key string, from, to time.Time, limit, offset int) ([]RunLine, int64, error) {
+	col, ok := axisCols[axis]
+	if !ok {
+		return nil, 0, fmt.Errorf("axe inconnu : %q", axis)
+	}
+	where := `r.started_at >= ? AND r.started_at < ? AND CAST(r.` + col + ` AS TEXT) = ?`
+	args := []any{utc(from), utc(to), key}
+	var total int64
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM runs r WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.Query(`SELECT r.id, r.started_at, r.project_id, p.name, COALESCE(r.ticket_id, 0), COALESCE(t.title, ''), COALESCE(t.archived, 0),
+		r.agent, COALESCE(sb.name, ''), r.model, r.status, r.duration_ms, r.input_tokens + r.cache_read_tokens + r.cache_creation_tokens,
+		r.output_tokens, r.cost_usd
+		FROM runs r JOIN projects p ON p.id = r.project_id LEFT JOIN tickets t ON t.id = r.ticket_id
+		LEFT JOIN subscriptions sb ON sb.id = r.subscription_id
+		WHERE `+where+` ORDER BY r.started_at DESC, r.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []RunLine
+	for rows.Next() {
+		var l RunLine
+		var at string
+		if err := rows.Scan(&l.ID, &at, &l.ProjectID, &l.ProjectName, &l.TicketID, &l.TicketTitle, &l.TicketCanceled,
+			&l.Agent, &l.Subscription, &l.Model, &l.Status, &l.DurationMS, &l.InputTokens, &l.OutputTokens, &l.CostUSD); err != nil {
+			return nil, 0, err
+		}
+		l.StartedAt, _ = time.Parse(time.RFC3339, at)
+		out = append(out, l)
+	}
+	return out, total, rows.Err()
+}
+
+// EventLine est un événement du journal technique avec les noms de ce qu'il désigne.
+type EventLine struct {
+	Event
+	ProjectName, SubscriptionName, TicketTitle string
+	TicketCanceled                             bool
+}
+
+// EventsPage rend une page des événements, du plus récent au plus ancien, et leur nombre total.
+func (s *Store) EventsPage(limit, offset int) ([]EventLine, int64, error) {
+	var total int64
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM events`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.db.Query(`SELECT e.id, e.at, e.kind, e.message, COALESCE(e.project_id, 0), COALESCE(e.ticket_id, 0), COALESCE(e.run_id, 0),
+		COALESCE(e.subscription_id, 0), COALESCE(p.name, ''), COALESCE(sb.name, ''), COALESCE(t.title, ''), COALESCE(t.archived, 0)
+		FROM events e LEFT JOIN projects p ON p.id = e.project_id LEFT JOIN subscriptions sb ON sb.id = e.subscription_id
+		LEFT JOIN tickets t ON t.id = e.ticket_id ORDER BY e.at DESC, e.id DESC LIMIT ? OFFSET ?`, limit, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var out []EventLine
+	for rows.Next() {
+		var l EventLine
+		var at string
+		if err := rows.Scan(&l.ID, &at, &l.Kind, &l.Message, &l.ProjectID, &l.TicketID, &l.RunID, &l.SubscriptionID,
+			&l.ProjectName, &l.SubscriptionName, &l.TicketTitle, &l.TicketCanceled); err != nil {
+			return nil, 0, err
+		}
+		l.At, _ = time.Parse(time.RFC3339, at)
+		out = append(out, l)
+	}
+	return out, total, rows.Err()
+}
+
+func (s *Store) has(table string) bool {
+	var one int
+	return s.db.QueryRow(`SELECT 1 FROM `+table+` LIMIT 1`).Scan(&one) == nil
+}
+
+// HasRuns dit si au moins une exécution est enregistrée.
+func (s *Store) HasRuns() bool { return s.has("runs") }
+
+// HasEvents dit si le journal technique contient au moins un événement.
+func (s *Store) HasEvents() bool { return s.has("events") }
