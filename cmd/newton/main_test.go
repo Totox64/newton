@@ -204,11 +204,19 @@ func TestE2EToTermine(t *testing.T) {
 	if got := git("show", "main:livre.txt"); !strings.HasPrefix(got, "ticket 1") {
 		t.Fatal(got)
 	}
+	// Le nettoyage (branche distante, puis worktree) suit le passage à « Terminé » dans le même travail :
+	// on lui laisse quelques secondes.
+	for i := 0; ; i++ {
+		if _, err := os.Stat(filepath.Join(data, "worktrees", "boutique", "1")); err != nil {
+			break
+		}
+		if i == 100 {
+			t.Fatal("worktree resté")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if branches := git("branch", "--list", "newton/*"); branches != "" {
 		t.Fatal("branche du ticket restée sur le dépôt distant :", branches)
-	}
-	if _, err := os.Stat(filepath.Join(data, "worktrees", "boutique", "1")); err == nil {
-		t.Fatal("worktree resté")
 	}
 }
 
