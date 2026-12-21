@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"newton/internal/agents"
 	"newton/internal/gitops"
@@ -155,6 +156,7 @@ func (e *Engine) scout(ctx context.Context, p store.Project, sub store.Subscript
 	defer stopDocker()
 	spec.Env = append(spec.Env, dockerEnv...)
 	spec.Wrap = e.d.Quota.WrapAgent(slice)
+	spec.Waited = func() time.Duration { return e.measure.waited(spec.Mark) }
 	e.logErr("socket de mesure des commandes", e.ensureMeasure())
 	e.measure.register(spec.Mark, run.ID, slice, runInfo{ProjectID: p.ID, ProjectName: p.Name, Workdir: dir})
 	res, runErr := e.d.Run(ctx, spec)

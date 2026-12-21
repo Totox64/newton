@@ -84,6 +84,43 @@ func TestRunTimeout(t *testing.T) {
 	}
 }
 
+// La durée maximale glisse avec le temps d'attente dans la file de Newton : 300 ms + 400 ms d'attente = arrêt à 700 ms.
+func TestRunTimeoutSlidesWithWaited(t *testing.T) {
+	t.Setenv("FAKECLAUDE_SLEEP_MS", "5000")
+	s := spec
+	s.Binary, s.WorkDir, s.Timeout = buildFake(t), t.TempDir(), 300*time.Millisecond
+	s.Waited = func() time.Duration { return 400 * time.Millisecond }
+	start := time.Now()
+	_, err := runner.Run(context.Background(), s)
+	d := time.Since(start)
+	if !errors.Is(err, runner.ErrTimeout) || d < 650*time.Millisecond || d > 3*time.Second {
+		t.Fatal(err, d)
+	}
+}
+
+// Une attente qui grandit pendant l'exécution repousse l'échéance ; sans attente l'arrêt reste à la durée maximale.
+func TestRunTimeoutWaitedGrowsAndNilWaited(t *testing.T) {
+	t.Setenv("FAKECLAUDE_SLEEP_MS", "5000")
+	s := spec
+	s.Binary, s.WorkDir, s.Timeout = buildFake(t), t.TempDir(), 300*time.Millisecond
+	begin := time.Now()
+	s.Waited = func() time.Duration { // attend depuis 100 ms, et attend encore
+		if d := time.Since(begin) - 100*time.Millisecond; d > 0 && d < 500*time.Millisecond {
+			return d
+		}
+		return 500 * time.Millisecond
+	}
+	start := time.Now()
+	if _, err := runner.Run(context.Background(), s); !errors.Is(err, runner.ErrTimeout) || time.Since(start) < 700*time.Millisecond {
+		t.Fatal(err, time.Since(start))
+	}
+	s.Waited = nil
+	start = time.Now()
+	if _, err := runner.Run(context.Background(), s); !errors.Is(err, runner.ErrTimeout) || time.Since(start) > 280*time.Millisecond+2*time.Second {
+		t.Fatal(err, time.Since(start))
+	}
+}
+
 func TestRunMissingBinary(t *testing.T) {
 	s := spec
 	s.Binary, s.WorkDir = "/nexiste/pas", t.TempDir()
