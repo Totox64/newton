@@ -174,3 +174,105 @@ func TestResetWindows(t *testing.T) {
 		t.Fatal(five, seven)
 	}
 }
+
+var hot = func(s *store.Subscription) { s.FiveHourUtil = 0.85 }
+
+func ticketOf(id, project int64) store.Ticket {
+	return store.Ticket{ID: id, ProjectID: project, State: "idle", Step: "developpement"}
+}
+
+func TestBlockedByStrongerProject(t *testing.T) {
+	s1 := sub(1, hot)
+	subs := []store.Subscription{s1}
+	w := map[int64]map[int64]int{1: {1: 5}, 2: {1: 2}}
+	claims := Demand([]store.Ticket{ticketOf(1, 1), ticketOf(2, 2)}, nil, nil, subs, w, now)
+	if !Blocked(s1, 2, claims, now) || Blocked(s1, 5, claims, now) {
+		t.Fatalf("%+v", claims)
+	}
+	if claims[1].Project != 1 {
+		t.Fatal(claims)
+	}
+	// sous le seuil, rien n'est bloqué
+	cool := sub(1, func(s *store.Subscription) { s.FiveHourUtil = 0.79 })
+	if Blocked(cool, 2, claims, now) {
+		t.Fatal("bloqué sous le seuil")
+	}
+	// sans demande d'un projet plus fort
+	if c := Demand([]store.Ticket{ticketOf(2, 2)}, nil, nil, subs, w, now); Blocked(s1, 2, c, now) {
+		t.Fatal("bloqué sans projet plus fort")
+	}
+}
+
+func TestBlockedFallsBackToOtherSubscription(t *testing.T) {
+	subs := []store.Subscription{sub(1, hot), sub(2, nil)}
+	w := map[int64]map[int64]int{1: {1: 5}, 2: {1: 2, 2: 1}}
+	claims := Demand([]store.Ticket{ticketOf(1, 1), ticketOf(2, 2)}, nil, nil, subs, w, now)
+	if s, ok := ChooseOpen(subs, w[2], claims, now); !ok || s.ID != 2 {
+		t.Fatal(s, ok)
+	}
+	// B sans autre abonnement : rien
+	w2 := map[int64]map[int64]int{1: {1: 5}, 2: {1: 2}}
+	if _, ok := ChooseOpen(subs, w2[2], claims, now); ok {
+		t.Fatal("aurait dû attendre")
+	}
+}
+
+// Option 2 : le projet plus fort qui part ailleurs ne bloque pas.
+func TestStrongerProjectLeavingElsewhereDoesNotBlock(t *testing.T) {
+	subs := []store.Subscription{sub(1, hot), sub(2, func(s *store.Subscription) { s.FiveHourUtil = 0.1 })}
+	w := map[int64]map[int64]int{1: {1: 5, 2: 5}, 2: {1: 2}}
+	claims := Demand([]store.Ticket{ticketOf(1, 1), ticketOf(2, 2)}, nil, nil, subs, w, now)
+	if c, ok := claims[2]; !ok || c.Project != 1 {
+		t.Fatalf("%+v", claims)
+	}
+	if s, ok := ChooseOpen(subs, w[2], claims, now); !ok || s.ID != 1 {
+		t.Fatal(s, ok)
+	}
+}
+
+func TestEqualWeightsDoNotBlock(t *testing.T) {
+	s1 := sub(1, hot)
+	w := map[int64]map[int64]int{1: {1: 3}, 2: {1: 3}}
+	claims := Demand([]store.Ticket{ticketOf(1, 1), ticketOf(2, 2)}, nil, nil, []store.Subscription{s1}, w, now)
+	if Blocked(s1, 3, claims, now) {
+		t.Fatal("poids égaux")
+	}
+}
+
+func TestDemandCountsScoutAndResume(t *testing.T) {
+	s1 := sub(1, hot)
+	subs := []store.Subscription{s1, sub(2, nil)}
+	w := map[int64]map[int64]int{1: {1: 5, 2: 5}, 2: {1: 2}}
+	// Éclaireur : le projet 1 prendrait S2 (moins consommé) : pas de demande sur S1
+	if c := Demand(nil, nil, []int64{1}, subs, w, now); c[1].Weight != 0 || c[2].Project != 1 {
+		t.Fatalf("%+v", c)
+	}
+	// session coupée sur S1 : demande sur S1 malgré S2
+	last := map[int64]store.Run{1: {Status: "quota", Agent: "analyste", SessionID: "s", SubscriptionID: 1}}
+	tk := ticketOf(1, 1)
+	tk.Agent = "analyste"
+	if c := Demand([]store.Ticket{tk}, last, nil, subs, w, now); c[1].Project != 1 || c[1].Weight != 5 {
+		t.Fatalf("%+v", c)
+	}
+	// projet seul sur S1 : l'Éclaireur compte
+	w1 := map[int64]map[int64]int{1: {1: 5}}
+	if c := Demand(nil, nil, []int64{1}, subs, w1, now); c[1].Weight != 5 {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestChooseOpenEqualsChooseBelowThreshold(t *testing.T) {
+	subs := []store.Subscription{
+		sub(1, func(s *store.Subscription) { s.FiveHourUtil = 0.5 }),
+		sub(2, func(s *store.Subscription) { s.FiveHourUtil = 0.2 }),
+		sub(3, func(s *store.Subscription) { s.SevenDayUtil = 0.79 }),
+	}
+	for _, w := range []map[int64]int{{1: 5, 2: 5, 3: 1}, {1: 1, 2: 2, 3: 3}, {1: 0, 2: 0, 3: 1}, {}} {
+		claims := Claims{1: {Project: 9, Weight: 5}, 2: {Project: 9, Weight: 5}, 3: {Project: 9, Weight: 5}}
+		a, aok := Choose(subs, w, now)
+		b, bok := ChooseOpen(subs, w, claims, now)
+		if a.ID != b.ID || aok != bok {
+			t.Fatal(w, a, b)
+		}
+	}
+}

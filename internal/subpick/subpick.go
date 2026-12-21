@@ -77,10 +77,20 @@ func Elapsed(sub store.Subscription, now time.Time) (five, seven bool) {
 // Choose choisit l'abonnement utilisable de plus gros poids ; à égalité, celui dont le taux de la fenêtre de
 // 5 heures est le plus bas, puis celui de 7 jours, puis le plus ancien.
 func Choose(subs []store.Subscription, weights map[int64]int, now time.Time) (store.Subscription, bool) {
+	return choose(subs, weights, now, nil)
+}
+
+// ChooseOpen est Choose en sautant les abonnements bloqués par l'arbitrage de rareté : le projet se replie sur un autre
+// abonnement autorisé, ou n'en trouve pas et attend. Sous le seuil, aucun abonnement n'est bloqué et le résultat est celui de Choose.
+func ChooseOpen(subs []store.Subscription, weights map[int64]int, claims Claims, now time.Time) (store.Subscription, bool) {
+	return choose(subs, weights, now, func(s store.Subscription) bool { return Blocked(s, weights[s.ID], claims, now) })
+}
+
+func choose(subs []store.Subscription, weights map[int64]int, now time.Time, skip func(store.Subscription) bool) (store.Subscription, bool) {
 	var best store.Subscription
 	found := false
 	for _, s := range subs {
-		if !Usable(s, weights[s.ID], now) {
+		if !Usable(s, weights[s.ID], now) || (skip != nil && skip(s)) {
 			continue
 		}
 		if !found || better(s, best, weights, now) {
@@ -152,4 +162,50 @@ func ResumeOn(last store.Run, agent string, subs []store.Subscription, weights m
 		}
 	}
 	return store.Subscription{}, false, false
+}
+
+// Claim est la demande la plus forte sur un abonnement : un projet et son poids dessus.
+type Claim struct {
+	Project int64
+	Weight  int
+}
+
+// Claims donne, par abonnement, le plus gros poids parmi les projets dont le prochain lancement irait dessus.
+type Claims map[int64]Claim
+
+// Add note la demande d'un projet sur un abonnement. À poids égal, le projet de plus petit numéro est gardé, pour un résultat stable.
+func (c Claims) Add(subID, project int64, weight int) {
+	if cur, ok := c[subID]; !ok || weight > cur.Weight || (weight == cur.Weight && project < cur.Project) {
+		c[subID] = Claim{Project: project, Weight: weight}
+	}
+}
+
+// Demand calcule la demande de chaque abonnement. Un projet ne demande que l'abonnement qu'il prendrait pour son prochain
+// lancement (règle de Choose, sans arbitrage) : pour une session coupée par le quota, celui où elle doit reprendre.
+// pending est le travail en attente des tickets, lastRuns leurs dernières exécutions, scoutProjects les projets dont l'Éclaireur est à lancer.
+func Demand(pending []store.Ticket, lastRuns map[int64]store.Run, scoutProjects []int64, subs []store.Subscription, weights map[int64]map[int64]int, now time.Time) Claims {
+	claims := Claims{}
+	for _, t := range pending {
+		w := weights[t.ProjectID]
+		if last, found := lastRuns[t.ID]; found {
+			if s, _, ok := ResumeOn(last, t.Agent, subs, w, now); ok {
+				claims.Add(s.ID, t.ProjectID, w[s.ID])
+				continue
+			}
+		}
+		if s, ok := Choose(subs, w, now); ok {
+			claims.Add(s.ID, t.ProjectID, w[s.ID])
+		}
+	}
+	for _, id := range scoutProjects {
+		if s, ok := Choose(subs, weights[id], now); ok {
+			claims.Add(s.ID, id, weights[id][s.ID])
+		}
+	}
+	return claims
+}
+
+// Blocked dit si l'abonnement, en rareté, est réservé par un projet de poids strictement supérieur à weight.
+func Blocked(sub store.Subscription, weight int, claims Claims, now time.Time) bool {
+	return Scarce(sub, now).Any() && claims[sub.ID].Weight > weight
 }
