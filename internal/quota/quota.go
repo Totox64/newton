@@ -394,7 +394,7 @@ func (g *Group) Join(pid int) error {
 }
 
 // groupPoll est l'intervalle entre deux lectures de cgroup.events.
-const groupPoll = 100 * time.Millisecond
+const groupPoll = 50 * time.Millisecond
 
 func populated(events string) bool {
 	for _, line := range strings.Split(events, "\n") {

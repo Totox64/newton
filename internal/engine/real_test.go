@@ -52,7 +52,7 @@ func realBench(t *testing.T, script string) *bench {
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scen)
 	b.quota = m
 	d := b.deps()
-	d.Run, d.ClaudeBin = runner.Run, bin
+	d.Run, d.ClaudeBin, d.Self = runner.Run, bin, newton(t)
 	b.e = engine.New(d)
 	if err := b.e.Recover(); err != nil {
 		t.Fatal(err)
@@ -227,5 +227,70 @@ func TestRealCapDockerContainerKilledByMemoryCap(t *testing.T) {
 	}
 	if n := m.FinishRun(slice); n < 1 {
 		t.Fatalf("oom_kill = %d pour la slice %s", n, slice)
+	}
+}
+
+// agentScriptFor rend un script de faux CLI qui passe la commande par le hook puis exécute la commande réécrite,
+// comme le fait le vrai CLI.
+func agentScriptFor(t *testing.T, b *bench, command string) string {
+	t.Helper()
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq absent : le script du faux CLI en a besoin")
+	}
+	in, _ := json.Marshal(map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": command}})
+	file := filepath.Join(t.TempDir(), "in.json")
+	os.WriteFile(file, in, 0o600)
+	return "out=$('" + newton(t) + "' hook '" + b.e.MeasureSockForTest() + "' <'" + file + "')\n" +
+		"cmd=$(printf '%s' \"$out\" | jq -r .hookSpecificOutput.updatedInput.command)\n" +
+		// Le vrai CLI survit à sa dernière commande (il répond encore au modèle) ; le faux le fait ici.
+		"sh -c \"$cmd\"\nsleep 1\n"
+}
+
+// Critères 11, 12, 18 : sous le plafond réel, la commande de l'agent est mesurée dans son sous-groupe : pic de RAM,
+// temps CPU et aucun arrêt forcé.
+func TestRealCapCommandIsMeasured(t *testing.T) {
+	cmd := `head -c 70m /dev/zero | tr '\0' a | tail -n 1 | wc -c >/dev/null`
+	b := realBench(t, "")
+	script := agentScriptFor(t, b, cmd)
+	os.WriteFile(filepath.Join(os.Getenv("FAKECLAUDE_SCRIPT_DIR"), "analyste.sh"), []byte(script), 0o644)
+	b.ticket(t, "feature", "Filtre")
+	b.e.Tick(context.Background())
+	b.e.Wait()
+	got := waitMeasures(t, b.s, 1, 1)
+	m := got[0]
+	if m.Command != cmd || m.TicketID != 1 {
+		t.Fatalf("%+v", m)
+	}
+	if m.PeakBytes == nil || *m.PeakBytes < 60<<20 || m.CPUMS == nil || *m.CPUMS <= 0 || m.OOMKills == nil || *m.OOMKills != 0 {
+		var peak, cpu int64 = -1, -1
+		oom := -1
+		if m.PeakBytes != nil {
+			peak = *m.PeakBytes
+		}
+		if m.CPUMS != nil {
+			cpu = *m.CPUMS
+		}
+		if m.OOMKills != nil {
+			oom = *m.OOMKills
+		}
+		t.Fatalf("pic=%d cpu=%d oom=%d (-1 : inconnu)", peak, cpu, oom)
+	}
+}
+
+// Critère 14 : une commande tuée par le plafond a une mesure avec au moins un arrêt forcé, et l'exécution le compte.
+func TestRealCapCommandKilledIsMeasured(t *testing.T) {
+	cmd := `head -c 600m /dev/zero | tr '\0' a | tail -n 1 | wc -c >/dev/null`
+	b := realBench(t, "")
+	script := agentScriptFor(t, b, cmd)
+	os.WriteFile(filepath.Join(os.Getenv("FAKECLAUDE_SCRIPT_DIR"), "analyste.sh"), []byte(script), 0o644)
+	b.ticket(t, "feature", "Filtre")
+	b.e.Tick(context.Background())
+	b.e.Wait()
+	m := waitMeasures(t, b.s, 1, 1)[0]
+	if m.OOMKills == nil || *m.OOMKills < 1 {
+		t.Fatalf("%+v oom=%v", m, m.OOMKills)
+	}
+	if r, _ := b.s.Run(1); r.OOMKills < 1 {
+		t.Fatalf("%+v", r)
 	}
 }
