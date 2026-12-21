@@ -13,8 +13,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"newton/internal/actweight"
-	"newton/internal/engine"
 	"newton/internal/store"
 	"newton/internal/subpick"
 )
@@ -286,8 +284,6 @@ type boardData struct {
 	WeightsOpen bool        // le panneau reste ouvert (message ou refus)
 	WeightsSum  string      // résumé du panneau fermé : « perso 3, pro 5 »
 
-	Actions        []actweight.Action // actions connues du projet, poids calculé avec la part de machine réglée
-	ActionsHistory int                // nombre de mesures gardées par action (« n / 10 »)
 }
 
 // weightRow est une ligne du panneau des poids : un abonnement, son état pour ce projet et son poids.
@@ -379,12 +375,6 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		sum = append(sum, r.Sub.Name+" "+strconv.Itoa(wc.weights[p.ID][r.Sub.ID]))
 	}
 	data.WeightsSum = strings.Join(sum, ", ")
-	data.Actions, err = s.projectActions(p)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	data.ActionsHistory = actweight.History
 	data.Path = "/projets/" + strconv.FormatInt(p.ID, 10)
 	if len(scoutRuns) > 0 {
 		names, err := s.subNames()
@@ -410,11 +400,6 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		data.Columns = append(data.Columns, col)
 	}
 	s.render(w, status, "kanban", data)
-}
-
-// projectActions calcule les actions d'un projet (règle unique, dans le moteur).
-func (s *server) projectActions(p store.Project) ([]actweight.Action, error) {
-	return engine.ProjectActions(s.d.Store, s.d.DataDir, s.d.Engine.QuotaStatus(), p)
 }
 
 // loadProject renvoie le projet désigné par la requête.

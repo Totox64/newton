@@ -6,22 +6,13 @@ import (
 	"testing"
 	"time"
 
+	"newton/internal/actweight"
+	"newton/internal/engine"
 	"newton/internal/store"
 )
 
-// actionsSection rend la section « Actions connues » d'une page projet.
-func actionsSection(t *testing.T, body string) string {
-	t.Helper()
-	i := strings.Index(body, `id="actions-connues"`)
-	if i < 0 {
-		t.Fatal("section absente")
-	}
-	j := strings.Index(body[i:], "</section>")
-	return body[i : i+j]
-}
-
 func TestActionsSection(t *testing.T) {
-	h, s, fe, _ := app(t)
+	h, s, fe, data := app(t)
 	fe.qs = capped() // 8 cœurs, 16 Go ; part 50 % : 4 cœurs, 8 Go
 	pa, _ := s.CreateProject("a", "u", "main")
 	pb, _ := s.CreateProject("b", "u", "main")
@@ -52,41 +43,59 @@ func TestActionsSection(t *testing.T) {
 	add(rb.ID, "go test ./...", ip(1<<30)) // même commande dans B : ses propres chiffres
 	add(rc.ID, "ls -la", ip(1<<20))
 
-	a := actionsSection(t, do(h, "GET", "/projets/1", nil).Body.String())
-	for _, want := range []string{"<code>go test ./...</code>", `w w5">5<`, "2 / 10", "trop lourde", "<code>docker compose up -d</code>", "3 ?", "0 / 10", "pas encore appris"} {
-		if !strings.Contains(a, want) {
-			t.Errorf("A : manque %q dans %s", want, a)
+	acts := func(p store.Project) map[string]actweight.Action {
+		l, err := engine.ProjectActions(s, data, capped(), p)
+		if err != nil {
+			t.Fatal(err)
 		}
+		m := map[string]actweight.Action{}
+		for _, a := range l {
+			m[a.Command] = a
+		}
+		return m
 	}
-	if strings.Contains(a, "<td><code>git status") || strings.Contains(a, "Aucune action connue") {
-		t.Errorf("A : %s", a)
+
+	// Le calcul des actions du projet A reste correct.
+	a := acts(pa)
+	if g := a["go test ./..."]; g.Weight != 5 || g.Samples != 2 || !g.Heavy {
+		t.Errorf("A go test : %+v", g)
 	}
-	b := actionsSection(t, do(h, "GET", "/projets/2", nil).Body.String())
-	if !strings.Contains(b, `w w2">2<`) || !strings.Contains(b, "1 / 10") || strings.Contains(b, "trop lourde") {
-		t.Errorf("B : %s", b)
+	if d := a["docker compose up -d"]; d.Weight != 3 || d.Learned() || d.Samples != 0 {
+		t.Errorf("A docker : %+v", d)
 	}
-	// Projet avec seulement une commande non pesée, et projet sans mesure : message, pas de tableau.
+	if _, ok := a["git status"]; ok {
+		t.Error("A : git status ne doit pas être une action pesée")
+	}
+
+	// Critères 1 et 2 : plus de section « Actions connues » sur la page projet.
 	s.CreateProject("d", "u", "main")
-	for _, id := range []string{"3", "4"} {
-		c := actionsSection(t, do(h, "GET", "/projets/"+id, nil).Body.String())
-		if !strings.Contains(c, "Aucune action connue") || strings.Contains(c, "<table") {
-			t.Errorf("projet %s : %s", id, c)
+	for _, id := range []string{"1", "3", "4"} {
+		rec := do(h, "GET", "/projets/"+id, nil)
+		if rec.Code != 200 {
+			t.Fatal(id, rec.Code)
+		}
+		for _, no := range []string{`id="actions-connues"`, "Actions connues", "Aucune action connue", "actions-table"} {
+			if strings.Contains(rec.Body.String(), no) {
+				t.Errorf("projet %s : %q ne doit plus apparaître", id, no)
+			}
 		}
 	}
 
-	// Critère 6 : la commande non pesée reste sur la fiche du ticket.
+	// Critère 4 : la commande non pesée reste sur la fiche du ticket.
 	if fiche := do(h, "GET", "/tickets/1", nil).Body.String(); !strings.Contains(fiche, "git status") || !strings.Contains(fiche, "Mesures des commandes") {
 		t.Error("fiche : mesure non pesée disparue")
 	}
 
 	// Critère 18 : une part de RAM plus petite fait monter le poids, sans nouvelle mesure.
+	if g := acts(pb)["go test ./..."]; g.Weight != 2 || g.Samples != 1 || !g.Learned() {
+		t.Errorf("B avant : %+v", g)
+	}
 	// Le faux moteur n'enregistre pas la part : on l'enregistre comme le fait le vrai.
 	if rec := do(h, "POST", "/reglages/part-machine", url.Values{"cpu": {"50"}, "ram": {"20"}}); rec.Code >= 400 {
 		t.Fatal(rec.Code, rec.Body.String())
 	}
 	s.SetMachineShare(50, 20) // 1 Go sur 3,2 Go = 31 % : tranche 4
-	after := actionsSection(t, do(h, "GET", "/projets/2", nil).Body.String())
-	if !strings.Contains(after, `w w4">4<`) || !strings.Contains(after, "1 / 10") {
-		t.Errorf("après : %s", after)
+	if g := acts(pb)["go test ./..."]; g.Weight != 4 || g.Samples != 1 {
+		t.Errorf("B après : %+v", g)
 	}
 }
