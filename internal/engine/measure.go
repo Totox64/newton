@@ -91,9 +91,13 @@ type waiter struct {
 	ready   chan struct{} // fermé quand la décision est prise
 	token   string        // "" : la commande ne passe pas (exécution arrêtée)
 	forced  bool
+	// background : commande lancée avec run_in_background, l'agent n'attend pas sa fin : elle fait la queue
+	// comme les autres mais ne tient pas de points une fois passée.
+	background bool
 }
 
-// cmdState est une commande pesée qui a passé : ses points sont comptés jusqu'à release.
+// cmdState est une commande pesée attendue par l'agent qui a passé : ses points sont comptés jusqu'à release (fin
+// de son shell). Une commande run_in_background n'en a pas.
 type cmdState struct {
 	mark    string
 	weight  int
@@ -264,19 +268,25 @@ func (m *measurer) admitLocked(agents int) {
 	if len(m.queue) == 0 {
 		return
 	}
-	for _, c := range workflow.Admit(m.queueCmds(), agents, m.pointsLocked(), m.served) {
-		i := -1
-		for j, w := range m.queue {
-			if w.cmd.Seq == c.Seq {
-				i = j
+	// Une commande d'arrière-plan admise ne tient pas de points, mais Admit les a comptés pour les suivantes du
+	// même passage : on recommence tant qu'il en est passé une.
+	for again := true; again && len(m.queue) > 0; {
+		again = false
+		for _, c := range workflow.Admit(m.queueCmds(), agents, m.pointsLocked(), m.served) {
+			i := -1
+			for j, w := range m.queue {
+				if w.cmd.Seq == c.Seq {
+					i = j
+				}
 			}
+			if i < 0 {
+				continue
+			}
+			w := m.queue[i]
+			m.queue = append(m.queue[:i], m.queue[i+1:]...)
+			m.pass(w, false)
+			again = again || w.background
 		}
-		if i < 0 {
-			continue
-		}
-		w := m.queue[i]
-		m.queue = append(m.queue[:i], m.queue[i+1:]...)
-		m.pass(w, false)
 	}
 }
 
@@ -284,7 +294,9 @@ func (m *measurer) admitLocked(agents int) {
 func (m *measurer) pass(w *waiter, forced bool) {
 	tok := newToken()
 	m.pending[tok] = pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds()}
-	m.counted[tok] = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
+	if !w.background {
+		m.counted[tok] = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
+	}
 	if !forced {
 		m.stamp++
 		m.served[w.cmd.ProjectID] = m.stamp
@@ -369,7 +381,7 @@ func (m *measurer) Hook(ctx context.Context, marker, command string, background 
 	w := &waiter{
 		cmd: workflow.Cmd{Seq: m.seq, Weight: weight, Scout: run.info.TicketID == 0, Step: run.info.Step, Kind: run.info.Kind,
 			ProjectID: run.info.ProjectID, Position: run.info.Position, TicketID: run.info.TicketID},
-		run: run, command: command, since: time.Now(), ready: make(chan struct{}),
+		run: run, command: command, since: time.Now(), ready: make(chan struct{}), background: background,
 	}
 	m.queue = append(m.queue, w)
 	if run.wait.waiting == 0 {
@@ -437,7 +449,8 @@ func (m *measurer) abandon(w *waiter) string {
 	return ""
 }
 
-// Start : la commande démarre dans le shell pid. Le shell est placé dans le sous-groupe de la commande avant de
+// Start : la commande démarre dans le shell pid. Les points sont rendus à la fin du shell ; la mesure attend le
+// sous-groupe vide. Le shell est placé dans le sous-groupe de la commande avant de
 // rendre la main, puis la mesure se poursuit seule. Un jeton inconnu ou déjà démarré est ignoré.
 func (m *measurer) Start(token string, pid int) {
 	m.mu.Lock()

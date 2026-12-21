@@ -174,3 +174,121 @@ func TestQuotaMeasureWaitsEmptyGroup(t *testing.T) {
 		t.Fatalf("durée %d ms, groupe vide après au moins %d ms", m.DurationMS, want)
 	}
 }
+
+// Critère 5 : une commande en arrière-plan attend son tour comme les autres.
+func TestBackgroundWaitsItsTurn(t *testing.T) {
+	var b *bench
+	var order []string
+	var passedAfter atomic.Bool
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if ticketOfSpec(sp) != 1 || len(order) > 0 {
+			return
+		}
+		order = append(order, "x")
+		a := h.run("sleep 1 #w7") // 1 agent + 7
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if upd := h.hookBg("sleep 0 #w3"); upd != "" { // 8 + 3 > 10
+				passedAfter.Store(a.ProcessState != nil)
+				runShell(t, upd)
+			}
+		}()
+		waitFor(t, "arrière-plan en file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
+		if q := b.e.SchedForTest().Queue[0]; q.Weight != 3 {
+			t.Errorf("file : %+v", q)
+		}
+		a.Wait()
+		<-done
+	})
+	b.ticket(t, "feature", "A")
+	b.drain()
+	if !passedAfter.Load() {
+		t.Fatal("la commande en arrière-plan a passé avant la fin de la première")
+	}
+}
+
+// Critère 6 : une fois passée, une commande en arrière-plan ne tient aucun point ; la suivante passe.
+func TestBackgroundHoldsNoPoints(t *testing.T) {
+	var b *bench
+	var ok, nextOK atomic.Bool
+	var once atomic.Bool
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if once.Swap(true) {
+			return
+		}
+		upd := h.hookBg("sleep 1 #w3")
+		if upd == "" {
+			return
+		}
+		c := exec.Command("sh", "-c", upd)
+		c.Start()
+		defer c.Wait()
+		waitFor(t, "arrière-plan lancée", func() bool { return len(b.e.SchedForTest().Queue) == 0 })
+		time.Sleep(200 * time.Millisecond)
+		s := b.e.SchedForTest()
+		ok.Store(s.Used == 1 && len(s.Running) == 0)
+		if h.hook("true #w9") != "" { // 1 + 9 : ne passerait pas si la précédente comptait
+			nextOK.Store(c.ProcessState == nil)
+		}
+	})
+	b.ticket(t, "feature", "A")
+	b.drain()
+	if !ok.Load() || !nextOK.Load() {
+		t.Fatalf("points libres %v, suivante passée pendant l'arrière-plan %v", ok.Load(), nextOK.Load())
+	}
+}
+
+// Une commande en arrière-plan admise ne retient pas celles qui la suivent dans le même passage.
+func TestBackgroundDoesNotBlockSameBatch(t *testing.T) {
+	var b *bench
+	var once atomic.Bool
+	var both atomic.Bool
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if once.Swap(true) {
+			return
+		}
+		a := h.run("sleep 1 #w9") // 1 + 9 = 10 : plein
+		var got atomic.Int32
+		go func() {
+			if h.hookBg("true #w3") != "" {
+				got.Add(1)
+			}
+		}()
+		waitFor(t, "arrière-plan en file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
+		go func() {
+			if h.hook("true #w8") != "" {
+				got.Add(1)
+			}
+		}()
+		waitFor(t, "deux en file", func() bool { return len(b.e.SchedForTest().Queue) == 2 })
+		a.Wait()
+		waitFor(t, "les deux passent", func() bool { return got.Load() == 2 })
+		both.Store(true)
+	})
+	b.ticket(t, "feature", "A")
+	b.drain()
+	if !both.Load() {
+		t.Fatal("la seconde commande est restée bloquée")
+	}
+}
+
+// Critère 7 : une commande en arrière-plan est mesurée comme les autres.
+func TestBackgroundMeasured(t *testing.T) {
+	var once atomic.Bool
+	b := scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if once.Swap(true) {
+			return
+		}
+		if upd := h.hookBg("sleep 0.3 #w3"); upd != "" {
+			runShell(t, upd)
+		}
+	})
+	b.ticket(t, "feature", "A")
+	b.drain()
+	runs, _ := b.s.RunsByTicket(1)
+	m := waitMeasures(t, b.s, runs[0].ID, 1)[0]
+	if m.Weight == nil || *m.Weight != 3 || m.WaitMS == nil || m.DurationMS < 250 {
+		t.Fatalf("%+v", m)
+	}
+}
