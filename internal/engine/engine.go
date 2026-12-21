@@ -69,9 +69,8 @@ type Engine struct {
 	instance  string // jeton de l'instance, préfixe des marqueurs d'exécution
 	ownRunDir bool   // le dossier des sockets est propre à l'instance : supprimé à l'arrêt
 
-	settingsOnce sync.Once // fichier de réglages des agents, écrit une fois
+	settingsMu   sync.Mutex // fichier de réglages des agents, écrit une fois (réessayé après une erreur)
 	settingsPath string
-	settingsErr  error
 
 	scouting   map[int64]bool // Éclaireurs en cours, par projet
 	scoutTries map[int64]int  // relances de l'Éclaireur, par projet

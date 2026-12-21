@@ -50,3 +50,6 @@ func (e *Engine) HeldPortsForTest() int {
 	defer e.portMu.Unlock()
 	return len(e.heldPorts)
 }
+
+// SettingsFileForTest expose settingsFile aux tests externes.
+func (e *Engine) SettingsFileForTest() (string, error) { return e.settingsFile() }
