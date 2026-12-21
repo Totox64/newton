@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -16,6 +17,8 @@ const (
 	maxPollErrors = 10
 	// cleanupRetry : délai entre deux tentatives de nettoyage d'un ticket annulé ou terminé.
 	cleanupRetry = 10 * time.Minute
+	// maxCleanupTries : essais du nettoyage distant (PR, branche distante) avant d'abandonner.
+	maxCleanupTries = 6
 )
 
 func (e *Engine) forgeOf(p store.Project) forge.Forge { return e.d.Forge(p.RemoteURL) }
@@ -403,55 +406,85 @@ func (e *Engine) merge(ctx context.Context, p store.Project, t store.Ticket, s f
 	e.finish(ctx, p, t)
 }
 
-// finish termine un ticket dont la PR est fusionnée, après avoir nettoyé son espace de travail.
+// finish termine un ticket dont la PR est fusionnée, puis nettoie son espace de travail.
 // Un nettoyage raté laisse la branche notée sur le ticket : il sera retenté plus tard.
 func (e *Engine) finish(ctx context.Context, p store.Project, t store.Ticket) {
-	err := e.dropBranch(ctx, p, t)
-	e.logErr("nettoyage après fusion", err)
 	e.setTicket(t.ID, func(x store.Ticket) (store.Ticket, bool) {
 		branch := x.Branch
 		x = workflow.Merged(x)
-		if err != nil {
-			x.Branch = branch
-		}
+		x.Branch = branch
 		return x, true
 	})
+	t.Step = "termine"
+	e.logErr("nettoyage après fusion", e.cleanup(ctx, p, t))
 }
 
-// cleanup ferme la PR encore ouverte d'un ticket annulé, puis supprime sa branche distante, son worktree et
-// sa branche locale. Chaque étape est sans effet si elle a déjà été faite ; la première ratée arrête la suite.
+// cleanup nettoie un ticket annulé ou terminé en deux parties indépendantes : la partie distante (fermer la PR
+// encore ouverte, supprimer la branche distante), tentée maxCleanupTries fois au plus, puis la partie locale
+// (worktree et branche locale), toujours tentée. La branche reste notée sur le ticket tant que tout n'est pas
+// fait : c'est ce qui fait retenter. Après maxCleanupTries échecs distants, Newton abandonne la partie distante.
 func (e *Engine) cleanup(ctx context.Context, p store.Project, t store.Ticket) error {
 	if t.Branch == "" {
+		e.forget(t.ID)
 		return nil
 	}
-	if t.PRNumber != 0 && t.Step != "termine" {
-		f, repo := e.forgeOf(p), e.repoDir(p)
-		s, err := f.Status(ctx, repo, prOf(t), t.Branch, p.DefaultBranch)
-		if err != nil {
-			return fmt.Errorf("état de la PR #%d : %w", t.PRNumber, err)
-		}
-		if s.State == "OPEN" {
-			if err := f.Close(ctx, repo, prOf(t)); err != nil {
-				return fmt.Errorf("fermeture de la PR #%d : %w", t.PRNumber, err)
-			}
-		}
+	var remoteErr error
+	tried := t.CleanupTries < maxCleanupTries
+	if tried {
+		remoteErr = e.cleanRemote(ctx, p, t)
 	}
-	return e.dropBranch(ctx, p, t)
+	if ctx.Err() != nil {
+		return ctx.Err() // Newton s'arrête : rien n'est compté, le nettoyage reprendra au redémarrage
+	}
+	unlock := e.lockRepo(p)
+	localErr := e.removeWorkspace(p, t)
+	unlock()
+	if localErr != nil {
+		localErr = fmt.Errorf("suppression du worktree : %w", localErr)
+	}
+	failedRemote := tried && remoteErr != nil
+	giveUp := localErr == nil && (!tried || (failedRemote && t.CleanupTries+1 >= maxCleanupTries))
+	_, err := e.d.Store.UpdateTicket(t.ID, func(x *store.Ticket) {
+		if failedRemote {
+			x.CleanupTries++
+		}
+		if localErr == nil && (giveUp || remoteErr == nil) {
+			x.Branch = ""
+		}
+	})
+	if giveUp {
+		e.d.Log.Warn("Newton abandonne le nettoyage distant et n'essaie plus : la PR et la branche distante "+
+			"restent peut-être sur GitHub", "ticket", t.ID, "pr", t.PRNumber, "branche", t.Branch, "erreur", remoteErr)
+	}
+	if localErr == nil && (giveUp || remoteErr == nil) {
+		e.forget(t.ID)
+	}
+	return errors.Join(remoteErr, localErr, err)
 }
 
-// dropBranch supprime la branche distante, le worktree et la branche locale d'un ticket, puis l'oublie.
-func (e *Engine) dropBranch(ctx context.Context, p store.Project, t store.Ticket) error {
-	if t.Branch == "" {
-		return nil
+// cleanRemote ferme la PR encore ouverte d'un ticket annulé, puis supprime sa branche distante. La première
+// étape ratée arrête la suite ; chaque étape est sans effet si elle a déjà été faite.
+func (e *Engine) cleanRemote(ctx context.Context, p store.Project, t store.Ticket) error {
+	if t.PRNumber != 0 && t.Step != "termine" {
+		f, repo := e.forgeOf(p), e.repoDir(p)
+		unlock := e.lockForge(p)
+		state, err := f.PRState(ctx, repo, prOf(t))
+		if err != nil {
+			unlock()
+			return fmt.Errorf("état de la PR #%d : %w", t.PRNumber, err)
+		}
+		if state == "OPEN" {
+			err = f.Close(ctx, repo, prOf(t))
+		}
+		unlock()
+		if err != nil {
+			return fmt.Errorf("fermeture de la PR #%d : %w", t.PRNumber, err)
+		}
 	}
 	unlock := e.lockRepo(p)
 	defer unlock()
 	if err := gitops.DeleteRemoteBranch(ctx, e.repoDir(p), t.Branch); err != nil {
 		return fmt.Errorf("suppression de la branche distante : %w", err)
 	}
-	if err := e.removeWorkspace(p, t); err != nil {
-		return fmt.Errorf("suppression du worktree : %w", err)
-	}
-	_, err := e.d.Store.UpdateTicket(t.ID, func(x *store.Ticket) { x.Branch = "" })
-	return err
+	return nil
 }

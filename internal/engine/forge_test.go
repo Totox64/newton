@@ -24,6 +24,8 @@ type fakeForge struct {
 	stateErr  error // erreur de PRState
 	blockPR   int   // non nul : Status de cette PR attend blockCh ou l'annulation du contexte
 	blockCh   chan struct{}
+	stateCh   chan struct{} // non nil : PRState attend sa fermeture ou l'annulation du contexte
+	closeCh   chan struct{} // idem pour Close
 	mergeErr  error
 	logsBlock chan struct{} // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
 	calls     []string
@@ -131,17 +133,37 @@ func (f *fakeForge) Merge(_ context.Context, _ string, pr forge.PR, _, _, method
 	return f.mergeErr
 }
 
-func (f *fakeForge) Close(_ context.Context, _ string, pr forge.PR) error {
+func (f *fakeForge) Close(ctx context.Context, _ string, pr forge.PR) error {
+	f.mu.Lock()
+	ch := f.closeCh
+	f.mu.Unlock()
+	if ch != nil {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("Close %d", pr.Number)
 	return f.closeErr
 }
 
-func (f *fakeForge) PRState(_ context.Context, _ string, pr forge.PR) (string, error) {
+func (f *fakeForge) PRState(ctx context.Context, _ string, pr forge.PR) (string, error) {
+	f.mu.Lock()
+	f.record("PRState %d", pr.Number)
+	ch := f.stateCh
+	f.mu.Unlock()
+	if ch != nil {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("PRState %d", pr.Number)
 	if f.stateErr != nil {
 		return "", f.stateErr
 	}

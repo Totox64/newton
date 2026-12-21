@@ -1,13 +1,16 @@
 package engine_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -354,6 +357,7 @@ func TestCancelClosesPR(t *testing.T) {
 	if err := b.e.Cancel(context.Background(), tk.ID); err != nil {
 		t.Fatal(err)
 	}
+	b.drain() // le nettoyage se fait en tâche de fond
 	got, _ := b.s.Ticket(tk.ID)
 	if b.ff.count("Close 1") != 1 || got.Branch != "" || remoteHas(t, b, tk.Branch) || exists(filepath.Join(b.data, "worktrees", "boutique", "1")) {
 		t.Fatalf("%+v %v", got, b.ff.calls)
@@ -365,9 +369,10 @@ func TestCancelCleanupRetried(t *testing.T) {
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
 	b.ff.closeErr = errors.New("gh pr close : réseau coupé")
-	if err := b.e.Cancel(context.Background(), tk.ID); err == nil {
-		t.Fatal("erreur de nettoyage non signalée")
+	if err := b.e.Cancel(context.Background(), tk.ID); err != nil {
+		t.Fatal(err)
 	}
+	b.drain()
 	if got, _ := b.s.Ticket(tk.ID); got.Branch == "" || !got.Archived {
 		t.Fatalf("%+v", got)
 	}
@@ -637,5 +642,145 @@ func TestSlowForgeDoesNotHoldCloneLock(t *testing.T) {
 	b.e.Wait()
 	if got.State != "ci" {
 		t.Fatalf("l'intégration du ticket B attend l'appel gh du ticket A : %+v", got)
+	}
+}
+
+// logBuffer est un tampon de journal sûr entre goroutines.
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// Quand la partie distante échoue, le worktree et la branche locale sont quand même supprimés.
+func TestCleanupLocalPartDespiteRemoteFailure(t *testing.T) {
+	for name, set := range map[string]func(*fakeForge){
+		"état illisible":  func(f *fakeForge) { f.stateErr = errors.New("dépôt introuvable") },
+		"fermeture ratée": func(f *fakeForge) { f.closeErr = errors.New("gh pr close : réseau coupé") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.ff.set(open("pending"))
+			tk := b.toCI(t, "Filtre")
+			set(b.ff)
+			if err := b.e.Cancel(context.Background(), tk.ID); err != nil {
+				t.Fatal(err)
+			}
+			b.drain()
+			got, _ := b.s.Ticket(tk.ID)
+			repo := filepath.Join(b.data, "repos", "boutique")
+			if out, _ := exec.Command("git", "-C", repo, "branch", "--list", tk.Branch).Output(); len(out) != 0 {
+				t.Fatal("branche locale restée")
+			}
+			if exists(filepath.Join(b.data, "worktrees", "boutique", "1")) || got.Branch == "" || got.CleanupTries != 1 {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
+// La partie distante est retentée toutes les 10 minutes, 6 essais au plus ; Newton abandonne alors, une seule fois.
+func TestCleanupRemoteGivesUpAfterSixTries(t *testing.T) {
+	b := newBench(t)
+	logs := &logBuffer{}
+	d := b.deps()
+	d.Log = slog.New(slog.NewTextHandler(logs, nil))
+	b.e = engine.New(d)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	b.ff.closeErr = errors.New("gh pr close : dépôt supprimé")
+	b.e.Cancel(context.Background(), tk.ID)
+	b.drain()
+	for i := 0; i < 5; i++ {
+		if got, _ := b.s.Ticket(tk.ID); got.Branch == "" {
+			t.Fatalf("abandon après %d essais", i+1)
+		}
+		b.advance(10 * time.Minute)
+		b.drain()
+	}
+	got, _ := b.s.Ticket(tk.ID)
+	if n := b.ff.count("Close"); n != 6 || got.Branch != "" {
+		t.Fatalf("%d fermetures, %+v", n, got)
+	}
+	if strings.Count(logs.String(), "abandonne") != 1 || !strings.Contains(logs.String(), "#1") {
+		t.Fatalf("message d'abandon : %s", logs.String())
+	}
+	before := logs.String()
+	for i := 0; i < 2; i++ {
+		b.advance(10 * time.Minute)
+		b.drain()
+	}
+	if b.ff.count("Close") != 6 || logs.String() != before {
+		t.Fatal("nouvel essai ou nouvelle ligne de journal après l'abandon")
+	}
+}
+
+// Le nettoyage ne lit que l'état de la PR : pas de lecture des contrôles.
+func TestCleanupReadsOnlyPRState(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	reads := b.ff.count("Status")
+	b.e.Cancel(context.Background(), tk.ID)
+	b.drain()
+	if b.ff.count("Status") != reads || b.ff.count("PRState 1") != 1 || b.ff.count("Close 1") != 1 {
+		t.Fatalf("%v", b.ff.calls)
+	}
+}
+
+// Les tables en mémoire sont vidées une fois le ticket terminé ou annulé, et nettoyé.
+func TestMemoryForgottenWhenDone(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pass"))
+	merged := b.toCI(t, "A")
+	b.poll()
+	if got, _ := b.s.Ticket(merged.ID); got.Step != "termine" || b.e.MemoryEntriesForTest(merged.ID) {
+		t.Fatalf("ticket fusionné : %+v, entrées %v", got, b.e.MemoryEntriesForTest(merged.ID))
+	}
+	b.ff.existing = nil
+	b.ff.set(open("pending"))
+	cancelled := b.toCI(t, "B")
+	if !b.e.MemoryEntriesForTest(cancelled.ID) {
+		t.Fatal("test sans objet : aucune entrée avant l'annulation")
+	}
+	b.e.Cancel(context.Background(), cancelled.ID)
+	b.drain()
+	if b.e.MemoryEntriesForTest(cancelled.ID) {
+		t.Fatal("entrées gardées pour un ticket annulé")
+	}
+}
+
+// L'annulation rend la main sans attendre la plateforme ni git ; le nettoyage se fait ensuite en tâche de fond.
+func TestCancelDoesNotWaitForForge(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	b.ff.stateCh, b.ff.closeCh = make(chan struct{}), make(chan struct{})
+	start := time.Now()
+	if err := b.e.Cancel(context.Background(), tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) > time.Second || b.ff.count("PRState") != 0 || b.ff.count("Close") != 0 {
+		t.Fatalf("annulation lente ou appel de la plateforme : %v %v", time.Since(start), b.ff.calls)
+	}
+	b.e.Tick(context.Background()) // le nettoyage démarre et bloque sur la plateforme
+	close(b.ff.stateCh)
+	close(b.ff.closeCh)
+	b.e.Wait()
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if b.ff.count("Close 1") != 1 || got.Branch != "" || exists(filepath.Join(b.data, "worktrees", "boutique", "1")) {
+		t.Fatalf("%+v %v", got, b.ff.calls)
 	}
 }

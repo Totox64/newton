@@ -258,6 +258,7 @@ func TestCancelDuringRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.e.Wait()
+	b.drain() // le nettoyage se fait en tâche de fond
 	got, _ := b.s.Ticket(tk.ID)
 	if !got.Archived || got.State == "running" {
 		t.Fatalf("%+v", got)
@@ -317,6 +318,7 @@ func TestCancelIdleTicket(t *testing.T) {
 	if err := b.e.Cancel(context.Background(), tk.ID); err != nil {
 		t.Fatal(err)
 	}
+	b.drain()
 	if _, err := os.Stat(filepath.Join(b.data, "worktrees", "boutique", "1")); !os.IsNotExist(err) {
 		t.Fatal("worktree encore là")
 	}
