@@ -79,7 +79,7 @@ func cardState(t store.Ticket, wait waitView) (label, class string) {
 		return "✕ arrêté", "stop"
 	case t.Paused:
 		return "en pause", "muted"
-	case wait.blocked():
+	case wait.blocked() && wait.Icon == "":
 		return wait.Label, wait.Class
 	case t.Step == "integration" && t.State == "ci":
 		return "⏳ CI en cours", "run"
@@ -100,6 +100,7 @@ type overviewRow struct {
 
 type overviewData struct {
 	chrome
+	Machine pointsView
 	Warning string
 	Rows    []overviewRow
 	Form    projectForm
@@ -135,6 +136,11 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	data.Machine = pointsOf(wc.sched, wc.names, time.Now())
+	cmdWaiting := map[int64]int{}
+	for _, c := range wc.sched.Queue {
+		cmdWaiting[c.ProjectID]++
+	}
 	waitingUser := map[int64]int{}
 	for _, it := range items {
 		waitingUser[it.Ticket.ProjectID]++
@@ -146,7 +152,7 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 			return
 		}
 		row := overviewRow{Project: p, Counts: make([]int, len(boardSteps)-1), Now: "—", NowClass: "muted"}
-		running, queued, scarce := 0, 0, 0
+		running, queued, scarce, held := 0, 0, 0, 0
 		var scarceW waitView
 		for _, t := range tickets {
 			if i := stepRank[t.Step]; i < len(row.Counts) {
@@ -166,6 +172,9 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 					scarce++
 					scarceW = tw
 				}
+				if tw.Reason == "points" {
+					held++
+				}
 			}
 		}
 		pw := wc.project(p)
@@ -180,8 +189,18 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 			row.Now, row.NowClass = fmt.Sprintf("%s (%d en attente)", pw.Label, queued), "stop"
 		case scarce > 0:
 			row.Now, row.NowClass = scarceW.Label, scarceW.Class
+		case held > 0:
+			row.Now, row.NowClass = "en attente de points libres", "points"
 		case n > 0:
 			row.Now, row.NowClass = fmt.Sprintf("%d à traiter", n), "wait"
+		}
+		if n := cmdWaiting[p.ID]; n > 0 {
+			text := plural(n, "commande en attente", "commandes en attente")
+			if row.Now == "—" {
+				row.Now, row.NowClass = text, "points"
+			} else {
+				row.Now += " · " + text
+			}
 		}
 		data.Rows = append(data.Rows, row)
 	}
@@ -243,6 +262,7 @@ func (s *server) addProject(w http.ResponseWriter, r *http.Request) {
 type boardCard struct {
 	Ticket       store.Ticket
 	State, Class string
+	Icon, Hint   string // icône ⏳ du coin : une attente de points, et son détail au survol
 }
 
 type boardColumn struct {
@@ -384,7 +404,7 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 					return
 				}
 				label, class := cardState(t, tw)
-				col.Cards = append(col.Cards, boardCard{Ticket: t, State: label, Class: class})
+				col.Cards = append(col.Cards, boardCard{Ticket: t, State: label, Class: class, Icon: tw.Icon, Hint: tw.Hint})
 			}
 		}
 		data.Columns = append(data.Columns, col)
@@ -392,21 +412,9 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 	s.render(w, status, "kanban", data)
 }
 
-// projectActions calcule les actions d'un projet à partir de ses mesures et de la part de machine réglée maintenant.
+// projectActions calcule les actions d'un projet (règle unique, dans le moteur).
 func (s *server) projectActions(p store.Project) ([]actweight.Action, error) {
-	ms, err := s.d.Store.MeasuresByProject(p.ID)
-	if err != nil {
-		return nil, err
-	}
-	cpu, mem, err := s.d.Store.MachineShare()
-	if err != nil {
-		return nil, err
-	}
-	st := s.d.Engine.QuotaStatus()
-	sh := actweight.Share{RAMBytes: float64(st.MemTotal) * float64(mem) / 100, CPUCores: float64(st.NCPU) * float64(cpu) / 100}
-	return actweight.Actions(ms, func(m store.CommandMeasure) string {
-		return engine.WorktreeDir(s.d.DataDir, p.Name, m.TicketID)
-	}, sh), nil
+	return engine.ProjectActions(s.d.Store, s.d.DataDir, s.d.Engine.QuotaStatus(), p)
 }
 
 // loadProject renvoie le projet désigné par la requête.

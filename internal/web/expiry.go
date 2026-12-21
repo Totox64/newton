@@ -88,8 +88,9 @@ func expiryAlerts(subs []store.Subscription, now time.Time) []subAlert {
 // ouvertes se mettent à jour quand l'état d'expiration change avec la date.
 func (s *server) dayNumber(now time.Time) int64 { return civil(now).Unix() / 86400 }
 
-// changes est le compteur que les pages interrogent : écritures de la base + jour local.
+// changes est le compteur que les pages interrogent : écritures de la base + jour local + événements de la file
+// des commandes (entrée, passage, fin), qui ne passent pas par la base.
 func (s *server) changes() (int64, error) {
 	n, err := s.d.Store.Changes()
-	return n + s.dayNumber(time.Now()), err
+	return n + s.dayNumber(time.Now()) + s.d.Engine.Sched().Version, err
 }

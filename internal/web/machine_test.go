@@ -17,6 +17,12 @@ func (f *fakeEngine) QuotaStatus() engine.QuotaState {
 	return f.qs
 }
 
+func (f *fakeEngine) Sched() engine.SchedState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sched
+}
+
 // capped : une machine de 8 cœurs et 16 Go où le plafond est posable.
 func capped() engine.QuotaState {
 	return engine.QuotaState{Status: quota.Status{Applied: true, NCPU: 8, MemTotal: 16 << 30}}

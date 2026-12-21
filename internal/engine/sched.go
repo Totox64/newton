@@ -36,18 +36,22 @@ func (e *Engine) Sched() SchedState { return e.measure.snapshot() }
 
 // ProjectActions calcule les actions d'un projet à partir de ses mesures et de la part de machine réglée maintenant.
 func (e *Engine) ProjectActions(p store.Project) ([]actweight.Action, error) {
-	ms, err := e.d.Store.MeasuresByProject(p.ID)
+	return ProjectActions(e.d.Store, e.d.DataDir, e.QuotaStatus(), p)
+}
+
+// ProjectActions calcule les actions d'un projet : le moteur et les écrans s'en servent, il n'existe qu'ici.
+func ProjectActions(st *store.Store, dataDir string, q QuotaState, p store.Project) ([]actweight.Action, error) {
+	ms, err := st.MeasuresByProject(p.ID)
 	if err != nil {
 		return nil, err
 	}
-	cpu, mem, err := e.d.Store.MachineShare()
+	cpu, mem, err := st.MachineShare()
 	if err != nil {
 		return nil, err
 	}
-	st := e.QuotaStatus()
-	sh := actweight.Share{RAMBytes: float64(st.MemTotal) * float64(mem) / 100, CPUCores: float64(st.NCPU) * float64(cpu) / 100}
+	sh := actweight.Share{RAMBytes: float64(q.MemTotal) * float64(mem) / 100, CPUCores: float64(q.NCPU) * float64(cpu) / 100}
 	return actweight.Actions(ms, func(m store.CommandMeasure) string {
-		return WorktreeDir(e.d.DataDir, p.Name, m.TicketID)
+		return WorktreeDir(dataDir, p.Name, m.TicketID)
 	}, sh), nil
 }
 
