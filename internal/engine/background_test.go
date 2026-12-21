@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -290,5 +291,69 @@ func TestBackgroundMeasured(t *testing.T) {
 	m := waitMeasures(t, b.s, runs[0].ID, 1)[0]
 	if m.Weight == nil || *m.Weight != 3 || m.WaitMS == nil || m.DurationMS < 250 {
 		t.Fatalf("%+v", m)
+	}
+}
+
+// Critère 9 : cas constaté. Deux serveurs de poids 3 laissés en arrière-plan par un agent ne bloquent ni lui ni l'autre.
+func TestQuotaTwoServersDoNotBlock(t *testing.T) {
+	var q *qbench
+	var barrier sync.WaitGroup
+	barrier.Add(2)
+	var passed atomic.Int32
+	var maxUsed atomic.Int32
+	release := make(chan struct{})
+	var seenA atomic.Bool
+	q = scriptedQuota(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		slice := sliceOf(sp)
+		barrier.Done()
+		barrier.Wait() // les deux agents sont en cours
+		if ticketOfSpec(sp) == 1 {
+			if seenA.Swap(true) {
+				return
+			}
+			var toks []string
+			for i := 0; i < 2; i++ {
+				upd := h.hook("true #w3")
+				tok := tokenOf(t, upd)
+				q.holdGroup(slice, tok, true, nil)
+				runShell(t, upd)
+				toks = append(toks, tok)
+			}
+			defer func() {
+				<-release
+				for _, tok := range toks {
+					q.holdGroup(slice, tok, false, nil)
+				}
+			}()
+		}
+		if upd := h.hook("true #w3"); upd != "" {
+			if u := int32(q.e.SchedForTest().Used); u > maxUsed.Load() {
+				maxUsed.Store(u)
+			}
+			passed.Add(1)
+			tok := tokenOf(t, upd)
+			q.holdGroup(slice, tok, false, nil)
+			runShell(t, upd)
+		}
+		if ticketOfSpec(sp) == 2 {
+			waitFor(t, "les deux commandes ont passé", func() bool { return passed.Load() == 2 })
+			close(release)
+		}
+	})
+	q.project(t, "second")
+	q.ticketOf(t, 1, "A")
+	q.ticketOf(t, 2, "B")
+	if n := q.e.Tick(context.Background()); n != 2 {
+		t.Fatal("agents lancés :", n)
+	}
+	done := make(chan struct{})
+	go func() { q.e.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("blocage")
+	}
+	if passed.Load() != 2 || maxUsed.Load() > 8 {
+		t.Fatalf("passées %d, points max %d", passed.Load(), maxUsed.Load())
 	}
 }
