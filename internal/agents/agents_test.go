@@ -146,3 +146,23 @@ func TestSchemaHasLaunchSheet(t *testing.T) {
 		t.Fatal(s)
 	}
 }
+
+// Le texte de consigne de « newton mesures » : court, cite le mode d'emploi, et n'est rattaché à aucun agent actuel.
+func TestMesuresHint(t *testing.T) {
+	hint := agents.MesuresHint()
+	if hint == "" || len(strings.Split(hint, "\n")) > 3 || !strings.Contains(hint, "`newton mesures --aide`") {
+		t.Fatalf("%q", hint)
+	}
+	for _, name := range append(agents.Names(), "eclaireur") {
+		def, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if strings.Contains(def.Prompt, hint) || strings.Contains(def.Prompt, "newton mesures") {
+			t.Errorf("%s : la consigne annonce la commande", name)
+		}
+	}
+	if _, err := agents.Get("_mesures"); err == nil {
+		t.Fatal("_mesures ne doit pas être un agent")
+	}
+}
