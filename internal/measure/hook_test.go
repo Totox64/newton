@@ -15,16 +15,17 @@ import (
 )
 
 type fakeHandler struct {
-	token    string
-	block    chan struct{} // non nil : Hook attend sa fermeture ou l'annulation de ctx
-	ctxDone  chan struct{} // fermé quand le ctx de Hook est annulé
-	entered  chan struct{} // fermé quand Hook est entré
-	markers  []string
-	commands []string
-	starts   chan int
+	token       string
+	block       chan struct{} // non nil : Hook attend sa fermeture ou l'annulation de ctx
+	ctxDone     chan struct{} // fermé quand le ctx de Hook est annulé
+	entered     chan struct{} // fermé quand Hook est entré
+	markers     []string
+	commands    []string
+	backgrounds []bool
+	starts      chan int
 }
 
-func (f *fakeHandler) Hook(ctx context.Context, marker, command string) string {
+func (f *fakeHandler) Hook(ctx context.Context, marker, command string, background bool) string {
 	if f.entered != nil {
 		close(f.entered)
 	}
@@ -40,6 +41,7 @@ func (f *fakeHandler) Hook(ctx context.Context, marker, command string) string {
 	}
 	f.markers = append(f.markers, marker)
 	f.commands = append(f.commands, command)
+	f.backgrounds = append(f.backgrounds, background)
 	return f.token
 }
 func (f *fakeHandler) Start(token string, pid int) {
@@ -262,5 +264,47 @@ func TestHookClientCloseCancelsContext(t *testing.T) {
 	case <-h.ctxDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("le contexte n'est pas annulé")
+	}
+}
+
+func updatedFields(t *testing.T, out string) map[string]json.RawMessage {
+	t.Helper()
+	var got struct {
+		H struct {
+			Updated map[string]json.RawMessage `json:"updatedInput"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("%v : %q", err, out)
+	}
+	return got.H.Updated
+}
+
+func TestHookPassesRunInBackground(t *testing.T) {
+	for _, c := range []struct {
+		name, field string
+		want        bool
+		kept        string
+	}{
+		{"vrai", `,"run_in_background":true`, true, "true"},
+		{"faux", `,"run_in_background":false`, false, "false"},
+		{"absent", ``, false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := &fakeHandler{token: "t"}
+			sock := serve(t, h)
+			_, out := hook(t, sock, `{"tool_name":"Bash","tool_input":{"command":"pwd"`+c.field+`}}`, "NEWTON_RUN=a-1")
+			if len(h.backgrounds) != 1 || h.backgrounds[0] != c.want {
+				t.Fatalf("background reçu : %v", h.backgrounds)
+			}
+			upd := updatedFields(t, out)
+			v, ok := upd["run_in_background"]
+			if c.kept == "" && ok {
+				t.Fatalf("le champ absent doit rester absent : %s", v)
+			}
+			if c.kept != "" && string(v) != c.kept {
+				t.Fatalf("run_in_background : %q", v)
+			}
+		})
 	}
 }

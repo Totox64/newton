@@ -332,7 +332,7 @@ func (m *measurer) defaultWeigh(info runInfo, command string) int {
 // Hook : le marqueur est la valeur de NEWTON_RUN, une liste séparée par des virgules dont le dernier élément est
 // l'exécution la plus intérieure. Rend "" pour une exécution inconnue : la commande n'est pas mesurée.
 // Une commande pesée qui ne rentre pas dans les points libres attend ici : le hook de l'agent reste ouvert.
-func (m *measurer) Hook(ctx context.Context, marker, command string) string {
+func (m *measurer) Hook(ctx context.Context, marker, command string, background bool) string {
 	m.mu.Lock()
 	var run measuredRun
 	found := false
