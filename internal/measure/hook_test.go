@@ -85,8 +85,8 @@ func TestHookRewritesOnlyCommand(t *testing.T) {
 	if cmd != want {
 		t.Fatalf("%q != %q", cmd, want)
 	}
-	if !strings.HasSuffix(cmd, "\nls -l") {
-		t.Fatal("la commande d'origine doit rester intacte sur les lignes suivantes")
+	if !strings.HasSuffix(cmd, "; ls -l") {
+		t.Fatal("la commande d'origine doit rester intacte, sur la même ligne")
 	}
 	for k, v := range map[string]string{"description": `"liste"`, "timeout": `5000`, "run_in_background": `true`, "futur": `{"a":[1,2]}`} {
 		if string(upd[k]) != v {
@@ -187,7 +187,7 @@ func TestStartCmdSendsParentPidAndIsSilent(t *testing.T) {
 
 func TestPrefixQuotes(t *testing.T) {
 	p := measure.Prefix("/o'pt/newton", "/tmp/a b/hook.sock", "tok")
-	if p != "'/o'\\''pt/newton' start-cmd '/tmp/a b/hook.sock' tok </dev/null >/dev/null 2>&1\n" {
+	if p != "'/o'\\''pt/newton' start-cmd '/tmp/a b/hook.sock' tok </dev/null >/dev/null 2>&1; " {
 		t.Fatalf("%q", p)
 	}
 }

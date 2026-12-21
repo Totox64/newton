@@ -80,17 +80,23 @@ func TestRewrittenCommandIsInvisible(t *testing.T) {
 	bin := buildNewton(t)
 	_, sock := recorder(t)
 	cases := map[string]string{
-		"succès":         `echo bonjour`,
-		"échec":          `echo avant; exit 3`,
-		"deux sorties":   `echo out; echo err >&2; echo out2; echo err2 >&2`,
-		"guillemets":     `echo 'simples "dedans"' "doubles 'dedans' \$HOME $HOME" "a\"b"`,
-		"dollar":         `X=5; echo "$X ${X}0 $((X*2)) $(echo sub) \$X" '$X'`,
-		"sauts de ligne": "echo un\necho deux\n\necho trois",
-		"here-document":  "cat <<'EOF'\nligne $HOME\n'quote' \"dq\"\nEOF\ncat <<EOF2\nexpansé $((1+1))\nEOF2",
-		"enchaînement":   `echo a | tr a b && echo c; false || echo d; (exit 4) | cat; echo $?`,
-		"signal":         `echo avant; kill -TERM $$`,
-		"stdin":          `cat; echo fin`,
-		"exit en tête":   `exit 7`,
+		"succès":          `echo bonjour`,
+		"échec":           `echo avant; exit 3`,
+		"deux sorties":    `echo out; echo err >&2; echo out2; echo err2 >&2`,
+		"guillemets":      `echo 'simples "dedans"' "doubles 'dedans' \$HOME $HOME" "a\"b"`,
+		"dollar":          `X=5; echo "$X ${X}0 $((X*2)) $(echo sub) \$X" '$X'`,
+		"sauts de ligne":  "echo un\necho deux\n\necho trois",
+		"here-document":   "cat <<'EOF'\nligne $HOME\n'quote' \"dq\"\nEOF\ncat <<EOF2\nexpansé $((1+1))\nEOF2",
+		"enchaînement":    `echo a | tr a b && echo c; false || echo d; (exit 4) | cat; echo $?`,
+		"signal":          `echo avant; kill -TERM $$`,
+		"stdin":           `cat; echo fin`,
+		"exit en tête":    `exit 7`,
+		"introuvable":     `nope_xyz`,
+		"introuvable l2":  "echo a\nnope_xyz\necho b",
+		"syntaxe ligne 3": "echo a\necho b\nif then fi",
+		"lineno":          `echo $LINENO`,
+		"lineno l3":       "echo a\n\necho $LINENO",
+		"statut":          `echo "$?"`,
 	}
 	for name, cmd := range cases {
 		t.Run(name, func(t *testing.T) {
