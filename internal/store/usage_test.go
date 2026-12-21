@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -209,5 +210,41 @@ func TestUsageWritesDoNotMoveChanges(t *testing.T) {
 func TestUsageRetentionIs90Days(t *testing.T) {
 	if UsageRetention != 90*24*time.Hour {
 		t.Fatal(UsageRetention)
+	}
+}
+
+// Une écriture hors usage, faite en même temps que des enregistrements d'usage, doit toujours faire monter Changes.
+func TestConcurrentWritesStillMoveChanges(t *testing.T) {
+	s := openUsage(t)
+	before, _ := s.Changes()
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	for g := 0; g < 4; g++ {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					s.AddUsage(okUsage(ActOuvrirEcran))
+				}
+			}
+		}()
+	}
+	const n = 30
+	created := 0
+	for i := 0; i < n; i++ {
+		if _, err := s.CreateProject(fmt.Sprintf("p%d", i), fmt.Sprintf("u%d", i), "main"); err == nil {
+			created++
+		}
+	}
+	close(stop)
+	for g := 0; g < 4; g++ {
+		<-done
+	}
+	after, _ := s.Changes()
+	if after-before < int64(created) {
+		t.Fatalf("Changes a monté de %d pour %d projets créés", after-before, created)
 	}
 }

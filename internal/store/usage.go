@@ -1,6 +1,7 @@
 package store
 
 import (
+	"database/sql"
 	"fmt"
 	"time"
 )
@@ -101,27 +102,21 @@ func (s *Store) AddUsage(u Usage) error {
 	if u.ProjectID == 0 && u.TicketID != 0 {
 		s.db.QueryRow(`SELECT project_id FROM tickets WHERE id = ?`, u.TicketID).Scan(&u.ProjectID)
 	}
-	before, err := s.totalChanges()
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(`INSERT INTO usage_actions (at, screen, part, action, result, project_id, ticket_id, journey, rank, clicks)
+	res, err := s.db.Exec(`INSERT INTO usage_actions (at, screen, part, action, result, project_id, ticket_id, journey, rank, clicks)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		at, u.Screen, nullStr(u.Part), u.Action, u.Result, nullID(u.ProjectID), nullID(u.TicketID), nullStr(u.Journey), nullNeg(u.Rank), nullNeg(u.Clicks))
-	s.countUsage(before)
+	if err == nil {
+		s.countUsage(res)
+	}
 	return mapErr(err)
 }
 
-func (s *Store) totalChanges() (int64, error) {
-	var n int64
-	err := s.db.QueryRow(`SELECT total_changes()`).Scan(&n)
-	return n, err
-}
-
-// countUsage retranche de Changes ce que l'écriture qui suit `before` a modifié. Appelée sous usageMu.
-func (s *Store) countUsage(before int64) {
-	if after, err := s.totalChanges(); err == nil {
-		s.usageChanges += after - before
+// countUsage retranche de Changes les lignes que l'écriture d'usage vient de modifier. Le compte vient de la
+// requête elle-même (la table n'a ni trigger ni cascade) : une écriture d'un autre appelant, faite en même temps,
+// n'y est jamais mêlée. Appelée sous usageMu.
+func (s *Store) countUsage(res sql.Result) {
+	if n, err := res.RowsAffected(); err == nil {
+		s.usageChanges += n
 	}
 }
 
@@ -129,15 +124,11 @@ func (s *Store) countUsage(before int64) {
 func (s *Store) PurgeUsage(before time.Time) (int64, error) {
 	s.usageMu.Lock()
 	defer s.usageMu.Unlock()
-	was, err := s.totalChanges()
-	if err != nil {
-		return 0, err
-	}
 	res, err := s.db.Exec(`DELETE FROM usage_actions WHERE at < ?`, before.UTC().Format(time.RFC3339))
-	s.countUsage(was)
 	if err != nil {
 		return 0, err
 	}
+	s.countUsage(res)
 	return res.RowsAffected()
 }
 
