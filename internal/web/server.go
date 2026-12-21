@@ -66,6 +66,8 @@ type Deps struct {
 	// Version : commit de l'exécutable ("" si inconnu). Update rend le commit plus récent sur main, "" sinon.
 	Version string
 	Update  func() string
+	// IsNewton dit si le dépôt donné à l'ajout d'un projet est celui de Newton (nul : jamais).
+	IsNewton func(ctx context.Context, address string) bool
 	// Usage reçoit les actions de l'utilisateur dans l'interface (nul : aucune collecte).
 	Usage UsageSink
 	// Log reçoit les erreurs du serveur (slog.Default() si nul). Celles de niveau Error vont aussi au journal technique.

@@ -15,6 +15,7 @@ import (
 
 	"newton/internal/store"
 	"newton/internal/subpick"
+	"newton/internal/testmode"
 )
 
 // home envoie vers « À traiter » s'il y a quelque chose à traiter, sinon vers « Projets ».
@@ -231,6 +232,8 @@ func (s *server) addProject(w http.ResponseWriter, r *http.Request) {
 		refuse("Un projet porte déjà ce nom.")
 		return
 	}
+	// Jugé sur le dépôt donné : l'instance de test en remplace l'adresse par celle de sa copie.
+	newton := s.d.IsNewton != nil && s.d.IsNewton(r.Context(), form.RemoteURL)
 	if s.d.Test {
 		// L'instance de test pousse dans une copie gardée dans ses données, jamais dans le dépôt donné.
 		mirror := filepath.Join(s.d.DataDir, "mirrors", form.Name+".git")
@@ -255,7 +258,24 @@ func (s *server) addProject(w http.ResponseWriter, r *http.Request) {
 		refuse(msg)
 		return
 	}
+	if newton {
+		s.markNewton(p)
+	}
 	http.Redirect(w, r, "/projets/"+strconv.FormatInt(p.ID, 10), http.StatusSeeOther)
+}
+
+// markNewton note que le projet ajouté est celui de Newton. L'instance de test y crée alors une proposition
+// d'exemple. Le projet est déjà créé : un échec est seulement journalisé.
+func (s *server) markNewton(p store.Project) {
+	if err := s.d.Store.SetNewton(p.ID, true); err != nil {
+		s.log.Error("reconnaissance du projet Newton", "erreur", err)
+		return
+	}
+	if s.d.Test {
+		if err := testmode.ExampleProposal(s.d.Store, p.ID); err != nil {
+			s.log.Error("proposition d'exemple", "erreur", err)
+		}
+	}
 }
 
 type boardCard struct {

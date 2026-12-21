@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"newton/internal/store"
 )
 
 //go:embed scenario
@@ -36,4 +38,12 @@ func Prepare(dataDir string) (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+// ExampleProposal crée la proposition d'exemple de l'instance de test : rien d'autre n'en crée encore.
+func ExampleProposal(st *store.Store, projectID int64) error {
+	_, err := st.CreateProposal(projectID, "feature", "Résumer les mesures par semaine",
+		"Proposition d'exemple de l'instance de test : ajouter dans l'onglet « Mesures » un résumé hebdomadaire des durées de commandes, pour repérer les dérives.",
+		store.Origin{Audit: "exemple", Pass: "Mesures"})
+	return err
 }
