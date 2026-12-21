@@ -22,6 +22,8 @@ type fakeForge struct {
 	statusErr error
 	closeErr  error
 	stateErr  error // erreur de PRState
+	blockPR   int           // non nul : Status de cette PR attend blockCh ou l'annulation du contexte
+	blockCh   chan struct{}
 	mergeErr  error
 	logsBlock chan struct{} // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
 	calls     []string
@@ -75,10 +77,20 @@ func (f *fakeForge) OpenPR(_ context.Context, _, branch, base, title, body strin
 	return pr, nil
 }
 
-func (f *fakeForge) Status(_ context.Context, _ string, pr forge.PR, _, _ string) (forge.Status, error) {
+func (f *fakeForge) Status(ctx context.Context, _ string, pr forge.PR, _, _ string) (forge.Status, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.record("Status %d", pr.Number)
+	if f.blockPR != 0 && pr.Number == f.blockPR {
+		ch := f.blockCh
+		f.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return forge.Status{}, ctx.Err()
+		}
+		f.mu.Lock()
+	}
+	defer f.mu.Unlock()
 	if f.statusErr != nil {
 		return forge.Status{}, f.statusErr
 	}

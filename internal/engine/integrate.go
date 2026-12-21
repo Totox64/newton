@@ -359,7 +359,7 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 
 // prStatus lit l'état de la PR d'un ticket. Une plateforme locale le lit par git : le clone est réservé.
 func (e *Engine) prStatus(ctx context.Context, p store.Project, t store.Ticket) (forge.Status, error) {
-	unlock := e.lockRepo(p)
+	unlock := e.lockForge(p)
 	defer unlock()
 	return e.forgeOf(p).Status(ctx, e.repoDir(p), prOf(t), t.Branch, p.DefaultBranch)
 }
@@ -377,7 +377,7 @@ func (e *Engine) merge(ctx context.Context, p store.Project, t store.Ticket, s f
 	if !claimed {
 		return
 	}
-	unlock := e.lockRepo(p) // une plateforme locale fusionne par git
+	unlock := e.lockForge(p) // une plateforme locale fusionne par git
 	err := e.forgeOf(p).Merge(ctx, e.repoDir(p), prOf(t), t.Branch, p.DefaultBranch, p.MergeMethod, s.HeadSHA, prTitle(t))
 	unlock()
 	if err != nil && ctx.Err() == nil {

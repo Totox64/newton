@@ -610,3 +610,32 @@ func TestCIPendingForeverStops(t *testing.T) {
 		t.Fatalf("arrêté trop tôt : %+v", got)
 	}
 }
+
+// Un appel gh lent pour un ticket ne bloque pas les opérations git d'un autre ticket du même projet.
+func TestSlowForgeDoesNotHoldCloneLock(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	a := b.toCI(t, "A")
+	b.ff.existing = nil
+	c := b.toCI(t, "B")
+	if a.PRNumber != 1 || c.PRNumber != 2 {
+		t.Fatalf("PR %d %d", a.PRNumber, c.PRNumber)
+	}
+	b.ff.blockPR, b.ff.blockCh = 1, make(chan struct{})
+	b.s.UpdateTicket(c.ID, func(x *store.Ticket) { x.State = "idle" })
+	b.advance(30 * time.Second)
+	b.e.Tick(context.Background())
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if got, _ := b.s.Ticket(c.ID); got.State == "ci" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got, _ := b.s.Ticket(c.ID)
+	close(b.ff.blockCh)
+	b.e.Wait()
+	if got.State != "ci" {
+		t.Fatalf("l'intégration du ticket B attend l'appel gh du ticket A : %+v", got)
+	}
+}
