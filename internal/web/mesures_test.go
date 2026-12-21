@@ -3,6 +3,7 @@ package web_test
 import (
 	"database/sql"
 	"fmt"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -236,4 +237,193 @@ func TestMesuresEmptyStates(t *testing.T) {
 		}
 	}
 	_ = fmt.Sprint
+}
+
+var allKinds = map[string][2]string{
+	store.EventErreurServeur: {"Erreur du serveur", "t-err"}, store.EventEchec: {"Échec", "t-err"}, store.EventRelance: {"Relance", "t-info"},
+	store.EventPauseQuota: {"Pause pour quota", "t-warn"}, store.EventRepriseQuota: {"Reprise après quota", "t-info"},
+	store.EventBascule: {"Bascule d'abonnement", "t-info"}, store.EventRepliSessionNeuve: {"Repli en session neuve", "t-warn"},
+	store.EventArretPlafond: {"Arrêt forcé par le plafond", "t-err"}, store.EventCommandeForcee: {"Commande forcée", "t-warn"},
+}
+
+func TestMesuresTechnique(t *testing.T) {
+	h, s, _ := mesData(t)
+	i := 0
+	for kind := range allKinds {
+		i++
+		if err := s.AddEvent(store.Event{Kind: kind, Message: "message-" + kind, At: time.Now().Add(-time.Duration(i) * time.Minute), TicketID: 1, SubscriptionID: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := getPage(h, "/mesures/technique").Body.String()
+	for kind, want := range allKinds {
+		if !strings.Contains(body, `<span class="badge `+want[1]+`">`+html.EscapeString(want[0])+`</span>`) || !strings.Contains(body, "message-"+kind) {
+			t.Fatalf("%s : libellé ou ton absent", kind)
+		}
+		if strings.Contains(body, ">"+kind+"<") {
+			t.Fatalf("%s : identifiant technique montré", kind)
+		}
+	}
+	for _, want := range []string{`href="/tickets/1"`, `href="/projets/1"`, ">alpha<", ">perso<", "90 derniers jours"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("%q absent", want)
+		}
+	}
+	// Du plus récent au plus ancien : le premier événement posé (le plus récent) précède le dernier.
+	if a, b := strings.Index(body, "message-"+store.EventErreurServeur), strings.Index(body, "message-"+store.EventCommandeForcee); a < 0 || b < 0 {
+		t.Fatal("messages absents")
+	}
+	// Ticket annulé : titre, mention, pas de lien.
+	s.AddEvent(store.Event{Kind: store.EventEchec, Message: "annulé-ev", TicketID: 2})
+	body = getPage(h, "/mesures/technique").Body.String()
+	if strings.Contains(body, `href="/tickets/2"`) || !strings.Contains(body, "Annulé un") {
+		t.Fatal("ticket annulé")
+	}
+}
+
+func TestMesuresTechniqueOrderAndPages(t *testing.T) {
+	h, s, _ := mesData(t)
+	for i := 0; i < 120; i++ {
+		s.AddEvent(store.Event{Kind: store.EventEchec, Message: fmt.Sprintf("evt-%03d", i), At: time.Now().Add(-time.Duration(120-i) * time.Minute)})
+	}
+	p1 := getPage(h, "/mesures/technique").Body.String()
+	if !strings.Contains(p1, "Page 1 sur 3") || !strings.Contains(p1, "evt-119") || strings.Contains(p1, "evt-069") || strings.Index(p1, "evt-119") > strings.Index(p1, "evt-118") {
+		t.Fatal("page 1 : du plus récent au plus ancien")
+	}
+	p2 := getPage(h, "/mesures/technique?page=2").Body.String()
+	if !strings.Contains(p2, "Page 2 sur 3") || !strings.Contains(p2, "evt-069") || !strings.Contains(p2, `href="/mesures/technique?page=3"`) || !strings.Contains(p2, `href="/mesures/technique"`) {
+		t.Fatal("page 2")
+	}
+	if p := getPage(h, "/mesures/technique?page=99").Body.String(); !strings.Contains(p, "Page 3 sur 3") {
+		t.Fatal("page hors limite ramenée à la dernière")
+	}
+}
+
+var allActions = []string{store.ActOuvrirEcran, store.ActOuvrirPiece, store.ActOuvrirPR, store.ActCreerProjet, store.ActCreerTicket, store.ActRepondre,
+	store.ActValider, store.ActDemanderModification, store.ActRenvoyer, store.ActRelancer, store.ActAutoriserCI, store.ActMettreEnPause,
+	store.ActReprendre, store.ActReglerAutonomeTicket, store.ActPasserPremier, store.ActAnnuler, store.ActReglerAutonomeProjet, store.ActReglerFusion,
+	store.ActRefaireFicheLancement, store.ActReglerPoids, store.ActReglerPartMachine, store.ActAjouterAbonnement, store.ActTesterAbonnement, store.ActRemplacerToken}
+
+var allScreens = []string{store.ScreenATraiter, store.ScreenProjets, store.ScreenKanban, store.ScreenFiche, store.ScreenJournal, store.ScreenReglages, store.ScreenMesures}
+
+func TestMesuresUsage(t *testing.T) {
+	h, s, _ := mesData(t)
+	add := func(screen, action string, n, clicks int) {
+		for i := 0; i < n; i++ {
+			if err := s.AddUsage(store.Usage{Screen: screen, Action: action, Result: store.UsageAcceptee, Rank: 1, Clicks: clicks}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	add(store.ScreenFiche, store.ActValider, 3, 2)
+	add(store.ScreenFiche, store.ActRelancer, 2, store.UsageUnknown)
+	add(store.ScreenKanban, store.ActCreerTicket, 5, 3)
+	add(store.ScreenKanban, store.ActOuvrirEcran, 4, 1)
+	add(store.ScreenMesures, store.ActOuvrirEcran, 2, 1)
+	body := getPage(h, "/mesures/usage").Body.String()
+	for _, want := range []string{"Créer un ticket", "Valider une étape", "Relancer une exécution", "Mesures", "Kanban", "90 jours", "3,0 clics", "2,0 clics", "1,0 clic", `<span class="unk">inconnu</span>`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("%q absent", want)
+		}
+	}
+	if !(strings.Index(body, "Créer un ticket") < strings.Index(body, "Valider une étape") && strings.Index(body, "Valider une étape") < strings.Index(body, "Relancer une exécution")) {
+		t.Fatal("actions : de la plus fréquente à la moins fréquente")
+	}
+	if strings.Contains(body, "periode=tout") || strings.Contains(body, ">Tout<") {
+		t.Fatal("« tout » n'est pas proposé pour l'usage")
+	}
+	if strings.Contains(getPage(h, "/mesures/usage?periode=tout").Body.String(), "Tout l'historique") {
+		t.Fatal("période « tout » acceptée sur l'usage")
+	}
+	// Aucun identifiant technique n'est montré.
+	for _, a := range allActions {
+		add(store.ScreenProjets, a, 1, 1)
+	}
+	for _, sc := range allScreens {
+		add(sc, store.ActOuvrirEcran, 1, 1)
+	}
+	body = getPage(h, "/mesures/usage?periode=90j").Body.String()
+	for _, id := range append(append([]string{}, allActions...), allScreens...) {
+		if strings.Contains(body, ">"+id+"<") {
+			t.Fatalf("identifiant technique montré : %s", id)
+		}
+	}
+	if !strings.Contains(body, "Régler la part de machine") || !strings.Contains(body, "Réglages") {
+		t.Fatal("libellés de toutes les actions et de tous les écrans")
+	}
+}
+
+func TestMesuresUsageEmpty(t *testing.T) {
+	h, s, _ := mesApp(t)
+	s.AddUsage(store.Usage{At: time.Now().AddDate(0, 0, -40), Screen: store.ScreenProjets, Action: store.ActOuvrirEcran, Result: store.UsageAcceptee})
+	body := getPage(h, "/mesures/usage?periode=7j").Body.String()
+	if strings.Contains(body, "<ol") || !strings.Contains(body, "Aucune utilisation") || !strings.Contains(body, `href="/mesures/usage?periode=90j"`) {
+		t.Fatal("période sans donnée")
+	}
+	if body := getPage(h, "/mesures/usage?periode=90j").Body.String(); !strings.Contains(body, "<ol") {
+		t.Fatal("90 jours")
+	}
+}
+
+// Ni le token d'un abonnement, ni un texte de commande, d'erreur, de question, de réponse ou de fiche de lancement
+// n'apparaît dans l'onglet.
+func TestMesuresNeverShowSecrets(t *testing.T) {
+	h, _, db := mesData(t)
+	const token = "sk-ant-oat01-ZQXJWKVBNMLPRTYU9876"
+	mustExec(t, db, `UPDATE subscriptions SET token = ? WHERE id = 1`, token)
+	now := stamp(time.Now())
+	markers := []string{"MARQUEUR-ERREUR-RUN", "MARQUEUR-COMMANDE", "MARQUEUR-QUESTION", "MARQUEUR-REPONSE", "MARQUEUR-FICHE", "MARQUEUR-SESSION"}
+	mustExec(t, db, `UPDATE runs SET error = ?, session_id = ?`, markers[0], markers[5])
+	mustExec(t, db, `UPDATE command_measures SET command = ?`, markers[1])
+	mustExec(t, db, `INSERT INTO questions (ticket_id, run_id, text, answer, asked_at) VALUES (1,1,?,?,?)`, markers[2], markers[3], now)
+	mustExec(t, db, `UPDATE projects SET launch_sheet = ?`, markers[4])
+	// Un message enregistré avant le masquage : il porte le token en clair.
+	mustExec(t, db, `INSERT INTO events (at, kind, message, subscription_id) VALUES (?, 'erreur_serveur', ?, 1)`, now, "échec avec "+token+" dans le message")
+	mustExec(t, db, `INSERT INTO usage_actions (at, screen, action, result) VALUES (?, 'fiche', 'valider', 'acceptee')`, now)
+	paths := []string{"/mesures/technique", "/mesures/usage", "/mesures/usage?periode=90j"}
+	for _, axe := range []string{"projet", "agent", "modele", "abonnement"} {
+		paths = append(paths, "/mesures?axe="+axe+"&periode=tout")
+	}
+	paths = append(paths, "/mesures?axe=agent&valeur=developpeur&periode=tout", "/mesures?axe=projet&valeur=1&periode=tout", "/mesures?axe=abonnement&valeur=1&periode=tout")
+	for _, p := range paths {
+		rec := getPage(h, p)
+		if rec.Code != 200 {
+			t.Fatal(p, rec.Code)
+		}
+		body := rec.Body.String()
+		for _, m := range markers {
+			if strings.Contains(body, m) {
+				t.Fatalf("%s : %s montré", p, m)
+			}
+		}
+		for i := 0; i+8 <= len(token); i++ {
+			if strings.Contains(body, token[i:i+8]) {
+				t.Fatalf("%s : fragment du token montré (%s)", p, token[i:i+8])
+			}
+		}
+	}
+	if body := getPage(h, "/mesures/technique").Body.String(); !strings.Contains(body, "échec avec") {
+		t.Fatal("le message masqué reste lisible")
+	}
+}
+
+// Les trois vues se signalent comme l'écran « mesures » ; un appel sans navigateur n'enregistre rien.
+func TestMesuresUsageCollection(t *testing.T) {
+	sink := &memSink{}
+	h, s, _ := usageApp(t, sink)
+	seed(t, s)
+	for _, p := range []string{"/mesures", "/mesures/technique", "/mesures/usage"} {
+		for _, hdr := range []map[string]string{nil, {"Sec-Fetch-Mode": "navigate"}} {
+			rec := doAs(h, "GET", p, nil, hdr)
+			if rec.Code != 200 {
+				t.Fatal(p, rec.Code)
+			}
+			if !strings.Contains(rec.Body.String(), `data-ecran="mesures"`) {
+				t.Fatalf("%s : data-ecran absent", p)
+			}
+		}
+	}
+	if rows := sink.all(); len(rows) != 0 {
+		t.Fatalf("un GET ne doit rien enregistrer : %+v", rows)
+	}
 }
