@@ -134,3 +134,43 @@ func TestQuotaShellEndReleasesPoints(t *testing.T) {
 		t.Fatal("la suivante a attendu")
 	}
 }
+
+// Critère 3 : la mesure n'est écrite qu'une fois le groupe vide, avec le pic de RAM et le CPU relevés alors.
+func TestQuotaMeasureWaitsEmptyGroup(t *testing.T) {
+	var q *qbench
+	var shellEnd, emptied atomic.Int64
+	var once atomic.Bool
+	q = scriptedQuota(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if once.Swap(true) {
+			return // un seul agent est joué : les suivants du ticket ne font rien
+		}
+		upd := h.hook("true #w3")
+		if upd == "" {
+			return
+		}
+		tok := tokenOf(t, upd)
+		files := map[string]string{"memory.peak": "123456\n", "cpu.stat": "usage_usec 2500000\n"}
+		q.holdGroup(sliceOf(sp), tok, true, files)
+		runShell(t, upd)
+		shellEnd.Store(time.Now().UnixNano())
+		time.Sleep(600 * time.Millisecond)
+		runs, _ := q.s.RunsByTicket(1)
+		if ms, _ := q.s.MeasuresByRun(runs[0].ID); len(ms) != 0 {
+			t.Errorf("mesure écrite avant le groupe vide : %+v", ms)
+		}
+		emptied.Store(time.Now().UnixNano())
+		q.holdGroup(sliceOf(sp), tok, false, nil)
+		waitMeasures(t, q.s, runs[0].ID, 1)
+	})
+	q.ticket(t, "feature", "A")
+	q.drain()
+	runs, _ := q.s.RunsByTicket(1)
+	ms := waitMeasures(t, q.s, runs[0].ID, 1)
+	m := ms[0]
+	if m.PeakBytes == nil || *m.PeakBytes != 123456 || m.CPUMS == nil || *m.CPUMS != 2500 {
+		t.Fatalf("pic/CPU : %+v", m)
+	}
+	if want := (emptied.Load() - shellEnd.Load()) / 1e6; m.DurationMS < want {
+		t.Fatalf("durée %d ms, groupe vide après au moins %d ms", m.DurationMS, want)
+	}
+}
