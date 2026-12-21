@@ -62,3 +62,8 @@ func (e *Engine) MarkForTest(runID int64) string { return e.mark(runID) }
 
 // CleanRunDirsForTest expose cleanRunDirs aux tests externes.
 var CleanRunDirsForTest = cleanRunDirs
+
+// DockerForSliceForTest est DockerForTest pour une exécution placée dans une slice plafonnée.
+func (e *Engine) DockerForSliceForTest(runID int64, slice string) ([]string, func(), error) {
+	return e.dockerFor(runID, slice)
+}
