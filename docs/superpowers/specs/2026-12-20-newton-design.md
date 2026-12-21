@@ -382,6 +382,39 @@ mesures.
 d'une valeur haute (9e décile) de ses dernières mesures. Si une action dépasse
 sa tranche, son poids remonte dès la fois suivante.
 
+**Normalisation d'une action [choix de rédaction]** (paquet `internal/actweight`) :
+
+1. Le dossier de travail de l'exécution est remplacé par `.` en limite de chemin
+   (`…/9` ne touche pas `…/91`) : la même commande lancée depuis deux tickets
+   donne la même action.
+2. Les blancs hors guillemets sont réduits à un espace.
+3. La ligne est coupée sur `&&`, `||`, `;` et `|` hors guillemets (`2>&1` n'est
+   pas coupé).
+4. Les segments non pesés sont retirés ; les autres sont recollés avec ` && `.
+   S'il ne reste rien, la commande ne crée aucune action (elle reste mesurée et
+   affichée sur la fiche du ticket).
+
+Le reste (arguments, variables en préfixe, redirections) est gardé : deux
+commandes qui diffèrent par un argument sont deux actions.
+
+**Commandes non pesées** : premier mot parmi `ls cd pwd echo printf cat head tail
+wc grep rg find sort uniq cut sed awk jq which mkdir rm cp mv touch true test [`,
+ou deux premiers mots `git status|diff|log|show|branch|add|rev-parse`. La liste
+est à un seul endroit du code (`unweighed`).
+
+**Charge et poids [choix de rédaction]** : la charge d'une mesure est la plus
+forte de pic de RAM ÷ RAM de la part et CPU moyen (temps CPU ÷ durée) ÷ cœurs de
+la part, avec la part réglée au moment du calcul. Tranche : 1 jusqu'à 10 %, 2
+jusqu'à 20 %… 5 au-delà ; une borne exacte va à la tranche basse. Les poids ne
+sont pas stockés : ils sont recalculés à l'affichage. Seules comptent les 10
+dernières mesures exploitables (pic de RAM et temps CPU connus). Le poids est la
+tranche du plus grand de deux nombres : le 9e décile par rang de ces mesures, et
+la charge de la plus récente (c'est ce qui fait remonter le poids dès la fois
+suivante). Une valeur au-dessus de 50 % donne 5 et le signalement « trop
+lourde ». Sans mesure exploitable : poids de départ 3, affiché « 3 ? ». Poids
+fixe d'un agent : 1 (défini, pas encore utilisé). Constantes : `Capacity = 10`,
+`StartWeight = 3`, `AgentWeight = 1`, `History = 10`, `HeavyLoad = 0,50`.
+
 ### Ordonnancement
 
 Newton prend deux décisions :

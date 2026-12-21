@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"newton/internal/actweight"
+	"newton/internal/engine"
 	"newton/internal/store"
 	"newton/internal/subpick"
 )
@@ -263,6 +265,9 @@ type boardData struct {
 	WeightsNote string      // « Poids enregistrés. »
 	WeightsOpen bool        // le panneau reste ouvert (message ou refus)
 	WeightsSum  string      // résumé du panneau fermé : « perso 3, pro 5 »
+
+	Actions        []actweight.Action // actions connues du projet, poids calculé avec la part de machine réglée
+	ActionsHistory int                // nombre de mesures gardées par action (« n / 10 »)
 }
 
 // weightRow est une ligne du panneau des poids : un abonnement, son état pour ce projet et son poids.
@@ -354,6 +359,12 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		sum = append(sum, r.Sub.Name+" "+strconv.Itoa(wc.weights[p.ID][r.Sub.ID]))
 	}
 	data.WeightsSum = strings.Join(sum, ", ")
+	data.Actions, err = s.projectActions(p)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	data.ActionsHistory = actweight.History
 	data.Path = "/projets/" + strconv.FormatInt(p.ID, 10)
 	if len(scoutRuns) > 0 {
 		names, err := s.subNames()
@@ -379,6 +390,23 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		data.Columns = append(data.Columns, col)
 	}
 	s.render(w, status, "kanban", data)
+}
+
+// projectActions calcule les actions d'un projet à partir de ses mesures et de la part de machine réglée maintenant.
+func (s *server) projectActions(p store.Project) ([]actweight.Action, error) {
+	ms, err := s.d.Store.MeasuresByProject(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	cpu, mem, err := s.d.Store.MachineShare()
+	if err != nil {
+		return nil, err
+	}
+	st := s.d.Engine.QuotaStatus()
+	sh := actweight.Share{RAMBytes: float64(st.MemTotal) * float64(mem) / 100, CPUCores: float64(st.NCPU) * float64(cpu) / 100}
+	return actweight.Actions(ms, func(m store.CommandMeasure) string {
+		return engine.WorktreeDir(s.d.DataDir, p.Name, m.TicketID)
+	}, sh), nil
 }
 
 // loadProject renvoie le projet désigné par la requête.
