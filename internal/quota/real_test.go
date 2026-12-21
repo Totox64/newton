@@ -3,6 +3,7 @@ package quota
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -396,5 +397,137 @@ func TestCapCommandKillDoesNotStopTheRest(t *testing.T) {
 	}
 	if n := m.FinishRun(slice); n < 1 {
 		t.Fatalf("oom_kill = %d", n)
+	}
+}
+
+// agentShell lance un faux CLI (un sh) par WrapAgent : il annonce son pid puis attend une ligne sur son entrée
+// avant d'exécuter script. Rend le pid, l'entrée à fermer pour le libérer, et le processus.
+//
+// Avec alive, le script tourne dans un sh enfant et le faux CLI reste là 5 s de plus, comme le vrai CLI qui
+// survit à ses commandes : le scope disparaît quand son dernier processus finit, et son groupe avec lui.
+func agentShell(t *testing.T, m *Manager, slice, script string, alive bool) (int, *os.File, *exec.Cmd) {
+	t.Helper()
+	inner := `echo $$; read go; ` + script
+	if alive {
+		inner = `sh -c '` + strings.ReplaceAll(inner, `'`, `'\''`) + `'; sleep 5`
+	}
+	argv := append(m.WrapAgent(slice), "sh", "-c", inner)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	r, w, _ := os.Pipe()
+	cmd.Stdin = r
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	line, err := bufio.NewReader(pipe).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(line))
+	t.Cleanup(func() { w.Close(); cmd.Process.Kill(); cmd.Wait() })
+	return pid, w, cmd
+}
+
+func release(w *os.File) { w.WriteString("go\n") }
+
+// Le faux CLI lancé par WrapAgent est dans <scope>/agent, et garde son pid.
+func TestCapAgentScopeLayout(t *testing.T) {
+	m := requireCap(t)
+	m.Apply(50, 50)
+	slice, _ := m.StartRun(20)
+	defer m.FinishRun(slice)
+	pid, w, cmd := agentShell(t, m, slice, "exit 0", false)
+	if cmd.Process.Pid != pid {
+		t.Fatalf("le pid a changé : %d / %d", cmd.Process.Pid, pid)
+	}
+	b, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cgroup")
+	if !strings.HasSuffix(strings.TrimSpace(string(b)), "/"+agentScope(slice)+"/agent") {
+		t.Fatalf("cgroup : %s", b)
+	}
+	release(w)
+}
+
+func commandGroup(t *testing.T, m *Manager, slice string, pid int) *Group {
+	t.Helper()
+	g := m.CommandGroup(slice, "cmd-t")
+	if err := g.Join(pid); err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+// Critères 11 et 12 : le relevé couvre tous les processus de la commande.
+func TestCapCommandGroupUsage(t *testing.T) {
+	m := requireCap(t)
+	m.Apply(50, 50)
+	slice, _ := m.StartRun(21)
+	defer m.FinishRun(slice)
+	pid, w, _ := agentShell(t, m, slice, "head -c 220m /dev/zero | tr '\\0' a | tail -n 1 | wc -c >/dev/null", true)
+	g := commandGroup(t, m, slice, pid)
+	defer g.Remove()
+	release(w)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	u, err := g.Wait(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.PeakBytes == nil || *u.PeakBytes < 200<<20 {
+		t.Fatalf("pic de RAM : %v", u.PeakBytes)
+	}
+	if u.CPUMS == nil || *u.CPUMS <= 0 {
+		t.Fatalf("temps CPU : %v", u.CPUMS)
+	}
+	if u.OOMKills == nil || *u.OOMKills != 0 {
+		t.Fatalf("arrêts forcés : %v", u.OOMKills)
+	}
+}
+
+// Critère 14 : une commande qui dépasse le plafond mémoire est tuée ; le groupe et l'exécution le comptent.
+func TestCapCommandGroupOOM(t *testing.T) {
+	m := requireCap(t)
+	m.Apply(50, 50)
+	setProps(t, m, "MemoryMax=200M", "MemorySwapMax=0")
+	slice, _ := m.StartRun(22)
+	pid, w, _ := agentShell(t, m, slice, "head -c 600m /dev/zero | tr '\\0' a | tail -n 1 | wc -c >/dev/null", true)
+	g := commandGroup(t, m, slice, pid)
+	defer g.Remove()
+	release(w)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	u, err := g.Wait(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.OOMKills == nil || *u.OOMKills < 1 {
+		t.Fatalf("arrêts forcés du groupe : %v", u.OOMKills)
+	}
+	if n := m.FinishRun(slice); n < 1 {
+		t.Fatalf("oom_kill de l'exécution = %d", n)
+	}
+}
+
+// Critère 16 : un processus détaché prolonge la mesure jusqu'à sa fin.
+func TestCapCommandGroupBackground(t *testing.T) {
+	m := requireCap(t)
+	m.Apply(50, 50)
+	slice, _ := m.StartRun(23)
+	defer m.FinishRun(slice)
+	pid, w, _ := agentShell(t, m, slice, "(setsid sleep 1 </dev/null >/dev/null 2>&1 &); exit 0", true)
+	g := commandGroup(t, m, slice, pid)
+	defer g.Remove()
+	start := time.Now()
+	release(w)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := g.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d < 900*time.Millisecond {
+		t.Fatalf("la mesure s'est arrêtée à %s, avant la fin du processus détaché", d)
 	}
 }

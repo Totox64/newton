@@ -345,3 +345,117 @@ func (m *Manager) FinishRun(slice string) int {
 	m.ctl("stop", slice)
 	return n
 }
+
+// agentScript prépare le scope du CLI pour que Newton y crée un sous-groupe par commande : le CLI se range dans
+// agent/ (un groupe qui contient des processus ne peut pas activer de contrôleur pour ses enfants), puis le
+// contrôleur memory est activé pour les enfants du scope. Une étape qui échoue n'empêche pas le CLI de partir :
+// la mesure de la mémoire sera simplement inconnue. exec garde le pid du CLI.
+const agentScript = `c=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
+mkdir "$c/agent" 2>/dev/null && echo $$ >"$c/agent/cgroup.procs" 2>/dev/null && echo +memory >"$c/cgroup.subtree_control" 2>/dev/null
+exec "$@"`
+
+func agentScope(slice string) string { return strings.TrimSuffix(slice, ".slice") + "-agent.scope" }
+
+// WrapAgent est Wrap pour le CLI d'un agent : le scope est délégué à l'utilisateur et porte un nom fixe, ce qui
+// permet à Newton d'y créer le groupe de chaque commande (CommandGroup). Les limites de la slice s'appliquent à
+// tout le sous-arbre. Nil sans slice.
+func (m *Manager) WrapAgent(slice string) []string {
+	if slice == "" {
+		return nil
+	}
+	return []string{"systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "OOMPolicy=continue", "-p", "Delegate=yes",
+		"--unit=" + strings.TrimSuffix(agentScope(slice), ".scope"), "--slice=" + slice, "--", "sh", "-c", agentScript, "newton-agent"}
+}
+
+// Usage est ce qu'une commande a consommé. Un pointeur nul veut dire « inconnu » : ce n'est pas zéro.
+type Usage struct {
+	PeakBytes *int64 // pic de RAM de tous ses processus
+	CPUMS     *int64 // temps CPU de tous ses processus
+	OOMKills  *int   // processus tués par le plafond mémoire
+}
+
+// Group est le groupe de processus d'une commande, dans le scope de son agent.
+type Group struct{ dir string }
+
+// CommandGroup rend le groupe nommé name dans le scope de l'agent de la slice. Nil sans plafond.
+func (m *Manager) CommandGroup(slice, name string) *Group {
+	if slice == "" || !m.enabled() {
+		return nil
+	}
+	return &Group{dir: filepath.Join(m.root, SlicePath(slice), agentScope(slice), name)}
+}
+
+// Join crée le groupe et y place le processus : ses futurs enfants y restent.
+func (g *Group) Join(pid int) error {
+	if err := os.Mkdir(g.dir, 0o755); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	return os.WriteFile(filepath.Join(g.dir, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0o644)
+}
+
+// groupPoll est l'intervalle entre deux lectures de cgroup.events.
+const groupPoll = 100 * time.Millisecond
+
+func populated(events string) bool {
+	for _, line := range strings.Split(events, "\n") {
+		if rest, ok := strings.CutPrefix(line, "populated "); ok {
+			return strings.TrimSpace(rest) != "0"
+		}
+	}
+	return true
+}
+
+func parseUsageUsec(stat string) (int64, bool) {
+	for _, line := range strings.Split(stat, "\n") {
+		if rest, ok := strings.CutPrefix(line, "usage_usec "); ok {
+			n, err := strconv.ParseInt(strings.TrimSpace(rest), 10, 64)
+			return n, err == nil
+		}
+	}
+	return 0, false
+}
+
+// Wait attend que le groupe soit vide (tous les processus de la commande ont fini, arrière-plan compris) puis
+// le relève. Rend une erreur si ctx est annulé ou si le groupe a disparu : aucune mesure partielle.
+func (g *Group) Wait(ctx context.Context) (Usage, error) {
+	for {
+		b, err := os.ReadFile(filepath.Join(g.dir, "cgroup.events"))
+		if err != nil {
+			return Usage{}, err
+		}
+		if !populated(string(b)) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return Usage{}, ctx.Err()
+		case <-time.After(groupPoll):
+		}
+	}
+	var u Usage
+	if b, err := os.ReadFile(filepath.Join(g.dir, "memory.peak")); err == nil {
+		if n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil {
+			u.PeakBytes = &n
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(g.dir, "cpu.stat"))
+	if err != nil {
+		return Usage{}, err
+	}
+	if us, ok := parseUsageUsec(string(b)); ok {
+		ms := us / 1000
+		u.CPUMS = &ms
+	}
+	if b, err := os.ReadFile(filepath.Join(g.dir, "memory.events")); err == nil {
+		n := parseOOMKills(string(b))
+		u.OOMKills = &n
+	}
+	// Le dossier doit encore exister : sinon la lecture ci-dessus était celle d'un groupe qui disparaît.
+	if _, err := os.Stat(g.dir); err != nil {
+		return Usage{}, err
+	}
+	return u, nil
+}
+
+// Remove supprime le groupe, vide.
+func (g *Group) Remove() { os.Remove(g.dir) }
