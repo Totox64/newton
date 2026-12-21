@@ -140,3 +140,15 @@ func TestCommandChainsRunMarks(t *testing.T) {
 		t.Fatalf("%q", c.Environ())
 	}
 }
+
+func TestCommandAllowAccountSwitch(t *testing.T) {
+	s := spec
+	s.Resume = "/data/subs/1/projects/x/s.jsonl"
+	if slices.Contains(runner.Command(context.Background(), s, nil).Args, "--allow-account-switch") {
+		t.Fatal("option présente sans demande")
+	}
+	s.AllowAccountSwitch = true
+	if !slices.Contains(runner.Command(context.Background(), s, nil).Args, "--allow-account-switch") {
+		t.Fatal("option absente")
+	}
+}

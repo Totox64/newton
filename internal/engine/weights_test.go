@@ -109,7 +109,8 @@ func TestOnlyTheExhaustedSubscriptionIsMarked(t *testing.T) {
 	b.twoSubs(t)
 	b.weights(t, 1, map[int64]int{1: 1, 2: 5})
 	reset := b.clock().Add(time.Hour).Unix()
-	b.f.set("analyste", quotaCut("sq", reset))
+	// B est coupé ; le ticket passe alors sur A (critère 1), où il réussit : seul B est noté épuisé.
+	b.f.set("analyste", quotaCut("sq", reset), out(""))
 	b.ticket(t, "feature", "A")
 	b.drain()
 	if a, _ := b.s.Subscription(1); a.ExhaustedUntil != 0 {
@@ -247,12 +248,13 @@ func TestTestSubscriptionIgnoresWeightsAndExpiry(t *testing.T) {
 	}
 }
 
-// cutOnA coupe un ticket par le quota sur l'abonnement A (id 1), B (id 2) restant libre.
+// cutOnA coupe un ticket par le quota sur l'abonnement A (id 1), puis rend B (id 2) utilisable pour le projet :
+// le passage suivant du moteur bascule sur B (critère 1 du ticket 6).
 func cutOnA(t *testing.T) (*bench, store.Ticket, int64) {
 	b := newBench(t)
 	b.happy()
 	b.twoSubs(t)
-	b.weights(t, 1, map[int64]int{1: 5, 2: 3})
+	b.weights(t, 1, map[int64]int{1: 5, 2: 0})
 	reset := b.clock().Add(time.Hour).Unix()
 	b.f.set("analyste", quotaCut("s-quota", reset), out(""))
 	tk := b.ticket(t, "feature", "A")
@@ -260,11 +262,14 @@ func cutOnA(t *testing.T) (*bench, store.Ticket, int64) {
 	if runs, _ := b.s.RunsByTicket(tk.ID); len(runs) != 1 || runs[0].SubscriptionID != 1 || runs[0].Status != "quota" {
 		t.Fatalf("%+v", runs)
 	}
+	b.weights(t, 1, map[int64]int{1: 5, 2: 3})
 	return b, tk, reset
 }
 
+// Sans autre abonnement utilisable (B à 0), la session attend A et reprend à sa réinitialisation (critère 3).
 func TestQuotaCutResumesOnSameSubscription(t *testing.T) {
 	b, _, _ := cutOnA(t)
+	b.weights(t, 1, map[int64]int{1: 5, 2: 0})
 	b.drain()
 	if len(b.f.callsOf("analyste")) != 1 {
 		t.Fatal("reprise avant la réinitialisation, ou sur un autre abonnement")

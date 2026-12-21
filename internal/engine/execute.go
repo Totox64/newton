@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -119,40 +121,64 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		Env: []string{"NEWTON_AGENT=" + agent, "NEWTON_TICKET=" + strconv.FormatInt(t.ID, 10),
 			"NEWTON_PORTS=" + portRange(ports)},
 	}
-	if err := e.fillPrompt(ctx, &spec, p, t, sub.ID); err != nil {
-		fail(err.Error())
-		return
-	}
-
-	run, err := st.StartRun(t.ID, sub.ID, agent, model)
-	if err != nil {
-		fail(err.Error())
-		return
-	}
-	spec.Mark = e.mark(run.ID)
-	if spec.Settings, err = e.settingsFile(); err != nil {
-		e.logErr("clôture de l'exécution", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
-		fail(err.Error())
-		return
-	}
-	dockerEnv, stopDocker, err := e.dockerFor(run.ID)
-	if err != nil {
-		e.logErr("clôture de l'exécution", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
-		fail(err.Error())
-		return
-	}
-	defer stopDocker()
-	spec.Env = append(spec.Env, dockerEnv...)
-	res, runErr := e.d.Run(ctx, spec)
-	e.recordQuota(sub.ID, res)
-	outcome := store.RunOutcome{
-		SessionID: res.SessionID, DurationMS: res.DurationMS, CostUSD: res.CostUSD,
-		InputTokens: res.Usage.Input, OutputTokens: res.Usage.Output,
-		CacheReadTokens: res.Usage.CacheRead, CacheCreationTokens: res.Usage.CacheCreation,
-	}
-	finish := func(status, msg string) {
-		outcome.Error = msg
-		e.logErr("clôture de l'exécution", st.FinishRun(run.ID, status, outcome))
+	// Une reprise sous un autre abonnement peut être refusée par le CLI : un seul repli, en session neuve.
+	var (
+		run     store.Run
+		res     runner.Result
+		runErr  error
+		outcome store.RunOutcome
+		finish  func(status, msg string)
+	)
+	for fresh := false; ; fresh = true {
+		switched, err := e.fillPrompt(ctx, &spec, p, t, sub, fresh)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
+		if run, err = st.StartRun(t.ID, sub.ID, agent, model); err != nil {
+			fail(err.Error())
+			return
+		}
+		spec.Mark = e.mark(run.ID)
+		if spec.Settings, err = e.settingsFile(); err != nil {
+			e.logErr("clôture de l'exécution", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
+			fail(err.Error())
+			return
+		}
+		dockerEnv, stopDocker, err := e.dockerFor(run.ID)
+		if err != nil {
+			e.logErr("clôture de l'exécution", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
+			fail(err.Error())
+			return
+		}
+		runSpec := spec
+		runSpec.Env = append(append([]string(nil), spec.Env...), dockerEnv...)
+		res, runErr = e.d.Run(ctx, runSpec)
+		stopDocker()
+		e.recordQuota(sub.ID, res)
+		outcome = store.RunOutcome{
+			SessionID: res.SessionID, DurationMS: res.DurationMS, CostUSD: res.CostUSD,
+			InputTokens: res.Usage.Input, OutputTokens: res.Usage.Output,
+			CacheReadTokens: res.Usage.CacheRead, CacheCreationTokens: res.Usage.CacheCreation,
+		}
+		finish = func(status, msg string) {
+			outcome.Error = msg
+			e.logErr("clôture de l'exécution", st.FinishRun(run.ID, status, outcome))
+		}
+		if switched && !fresh && refusedResume(ctx, res, runErr) {
+			if cur, err := st.Ticket(ticketID); err == nil && !cur.Archived {
+				msg := res.Text
+				if runErr != nil {
+					msg = runErr.Error()
+				}
+				if msg == "" {
+					msg = "le CLI a refusé la reprise de la session"
+				}
+				finish("refused", msg)
+				continue
+			}
+		}
+		break
 	}
 	idle := func(t store.Ticket) store.Ticket {
 		t.State = "idle"
@@ -264,44 +290,92 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	})
 }
 
-// fillPrompt choisit entre reprendre la session précédente de l'agent et partir d'une consigne neuve.
-// Une session n'existe que dans le dossier de configuration de son abonnement : on ne la reprend que sur lui.
-func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Project, t store.Ticket, subID int64) error {
-	st := e.d.Store
-	if last, ok, err := st.LastRun(t.ID); err != nil {
-		return err
-	} else if ok && last.Agent == t.Agent && last.SessionID != "" && last.SubscriptionID == subID {
-		switch last.Status {
-		case "question":
-			// L'agent attendait une réponse : on la lui donne dans sa session.
-			if q, found, _ := st.QuestionByRun(last.ID); found && q.Answer != "" {
-				spec.Resume, spec.Prompt = last.SessionID, q.Answer
-				return nil
-			}
-		case "quota":
-			spec.Resume, spec.Prompt = last.SessionID, resumePrompt
-			return nil
+// sessionID : un identifiant de session est un nom simple, jamais un motif de recherche ni un chemin.
+var sessionID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// transcript cherche le transcript d'une session sous <données>/subs/*/projects/*/. Le CLI le garde dans le dossier
+// de l'abonnement où la session est née, même après une reprise sous un autre. prefer est l'abonnement à privilégier
+// si plusieurs dossiers en ont un. Rend le chemin et l'abonnement propriétaire.
+func (e *Engine) transcript(session string, prefer int64) (path string, subID int64, ok bool) {
+	if !sessionID.MatchString(session) {
+		return "", 0, false
+	}
+	matches, err := filepath.Glob(filepath.Join(e.d.DataDir, "subs", "*", "projects", "*", session+".jsonl"))
+	if err != nil {
+		return "", 0, false
+	}
+	for _, m := range matches {
+		id, err := strconv.ParseInt(filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(m)))), 10, 64)
+		if err != nil {
+			continue
+		}
+		if !ok || id == prefer {
+			path, subID, ok = m, id, true
 		}
 	}
+	return path, subID, ok
+}
+
+// refusedResume dit si une reprise sous un autre abonnement s'est terminée par une erreur du CLI qui n'est ni
+// un quota atteint ni un arrêt voulu.
+func refusedResume(ctx context.Context, res runner.Result, runErr error) bool {
+	if errors.Is(runErr, runner.ErrCanceled) || ctx.Err() != nil {
+		return false
+	}
+	if runErr != nil {
+		return true
+	}
+	return res.IsError && !res.QuotaExhausted()
+}
+
+// fillPrompt choisit entre reprendre la session précédente de l'agent et partir d'une consigne neuve.
+// Une session coupée par le quota reprend sur l'abonnement choisi : par identifiant si son transcript est dans le
+// dossier de cet abonnement, par le chemin du transcript avec --allow-account-switch s'il est dans celui d'un autre
+// (switched). Sans transcript sous un autre abonnement, ou si fresh est vrai, la consigne est complète.
+func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Project, t store.Ticket, sub store.Subscription, fresh bool) (switched bool, err error) {
+	st := e.d.Store
+	if last, ok, err := st.LastRun(t.ID); err != nil {
+		return false, err
+	} else if ok && !fresh && last.Agent == t.Agent && last.SessionID != "" {
+		switch last.Status {
+		case "question":
+			// L'agent attendait une réponse : on la lui donne dans sa session, si l'abonnement est le même.
+			if q, found, _ := st.QuestionByRun(last.ID); found && q.Answer != "" && last.SubscriptionID == sub.ID {
+				spec.Resume, spec.Prompt = last.SessionID, q.Answer
+				return false, nil
+			}
+		case "quota":
+			path, owner, found := e.transcript(last.SessionID, sub.ID)
+			switch {
+			case found && owner != sub.ID:
+				spec.Resume, spec.Prompt, spec.AllowAccountSwitch = path, resumePrompt, true
+				return true, nil
+			case found || last.SubscriptionID == sub.ID:
+				spec.Resume, spec.Prompt, spec.AllowAccountSwitch = last.SessionID, resumePrompt, false
+				return false, nil
+			}
+		}
+	}
+	spec.Resume, spec.AllowAccountSwitch = "", false
 	sections, err := st.Sections(t.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	qa, err := st.AnsweredQuestions(t.ID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	b := Brief{Project: p, Ticket: t, Agent: t.Agent, Sections: sections, QA: qa, PiecesDir: e.PiecesDir(t.ID),
 		LaunchSheet: p.LaunchSheet}
 	if t.Agent == "relecteur" {
 		if b.TouchedTests, err = e.touchedTests(ctx, p, t); err != nil {
-			return err
+			return false, err
 		}
 		if t.CIFix {
 			b.FixBase = t.FixBase
 			changes, err := gitops.ChangedFiles(ctx, e.worktreeDir(p, t.ID), "origin/"+p.DefaultBranch)
 			if err != nil {
-				return err
+				return false, err
 			}
 			for _, c := range changes {
 				b.FixFiles = append(b.FixFiles, c.Path)
@@ -312,7 +386,7 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 		}
 	}
 	spec.Prompt = BuildPrompt(b)
-	return nil
+	return false, nil
 }
 
 // removeWorkspace supprime le worktree et la branche d'un ticket, s'il en a.

@@ -95,21 +95,41 @@ func TestAllAllowedExhaustedShowsNearestResume(t *testing.T) { // critère 33
 	}
 }
 
-func TestResumeWaitsOnOwnSubscription(t *testing.T) { // critère 34
+// Critère 13 : une session coupée alors qu'un autre abonnement est utilisable n'affiche pas de pause pour quota.
+func TestCutSessionWithUsableSubscriptionShowsNoPause(t *testing.T) {
 	h, s, p, _ := twoSubs(t)
 	tk := waiting(t, s, p.ID, "coupé", "specification", "idle", "analyste")
 	run, _ := s.StartRun(tk.ID, 1, "analyste", "opus")
 	s.FinishRun(run.ID, "quota", store.RunOutcome{SessionID: "s1"})
-	until := time.Now().Add(time.Hour).Unix()
-	s.SetExhaustedUntil(1, until)
-	_, b, f := pages(h, tk)
-	if !strings.Contains(b, "reprise de sa session à "+hhmm(until)+" sur perso") || !strings.Contains(f, "reprendra à "+hhmm(until)) {
-		t.Fatal(b, "\n", f)
+	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
+	o, b, f := pages(h, tk)
+	for name, page := range map[string]string{"projets": o, "kanban": b, "fiche": f} {
+		if strings.Contains(page, "quota, reprise") || strings.Contains(page, "Pause pour quota") || strings.Contains(page, "reprendra") {
+			t.Errorf("%s : %s", name, page)
+		}
 	}
-	// Le projet a pourtant un abonnement utilisable : les autres tickets ne sont pas en pause.
-	o := plain(do(h, "GET", "/projets", nil).Body.String())
-	if strings.Contains(o, "Pause quota") || strings.Contains(o, "quota, reprise") && !strings.Contains(o, "reprise de sa session") {
-		t.Fatal(o)
+}
+
+// Critère 12 : sans abonnement libre, la fiche donne l'heure la plus proche et le nom de l'abonnement ; la carte son libellé.
+func TestCutSessionWaitsForNearestResume(t *testing.T) {
+	h, s, p, _ := twoSubs(t)
+	tk := waiting(t, s, p.ID, "coupé", "specification", "idle", "analyste")
+	run, _ := s.StartRun(tk.ID, 1, "analyste", "opus")
+	s.FinishRun(run.ID, "quota", store.RunOutcome{SessionID: "s1"})
+	soon, later := time.Now().Add(time.Hour).Unix(), time.Now().Add(3*time.Hour).Unix()
+	s.SetExhaustedUntil(1, later)
+	s.SetExhaustedUntil(2, soon)
+	_, b, f := pages(h, tk)
+	if !strings.Contains(b, "⏳ quota, reprise "+hhmm(soon)) {
+		t.Error(b)
+	}
+	for _, want := range []string{"Pause pour quota", "repart seul à " + hhmm(soon), "abonnement « pro », le premier à se réinitialiser", "dans la même session"} {
+		if !strings.Contains(f, want) {
+			t.Errorf("%q absent : %s", want, f)
+		}
+	}
+	if strings.Contains(f, "même si le projet en a un autre de libre") {
+		t.Error("texte devenu faux :", f)
 	}
 }
 

@@ -21,7 +21,9 @@ type Spec struct {
 	Prompt       string
 	SystemPrompt string // consignes de l'agent, ajoutées aux consignes par défaut du CLI
 	Schema       string // schéma JSON du résultat attendu
-	Resume       string // session à reprendre, vide pour une nouvelle session
+	Resume       string // session à reprendre (identifiant ou chemin du transcript), vide pour une nouvelle session
+	// AllowAccountSwitch : la session reprise a été commencée sous un autre abonnement (--allow-account-switch).
+	AllowAccountSwitch bool
 
 	Tools   []string      // outils intégrés disponibles ; aucun si vide
 	AddDirs []string      // dossiers accessibles en plus du dossier de travail
@@ -58,6 +60,9 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 	}
 	if s.Resume != "" {
 		args = append(args, "--resume", s.Resume)
+		if s.AllowAccountSwitch {
+			args = append(args, "--allow-account-switch")
+		}
 	}
 	cmd := exec.CommandContext(ctx, s.Binary, args...)
 	cmd.Dir = s.WorkDir

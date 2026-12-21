@@ -39,7 +39,7 @@ var funcs = template.FuncMap{
 
 var runLabels = map[string]string{
 	"running": "en cours", "done": "terminé", "question": "question", "failed": "échec",
-	"interrupted": "interrompu", "quota": "quota atteint",
+	"interrupted": "interrompu", "quota": "quota atteint", "refused": "échec",
 }
 
 var stepLabels = map[string]string{

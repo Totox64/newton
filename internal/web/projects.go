@@ -144,8 +144,8 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 			return
 		}
 		row := overviewRow{Project: p, Counts: make([]int, len(boardSteps)-1), Now: "—", NowClass: "muted"}
-		running, queued, resuming, scarce := 0, 0, 0, 0
-		var resume, scarceW waitView
+		running, queued, scarce := 0, 0, 0
+		var scarceW waitView
 		for _, t := range tickets {
 			if i := stepRank[t.Step]; i < len(row.Counts) {
 				row.Counts[i]++
@@ -159,10 +159,6 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 				if err != nil {
 					http.Error(w, err.Error(), http.StatusInternalServerError)
 					return
-				}
-				if tw.Reason == "resume" {
-					resuming++
-					resume = tw
 				}
 				if tw.Reason == "scarce" {
 					scarce++
@@ -180,8 +176,6 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 			row.Now, row.NowClass = pw.Label, pw.Class
 		case pw.blocked() && queued > 0:
 			row.Now, row.NowClass = fmt.Sprintf("%s (%d en attente)", pw.Label, queued), "stop"
-		case resuming > 0:
-			row.Now, row.NowClass = resume.Label, resume.Class
 		case scarce > 0:
 			row.Now, row.NowClass = scarceW.Label, scarceW.Class
 		case n > 0:
@@ -362,7 +356,12 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 	data.WeightsSum = strings.Join(sum, ", ")
 	data.Path = "/projets/" + strconv.FormatInt(p.ID, 10)
 	if len(scoutRuns) > 0 {
-		data.ScoutRuns = runRows(scoutRuns)
+		names, err := s.subNames()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		data.ScoutRuns = runRows(scoutRuns, names)
 	}
 	for _, step := range boardSteps {
 		col := boardColumn{Step: step}
