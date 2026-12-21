@@ -21,6 +21,11 @@ func inProgress(t store.Ticket) bool {
 // Pick choisit les tickets à lancer maintenant, dans l'ordre.
 // lastServed donne, par projet, l'instant de son dernier lancement. running est le nombre d'agents déjà en cours.
 func Pick(tickets []store.Ticket, lastServed map[int64]int64, running int) []store.Ticket {
+	return PickWhere(tickets, lastServed, running, nil)
+}
+
+// PickWhere est Pick avec un filtre : un ticket refusé par ok n'est pas candidat, mais compte toujours dans les tickets en cours.
+func PickWhere(tickets []store.Ticket, lastServed map[int64]int64, running int, ok func(store.Ticket) bool) []store.Ticket {
 	served := map[int64]int64{}
 	var latest int64
 	for id, at := range lastServed {
@@ -33,7 +38,7 @@ func Pick(tickets []store.Ticket, lastServed map[int64]int64, running int) []sto
 		if inProgress(t) {
 			wip[t.ProjectID]++
 		}
-		if _, known := stepRank[t.Step]; known && !t.Archived && !t.Paused && t.State == "idle" {
+		if _, known := stepRank[t.Step]; known && !t.Archived && !t.Paused && t.State == "idle" && (ok == nil || ok(t)) {
 			candidates = append(candidates, t)
 		}
 	}
