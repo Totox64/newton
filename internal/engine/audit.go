@@ -7,21 +7,28 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"newton/internal/agents"
 	"newton/internal/store"
+	"newton/internal/subpick"
 	"newton/internal/workflow"
 )
 
 // MaxAuditProposals est le nombre de propositions qu'un audit peut créer, toutes passes confondues.
 const MaxAuditProposals = 5
 
+// AuditInterval sépare un audit automatique de la fin du dernier audit, automatique ou à la demande.
+const AuditInterval = 7 * 24 * time.Hour
+
 var (
 	// ErrAuditOpen : un audit est en cours ou arrêté.
 	ErrAuditOpen = errors.New("Un audit est déjà en cours ou arrêté.")
 	// ErrAuditNotNewton : l'audit ne porte que sur le projet Newton.
 	ErrAuditNotNewton = errors.New("Un audit ne porte que sur le projet Newton.")
+	// ErrAuditNotFailed : relancer et abandonner ne concernent qu'un audit arrêté.
+	ErrAuditNotFailed = errors.New("Aucun audit arrêté sur ce projet.")
 )
 
 // StartAudit lance un audit à la demande sur le projet Newton, même si son tableau n'est pas vide.
@@ -42,6 +49,81 @@ func (e *Engine) StartAudit(projectID int64) error {
 	}
 	e.Wake()
 	return nil
+}
+
+// RetryAudit reprend l'audit arrêté du projet à la passe en échec.
+func (e *Engine) RetryAudit(projectID int64) error {
+	return e.onFailedAudit(projectID, e.d.Store.RetryAudit)
+}
+
+// AbandonAudit clôt l'audit arrêté du projet ; les propositions déjà créées restent.
+func (e *Engine) AbandonAudit(projectID int64) error {
+	return e.onFailedAudit(projectID, func(id int64) (bool, error) { return e.d.Store.AbandonAudit(id, e.d.Now()) })
+}
+
+func (e *Engine) onFailedAudit(projectID int64, act func(auditID int64) (bool, error)) error {
+	if _, err := e.d.Store.Project(projectID); err != nil {
+		return err
+	}
+	a, ok, err := e.d.Store.LastAudit(projectID)
+	if err != nil {
+		return err
+	}
+	if ok {
+		ok, err = act(a.ID)
+	}
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrAuditNotFailed
+	}
+	e.Wake()
+	return nil
+}
+
+// autoAudit crée l'audit automatique quand il est dû : aucun audit ouvert, le dernier fini depuis AuditInterval
+// (ou aucun), le tableau du projet Newton vide et un abonnement utilisable à cet instant — sinon il attendrait en
+// base et partirait plus tard sur un tableau qui n'est plus vide.
+func (e *Engine) autoAudit(projects []store.Project, subs []store.Subscription, weights map[int64]map[int64]int, now time.Time) {
+	if e.d.NoAutoAudit {
+		return
+	}
+	st := e.d.Store
+	if _, open, err := st.OpenAudit(); err != nil || open {
+		e.logErr("lecture de l'audit", err)
+		return
+	}
+next:
+	for _, p := range projects {
+		if !p.IsNewton {
+			continue
+		}
+		if _, ok := subpick.Choose(subs, weights[p.ID], now); !ok {
+			continue
+		}
+		last, ok, err := st.LastAudit(p.ID)
+		if err != nil {
+			e.logErr("lecture de l'audit", err)
+			continue
+		}
+		if ok && now.Sub(last.EndedAt) < AuditInterval {
+			continue
+		}
+		tickets, err := st.TicketsByProject(p.ID)
+		if err != nil {
+			e.logErr("lecture des tickets", err)
+			continue
+		}
+		for _, t := range tickets {
+			if t.Step != store.StepPropositions && t.Step != "termine" {
+				continue next
+			}
+		}
+		_, _, err = st.CreateAudit(p.ID, true, now)
+		e.logErr("création de l'audit automatique", err)
+		return
+	}
 }
 
 // auditJobs lance la passe en attente de l'audit ouvert, s'il reste une place. Rend le nombre lancé (0 ou 1).

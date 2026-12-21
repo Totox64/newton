@@ -342,6 +342,7 @@ func (e *Engine) Tick(ctx context.Context) int {
 			scoutProjects = append(scoutProjects, p.ID)
 		}
 	}
+	e.autoAudit(projects, subs, weights, now)
 	// La passe d'audit en attente demande, elle aussi, un abonnement.
 	if a, ok, err := st.OpenAudit(); err != nil {
 		e.logErr("lecture de l'audit", err)

@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -385,4 +386,164 @@ func TestAuditCountsAsAnAgent(t *testing.T) {
 	}
 	release()
 	b.e.Wait()
+}
+
+// autoBench : le projet du banc est celui de Newton, audit automatique actif.
+func autoBench(t *testing.T) *bench {
+	t.Helper()
+	b := newBench(t)
+	if err := b.s.SetNewton(1, true); err != nil {
+		t.Fatal(err)
+	}
+	b.f.set("auditeur", audited())
+	return b
+}
+
+func (b *bench) auditCount(t *testing.T) int {
+	t.Helper()
+	return len(b.f.callsOf("auditeur")) / len(store.AuditPasses)
+}
+
+func TestAuditAutomaticWeekly(t *testing.T) {
+	if engine.AuditInterval != 7*24*time.Hour {
+		t.Fatal(engine.AuditInterval)
+	}
+	b := autoBench(t)
+	b.drain() // premier audit : dès que le tableau est vide
+	if b.auditCount(t) != 1 || !b.lastAudit(t).Auto {
+		t.Fatal(b.auditCount(t))
+	}
+	b.advance(engine.AuditInterval - time.Second)
+	b.drain()
+	if b.auditCount(t) != 1 {
+		t.Fatal("parti avant 7 jours")
+	}
+	b.advance(time.Second)
+	b.drain()
+	if b.auditCount(t) != 2 {
+		t.Fatal("pas parti à 7 jours")
+	}
+	// Un audit à la demande repousse l'automatique.
+	b.advance(3 * 24 * time.Hour)
+	b.start(t)
+	b.drain()
+	if b.auditCount(t) != 3 || b.lastAudit(t).Auto {
+		t.Fatal(b.auditCount(t))
+	}
+	b.advance(engine.AuditInterval - time.Second)
+	b.drain()
+	if b.auditCount(t) != 3 {
+		t.Fatal("parti moins de 7 jours après l'audit à la demande")
+	}
+	b.advance(time.Second)
+	b.drain()
+	if b.auditCount(t) != 4 {
+		t.Fatal(b.auditCount(t))
+	}
+}
+
+func TestAuditAutomaticAfterAbandon(t *testing.T) {
+	b := autoBench(t)
+	b.f.set("auditeur", runner.Result{IsError: true, Text: "x"})
+	b.drain()
+	if err := b.e.RetryAudit(1); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	b.advance(30 * 24 * time.Hour)
+	b.drain() // arrêté : aucun nouvel audit
+	if a := b.lastAudit(t); a.ID != 1 || a.State != store.AuditFailed || len(b.f.all()) != 4 {
+		t.Fatalf("%+v %d", a, len(b.f.all()))
+	}
+	if err := b.e.StartAudit(1); !errors.Is(err, engine.ErrAuditOpen) {
+		t.Fatal(err)
+	}
+	if err := b.e.AbandonAudit(1); err != nil {
+		t.Fatal(err)
+	}
+	b.f.set("auditeur", audited())
+	b.advance(engine.AuditInterval - time.Second)
+	b.drain()
+	if b.lastAudit(t).ID != 1 {
+		t.Fatal("parti moins de 7 jours après l'abandon")
+	}
+	b.advance(time.Second)
+	b.drain()
+	if a := b.lastAudit(t); a.ID != 2 || a.State != store.AuditDone {
+		t.Fatalf("%+v", a)
+	}
+	for _, err := range []error{b.e.RetryAudit(1), b.e.AbandonAudit(1)} {
+		if !errors.Is(err, engine.ErrAuditNotFailed) {
+			t.Error(err)
+		}
+	}
+}
+
+func TestAuditAutomaticNeedsEmptyBoard(t *testing.T) {
+	for name, set := range map[string]func(*store.Ticket){
+		"backlog":  func(x *store.Ticket) { x.State = "failed" },
+		"en pause": func(x *store.Ticket) { x.Paused = true },
+		"intégration": func(x *store.Ticket) {
+			x.Step, x.State = "integration", "failed"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := autoBench(t)
+			tk := b.ticket(t, "feature", "A")
+			b.s.UpdateTicket(tk.ID, set)
+			b.drain()
+			if _, ok, _ := b.s.LastAudit(1); ok {
+				t.Fatal("audit parti sur un tableau occupé")
+			}
+		})
+	}
+	b := autoBench(t)
+	b.proposal(t, "en attente")
+	done := b.ticket(t, "bug", "fini")
+	b.s.UpdateTicket(done.ID, func(x *store.Ticket) { x.Step = "termine" })
+	b.drain()
+	if b.auditCount(t) != 1 {
+		t.Fatal("une proposition ou un ticket terminé ne bloque pas")
+	}
+}
+
+func TestAuditAutomaticRefusals(t *testing.T) {
+	// Projet ordinaire : ni automatique, ni à la demande.
+	b := newBench(t)
+	b.drain()
+	if err := b.e.StartAudit(1); !errors.Is(err, engine.ErrAuditNotNewton) {
+		t.Fatal(err)
+	}
+	if err := b.e.StartAudit(99); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, ok, _ := b.s.OpenAudit(); ok || len(b.f.all()) != 0 {
+		t.Fatal("audit sur un projet ordinaire")
+	}
+	// NoAutoAudit.
+	b = auditBench(t)
+	b.drain()
+	if _, ok, _ := b.s.LastAudit(1); ok {
+		t.Fatal("audit automatique malgré NoAutoAudit")
+	}
+	// Sans abonnement utilisable, l'audit automatique n'est pas créé.
+	b = autoBench(t)
+	b.s.SetWeights(1, map[int64]int{1: 0})
+	b.drain()
+	if _, ok, _ := b.s.LastAudit(1); ok {
+		t.Fatal("audit créé sans abonnement")
+	}
+}
+
+// Le bouton marche même si le tableau n'est pas vide.
+func TestAuditOnDemandWithBusyBoard(t *testing.T) {
+	b := auditBench(t)
+	b.f.set("auditeur", audited())
+	tk := b.ticket(t, "feature", "A")
+	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = true })
+	b.start(t)
+	b.drain()
+	if b.auditCount(t) != 1 {
+		t.Fatal(b.auditCount(t))
+	}
 }
