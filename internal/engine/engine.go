@@ -15,6 +15,7 @@ import (
 
 	"newton/internal/agents"
 	"newton/internal/forge"
+	"newton/internal/measure"
 	"newton/internal/quota"
 	"newton/internal/runner"
 	"newton/internal/store"
@@ -41,6 +42,9 @@ type Deps struct {
 	Forge func(remoteURL string) forge.Forge
 	// Quota plafonne les agents à la part de machine réglée. nil = pas de plafond.
 	Quota *quota.Manager
+	// Self est le chemin de l'exécutable newton, appelé par le hook et par les commandes des agents.
+	// "" = l'exécutable courant.
+	Self string
 }
 
 // tickInterval est le délai entre deux passages quand rien ne réveille la boucle :
@@ -76,6 +80,8 @@ type Engine struct {
 
 	settingsMu   sync.Mutex // fichier de réglages des agents, écrit une fois (réessayé après une erreur)
 	settingsPath string
+
+	measure *measurer // mesure des commandes des agents
 
 	scouting   map[int64]bool // Éclaireurs en cours, par projet
 	scoutTries map[int64]int  // relances de l'Éclaireur, par projet
@@ -116,9 +122,14 @@ func New(d Deps) *Engine {
 	if d.Forge == nil {
 		d.Forge = func(remoteURL string) forge.Forge { return forge.For(remoteURL, "gh") }
 	}
-	return &Engine{d: d, instance: instance, ownRunDir: ownRunDir, runBase: runBase, wake: make(chan struct{}, 1), runs: map[int64]running{},
+	if d.Self == "" {
+		d.Self = measure.Self()
+	}
+	e := &Engine{d: d, instance: instance, ownRunDir: ownRunDir, runBase: runBase, wake: make(chan struct{}, 1), runs: map[int64]running{},
 		polled: map[int64]time.Time{}, pollErrors: map[int64]int{}, cleaned: map[int64]time.Time{},
 		repoLocks: map[string]*sync.Mutex{}, scouting: map[int64]bool{}, scoutTries: map[int64]int{}}
+	e.measure = newMeasurer(e)
+	return e
 }
 
 func (e *Engine) subDir(id int64) string {
@@ -179,6 +190,7 @@ func (e *Engine) ensureSubDir(id int64) (string, error) {
 // Run fait tourner la boucle d'ordonnancement : un passage à chaque réveil et à intervalle régulier.
 // Rend la main après l'annulation de ctx et la fin des exécutions en cours.
 func (e *Engine) Run(ctx context.Context) {
+	e.logErr("socket de mesure des commandes", e.ensureMeasure())
 	for ctx.Err() == nil {
 		e.Tick(ctx)
 		select {
@@ -188,6 +200,7 @@ func (e *Engine) Run(ctx context.Context) {
 		}
 	}
 	e.Wait()
+	e.measure.close()
 	e.d.Quota.Stop()
 	if e.ownRunDir {
 		e.logErr("suppression du dossier des sockets", os.RemoveAll(e.d.RunDir))

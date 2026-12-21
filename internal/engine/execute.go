@@ -155,8 +155,11 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		}
 		runSpec := spec
 		runSpec.Env = append(append([]string(nil), spec.Env...), dockerEnv...)
-		runSpec.Wrap = e.d.Quota.Wrap(slice)
+		runSpec.Wrap = e.d.Quota.WrapAgent(slice)
+		e.logErr("socket de mesure des commandes", e.ensureMeasure())
+		e.measure.register(spec.Mark, run.ID, slice)
 		res, runErr = e.d.Run(ctx, runSpec)
+		e.measure.unregister(spec.Mark)
 		stopDocker()
 		oomKills := e.finishQuota(slice)
 		if errors.Is(runErr, runner.ErrKilled) && oomKills > 0 {

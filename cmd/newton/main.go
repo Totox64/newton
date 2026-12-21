@@ -20,6 +20,7 @@ import (
 	"newton/internal/engine"
 	"newton/internal/forge"
 	"newton/internal/gitops"
+	"newton/internal/measure"
 	"newton/internal/quota"
 	"newton/internal/runner"
 	"newton/internal/store"
@@ -35,6 +36,24 @@ var (
 )
 
 func main() {
+	// Appelés par le CLI des agents, jamais à la main. Toujours 0 et muets : une erreur ici ne doit ni bloquer
+	// ni changer la commande de l'agent.
+	if len(os.Args) >= 2 {
+		switch os.Args[1] {
+		case "hook":
+			sock := ""
+			if len(os.Args) >= 3 {
+				sock = os.Args[2]
+			}
+			measure.Hook(os.Stdin, os.Stdout, sock, os.Environ(), measure.Self())
+			os.Exit(0)
+		case "start-cmd":
+			if len(os.Args) >= 4 {
+				measure.StartCmd(os.Args[2], os.Args[3])
+			}
+			os.Exit(0)
+		}
+	}
 	if len(os.Args) < 2 || os.Args[1] != "serve" {
 		fmt.Fprintln(os.Stderr, "usage : newton serve [--data dossier] [--addr 127.0.0.1:7777] [--test]")
 		os.Exit(2)
