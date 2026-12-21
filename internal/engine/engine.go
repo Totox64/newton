@@ -63,6 +63,10 @@ type Engine struct {
 	repoLocks map[string]*sync.Mutex // opérations git qui modifient un clone, une à la fois par clone
 	portMu    sync.Mutex             // une attribution de plage de ports à la fois
 
+	settingsOnce sync.Once // fichier de réglages des agents, écrit une fois
+	settingsPath string
+	settingsErr  error
+
 	scouting   map[int64]bool // Éclaireurs en cours, par projet
 	scoutTries map[int64]int  // relances de l'Éclaireur, par projet
 }

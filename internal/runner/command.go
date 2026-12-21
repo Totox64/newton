@@ -28,6 +28,8 @@ type Spec struct {
 	Env     []string      // variables d'environnement ajoutées, "CLE=valeur"
 	Timeout time.Duration // 0 = DefaultTimeout
 	Mark    string        // marqueur de l'exécution (NEWTON_RUN) : tout ce qui le porte est arrêté à la fin
+	// Settings : fichier de réglages du CLI (règles d'accès des outils), vide pour aucun.
+	Settings string
 }
 
 // removedPrefixes liste les variables héritées qui changeraient le compte ou la configuration utilisés.
@@ -41,6 +43,9 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 		"--setting-sources", "project", "--strict-mcp-config",
 		"--permission-mode", "acceptEdits", "--permission-prompts", "none",
 		"--allowedTools", "Bash", "--tools", strings.Join(s.Tools, ",")}
+	if s.Settings != "" {
+		args = append(args, "--settings", s.Settings)
+	}
 	for _, dir := range s.AddDirs {
 		args = append(args, "--add-dir", dir)
 	}

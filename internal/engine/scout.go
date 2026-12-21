@@ -127,6 +127,11 @@ func (e *Engine) scout(ctx context.Context, p store.Project, sub store.Subscript
 		Env:    []string{"NEWTON_AGENT=eclaireur", "NEWTON_PROJECT=" + strconv.FormatInt(p.ID, 10)},
 		Prompt: scoutPrompt(p), Mark: strconv.FormatInt(run.ID, 10),
 	}
+	if spec.Settings, err = e.settingsFile(); err != nil {
+		e.logErr("clôture de l'exécution de l'Éclaireur", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
+		failed(err.Error())
+		return
+	}
 	dockerEnv, stopDocker, err := e.dockerFor(run.ID)
 	if err != nil {
 		e.logErr("clôture de l'exécution de l'Éclaireur", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))

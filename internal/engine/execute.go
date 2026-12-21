@@ -130,6 +130,11 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		return
 	}
 	spec.Mark = strconv.FormatInt(run.ID, 10)
+	if spec.Settings, err = e.settingsFile(); err != nil {
+		e.logErr("clôture de l'exécution", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
+		fail(err.Error())
+		return
+	}
 	dockerEnv, stopDocker, err := e.dockerFor(run.ID)
 	if err != nil {
 		e.logErr("clôture de l'exécution", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))

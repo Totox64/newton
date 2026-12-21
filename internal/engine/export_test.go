@@ -26,3 +26,6 @@ func (e *Engine) MemoryEntriesForTest(id int64) bool {
 
 // AllocPortsForTest expose allocPorts aux tests externes.
 func (e *Engine) AllocPortsForTest(ticketID int64) (int, error) { return e.allocPorts(ticketID) }
+
+// AgentSettingsForTest expose agentSettings aux tests externes.
+var AgentSettingsForTest = agentSettings

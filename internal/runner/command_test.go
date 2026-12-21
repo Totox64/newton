@@ -94,3 +94,16 @@ func TestCommandEnv(t *testing.T) {
 		t.Fatalf("%q", env)
 	}
 }
+
+func TestCommandPassesSettings(t *testing.T) {
+	s := spec
+	s.Settings = "/data/agent-settings.json"
+	c := runner.Command(context.Background(), s, nil)
+	i := slices.Index(c.Args, "--settings")
+	if i < 0 || c.Args[i+1] != "/data/agent-settings.json" {
+		t.Fatalf("%q", c.Args)
+	}
+	if slices.Contains(runner.Command(context.Background(), spec, nil).Args, "--settings") {
+		t.Fatal("--settings sans fichier")
+	}
+}
