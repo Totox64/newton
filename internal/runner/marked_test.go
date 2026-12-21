@@ -1,6 +1,7 @@
 package runner_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -172,6 +173,15 @@ func startMarked(t *testing.T, env string) *exec.Cmd {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+	// Entre Start et l'exec du fils, /proc/<pid>/environ montre encore l'environnement du testeur :
+	// sous charge, KillMarked passait avant l'exec et ne trouvait rien. On attend que le marqueur soit visible.
+	for i := 0; i < 500; i++ {
+		if b, err := os.ReadFile("/proc/" + strconv.Itoa(c.Process.Pid) + "/environ"); err == nil && bytes.Contains(b, []byte("NEWTON_RUN="+env+"\x00")) {
+			return c
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("le marqueur n'est jamais devenu visible dans /proc")
 	return c
 }
 
