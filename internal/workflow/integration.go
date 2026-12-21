@@ -2,9 +2,13 @@ package workflow
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"newton/internal/forge"
 	"newton/internal/store"
@@ -174,4 +178,44 @@ func StuckCI(t store.Ticket) store.Ticket {
 		"(runner auto-hébergé absent) ou un environnement qui attend une approbation. Vérifie la PR %s, puis relance.",
 		int(CIStuck.Hours()), t.PRURL)
 	return t
+}
+
+var prTitleRe = regexp.MustCompile(`^(feat|fix|perf|refactor|docs|test|ci|build|chore)(\([a-z0-9]+(-[a-z0-9]+)*\))?: (\S.*)$`)
+
+// validPRTitle dit si title a la forme « type(scope): description » attendue, sans le numéro du ticket id.
+func validPRTitle(title string, id int64) bool {
+	m := prTitleRe.FindStringSubmatch(title)
+	if m == nil {
+		return false
+	}
+	desc := m[4]
+	if r, _ := utf8.DecodeRuneInString(desc); unicode.IsUpper(r) || strings.HasSuffix(desc, ".") {
+		return false
+	}
+	num := strconv.FormatInt(id, 10)
+	if regexp.MustCompile(`#` + num + `(\D|$)`).MatchString(title) {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(desc, num); ok && (rest == "" || rest[0] < '0' || rest[0] > '9') {
+		return false
+	}
+	return true
+}
+
+// PRTitle est le titre de la PR du ticket : la proposition du Développeur si elle est valide,
+// sinon un titre de secours « feat: … » (feature) ou « fix: … » (bug) fait du titre du ticket.
+func PRTitle(t store.Ticket) string {
+	if p := strings.TrimSpace(t.PRTitle); validPRTitle(p, t.ID) {
+		return p
+	}
+	typ := "fix"
+	if t.Kind == "feature" {
+		typ = "feat"
+	}
+	desc := strings.Join(strings.Fields(t.Title), " ")
+	desc = strings.TrimSpace(strings.TrimRight(desc, "."))
+	if r, n := utf8.DecodeRuneInString(desc); r != utf8.RuneError {
+		desc = string(unicode.ToLower(r)) + desc[n:]
+	}
+	return typ + ": " + desc
 }

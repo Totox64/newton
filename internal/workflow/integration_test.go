@@ -192,3 +192,48 @@ func TestStuckCIStopsWithoutRetry(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestPRTitle(t *testing.T) {
+	bug := store.Ticket{ID: 13, Kind: "bug", Title: "Normalisation format titre de PR."}
+	cases := []struct{ name, proposed, want string }{
+		{"valide avec scope", "feat(action): amélioration de l'ux", "feat(action): amélioration de l'ux"},
+		{"valide sans scope", "ci: corrige le lint", "ci: corrige le lint"},
+		{"scope avec tiret", "fix(a-b): c", "fix(a-b): c"},
+		{"espaces autour", "  ci: corrige  \n", "ci: corrige"},
+		{"type inconnu", "feature: truc", "fix: normalisation format titre de PR"},
+		{"scope majuscule", "feat(Action): truc", "fix: normalisation format titre de PR"},
+		{"scope avec espace", "feat(a b): truc", "fix: normalisation format titre de PR"},
+		{"scope vide", "feat(): truc", "fix: normalisation format titre de PR"},
+		{"majuscule", "feat: Truc", "fix: normalisation format titre de PR"},
+		{"point final", "feat: truc.", "fix: normalisation format titre de PR"},
+		{"deux lignes", "feat: truc\nsuite", "fix: normalisation format titre de PR"},
+		{"numéro du ticket", "feat: truc (#13)", "fix: normalisation format titre de PR"},
+		{"numéro en tête", "feat: 13 truc", "fix: normalisation format titre de PR"},
+		{"autre numéro", "feat: 130 truc", "feat: 130 truc"},
+		{"vide", "", "fix: normalisation format titre de PR"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tk := bug
+			tk.PRTitle = c.proposed
+			if got := workflow.PRTitle(tk); got != c.want {
+				t.Fatalf("%q, attendu %q", got, c.want)
+			}
+		})
+	}
+	feat := store.Ticket{ID: 2, Kind: "feature", Title: "Filtre\npar date"}
+	if got := workflow.PRTitle(feat); got != "feat: filtre par date" {
+		t.Fatal(got)
+	}
+}
+
+func TestFallbackPRTitleIsValid(t *testing.T) {
+	for _, tk := range []store.Ticket{
+		{ID: 1, Kind: "bug", Title: "Normalisation format titre de PR."},
+		{ID: 2, Kind: "feature", Title: "Filtre\npar date"},
+	} {
+		if got := workflow.PRTitle(tk); !workflow.ValidPRTitle(got, tk.ID) {
+			t.Fatalf("secours invalide : %q", got)
+		}
+	}
+}
