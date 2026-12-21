@@ -222,19 +222,22 @@ func TestE2EToTermine(t *testing.T) {
 
 // L'arrêt de Newton arrête l'agent en cours ; au redémarrage, le ticket repart tout seul.
 func TestRestartResumesWorkflow(t *testing.T) {
-	data, rec := t.TempDir(), filepath.Join(t.TempDir(), "rec.json")
+	data, recDir := t.TempDir(), t.TempDir()
 	fake := buildFake(t)
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
 	t.Setenv("FAKECLAUDE_SLEEP_MS", "60000")
-	t.Setenv("FAKECLAUDE_RECORD", rec)
+	// Un enregistrement par agent : l'Éclaireur du projet tourne en même temps que l'Analyste du ticket.
+	t.Setenv("FAKECLAUDE_RECORD_DIR", recDir)
 	base, stop := start(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: fake})
 	setup(t, base)
 	post(t, base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Filtre"}, "description": {"d"}})
 	var got struct{ Pid int }
 	deadline := time.Now().Add(10 * time.Second)
 	for got.Pid == 0 {
-		if b, err := os.ReadFile(rec); err == nil {
-			json.Unmarshal(b, &got)
+		if recs, _ := filepath.Glob(filepath.Join(recDir, "analyste.*.json")); len(recs) > 0 {
+			if b, err := os.ReadFile(recs[0]); err == nil {
+				json.Unmarshal(b, &got)
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("l'agent n'a pas démarré")
