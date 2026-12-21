@@ -17,6 +17,7 @@ import (
 	"newton/internal/forge"
 	"newton/internal/runner"
 	"newton/internal/store"
+	"newton/internal/subpick"
 	"newton/internal/workflow"
 )
 
@@ -259,23 +260,70 @@ func (e *Engine) Tick(ctx context.Context) int {
 	if len(subs) == 0 {
 		return launched
 	}
-	sub := subs[0]
-	if sub.ExhaustedUntil > e.d.Now().Unix() {
-		return launched // quota atteint : aucun agent ne démarre avant la réinitialisation
+	weights, err := st.AllWeights()
+	if err != nil {
+		e.logErr("lecture des poids", err)
+		return launched
+	}
+	now := e.d.Now()
+	// Un épuisement dont l'heure de reprise est passée est levé en base : les écrans s'en aperçoivent,
+	// et les tickets du projet repartent seuls.
+	for i, s := range subs {
+		if s.ExhaustedUntil > 0 && s.ExhaustedUntil <= now.Unix() {
+			if err := st.SetExhaustedUntil(s.ID, 0); err != nil {
+				e.logErr("fin de la pause de quota", err)
+				continue
+			}
+			subs[i].ExhaustedUntil = 0
+		}
+	}
+	// L'abonnement de chaque projet est choisi à chaque passage ; rien n'est réservé.
+	choice := map[int64]store.Subscription{}
+	for _, p := range projects {
+		if s, ok := subpick.Choose(subs, weights[p.ID], now); ok {
+			choice[p.ID] = s
+		}
+	}
+	choose := func(projectID int64) (store.Subscription, bool) {
+		s, ok := choice[projectID]
+		return s, ok
 	}
 
 	// Les Éclaireurs passent avant les tickets : les Testeurs partiront de leur fiche. Ils comptent comme agents.
 	running += e.scouts()
-	n := e.scoutJobs(ctx, projects, sub, workflow.MaxAgents-running)
+	n := e.scoutJobs(ctx, projects, choose, workflow.MaxAgents-running)
 	running += n
 	launched += n
-	for _, t := range workflow.Pick(tickets, lastServed, running) {
+	// Chaque ticket candidat reçoit son abonnement. Un ticket sans abonnement utilisable n'est pas candidat :
+	// il ne prend pas de place dans la limite d'agents. Une exécution coupée par le quota reprend sur son
+	// propre abonnement tant qu'il reste autorisé et non expiré, et attend sa réinitialisation sinon.
+	assigned := map[int64]store.Subscription{}
+	usable := func(t store.Ticket) bool {
+		if last, found, err := st.LastRun(t.ID); err != nil {
+			e.logErr("lecture de la dernière exécution", err)
+			return false
+		} else if found {
+			if s, waits, ok := subpick.ResumeOn(last, t.Agent, subs, weights[t.ProjectID], now); ok {
+				if waits {
+					return false
+				}
+				assigned[t.ID] = s
+				return true
+			}
+		}
+		s, ok := choose(t.ProjectID)
+		if ok {
+			assigned[t.ID] = s
+		}
+		return ok
+	}
+	for _, t := range workflow.PickWhere(tickets, lastServed, running, usable) {
 		if ok, err := st.Claim(t.ID, "idle"); err != nil || !ok {
 			e.logErr("prise d'un ticket", err)
 			continue
 		}
 		e.logErr("tour de rôle des projets", st.TouchProject(t.ProjectID, e.nextStamp()))
-		e.launch(ctx, t.ID, sub)
+		e.launch(ctx, t.ID, assigned[t.ID])
 		launched++
 	}
 	return launched
