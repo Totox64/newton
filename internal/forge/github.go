@@ -160,13 +160,29 @@ func (g GitHub) FailedLogs(ctx context.Context, repoDir string, checks []Check) 
 	return tailLog(b.String()), nil
 }
 
-func (g GitHub) Merge(ctx context.Context, repoDir string, pr PR, _, _, method, headSHA, _ string) error {
+func (g GitHub) PRState(ctx context.Context, repoDir string, pr PR) (string, error) {
+	out, err := g.call(ctx, repoDir, "", "pr", "view", strconv.Itoa(pr.Number), "--json", "state")
+	if err != nil {
+		return "", err
+	}
+	var v struct{ State string }
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		return "", fmt.Errorf("gh pr view : réponse illisible : %w", err)
+	}
+	return v.State, nil
+}
+
+func (g GitHub) Merge(ctx context.Context, repoDir string, pr PR, _, _, method, headSHA, title string) error {
 	switch method {
 	case "squash", "merge", "rebase":
 	default:
 		return fmt.Errorf("méthode de fusion %q inconnue", method)
 	}
-	_, err := g.call(ctx, repoDir, "", "pr", "merge", strconv.Itoa(pr.Number), "--"+method, "--match-head-commit", headSHA)
+	args := []string{"pr", "merge", strconv.Itoa(pr.Number), "--" + method, "--match-head-commit", headSHA}
+	if method != "rebase" {
+		args = append(args, "--subject", title) // une fusion rebase ne crée pas de commit de fusion
+	}
+	_, err := g.call(ctx, repoDir, "", args...)
 	return err
 }
 

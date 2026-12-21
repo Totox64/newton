@@ -69,6 +69,25 @@
 </section>
 {{end}}
 
+{{define "action-nocommit"}}
+<section class="callout stop">
+  <h2>Ticket arrêté</h2>
+  {{if .Ticket.Error}}<p class="msg error">{{.Ticket.Error}}</p>{{end}}
+  <form method="post" action="/tickets/{{.Ticket.ID}}/relancer">
+    {{template "retour" .}}
+    <button>Relancer</button>
+  </form>
+  <details id="renvoyer-{{.Ticket.ID}}">
+    <summary>Renvoyer au développement</summary>
+    <form method="post" action="/tickets/{{.Ticket.ID}}/renvoyer">
+      {{template "retour" .}}
+      <label>Ce qu'il faut faire <textarea name="comment" rows="3" required maxlength="10000"></textarea></label>
+      <button class="quiet">Renvoyer</button>
+    </form>
+  </details>
+</section>
+{{end}}
+
 {{define "action-cifiles"}}
 <section class="callout stop">
   <h2>Fichiers de CI modifiés</h2>
@@ -95,6 +114,7 @@
 {{else if eq .Kind "spec"}}{{template "action-gate1" .}}
 {{else if eq .Kind "recette"}}{{template "action-gate2" .}}
 {{else if eq .Kind "cifiles"}}{{template "action-cifiles" .}}
+{{else if eq .Kind "nocommit"}}{{template "action-nocommit" .}}
 {{else if eq .Kind "arrete"}}{{template "action-retry" .}}
 {{end}}
 {{end}}

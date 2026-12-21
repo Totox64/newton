@@ -192,15 +192,11 @@ func (e *Engine) MoveFirst(ticketID int64) error {
 	return nil
 }
 
-// Cancel annule un ticket : son exécution en cours est arrêtée, son worktree et sa branche sont supprimés,
-// et il est archivé. ctx borne l'attente de l'arrêt de l'agent.
+// Cancel annule un ticket : son exécution en cours est arrêtée et il est archivé. ctx borne l'attente de
+// l'arrêt de l'agent. Le nettoyage (PR, branches, worktree) se fait ensuite en tâche de fond, par la boucle :
+// l'annulation ne fait aucun appel à la plateforme ni à git.
 func (e *Engine) Cancel(ctx context.Context, ticketID int64) error {
-	t, err := e.activeTicket(ticketID)
-	if err != nil {
-		return err
-	}
-	p, err := e.d.Store.Project(t.ProjectID)
-	if err != nil {
+	if _, err := e.activeTicket(ticketID); err != nil {
 		return err
 	}
 	// Archivé d'abord : dès cet instant, plus rien n'est lancé ni écrit pour ce ticket.
@@ -218,14 +214,9 @@ func (e *Engine) Cancel(ctx context.Context, ticketID int64) error {
 			return fmt.Errorf("l'agent ne s'est pas arrêté à temps : %w", ctx.Err())
 		}
 	}
-	t, err = e.d.Store.UpdateTicket(ticketID, func(x *store.Ticket) { x.State = "idle" })
-	if err != nil {
+	if _, err := e.d.Store.UpdateTicket(ticketID, func(x *store.Ticket) { x.State = "idle" }); err != nil {
 		return err
 	}
-	// Le nettoyage différé de la boucle attend le délai normal avant de retenter un nettoyage raté ici.
-	e.cleanupDue(ticketID, e.d.Now())
-	if err := e.cleanup(ctx, p, t); err != nil {
-		return fmt.Errorf("ticket annulé, mais son nettoyage n'a pas abouti (nouvel essai dans 10 minutes) : %w", err)
-	}
+	e.Wake()
 	return nil
 }

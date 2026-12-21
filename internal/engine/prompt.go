@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"newton/internal/store"
@@ -21,6 +22,7 @@ type Brief struct {
 
 	TouchedTests []string // Relecteur : tests existants modifiés ou supprimés par le ticket
 	FixBase      string   // Relecteur d'un correctif de CI : commit à partir duquel relire
+	FixFiles     []string // Relecteur d'un correctif de CI : fichiers du ticket, seuls à relire
 }
 
 // parts donne l'ordre des parties de la fiche, avec leur titre.
@@ -42,8 +44,22 @@ func feedbackTitle(from string) string {
 		return "Conflit avec la branche principale"
 	case "cifiles":
 		return "Commentaire de l'utilisateur — fichiers de CI refusés, à prendre en compte"
+	case "nocommit":
+		return "Commentaire de l'utilisateur — aucun commit n'avait été produit, à prendre en compte"
 	}
 	return "Commentaire de l'utilisateur, à prendre en compte"
+}
+
+// quoteAll met entre guillemets les chemins qui contiennent des espaces.
+func quoteAll(paths []string) []string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = p
+		if strings.ContainsAny(p, " \t'\"") {
+			out[i] = strconv.Quote(p)
+		}
+	}
+	return out
 }
 
 // BuildPrompt rédige la consigne d'une exécution à partir de la fiche du ticket.
@@ -78,7 +94,14 @@ func BuildPrompt(b Brief) string {
 		}
 	}
 	if b.FixBase != "" {
-		fmt.Fprintf(&s, "\n# Correctif de CI ou de conflit\n\nRelis seulement le correctif : `git diff %s..HEAD`. La recette n'est pas refaite.\n", b.FixBase)
+		s.WriteString("\n# Correctif de CI ou de conflit\n\n")
+		if len(b.FixFiles) == 0 {
+			s.WriteString("Le ticket ne change plus aucun fichier par rapport à la branche principale : il n'y a rien à relire.")
+		} else {
+			fmt.Fprintf(&s, "Relis seulement le correctif, limité aux fichiers du ticket : `git diff %s..HEAD -- %s`. "+
+				"Les changements arrivés par l'intégration de origin/%s n'en font pas partie.", b.FixBase, strings.Join(quoteAll(b.FixFiles), " "), b.Project.DefaultBranch)
+		}
+		s.WriteString(" La recette n'est pas refaite.\n")
 	}
 	fmt.Fprintf(&s, "\nDossier des pièces du ticket (maquettes, captures) : %s\n", b.PiecesDir)
 	fmt.Fprintf(&s, "Ta partie à rendre : « %s »\n", workflow.PartOf(b.Agent))

@@ -84,11 +84,12 @@ func TestParseOutcome(t *testing.T) {
 
 func TestBuildPromptFeedbackOrigin(t *testing.T) {
 	for from, title := range map[string]string{
-		"spec":    "demande de modification de la spécification",
-		"recette": "renvoi depuis la recette",
-		"ci":      "Échec de la CI",
-		"conflit": "Conflit avec la branche principale",
-		"cifiles": "fichiers de CI refusés",
+		"spec":     "demande de modification de la spécification",
+		"recette":  "renvoi depuis la recette",
+		"ci":       "Échec de la CI",
+		"conflit":  "Conflit avec la branche principale",
+		"cifiles":  "fichiers de CI refusés",
+		"nocommit": "aucun commit",
 	} {
 		b := brief("developpeur")
 		b.Ticket.Feedback, b.Ticket.FeedbackFrom = "DETAIL", from
@@ -101,14 +102,27 @@ func TestBuildPromptFeedbackOrigin(t *testing.T) {
 func TestBuildPromptTouchedTestsAndFix(t *testing.T) {
 	b := brief("relecteur")
 	b.TouchedTests = []string{"total_test.go", "tests/x.py"}
-	b.FixBase = "abc123"
+	b.FixBase, b.FixFiles = "abc123", []string{"a.go", "b.go"}
 	p := engine.BuildPrompt(b)
-	for _, s := range []string{"Tests existants modifiés ou supprimés", "- total_test.go", "- tests/x.py", "git diff abc123..HEAD"} {
+	for _, s := range []string{"Tests existants modifiés ou supprimés", "- total_test.go", "- tests/x.py", "git diff abc123..HEAD -- a.go b.go"} {
 		if !strings.Contains(p, s) {
 			t.Errorf("%q absent", s)
 		}
 	}
 	if p := engine.BuildPrompt(brief("relecteur")); strings.Contains(p, "Tests existants modifiés") || strings.Contains(p, "git diff") {
 		t.Error("rubriques présentes sans objet")
+	}
+}
+
+func TestBuildPromptFixLimitedToTicketFiles(t *testing.T) {
+	b := brief("relecteur")
+	b.FixBase, b.FixFiles = "abc123", []string{"a.go", "b.go"}
+	p := engine.BuildPrompt(b)
+	if !strings.Contains(p, "-- a.go b.go") || !strings.Contains(p, "origin/main") {
+		t.Fatalf("consigne du correctif : %s", p)
+	}
+	b.FixFiles = nil
+	if p := engine.BuildPrompt(b); strings.Contains(p, "git diff abc123..HEAD") || !strings.Contains(p, "ne change plus aucun fichier") {
+		t.Fatalf("liste vide : %s", p)
 	}
 }

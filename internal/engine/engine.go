@@ -99,6 +99,24 @@ func (e *Engine) lockRepo(p store.Project) (unlock func()) {
 	return m.Unlock
 }
 
+// forget oublie les entrées en mémoire d'un ticket terminé ou annulé, et nettoyé.
+func (e *Engine) forget(id int64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.polled, id)
+	delete(e.pollErrors, id)
+	delete(e.cleaned, id)
+}
+
+// lockForge réserve le clone pour les opérations d'une plateforme locale, qui passent par git. Avec GitHub,
+// les appels gh ne touchent pas au clone : aucun verrou, un gh lent ne bloque pas les autres tickets.
+func (e *Engine) lockForge(p store.Project) (unlock func()) {
+	if _, local := e.forgeOf(p).(forge.Local); local {
+		return e.lockRepo(p)
+	}
+	return func() {}
+}
+
 func (e *Engine) worktreeDir(p store.Project, ticketID int64) string {
 	return filepath.Join(e.d.DataDir, "worktrees", p.Name, strconv.FormatInt(ticketID, 10))
 }

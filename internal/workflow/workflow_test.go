@@ -250,3 +250,28 @@ func TestCIFilesGate(t *testing.T) {
 		t.Fatalf("%+v %v", back, err)
 	}
 }
+
+func TestSendBackFromNoCommit(t *testing.T) {
+	stopped := workflow.NoCommit(store.Ticket{ID: 1, Step: "integration", State: "running", Returns: 2, CIFix: true, FixBase: "x", Retries: 1}, "main")
+	if !workflow.IsNoCommit(stopped) {
+		t.Fatal("ticket sans commit non reconnu")
+	}
+	got, err := workflow.SendBack(stopped, "  fais un vrai commit ")
+	if err != nil || got.Step != "developpement" || got.Agent != "developpeur" || got.State != "idle" || got.Feedback != "fais un vrai commit" ||
+		got.FeedbackFrom != "nocommit" || got.Returns != 2 || got.CIFix || got.FixBase != "" || got.Retries != 0 || got.Error != "" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := workflow.SendBack(stopped, " "); err == nil {
+		t.Fatal("commentaire vide accepté")
+	}
+	other := workflow.ClosedOutside(store.Ticket{Step: "integration", State: "ci", PRNumber: 3})
+	if workflow.IsNoCommit(other) {
+		t.Fatal("autre arrêt pris pour « sans commit »")
+	}
+	if _, err := workflow.SendBack(other, "c"); !errors.Is(err, workflow.ErrNotWaiting) {
+		t.Fatal(err)
+	}
+	if workflow.IsNoCommit(store.Ticket{Step: "developpement", State: "failed", Error: stopped.Error}) {
+		t.Fatal("seul l'étape d'intégration compte")
+	}
+}

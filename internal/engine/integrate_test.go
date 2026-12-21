@@ -1,13 +1,16 @@
 package engine_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -354,6 +357,7 @@ func TestCancelClosesPR(t *testing.T) {
 	if err := b.e.Cancel(context.Background(), tk.ID); err != nil {
 		t.Fatal(err)
 	}
+	b.drain() // le nettoyage se fait en tâche de fond
 	got, _ := b.s.Ticket(tk.ID)
 	if b.ff.count("Close 1") != 1 || got.Branch != "" || remoteHas(t, b, tk.Branch) || exists(filepath.Join(b.data, "worktrees", "boutique", "1")) {
 		t.Fatalf("%+v %v", got, b.ff.calls)
@@ -365,9 +369,10 @@ func TestCancelCleanupRetried(t *testing.T) {
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
 	b.ff.closeErr = errors.New("gh pr close : réseau coupé")
-	if err := b.e.Cancel(context.Background(), tk.ID); err == nil {
-		t.Fatal("erreur de nettoyage non signalée")
+	if err := b.e.Cancel(context.Background(), tk.ID); err != nil {
+		t.Fatal(err)
 	}
+	b.drain()
 	if got, _ := b.s.Ticket(tk.ID); got.Branch == "" || !got.Archived {
 		t.Fatalf("%+v", got)
 	}
@@ -484,5 +489,376 @@ func TestConflictFetchesMainFirst(t *testing.T) {
 	b.poll()
 	if strings.TrimSpace(string(seen)) != strings.TrimSpace(string(mainHead)) {
 		t.Fatal("origin/main pas à jour quand le Développeur reprend le conflit")
+	}
+}
+
+// Un ticket annulé entre la lecture des tickets par la boucle et le lancement de son intégration n'est pas intégré.
+func TestCancelledBeforeIntegrationIsNotIntegrated(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	repo := filepath.Join(b.data, "repos", "boutique")
+	git(t, repo, "push", "-q", "origin", "--delete", tk.Branch)
+	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.State, x.PRNumber, x.PRURL = "idle", 0, "" })
+	opens := b.ff.count("OpenPR")
+	stale, _ := b.s.ActiveTickets()
+	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = true })
+	b.e.IntegrationJobsForTest(context.Background(), stale)
+	b.e.Wait()
+	got, _ := b.s.Ticket(tk.ID)
+	if b.ff.count("OpenPR") != opens || remoteHas(t, b, tk.Branch) || got.State == "running" {
+		t.Fatalf("ticket annulé intégré : %+v %v", got, b.ff.calls)
+	}
+}
+
+// toCIAfterOneFailure amène un ticket à sa CI après un premier push raté : Retries vaut 1 avant l'ouverture.
+func (b *bench) toCIAfterOneFailure(t *testing.T) store.Ticket {
+	t.Helper()
+	gitIdentity(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	b.f.do("developpeur", func(dir string) { commitFile(t, dir, "code.txt", "x\n") })
+	b.ff.openFails = 1
+	b.ff.set(open("pass"))
+	tk := b.ticket(t, "feature", "Filtre")
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.Step != "integration" || got.State != "ci" || b.ff.count("OpenPR erreur") != 1 {
+		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+	return got
+}
+
+// Un push raté puis réussi ne laisse pas de relance consommée : un échec de fusion est relancé une fois.
+func TestRetriesResetOnOpenedPRMerge(t *testing.T) {
+	b := newBench(t)
+	tk := b.toCIAfterOneFailure(t)
+	if tk.Retries != 0 {
+		t.Fatalf("Retries = %d après l'ouverture", tk.Retries)
+	}
+	b.ff.mergeErr = errors.New("gh pr merge : refusé")
+	b.advance(30 * time.Second)
+	b.e.Tick(context.Background())
+	b.e.Wait()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "idle" || got.Retries != 1 {
+		t.Fatalf("pas de relance après le premier échec de fusion : %+v", got)
+	}
+	b.drain()
+	b.poll()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "failed" {
+		t.Fatalf("pas arrêté au second échec : %+v", got)
+	}
+}
+
+// Une PR mise à jour après une CI rouge : un premier échec puis la réussite rendent la relance, comme pour une PR nouvelle.
+func TestRetriesResetOnPushAfterRedCI(t *testing.T) {
+	b := newBench(t)
+	red := forge.Status{State: "OPEN", Mergeable: "MERGEABLE", HeadSHA: "sha-rouge",
+		Checks: []forge.Check{{Name: "test", Bucket: "fail"}}}
+	b.ff.set(red, open("pass"))
+	tk := b.toCI(t, "Filtre")
+	b.ff.openFails = 1
+	b.ff.mergeErr = errors.New("gh pr merge : refusé")
+	b.poll() // CI rouge, correctif, ouverture ratée de la PR, reprise, puis premier échec de fusion
+	b.drain()
+	b.advance(30 * time.Second)
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || got.Retries != 1 {
+		t.Fatalf("pas de relance après l'échec de fusion : %+v %v", got, b.ff.calls)
+	}
+	b.poll()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "failed" {
+		t.Fatalf("pas arrêté au second échec : %+v", got)
+	}
+}
+
+func TestRetriesResetOnOpenedPRStatusErrors(t *testing.T) {
+	b := newBench(t)
+	tk := b.toCIAfterOneFailure(t)
+	b.ff.statusErr = errors.New("réseau coupé")
+	for i := 0; i < 10; i++ {
+		b.advance(30 * time.Second)
+		b.e.Tick(context.Background())
+		b.e.Wait()
+	}
+	if got, _ := b.s.Ticket(tk.ID); got.State != "idle" || got.Retries != 1 {
+		t.Fatalf("arrêt immédiat au lieu d'une relance : %+v", got)
+	}
+}
+
+// Newton s'arrête pendant la lecture des journaux d'une CI rouge : rien n'est appliqué, la CI est relue au redémarrage.
+func TestShutdownDuringRedCIApplyingNothing(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("fail"))
+	tk := b.toCI(t, "Filtre")
+	b.ff.logsBlock = make(chan struct{})
+	ctx, stop := context.WithCancel(context.Background())
+	b.advance(30 * time.Second)
+	b.e.Tick(ctx)
+	for i := 0; i < 500 && b.ff.count("FailedLogs") == 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop()
+	b.e.Wait()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "ci" || got.CIFailures != 0 || got.Feedback != "" || got.Step != "integration" {
+		t.Fatalf("%+v", got)
+	}
+	reads := b.ff.count("Status")
+	b.ff.logsBlock = nil
+	b.poll()
+	if b.ff.count("Status") <= reads {
+		t.Fatal("la CI n'est pas relue au redémarrage")
+	}
+}
+
+// Une CI « en attente » depuis plus de 2 heures arrête le ticket, sans relance automatique ; « Relancer » repart à zéro.
+func TestCIPendingForeverStops(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	b.advance(2*time.Hour + time.Minute)
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "failed" || got.Retries != 0 || !strings.Contains(got.Error, "2 heures") || !strings.Contains(got.Error, "runner") {
+		t.Fatalf("%+v", got)
+	}
+	if err := b.e.Retry(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	got, _ = b.s.Ticket(tk.ID)
+	if got.State != "ci" || got.CISince != b.clock().Unix() {
+		t.Fatalf("%+v", got)
+	}
+	b.advance(time.Hour)
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" {
+		t.Fatalf("arrêté trop tôt : %+v", got)
+	}
+}
+
+// Un appel gh lent pour un ticket ne bloque pas les opérations git d'un autre ticket du même projet.
+func TestSlowForgeDoesNotHoldCloneLock(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	a := b.toCI(t, "A")
+	b.ff.existing = nil
+	c := b.toCI(t, "B")
+	if a.PRNumber != 1 || c.PRNumber != 2 {
+		t.Fatalf("PR %d %d", a.PRNumber, c.PRNumber)
+	}
+	b.ff.blockPR, b.ff.blockCh = 1, make(chan struct{})
+	b.s.UpdateTicket(c.ID, func(x *store.Ticket) { x.State = "idle" })
+	b.advance(30 * time.Second)
+	b.e.Tick(context.Background())
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if got, _ := b.s.Ticket(c.ID); got.State == "ci" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	got, _ := b.s.Ticket(c.ID)
+	close(b.ff.blockCh)
+	b.e.Wait()
+	if got.State != "ci" {
+		t.Fatalf("l'intégration du ticket B attend l'appel gh du ticket A : %+v", got)
+	}
+}
+
+// logBuffer est un tampon de journal sûr entre goroutines.
+type logBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *logBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *logBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// Quand la partie distante échoue, le worktree et la branche locale sont quand même supprimés.
+func TestCleanupLocalPartDespiteRemoteFailure(t *testing.T) {
+	for name, set := range map[string]func(*fakeForge){
+		"état illisible":  func(f *fakeForge) { f.stateErr = errors.New("dépôt introuvable") },
+		"fermeture ratée": func(f *fakeForge) { f.closeErr = errors.New("gh pr close : réseau coupé") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.ff.set(open("pending"))
+			tk := b.toCI(t, "Filtre")
+			set(b.ff)
+			if err := b.e.Cancel(context.Background(), tk.ID); err != nil {
+				t.Fatal(err)
+			}
+			b.drain()
+			got, _ := b.s.Ticket(tk.ID)
+			repo := filepath.Join(b.data, "repos", "boutique")
+			if out, _ := exec.Command("git", "-C", repo, "branch", "--list", tk.Branch).Output(); len(out) != 0 {
+				t.Fatal("branche locale restée")
+			}
+			if exists(filepath.Join(b.data, "worktrees", "boutique", "1")) || got.Branch == "" || got.CleanupTries != 1 {
+				t.Fatalf("%+v", got)
+			}
+		})
+	}
+}
+
+// La partie distante est retentée toutes les 10 minutes, 6 essais au plus ; Newton abandonne alors, une seule fois.
+func TestCleanupRemoteGivesUpAfterSixTries(t *testing.T) {
+	b := newBench(t)
+	logs := &logBuffer{}
+	d := b.deps()
+	d.Log = slog.New(slog.NewTextHandler(logs, nil))
+	b.e = engine.New(d)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	b.ff.closeErr = errors.New("gh pr close : dépôt supprimé")
+	b.e.Cancel(context.Background(), tk.ID)
+	b.drain()
+	for i := 0; i < 5; i++ {
+		if got, _ := b.s.Ticket(tk.ID); got.Branch == "" {
+			t.Fatalf("abandon après %d essais", i+1)
+		}
+		b.advance(10 * time.Minute)
+		b.drain()
+	}
+	got, _ := b.s.Ticket(tk.ID)
+	if n := b.ff.count("Close"); n != 6 || got.Branch != "" {
+		t.Fatalf("%d fermetures, %+v", n, got)
+	}
+	if strings.Count(logs.String(), "abandonne") != 1 || !strings.Contains(logs.String(), "#1") {
+		t.Fatalf("message d'abandon : %s", logs.String())
+	}
+	before := logs.String()
+	for i := 0; i < 2; i++ {
+		b.advance(10 * time.Minute)
+		b.drain()
+	}
+	if b.ff.count("Close") != 6 || logs.String() != before {
+		t.Fatal("nouvel essai ou nouvelle ligne de journal après l'abandon")
+	}
+}
+
+// Le nettoyage ne lit que l'état de la PR : pas de lecture des contrôles.
+func TestCleanupReadsOnlyPRState(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	reads := b.ff.count("Status")
+	b.e.Cancel(context.Background(), tk.ID)
+	b.drain()
+	if b.ff.count("Status") != reads || b.ff.count("PRState 1") != 1 || b.ff.count("Close 1") != 1 {
+		t.Fatalf("%v", b.ff.calls)
+	}
+}
+
+// Les tables en mémoire sont vidées une fois le ticket terminé ou annulé, et nettoyé.
+func TestMemoryForgottenWhenDone(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pass"))
+	merged := b.toCI(t, "A")
+	b.poll()
+	if got, _ := b.s.Ticket(merged.ID); got.Step != "termine" || b.e.MemoryEntriesForTest(merged.ID) {
+		t.Fatalf("ticket fusionné : %+v, entrées %v", got, b.e.MemoryEntriesForTest(merged.ID))
+	}
+	b.ff.existing = nil
+	b.ff.set(open("pending"))
+	cancelled := b.toCI(t, "B")
+	if !b.e.MemoryEntriesForTest(cancelled.ID) {
+		t.Fatal("test sans objet : aucune entrée avant l'annulation")
+	}
+	b.e.Cancel(context.Background(), cancelled.ID)
+	b.drain()
+	if b.e.MemoryEntriesForTest(cancelled.ID) {
+		t.Fatal("entrées gardées pour un ticket annulé")
+	}
+}
+
+// L'annulation rend la main sans attendre la plateforme ni git ; le nettoyage se fait ensuite en tâche de fond.
+func TestCancelDoesNotWaitForForge(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	tk := b.toCI(t, "Filtre")
+	b.ff.stateCh, b.ff.closeCh = make(chan struct{}), make(chan struct{})
+	start := time.Now()
+	if err := b.e.Cancel(context.Background(), tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) > time.Second || b.ff.count("PRState") != 0 || b.ff.count("Close") != 0 {
+		t.Fatalf("annulation lente ou appel de la plateforme : %v %v", time.Since(start), b.ff.calls)
+	}
+	b.e.Tick(context.Background()) // le nettoyage démarre et bloque sur la plateforme
+	close(b.ff.stateCh)
+	close(b.ff.closeCh)
+	b.e.Wait()
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if b.ff.count("Close 1") != 1 || got.Branch != "" || exists(filepath.Join(b.data, "worktrees", "boutique", "1")) {
+		t.Fatalf("%+v %v", got, b.ff.calls)
+	}
+}
+
+// Le Relecteur d'un correctif de conflit ne relit que les fichiers du ticket, pas ce qui arrive de main.
+func TestConflictReviewLimitedToTicketFiles(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pending"))
+	b.toCI(t, "Filtre")
+	other := filepath.Join(t.TempDir(), "autre")
+	remote, _ := exec.Command("git", "-C", filepath.Join(b.data, "repos", "boutique"), "remote", "get-url", "origin").Output()
+	git(t, "", "clone", "-q", strings.TrimSpace(string(remote)), other)
+	commitFile(t, other, "sans-rapport.txt", "x\n")
+	git(t, other, "push", "-q", "origin", "HEAD:main")
+	b.ff.set(forge.Status{State: "OPEN", Mergeable: "CONFLICTING"}, open("pending"))
+	b.f.do("developpeur", func(dir string) {
+		git(t, dir, "merge", "-q", "--no-edit", "origin/main")
+		commitFile(t, dir, "correctif.txt", "x\n")
+	})
+	b.poll()
+	rev := b.f.callsOf("relecteur")
+	if len(rev) != 2 {
+		t.Fatalf("%d relectures", len(rev))
+	}
+	p := rev[1].Prompt
+	if !strings.Contains(p, "code.txt") || !strings.Contains(p, "correctif.txt") || strings.Contains(p, "sans-rapport.txt") {
+		t.Fatalf("fichiers à relire : %s", p)
+	}
+}
+
+// Un ticket arrêté faute de commit repart au Développeur avec un commentaire, puis suit le chemin normal.
+func TestNoCommitSentBackToDeveloper(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	tk := b.ticket(t, "feature", "Rien")
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "failed" || !strings.Contains(got.Error, "aucun commit") {
+		t.Fatalf("%+v", got)
+	}
+	gitIdentity(t)
+	b.f.do("developpeur", func(dir string) { commitFile(t, dir, "code.txt", "x\n") })
+	b.ff.set(open("pass"))
+	if err := b.e.SendBack(tk.ID, "il faut commiter"); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	dev := b.f.callsOf("developpeur")
+	if len(dev) != 2 || !strings.Contains(dev[1].Prompt, "il faut commiter") {
+		t.Fatalf("%d appels du développeur", len(dev))
+	}
+	if n := len(b.f.callsOf("relecteur")); n != 2 {
+		t.Fatalf("%d relectures", n)
+	}
+	b.poll()
+	if got, _ := b.s.Ticket(tk.ID); got.Step != "termine" || got.Returns != 0 {
+		t.Fatalf("%+v", got)
 	}
 }

@@ -269,6 +269,16 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 		}
 		if t.CIFix {
 			b.FixBase = t.FixBase
+			changes, err := gitops.ChangedFiles(ctx, e.worktreeDir(p, t.ID), "origin/"+p.DefaultBranch)
+			if err != nil {
+				return err
+			}
+			for _, c := range changes {
+				b.FixFiles = append(b.FixFiles, c.Path)
+				if c.OldPath != "" {
+					b.FixFiles = append(b.FixFiles, c.OldPath)
+				}
+			}
 		}
 	}
 	spec.Prompt = BuildPrompt(b)

@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -17,9 +18,16 @@ type fakeForge struct {
 	next      int
 	logs      string
 	openErr   error
+	openFails int // nombre d'appels d'OpenPR qui échouent avant de réussir
 	statusErr error
 	closeErr  error
+	stateErr  error // erreur de PRState
+	blockPR   int   // non nul : Status de cette PR attend blockCh ou l'annulation du contexte
+	blockCh   chan struct{}
+	stateCh   chan struct{} // non nil : PRState attend sa fermeture ou l'annulation du contexte
+	closeCh   chan struct{} // idem pour Close
 	mergeErr  error
+	logsBlock chan struct{} // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
 	calls     []string
 	bodies    []string
 }
@@ -53,6 +61,11 @@ func (f *fakeForge) OpenPR(_ context.Context, _, branch, base, title, body strin
 		f.record("OpenPR erreur")
 		return forge.PR{}, f.openErr
 	}
+	if f.openFails > 0 {
+		f.openFails--
+		f.record("OpenPR erreur")
+		return forge.PR{}, errors.New("gh pr create : réseau coupé")
+	}
 	// Comme « gh pr list --state open » : une PR fusionnée ou fermée n'est pas reprise.
 	if f.existing != nil && (len(f.statuses) == 0 || f.statuses[0].State == "" || f.statuses[0].State == "OPEN") {
 		f.record("OpenPR reprise %d", f.existing.Number)
@@ -66,10 +79,20 @@ func (f *fakeForge) OpenPR(_ context.Context, _, branch, base, title, body strin
 	return pr, nil
 }
 
-func (f *fakeForge) Status(_ context.Context, _ string, pr forge.PR, _, _ string) (forge.Status, error) {
+func (f *fakeForge) Status(ctx context.Context, _ string, pr forge.PR, _, _ string) (forge.Status, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.record("Status %d", pr.Number)
+	if f.blockPR != 0 && pr.Number == f.blockPR {
+		ch := f.blockCh
+		f.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return forge.Status{}, ctx.Err()
+		}
+		f.mu.Lock()
+	}
+	defer f.mu.Unlock()
 	if f.statusErr != nil {
 		return forge.Status{}, f.statusErr
 	}
@@ -86,10 +109,20 @@ func (f *fakeForge) Status(_ context.Context, _ string, pr forge.PR, _, _ string
 	return s, nil
 }
 
-func (f *fakeForge) FailedLogs(context.Context, string, []forge.Check) (string, error) {
+func (f *fakeForge) FailedLogs(ctx context.Context, _ string, _ []forge.Check) (string, error) {
+	f.mu.Lock()
+	f.record("FailedLogs")
+	block := f.logsBlock
+	f.mu.Unlock()
+	if block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record("FailedLogs")
 	return f.logs, nil
 }
 
@@ -100,11 +133,44 @@ func (f *fakeForge) Merge(_ context.Context, _ string, pr forge.PR, _, _, method
 	return f.mergeErr
 }
 
-func (f *fakeForge) Close(_ context.Context, _ string, pr forge.PR) error {
+func (f *fakeForge) Close(ctx context.Context, _ string, pr forge.PR) error {
+	f.mu.Lock()
+	ch := f.closeCh
+	f.mu.Unlock()
+	if ch != nil {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("Close %d", pr.Number)
 	return f.closeErr
+}
+
+func (f *fakeForge) PRState(ctx context.Context, _ string, pr forge.PR) (string, error) {
+	f.mu.Lock()
+	f.record("PRState %d", pr.Number)
+	ch := f.stateCh
+	f.mu.Unlock()
+	if ch != nil {
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.stateErr != nil {
+		return "", f.stateErr
+	}
+	if len(f.statuses) > 0 && f.statuses[0].State != "" {
+		return f.statuses[0].State, nil
+	}
+	return "OPEN", nil
 }
 
 // États de PR courants.
