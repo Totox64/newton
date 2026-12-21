@@ -379,7 +379,7 @@ func TestForcedPassOverCapacity(t *testing.T) {
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		switch ticketOfSpec(sp) {
 		case 1:
-			a := h.run("sleep 1.5 #w5")
+			a := h.run("sleep 4 #w5")
 			waitFor(t, "passage forcé", func() bool { return b.e.SchedForTest().Over })
 			s := b.e.SchedForTest()
 			over.Store(s.Used > 10 && s.Free == 0)
@@ -391,7 +391,7 @@ func TestForcedPassOverCapacity(t *testing.T) {
 			a.Wait()
 		case 2:
 			afterRunning(t, b, 1)
-			if c := h.run("true #w5"); c != nil {
+			if c := h.run("sleep 2.5 #w5"); c != nil {
 				c.Wait()
 			}
 		}
