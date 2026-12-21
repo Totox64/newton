@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
@@ -48,8 +49,10 @@ func TestRealCapServerStaysResponsive(t *testing.T) {
 	st.Close()
 	dir := scripts(t)
 	marker := filepath.Join(t.TempDir(), "sature")
+	// La demande est calculée d'après la limite réelle (10 % de la RAM) : environ 70 % de celle-ci, tenue par tail.
+	hold := int64(quota.Detect(data).Status().MemTotal/10) * 7 / 10 >> 20
 	// La mémoire d'abord (tenue par tail jusqu'à la fin du tube), puis les boucles qui saturent le CPU.
-	os.WriteFile(filepath.Join(dir, "analyste.sh"), []byte(`{ head -c 1200m /dev/zero; sleep 12; } | tail -n 1 > /dev/null &
+	os.WriteFile(filepath.Join(dir, "analyste.sh"), []byte(fmt.Sprintf(`{ head -c %dm /dev/zero; sleep 12; } | tail -n 1 > /dev/null &`, hold)+`
 sleep 3
 for i in 1 2 3 4 5 6 7 8; do (while :; do :; done) & done
 sleep 1
@@ -111,7 +114,7 @@ kill $(jobs -p) 2>/dev/null
 	t.Logf("groupe %s : mémoire %d Mo, CPU %d ms pendant les requêtes", slice, mem2>>20, (cpu2-cpu1)/1e6)
 	// Seuils relatifs à la part (10 %) : la machine d'essai peut être petite (CI).
 	gs := quota.Detect(data).Status()
-	minMem := int64(gs.MemTotal/10) / 4
+	minMem := int64(gs.MemTotal/10) / 2
 	minCPU := int64(float64(gs.NCPU) * 0.10 * float64(window) * 0.4)
 	if max(mem1, mem2) < minMem || cpu2-cpu1 < minCPU {
 		t.Fatalf("le groupe n'est pas saturé : mémoire %d Mo, CPU %d ms", max(mem1, mem2)>>20, (cpu2-cpu1)/1e6)
