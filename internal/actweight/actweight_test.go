@@ -144,3 +144,23 @@ func TestActions(t *testing.T) {
 		t.Errorf("part plus petite : %+v", small[0])
 	}
 }
+
+func TestWeigh(t *testing.T) {
+	known := []Action{{Command: "go test ./...", Weight: 4, Samples: 3}}
+	cases := []struct {
+		cmd  string
+		want int
+	}{
+		{"ls && cat x", 0},
+		{"cd " + wt + " && go test ./...", 4},
+		{"make lint", StartWeight},
+	}
+	for _, c := range cases {
+		if got := Weigh(known, c.cmd, wt); got != c.want {
+			t.Errorf("%q : %d, attendu %d", c.cmd, got, c.want)
+		}
+	}
+	if MaxWeight != 5 {
+		t.Errorf("MaxWeight = %d", MaxWeight)
+	}
+}

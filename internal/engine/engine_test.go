@@ -252,7 +252,7 @@ func TestQuestionStopsTicket(t *testing.T) {
 }
 
 // Review Focus 5 : charge.
-func TestNeverMoreThanTwoAgentsNorThreeInProgress(t *testing.T) {
+func TestNeverMoreThanThreeInProgressPerProject(t *testing.T) {
 	b := newBench(t)
 	b.happy()
 	b.s.SetProjectAutonomous(1, true)
@@ -260,11 +260,12 @@ func TestNeverMoreThanTwoAgentsNorThreeInProgress(t *testing.T) {
 		b.ticket(t, "feature", fmt.Sprintf("T%d", i))
 	}
 	release := b.f.hold()
-	if n := b.e.Tick(context.Background()); n != 2 {
+	// Plus de limite fixe à deux agents : seule la limite de tickets en cours du projet retient le quatrième.
+	if n := b.e.Tick(context.Background()); n != 3 {
 		t.Fatal("lancés :", n)
 	}
 	if n := b.e.Tick(context.Background()); n != 0 {
-		t.Fatal("troisième agent lancé")
+		t.Fatal("quatrième ticket lancé")
 	}
 	release()
 	for i := 0; i < 500; i++ { // on avance pas à pas en vérifiant la limite de tickets en cours
@@ -284,7 +285,7 @@ func TestNeverMoreThanTwoAgentsNorThreeInProgress(t *testing.T) {
 		}
 	}
 	b.e.Wait()
-	if b.f.peak > 2 {
+	if b.f.peak > 3 {
 		t.Fatal("agents simultanés :", b.f.peak)
 	}
 	all, _ := b.s.ActiveTickets()
@@ -292,6 +293,39 @@ func TestNeverMoreThanTwoAgentsNorThreeInProgress(t *testing.T) {
 		if x.Step != "integration" {
 			t.Fatalf("ticket resté en route : %+v", x)
 		}
+	}
+}
+
+// Critères 1 et 2 : jusqu'à 5 agents en même temps, jamais un sixième.
+func TestUpToFiveAgentsNeverSix(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.project(t, "second")
+	b.project(t, "troisieme")
+	for i := 0; i < 3; i++ {
+		b.ticketOf(t, 1, fmt.Sprintf("A%d", i))
+		b.ticketOf(t, 2, fmt.Sprintf("B%d", i))
+	}
+	b.ticketOf(t, 3, "C0")
+	release := b.f.hold()
+	if n := b.e.Tick(context.Background()); n != 5 {
+		t.Fatal("lancés :", n)
+	}
+	if n := b.e.Tick(context.Background()); n != 0 {
+		t.Fatal("sixième agent lancé :", n)
+	}
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); sleepShort() {
+		b.f.mu.Lock()
+		n := b.f.running
+		b.f.mu.Unlock()
+		if n == 5 {
+			break
+		}
+	}
+	release()
+	b.e.Wait()
+	if b.f.peak != 5 {
+		t.Fatal("pic d'agents :", b.f.peak)
 	}
 }
 

@@ -175,3 +175,6 @@ func (m *measurer) Start(token string, pid int) {
 		m.e.logErr("enregistrement de la mesure d'une commande", m.e.d.Store.AddCommandMeasure(meas))
 	}()
 }
+
+// points rend les points des commandes pesées en cours (pas encore de file : voir la suite).
+func (m *measurer) points() int { return 0 }

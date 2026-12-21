@@ -345,7 +345,7 @@ func (e *Engine) Tick(ctx context.Context) int {
 
 	// Les Éclaireurs passent avant les tickets : les Testeurs partiront de leur fiche. Ils comptent comme agents.
 	running += e.scouts()
-	n := e.scoutJobs(ctx, projects, choose, workflow.MaxAgents-running)
+	n := e.scoutJobs(ctx, projects, choose, workflow.AgentSlots(running, e.measure.points()))
 	running += n
 	launched += n
 	// Chaque ticket candidat reçoit son abonnement. Un ticket sans abonnement utilisable n'est pas candidat :
@@ -359,7 +359,7 @@ func (e *Engine) Tick(ctx context.Context) int {
 		}
 		return ok
 	}
-	for _, t := range workflow.PickWhere(tickets, lastServed, running, usable) {
+	for _, t := range workflow.PickWhere(tickets, lastServed, workflow.AgentSlots(running, e.measure.points()), usable) {
 		if ok, err := st.Claim(t.ID, "idle"); err != nil || !ok {
 			e.logErr("prise d'un ticket", err)
 			continue

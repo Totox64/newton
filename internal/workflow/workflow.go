@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"newton/internal/actweight"
 	"newton/internal/store"
 )
 
@@ -17,8 +18,10 @@ const (
 	MaxRetries = 1
 	// MaxWIP : tickets en cours par projet, de la spécification à la recette.
 	MaxWIP = 3
-	// MaxAgents : agents en même temps, tous projets confondus.
-	MaxAgents = 2
+	// MaxAgents : agents en même temps, tous projets confondus (Éclaireurs compris). Il laisse toujours assez de
+	// points libres pour qu'une action du poids le plus haut puisse passer : sinon des agents pourraient tous
+	// attendre une commande qu'aucun ne peut lancer.
+	MaxAgents = (actweight.Capacity - actweight.MaxWeight) / actweight.AgentWeight
 )
 
 var (
