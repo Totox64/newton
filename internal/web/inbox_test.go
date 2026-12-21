@@ -196,3 +196,34 @@ func TestReturnAddress(t *testing.T) {
 		}
 	}
 }
+
+// Un ticket arrêté faute de commit peut être relancé ou renvoyé au développement ; un autre arrêt ne le peut pas.
+func TestNoCommitOffersSendBack(t *testing.T) {
+	h, s, _, _ := app(t)
+	s.CreateProject("boutique", "u", "main")
+	nc := waiting(t, s, 1, "Rien", "integration", "failed", "")
+	s.UpdateTicket(nc.ID, func(x *store.Ticket) { x.Error = "Le ticket n'a produit aucun commit par rapport à main." })
+	other := waiting(t, s, 1, "Autre", "integration", "failed", "")
+	s.UpdateTicket(other.ID, func(x *store.Ticket) { x.Error = "La PR #3 a été fermée hors de Newton." })
+	has := func(body string, id int64, wants ...string) {
+		t.Helper()
+		for _, w := range wants {
+			if !strings.Contains(body, w) {
+				t.Errorf("ticket %d : %q absent", id, w)
+			}
+		}
+	}
+	renvoi := func(id int64) string { return `action="/tickets/` + itoa(id) + `/renvoyer"` }
+	d := main(t, do(h, "GET", "/a-traiter?ticket="+itoa(nc.ID), nil).Body.String())
+	has(d, nc.ID, "Relancer", "Renvoyer au développement", renvoi(nc.ID), "required")
+	sheet := main(t, do(h, "GET", "/tickets/"+itoa(nc.ID), nil).Body.String())
+	has(sheet, nc.ID, "Relancer", "Renvoyer au développement", renvoi(nc.ID), "Annuler le ticket")
+	d = main(t, do(h, "GET", "/a-traiter?ticket="+itoa(other.ID), nil).Body.String())
+	if strings.Contains(d, renvoi(other.ID)) || !strings.Contains(d, "Relancer") {
+		t.Fatal("renvoi proposé pour un autre arrêt")
+	}
+	sheet = main(t, do(h, "GET", "/tickets/"+itoa(other.ID), nil).Body.String())
+	if strings.Contains(sheet, renvoi(other.ID)) {
+		t.Fatal("renvoi proposé sur la fiche d'un autre arrêt")
+	}
+}

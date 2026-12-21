@@ -44,6 +44,8 @@ func feedbackTitle(from string) string {
 		return "Conflit avec la branche principale"
 	case "cifiles":
 		return "Commentaire de l'utilisateur — fichiers de CI refusés, à prendre en compte"
+	case "nocommit":
+		return "Commentaire de l'utilisateur — aucun commit n'avait été produit, à prendre en compte"
 	}
 	return "Commentaire de l'utilisateur, à prendre en compte"
 }

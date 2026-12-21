@@ -72,7 +72,7 @@ func cardState(t store.Ticket, quotaUntil int64) (label, class string) {
 		return "⏸ spec à valider", "wait"
 	case kind == "recette":
 		return "⏸ recette à valider", "wait"
-	case kind == "arrete":
+	case kind == "arrete" || kind == "nocommit":
 		return "✕ arrêté", "stop"
 	case t.Paused:
 		return "en pause", "muted"

@@ -152,11 +152,19 @@ func ClosedOutside(t store.Ticket) store.Ticket {
 	return t
 }
 
+// NoCommitPrefix commence le message d'un ticket arrêté à l'intégration faute de commit.
+const NoCommitPrefix = "Le ticket n'a produit aucun commit"
+
 // NoCommit arrête le ticket qui arrive à l'intégration sans aucun commit.
 func NoCommit(t store.Ticket, base string) store.Ticket {
 	t.State = "failed"
-	t.Error = fmt.Sprintf("Le ticket n'a produit aucun commit par rapport à %s.", base)
+	t.Error = fmt.Sprintf("%s par rapport à %s.", NoCommitPrefix, base)
 	return t
+}
+
+// IsNoCommit dit si le ticket est arrêté à l'intégration faute de commit : il peut être renvoyé au Développeur.
+func IsNoCommit(t store.Ticket) bool {
+	return t.Step == "integration" && t.State == "failed" && strings.HasPrefix(t.Error, NoCommitPrefix)
 }
 
 // StuckCI arrête le ticket dont la CI attend depuis plus de CIStuck, sans relance automatique.

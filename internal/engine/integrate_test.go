@@ -810,3 +810,33 @@ func TestConflictReviewLimitedToTicketFiles(t *testing.T) {
 		t.Fatalf("fichiers à relire : %s", p)
 	}
 }
+
+// Un ticket arrêté faute de commit repart au Développeur avec un commentaire, puis suit le chemin normal.
+func TestNoCommitSentBackToDeveloper(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	tk := b.ticket(t, "feature", "Rien")
+	b.drain()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "failed" || !strings.Contains(got.Error, "aucun commit") {
+		t.Fatalf("%+v", got)
+	}
+	gitIdentity(t)
+	b.f.do("developpeur", func(dir string) { commitFile(t, dir, "code.txt", "x\n") })
+	b.ff.set(open("pass"))
+	if err := b.e.SendBack(tk.ID, "il faut commiter"); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	dev := b.f.callsOf("developpeur")
+	if len(dev) != 2 || !strings.Contains(dev[1].Prompt, "il faut commiter") {
+		t.Fatalf("%d appels du développeur", len(dev))
+	}
+	if n := len(b.f.callsOf("relecteur")); n != 2 {
+		t.Fatalf("%d relectures", n)
+	}
+	b.poll()
+	if got, _ := b.s.Ticket(tk.ID); got.Step != "termine" || got.Returns != 0 {
+		t.Fatalf("%+v", got)
+	}
+}

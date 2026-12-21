@@ -212,7 +212,7 @@ func RequestChange(t store.Ticket, part, comment string, hasDesign bool) (next s
 }
 
 // SendBack renvoie le ticket au Développeur, depuis le second point d'arrêt ou depuis le point d'arrêt
-// « Fichiers de CI modifiés ». Ce renvoi décidé par l'utilisateur ne compte pas dans le plafond des allers-retours.
+// « Fichiers de CI modifiés », ou d'un ticket arrêté à l'intégration faute de commit. Ce renvoi décidé par l'utilisateur ne compte pas dans le plafond des allers-retours.
 func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
 	from := ""
 	switch {
@@ -220,6 +220,8 @@ func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
 		from = "recette"
 	case t.State == "cifiles":
 		from = "cifiles"
+	case IsNoCommit(t):
+		from = "nocommit"
 	default:
 		return t, ErrNotWaiting
 	}
@@ -229,6 +231,9 @@ func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
 	}
 	t = to(t, "developpeur")
 	t.Feedback, t.FeedbackFrom, t.Error = comment, from, ""
+	if from == "nocommit" {
+		t.CIFix, t.FixBase, t.Retries = false, "", 0
+	}
 	return t, nil
 }
 

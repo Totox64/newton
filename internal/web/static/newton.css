@@ -104,7 +104,7 @@ code { font: .88em ui-monospace, SFMono-Regular, Menlo, monospace; background: v
 .item:hover { background: var(--sunk); text-decoration: none; }
 .item.on { background: var(--accent-bg); border-left-color: var(--accent); }
 .item .k { display: block; font-size: .78rem; color: var(--warn); }
-.item .k.arrete { color: var(--error); }
+.item .k.arrete, .item .k.nocommit { color: var(--error); }
 .item b { font-weight: 600; overflow-wrap: anywhere; }
 .inbox-detail { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.35rem; min-width: 0; }
 .empty { text-align: center; padding: 4rem 1rem; }

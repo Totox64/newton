@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/workflow"
 )
 
 // chrome porte ce que toutes les pages affichent : le titre, une erreur éventuelle et la barre du haut.
@@ -45,6 +46,8 @@ func pendingKind(t store.Ticket) string {
 		return "recette"
 	case t.State == "cifiles":
 		return "cifiles"
+	case workflow.IsNoCommit(t):
+		return "nocommit"
 	case t.State == "failed":
 		return "arrete"
 	}
@@ -52,7 +55,7 @@ func pendingKind(t store.Ticket) string {
 }
 
 var pendingLabels = map[string]string{
-	"question": "Question", "spec": "Spec à valider", "recette": "Recette à valider", "arrete": "Arrêté",
+	"question": "Question", "spec": "Spec à valider", "recette": "Recette à valider", "arrete": "Arrêté", "nocommit": "Arrêté",
 	"cifiles": "Fichiers de CI modifiés",
 }
 
