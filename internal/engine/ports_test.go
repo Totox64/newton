@@ -2,10 +2,12 @@ package engine_test
 
 import (
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"newton/internal/engine"
@@ -90,5 +92,42 @@ func TestAgentGetsPorts(t *testing.T) {
 		if !slices.Contains(c.Env, want) || !strings.Contains(c.Prompt, "Ports réservés à ce ticket : "+strconv.Itoa(got.PortBase)) {
 			t.Errorf("%s : plage absente (%v)", agent, c.Env)
 		}
+	}
+}
+
+func TestPortsFreeSeesIPv6AndWildcard(t *testing.T) {
+	if !engine.PortsFreeForTest(20000) {
+		t.Skip("plage 20000-20009 occupée par ailleurs")
+	}
+	ln6, err := net.Listen("tcp", "[::1]:20003")
+	if err != nil {
+		t.Skip("pas d'IPv6")
+	}
+	if engine.PortsFreeForTest(20000) {
+		t.Error("port pris sur [::1] jugé libre")
+	}
+	ln6.Close()
+	ln0, err := net.Listen("tcp", "0.0.0.0:20005")
+	if err != nil {
+		t.Skip(err)
+	}
+	if engine.PortsFreeForTest(20000) {
+		t.Error("port pris sur 0.0.0.0 jugé libre")
+	}
+	ln0.Close()
+}
+
+func TestPortsFreeWithoutIPv6(t *testing.T) {
+	if !engine.PortsFreeForTest(20000) {
+		t.Skip("plage 20000-20009 occupée par ailleurs")
+	}
+	defer engine.SetListenForTest(func(network, addr string) (net.Listener, error) {
+		if strings.HasPrefix(addr, "[::1]") {
+			return nil, &net.OpError{Op: "listen", Err: os.NewSyscallError("listen", syscall.EADDRNOTAVAIL)}
+		}
+		return net.Listen(network, addr)
+	})()
+	if !engine.PortsFreeForTest(20000) {
+		t.Error("l'absence d'IPv6 rend la plage occupée")
 	}
 }

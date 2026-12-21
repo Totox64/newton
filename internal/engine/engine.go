@@ -64,6 +64,7 @@ type Engine struct {
 
 	repoLocks map[string]*sync.Mutex // opérations git qui modifient un clone, une à la fois par clone
 	portMu    sync.Mutex             // une attribution de plage de ports à la fois
+	heldPorts map[int]bool           // plages tenues hors tickets (Éclaireur), sous portMu
 
 	instance  string // jeton de l'instance, préfixe des marqueurs d'exécution
 	ownRunDir bool   // le dossier des sockets est propre à l'instance : supprimé à l'arrêt
