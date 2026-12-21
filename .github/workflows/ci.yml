@@ -26,5 +26,7 @@ jobs:
         run: make lint
       - name: Tests
         run: go test -race -short ./...
+      - name: Scripts
+        run: make test-scripts
       - name: Construction
         run: make build
