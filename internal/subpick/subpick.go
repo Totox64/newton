@@ -43,6 +43,37 @@ func rate(util float64, resetsAt int64, now time.Time) float64 {
 	return util
 }
 
+// ScarceThreshold est le taux d'utilisation (entre 0 et 1) d'une fenêtre à partir duquel un abonnement est en rareté :
+// ses tokens restants vont d'abord aux projets qui ont le plus gros poids dessus. C'est la seule valeur du seuil.
+const ScarceThreshold = 0.80
+
+// Scarcity dit quelles fenêtres d'un abonnement sont en rareté, avec leur taux.
+type Scarcity struct {
+	FiveHour, SevenDay  bool
+	FiveRate, SevenRate float64
+}
+
+// Any dit si au moins une fenêtre est en rareté.
+func (c Scarcity) Any() bool { return c.FiveHour || c.SevenDay }
+
+// Scarce dit si l'abonnement est en rareté, d'après le dernier quota enregistré. Une fenêtre réinitialisée compte pour 0.
+// Un abonnement expiré ou épuisé n'est jamais en rareté : il reste traité comme tel.
+func Scarce(sub store.Subscription, now time.Time) Scarcity {
+	if Expired(sub.ExpiresOn, now) || Exhausted(sub, now) {
+		return Scarcity{}
+	}
+	five := rate(sub.FiveHourUtil, sub.FiveHourResetsAt, now)
+	seven := rate(sub.SevenDayUtil, sub.SevenDayResetsAt, now)
+	return Scarcity{FiveHour: five >= ScarceThreshold, SevenDay: seven >= ScarceThreshold, FiveRate: five, SevenRate: seven}
+}
+
+// Elapsed dit quelles fenêtres sont enregistrées au seuil ou au-dessus alors que leur réinitialisation est passée :
+// leur taux enregistré est périmé.
+func Elapsed(sub store.Subscription, now time.Time) (five, seven bool) {
+	return sub.FiveHourUtil >= ScarceThreshold && rate(sub.FiveHourUtil, sub.FiveHourResetsAt, now) == 0,
+		sub.SevenDayUtil >= ScarceThreshold && rate(sub.SevenDayUtil, sub.SevenDayResetsAt, now) == 0
+}
+
 // Choose choisit l'abonnement utilisable de plus gros poids ; à égalité, celui dont le taux de la fenêtre de
 // 5 heures est le plus bas, puis celui de 7 jours, puis le plus ancien.
 func Choose(subs []store.Subscription, weights map[int64]int, now time.Time) (store.Subscription, bool) {

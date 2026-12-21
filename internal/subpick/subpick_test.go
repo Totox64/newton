@@ -133,3 +133,44 @@ func TestResumeOn(t *testing.T) {
 		t.Fatal("sans session")
 	}
 }
+
+func TestScarce(t *testing.T) {
+	future := now.Add(time.Hour).Unix()
+	past := now.Add(-time.Hour).Unix()
+	u := func(five, seven float64) func(*store.Subscription) {
+		return func(s *store.Subscription) { s.FiveHourUtil, s.SevenDayUtil = five, seven }
+	}
+	cases := []struct {
+		name        string
+		sub         store.Subscription
+		five, seven bool
+	}{
+		{"5 h seule à 0,80", sub(1, u(0.80, 0.1)), true, false},
+		{"7 j seule à 0,80", sub(1, u(0.1, 0.80)), false, true},
+		{"les deux", sub(1, u(0.9, 0.85)), true, true},
+		{"79 % sur les deux", sub(1, u(0.79, 0.79)), false, false},
+		{"fenêtre réinitialisée", sub(1, func(s *store.Subscription) { s.FiveHourUtil, s.FiveHourResetsAt = 0.9, past }), false, false},
+		{"réinitialisation à venir", sub(1, func(s *store.Subscription) { s.FiveHourUtil, s.FiveHourResetsAt = 0.9, future }), true, false},
+		{"épuisé", sub(1, func(s *store.Subscription) { s.FiveHourUtil, s.ExhaustedUntil = 0.95, future }), false, false},
+		{"expiré", sub(1, func(s *store.Subscription) { s.FiveHourUtil, s.ExpiresOn = 0.95, "2020-01-01" }), false, false},
+	}
+	for _, c := range cases {
+		got := Scarce(c.sub, now)
+		if got.FiveHour != c.five || got.SevenDay != c.seven || got.Any() != (c.five || c.seven) {
+			t.Errorf("%s : %+v", c.name, got)
+		}
+	}
+	if got := Scarce(sub(1, u(0.85, 0.1)), now); got.FiveRate != 0.85 {
+		t.Errorf("taux : %+v", got)
+	}
+}
+
+func TestResetWindows(t *testing.T) {
+	past := now.Add(-time.Hour).Unix()
+	s := sub(1, func(s *store.Subscription) {
+		s.FiveHourUtil, s.FiveHourResetsAt, s.SevenDayUtil, s.SevenDayResetsAt = 0.9, past, 0.9, 0
+	})
+	if five, seven := Elapsed(s, now); !five || seven {
+		t.Fatal(five, seven)
+	}
+}
