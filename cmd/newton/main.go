@@ -61,6 +61,7 @@ func main() {
 // run démarre Newton, envoie l'adresse d'écoute réelle sur ready, puis sert jusqu'à l'annulation de ctx.
 func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	defer close(ready)
+	cleanTestDirs(os.TempDir())
 	if cfg.TempData {
 		dir, err := os.MkdirTemp("", "newton-test-")
 		if err != nil {
@@ -171,6 +172,30 @@ func lockDataDir(dir string) (unlock func(), err error) {
 		return nil, fmt.Errorf("Newton tourne déjà sur le dossier de données %s", dir)
 	}
 	return func() { f.Close() }, nil
+}
+
+// cleanTestDirs supprime les dossiers de données newton-test-* qu'aucune instance n'utilise : ceux d'une
+// instance de test tuée (SIGKILL) avant son nettoyage. Un dossier est utilisé quand son verrou est tenu.
+// Sans fichier verrou, il n'est supprimé qu'au bout d'une minute : une instance peut être en train de naître.
+func cleanTestDirs(tmp string) {
+	dirs, _ := filepath.Glob(filepath.Join(tmp, "newton-test-*"))
+	for _, dir := range dirs {
+		fi, err := os.Lstat(dir)
+		if err != nil || !fi.IsDir() {
+			continue
+		}
+		f, err := os.OpenFile(filepath.Join(dir, "newton.lock"), os.O_RDWR, 0)
+		if err != nil {
+			if os.IsNotExist(err) && time.Since(fi.ModTime()) > time.Minute {
+				os.RemoveAll(dir)
+			}
+			continue
+		}
+		if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+			os.RemoveAll(dir) // le verrou est libéré à la fermeture du fichier
+		}
+		f.Close()
+	}
 }
 
 // prepareTest prépare l'instance de test : le scénario du faux CLI et un abonnement d'essai.

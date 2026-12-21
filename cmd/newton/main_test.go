@@ -467,3 +467,33 @@ func TestTestInstanceRefusesForeignProjects(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCleanTestDirs(t *testing.T) {
+	tmp := t.TempDir()
+	mk := func(name string, lock bool) string {
+		p := filepath.Join(tmp, name)
+		os.MkdirAll(p, 0o700)
+		if lock {
+			os.WriteFile(filepath.Join(p, "newton.lock"), nil, 0o600)
+		}
+		return p
+	}
+	orphan := mk("newton-test-orphelin", true)
+	held := mk("newton-test-actif", true)
+	recent := mk("newton-test-recent", false)
+	old := mk("newton-test-vieux", false)
+	other := mk("autre-dossier", true)
+	past := time.Now().Add(-2 * time.Minute)
+	os.Chtimes(old, past, past)
+	unlock, err := lockDataDir(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	cleanTestDirs(tmp)
+	for dir, want := range map[string]bool{orphan: false, held: true, recent: true, old: false, other: true} {
+		if _, err := os.Stat(dir); (err == nil) != want {
+			t.Errorf("%s : présent=%v, attendu %v", filepath.Base(dir), err == nil, want)
+		}
+	}
+}
