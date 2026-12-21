@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	maxDescription = 20_000 // caractères
+	maxDescription = store.MaxDescription
 	maxComment     = 10_000
-	maxTitle       = 200
+	maxTitle       = store.MaxTitle
 )
 
 var projectName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)

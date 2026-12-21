@@ -56,11 +56,11 @@ func ProjectActions(st *store.Store, dataDir string, q QuotaState, p store.Proje
 	}, sh), nil
 }
 
-// agentCount rend le nombre d'agents en cours : exécutions de tickets (pas l'intégration) et Éclaireurs.
+// agentCount rend le nombre d'agents en cours : exécutions de tickets (pas l'intégration), Éclaireurs et Auditeur.
 func (e *Engine) agentCount() int {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	n := len(e.scouting)
+	n := len(e.scouting) + e.auditing
 	for _, r := range e.runs {
 		if r.agent {
 			n++

@@ -10,6 +10,12 @@ import (
 // des étapes du workflow : une proposition ne démarre jamais.
 const StepPropositions = "propositions"
 
+// Bornes, en caractères, du titre et de la description d'un ticket.
+const (
+	MaxTitle       = 200
+	MaxDescription = 20_000
+)
+
 // Origin dit ce qui a produit une proposition : la référence de l'audit et la passe.
 type Origin struct{ Audit, Pass string }
 
