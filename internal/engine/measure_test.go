@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -275,5 +276,136 @@ func TestRecoverPurgesOldEvents(t *testing.T) {
 	}
 	if rs, _ := b.s.RunsByTicket(tk.ID); len(rs) != 1 {
 		t.Fatal(rs)
+	}
+}
+
+// mesuresBench rend un banc dont l'agent « analyste » appelle sa fonction depuis Run, avec le socket de l'instance.
+func mesuresBench(t *testing.T, inRun func(sock string, sp runner.Spec)) *bench {
+	t.Helper()
+	b := newBench(t)
+	d := b.deps()
+	d.Self = "/chemin/de/newton"
+	d.Run = func(ctx context.Context, sp runner.Spec) (runner.Result, error) {
+		if agentOf(sp) == "analyste" {
+			inRun(filepath.Join(b.runDir, "hook.sock"), sp)
+		}
+		return b.f.run(ctx, sp)
+	}
+	b.e = engine.New(d)
+	t.Cleanup(b.e.CloseMeasureForTest)
+	b.happy()
+	return b
+}
+
+// Critères 15, 16, 19, 21 : l'exécution enregistrée lit ses données, seul le marqueur le plus intérieur compte,
+// et rien n'est écrit (base, compteur de changements, usage, journal).
+func TestMesuresReadsOnlyForInnermostRegisteredRun(t *testing.T) {
+	var b *bench
+	type result struct {
+		resp measure.Response
+		err  error
+	}
+	got := map[string]result{}
+	var before, after map[string][]string
+	var chBefore, chAfter int64
+	var evBefore, evAfter []store.Event
+	var usBefore, usAfter []store.Usage
+	b = mesuresBench(t, func(sock string, sp runner.Spec) {
+		before, _ = b.s.Snapshot()
+		evBefore, _ = b.s.Events()
+		usBefore, _ = b.s.UsageRows()
+		chBefore, _ = b.s.Changes()
+		for name, marker := range map[string]string{"propre": sp.Mark, "englobant": "autre-1," + sp.Mark, "interieur-inconnu": sp.Mark + ",inconnu-7", "inconnu": "inconnu-7", "vide": ""} {
+			resp, err := measure.CallMesures(sock, measure.Request{Marker: marker, Args: []string{"executions", "--json"}}, 4*time.Second)
+			got[name] = result{resp, err}
+		}
+		resp, err := measure.CallMesures(sock, measure.Request{Marker: sp.Mark, Args: []string{"journal", "--depuis", "hier"}}, 4*time.Second)
+		got["erreur"] = result{resp, err}
+		after, _ = b.s.Snapshot()
+		evAfter, _ = b.s.Events()
+		usAfter, _ = b.s.UsageRows()
+		chAfter, _ = b.s.Changes()
+	})
+	tk := b.ticket(t, "feature", "Filtre")
+	b.drain()
+	for _, name := range []string{"propre", "englobant"} {
+		r := got[name]
+		if r.err != nil || r.resp.Code != 0 || !strings.Contains(r.resp.Out, `"vue":"executions"`) || !strings.Contains(r.resp.Out, `"projet":1`) {
+			t.Errorf("%s : %+v %v", name, r.resp, r.err)
+		}
+	}
+	for _, name := range []string{"interieur-inconnu", "inconnu", "vide"} {
+		r := got[name]
+		if r.err != nil || r.resp.Code == 0 || r.resp.Out != "" || r.resp.Err == "" {
+			t.Errorf("%s doit être refusé sans donnée : %+v %v", name, r.resp, r.err)
+		}
+	}
+	if r := got["erreur"]; r.resp.Code == 0 || r.resp.Out != "" {
+		t.Errorf("%+v", r.resp)
+	}
+	if fmt.Sprint(before) != fmt.Sprint(after) || chBefore != chAfter {
+		t.Fatalf("la lecture a écrit : %d → %d", chBefore, chAfter)
+	}
+	if len(evBefore) != len(evAfter) || len(usBefore) != len(usAfter) {
+		t.Fatalf("journal ou usage écrits : %d→%d, %d→%d", len(evBefore), len(evAfter), len(usBefore), len(usAfter))
+	}
+	// Une fois l'exécution terminée (unregister), son marqueur est refusé.
+	_ = tk
+	resp, err := measure.CallMesures(filepath.Join(b.runDir, "hook.sock"), measure.Request{Marker: "x", Args: []string{"journal"}}, 4*time.Second)
+	if err != nil || resp.Code == 0 || resp.Out != "" {
+		t.Fatalf("%+v %v", resp, err)
+	}
+}
+
+// Le lanceur est écrit à l'ouverture du socket, exécutable, et la variable PATH des agents le met en tête.
+func TestMesuresLauncherAndAgentPath(t *testing.T) {
+	var env []string
+	b := mesuresBench(t, func(sock string, sp runner.Spec) { env = sp.Env })
+	b.ticket(t, "feature", "Filtre")
+	b.drain()
+	launcher := filepath.Join(b.runDir, "bin", "newton")
+	fi, err := os.Stat(launcher)
+	if err != nil || fi.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("%v %v", fi, err)
+	}
+	body, _ := os.ReadFile(launcher)
+	if !strings.Contains(string(body), "'/chemin/de/newton'") || !strings.Contains(string(body), "lire-mesures '"+filepath.Join(b.runDir, "hook.sock")+"'") {
+		t.Fatalf("%s", body)
+	}
+	var path string
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = v
+		}
+	}
+	if !strings.HasPrefix(path, filepath.Join(b.runDir, "bin")+":") {
+		t.Fatalf("PATH = %q", path)
+	}
+}
+
+// L'Éclaireur reçoit lui aussi le lanceur en tête de son PATH.
+func TestMesuresScoutAgentPath(t *testing.T) {
+	b := newBench(t)
+	var env []string
+	d := b.deps()
+	d.Run = func(ctx context.Context, sp runner.Spec) (runner.Result, error) {
+		if agentOf(sp) == "eclaireur" {
+			env = sp.Env
+		}
+		return b.f.run(ctx, sp)
+	}
+	b.e = engine.New(d)
+	t.Cleanup(b.e.CloseMeasureForTest)
+	b.sheetless()
+	b.f.set("eclaireur", runner.Result{SessionID: "s", Structured: json.RawMessage(`{"status":"done","section":"x"}`)})
+	b.drain()
+	found := false
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "PATH="+filepath.Join(b.runDir, "bin")+":") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("%v", env)
 	}
 }

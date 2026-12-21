@@ -15,6 +15,7 @@ import (
 
 	"newton/internal/actweight"
 	"newton/internal/measure"
+	"newton/internal/mesures"
 	"newton/internal/quota"
 	"newton/internal/store"
 	"newton/internal/workflow"
@@ -126,6 +127,11 @@ func (m *measurer) open() error {
 		return err
 	}
 	os.Chmod(m.sock, 0o600)
+	if err := m.writeLauncher(); err != nil {
+		ln.Close()
+		os.Remove(m.sock)
+		return err
+	}
 	m.ln = ln
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.serving = make(chan struct{})
@@ -135,6 +141,43 @@ func (m *measurer) open() error {
 		close(m.serving)
 	}()
 	return nil
+}
+
+// launcherDir est le dossier du lanceur « newton » des agents, mis en tête de leur PATH.
+func (m *measurer) launcherDir() string { return filepath.Join(m.e.d.RunDir, "bin") }
+
+// writeLauncher écrit le lanceur « newton » : « newton mesures … » appelle lire-mesures sur le socket de cette
+// instance, toute autre sous-commande est passée telle quelle à l'exécutable. L'agent n'a pas à connaître le
+// chemin d'installation de Newton, et il ne peut pas désigner un autre socket sans réécrire le lanceur.
+func (m *measurer) writeLauncher() error {
+	dir := m.launcherDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	self := shellQuote(m.e.d.Self)
+	script := "#!/bin/sh\nif [ \"$1\" = mesures ]; then\n\tshift\n\texec " + self + " lire-mesures " + shellQuote(m.sock) + " \"$@\"\nfi\nexec " + self + " \"$@\"\n"
+	path := filepath.Join(dir, "newton")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(script), 0o700); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// Mesures répond à « newton mesures » : seule l'exécution désignée par le dernier élément du marqueur est
+// acceptée (il commence par le jeton de l'instance, que seule elle connaît), et seulement si elle est enregistrée.
+// Aucun repli sur les éléments précédents : le marqueur d'une exécution d'une autre instance n'ouvre rien ici.
+// Rien n'est écrit : ni journal, ni usage, ni erreur journalisée.
+func (m *measurer) Mesures(marker string, args []string) measure.Response {
+	last := marker[strings.LastIndex(marker, ",")+1:]
+	m.mu.Lock()
+	r, ok := m.runs[last]
+	m.mu.Unlock()
+	if !ok || last == "" {
+		return measure.Response{Err: "newton mesures : cette exécution n'est pas connue de Newton (instance arrêtée, ou commande lancée hors d'un agent de cette instance)", Code: mesures.CodeNoNews}
+	}
+	out, errMsg, code := mesures.Answer(m.e.d.Store, args, mesures.Caller{ProjectID: r.info.ProjectID}, time.Now())
+	return measure.Response{Out: out, Err: errMsg, Code: code}
 }
 
 // close arrête le service : libère les hooks en attente (ils ne rendent aucun jeton, leur commande passe sans
@@ -507,4 +550,10 @@ func (m *measurer) snapshot() SchedState {
 		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Command: w.command, Weight: c.Weight, Since: w.since})
 	}
 	return st
+}
+
+// agentPath rend la variable PATH des agents : le dossier du lanceur « newton » d'abord. Dans os/exec, la dernière
+// valeur d'une variable l'emporte : elle remplace celle de l'environnement hérité, dont elle reprend le contenu.
+func (e *Engine) agentPath() string {
+	return "PATH=" + e.measure.launcherDir() + ":" + os.Getenv("PATH")
 }
