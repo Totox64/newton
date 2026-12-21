@@ -13,14 +13,32 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
 
-// created repère les créations à noter : conteneurs et réseaux, avec ou sans préfixe de version de l'API.
-var created = regexp.MustCompile(`^(?:/v[0-9.]+)?/(containers|networks)/create$`)
+// created repère les créations à étiqueter et à noter : conteneurs, réseaux et volumes nommés,
+// avec ou sans préfixe de version de l'API.
+var created = regexp.MustCompile(`^(?:/v[0-9.]+)?/(containers|networks|volumes)/create$`)
+
+// Étiquettes posées sur tout ce qu'une exécution crée : le dossier de données de l'instance, et l'exécution.
+const (
+	LabelData = "newton.data"
+	LabelRun  = "newton.run"
+)
+
+// requestTimeout borne chaque requête de nettoyage : une suppression lente n'empêche pas les suivantes.
+var requestTimeout = 30 * time.Second
+
+// pendingWait borne l'attente des créations en cours à la fermeture.
+var pendingWait = 30 * time.Second
+
+// maxCreateBody est la taille au-delà de laquelle un corps de création est relayé sans étiquettes.
+const maxCreateBody = 8 << 20
 
 // Proxy écoute sur le socket d'une exécution et relaie vers le démon.
 type Proxy struct {
@@ -29,9 +47,14 @@ type Proxy struct {
 	srv    *http.Server
 	ln     net.Listener
 
+	labels  map[string]string // étiquettes ajoutées aux créations
+	pending sync.WaitGroup    // créations en cours dans le démon
+
 	mu         sync.Mutex
+	closed     bool
 	containers []string
 	networks   []string
+	volumes    []string
 }
 
 func dialer(sock string) func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -43,6 +66,12 @@ func dialer(sock string) func(ctx context.Context, _, _ string) (net.Conn, error
 // Start écoute sur socketPath (lisible par l'utilisateur seul) et relaie chaque requête vers daemonSock.
 // Si le démon est absent, l'agent reçoit une erreur 502 à chaque requête : il ne voit jamais un autre démon.
 func Start(socketPath, daemonSock string) (*Proxy, error) {
+	return StartLabeled(socketPath, daemonSock, nil)
+}
+
+// StartLabeled est Start, avec des étiquettes ajoutées à tout conteneur, réseau et volume créé. À la fermeture,
+// ce qui porte l'étiquette newton.run est supprimé, même si sa création n'a fini qu'après la fin de l'exécution.
+func StartLabeled(socketPath, daemonSock string, labels map[string]string) (*Proxy, error) {
 	os.Remove(socketPath)
 	ln, err := net.Listen("unix", socketPath)
 	if err != nil {
@@ -52,7 +81,7 @@ func Start(socketPath, daemonSock string) (*Proxy, error) {
 		ln.Close()
 		return nil, fmt.Errorf("proxy Docker : %w", err)
 	}
-	p := &Proxy{path: socketPath, daemon: daemonSock, ln: ln}
+	p := &Proxy{path: socketPath, daemon: daemonSock, ln: ln, labels: labels}
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL.Scheme, r.Out.URL.Host, r.Out.Host = "http", "docker", "docker"
@@ -63,7 +92,7 @@ func Start(socketPath, daemonSock string) (*Proxy, error) {
 		ErrorHandler:   unavailable,
 		ErrorLog:       log.New(io.Discard, "", 0), // une ligne par appel de l'agent noierait le journal de Newton
 	}
-	p.srv = &http.Server{Handler: rp, ReadHeaderTimeout: 10 * time.Second}
+	p.srv = &http.Server{Handler: p.handler(rp), ReadHeaderTimeout: 10 * time.Second}
 	go p.srv.Serve(ln)
 	return p, nil
 }
@@ -79,6 +108,74 @@ func unavailable(w http.ResponseWriter, _ *http.Request, _ error) {
 	json.NewEncoder(w).Encode(map[string]string{"message": unavailableMessage})
 }
 
+// handler enveloppe le relais : les créations reçoivent les étiquettes, et sont suivies jusqu'à la réponse du démon.
+func (p *Proxy) handler(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || !created.MatchString(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		p.mu.Lock()
+		if p.closed {
+			p.mu.Unlock()
+			unavailable(w, r, nil)
+			return
+		}
+		p.pending.Add(1)
+		p.mu.Unlock()
+		defer p.pending.Done()
+		if len(p.labels) > 0 {
+			addLabels(r, p.labels)
+		}
+		// Le démon finit sa création même si l'agent coupe sa requête : Close l'attend, puis la supprime.
+		next.ServeHTTP(noNotify{w}, r.WithContext(context.WithoutCancel(r.Context())))
+	})
+}
+
+// noNotify cache http.CloseNotifier : sinon ReverseProxy annulerait la requête au démon dès que l'agent coupe.
+type noNotify struct{ http.ResponseWriter }
+
+func (n noNotify) Unwrap() http.ResponseWriter { return n.ResponseWriter }
+
+// addLabels ajoute labels au champ Labels du corps JSON de la requête, en gardant ceux de l'agent.
+// Un corps illisible ou trop gros est relayé tel quel.
+func addLabels(r *http.Request, labels map[string]string) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxCreateBody+1))
+	r.Body.Close()
+	set := func(b []byte) {
+		r.Body = io.NopCloser(bytes.NewReader(b))
+		r.ContentLength = int64(len(b))
+		r.Header.Set("Content-Length", fmt.Sprint(len(b)))
+	}
+	if err != nil || len(raw) > maxCreateBody {
+		// Rien d'exploitable : on rend ce qui a été lu, le démon répondra comme il l'entend.
+		set(raw)
+		return
+	}
+	body := map[string]json.RawMessage{}
+	if len(bytes.TrimSpace(raw)) > 0 && json.Unmarshal(raw, &body) != nil {
+		set(raw)
+		return
+	}
+	own := map[string]string{}
+	if l, ok := body["Labels"]; ok && string(l) != "null" {
+		if json.Unmarshal(l, &own) != nil {
+			set(raw)
+			return
+		}
+	}
+	for k, v := range labels {
+		own[k] = v
+	}
+	body["Labels"], _ = json.Marshal(own)
+	out, err := json.Marshal(body)
+	if err != nil {
+		set(raw)
+		return
+	}
+	set(out)
+}
+
 // record note l'identifiant de ce que l'agent vient de créer.
 func (p *Proxy) record(resp *http.Response) error {
 	m := created.FindStringSubmatch(resp.Request.URL.Path)
@@ -91,47 +188,187 @@ func (p *Proxy) record(resp *http.Response) error {
 		return err
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(body))
-	var v struct{ Id string }
-	if json.Unmarshal(body, &v) == nil && v.Id != "" {
-		p.mu.Lock()
-		if m[1] == "containers" {
-			p.containers = append(p.containers, v.Id)
-		} else {
-			p.networks = append(p.networks, v.Id)
-		}
-		p.mu.Unlock()
+	var v struct{ Id, Name string }
+	if json.Unmarshal(body, &v) != nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case m[1] == "containers" && v.Id != "":
+		p.containers = append(p.containers, v.Id)
+	case m[1] == "networks" && v.Id != "":
+		p.networks = append(p.networks, v.Id)
+	case m[1] == "volumes" && v.Name != "":
+		p.volumes = append(p.volumes, v.Name)
 	}
 	return nil
 }
 
-// Close arrête d'écouter, puis supprime les conteneurs (de force, avec leurs volumes anonymes) et les réseaux
-// créés par l'exécution. Ce qui a déjà disparu n'est pas une erreur.
+func client(daemon string) *http.Client {
+	return &http.Client{Transport: &http.Transport{DialContext: dialer(daemon), DisableKeepAlives: true}}
+}
+
+// item est un conteneur, un réseau ou un volume vu par le démon.
+type item struct {
+	ID     string
+	Labels map[string]string
+}
+
+// list rend ce qui porte l'étiquette label (« clé=valeur »), par genre : containers, networks ou volumes.
+func list(ctx context.Context, c *http.Client, kind, label string) ([]item, error) {
+	filters, _ := json.Marshal(map[string][]string{"label": {label}})
+	q := url.Values{"filters": {string(filters)}}
+	path := "/" + kind
+	switch kind {
+	case "containers":
+		path += "/json"
+		q.Set("all", "1")
+	}
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+path+"?"+q.Encode(), nil)
+	resp, err := c.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("liste %s : code %d", kind, resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return nil, err
+	}
+	var out []item
+	if kind == "volumes" {
+		var v struct {
+			Volumes []struct {
+				Name   string
+				Labels map[string]string
+			}
+		}
+		if err := json.Unmarshal(body, &v); err != nil {
+			return nil, err
+		}
+		for _, x := range v.Volumes {
+			out = append(out, item{x.Name, x.Labels})
+		}
+		return out, nil
+	}
+	var v []struct {
+		Id     string
+		Labels map[string]string
+	}
+	if err := json.Unmarshal(body, &v); err != nil {
+		return nil, err
+	}
+	for _, x := range v {
+		out = append(out, item{x.Id, x.Labels})
+	}
+	return out, nil
+}
+
+// del supprime une ressource. Ce qui a déjà disparu (404) n'est pas une erreur.
+func del(ctx context.Context, c *http.Client, path string) error {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodDelete, "http://docker"+path, nil)
+	resp, err := c.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("suppression %s : code %d", path, resp.StatusCode)
+	}
+	return nil
+}
+
+// deletePath rend la requête de suppression d'une ressource.
+func deletePath(kind, id string) string {
+	switch kind {
+	case "containers":
+		return "/containers/" + id + "?force=1&v=1"
+	case "volumes":
+		return "/volumes/" + id + "?force=1"
+	}
+	return "/" + kind + "/" + id
+}
+
+// Close arrête d'écouter, attend les créations en cours, puis supprime les conteneurs (de force, avec leurs
+// volumes anonymes), les réseaux et les volumes créés par l'exécution : ce qu'elle a noté, et ce qui porte
+// son étiquette newton.run. Chaque suppression a son délai : une lente n'empêche pas les suivantes.
+// Ce qui a déjà disparu n'est pas une erreur.
 func (p *Proxy) Close(ctx context.Context) error {
 	p.srv.Close()
 	os.Remove(p.path)
 	p.mu.Lock()
-	containers, networks := p.containers, p.networks
-	p.containers, p.networks = nil, nil
+	p.closed = true
 	p.mu.Unlock()
-	c := &http.Client{Transport: &http.Transport{DialContext: dialer(p.daemon)}, Timeout: 30 * time.Second}
+	done := make(chan struct{})
+	go func() { p.pending.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(pendingWait):
+	case <-ctx.Done():
+	}
+	p.mu.Lock()
+	byKind := map[string][]string{"containers": p.containers, "networks": p.networks, "volumes": p.volumes}
+	p.containers, p.networks, p.volumes = nil, nil, nil
+	p.mu.Unlock()
+	c := client(p.daemon)
+	defer c.CloseIdleConnections()
 	var errs []error
-	del := func(path string) {
-		req, _ := http.NewRequestWithContext(ctx, http.MethodDelete, "http://docker"+path, nil)
-		resp, err := c.Do(req)
+	if mark := p.labels[LabelRun]; mark != "" {
+		for kind := range byKind {
+			items, err := list(ctx, c, kind, LabelRun+"="+mark)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
+			for _, it := range items {
+				byKind[kind] = append(byKind[kind], it.ID)
+			}
+		}
+	}
+	// Conteneurs d'abord : ils tiennent les réseaux et les volumes.
+	for _, kind := range []string{"containers", "networks", "volumes"} {
+		seen := map[string]bool{}
+		for _, id := range byKind[kind] {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			if err := del(ctx, c, deletePath(kind, id)); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Sweep supprime ce qu'une instance précédente a laissé : conteneurs, réseaux et volumes étiquetés
+// newton.data=dataLabel dont newton.run ne commence pas par keepPrefix (l'instance courante).
+// Le dossier de données étant verrouillé, une autre instance en cours n'a jamais cette étiquette.
+func Sweep(ctx context.Context, daemonSock, dataLabel, keepPrefix string) error {
+	c := client(daemonSock)
+	defer c.CloseIdleConnections()
+	var errs []error
+	for _, kind := range []string{"containers", "networks", "volumes"} {
+		items, err := list(ctx, c, kind, LabelData+"="+dataLabel)
 		if err != nil {
 			errs = append(errs, err)
-			return
+			continue
 		}
-		resp.Body.Close()
-		if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotFound {
-			errs = append(errs, fmt.Errorf("suppression %s : code %d", path, resp.StatusCode))
+		for _, it := range items {
+			if run := it.Labels[LabelRun]; keepPrefix != "" && strings.HasPrefix(run, keepPrefix) {
+				continue
+			}
+			if err := del(ctx, c, deletePath(kind, it.ID)); err != nil {
+				errs = append(errs, err)
+			}
 		}
-	}
-	for _, id := range containers {
-		del("/containers/" + id + "?force=1&v=1")
-	}
-	for _, id := range networks {
-		del("/networks/" + id)
 	}
 	return errors.Join(errs...)
 }
