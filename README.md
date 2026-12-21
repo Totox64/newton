@@ -75,12 +75,30 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   avec un message.
 - **Projet sans CI** : si aucun contrôle n'apparaît 3 minutes après l'ouverture de la PR, Newton fusionne quand même
   et le projet porte la marque « sans CI ».
-- **Ticket sans commit** : il s'arrête à l'intégration, sans PR.
+- **CI en attente trop longtemps** : si la CI reste « en attente » plus de 2 heures après l'ouverture ou la
+  dernière mise à jour de la PR (runner auto-hébergé absent, environnement qui attend une approbation), le ticket
+  s'arrête avec un message, sans relance automatique. « Relancer » rouvre un délai de 2 heures.
+- **Ticket sans commit** : il s'arrête à l'intégration, sans PR. « Relancer » reproduit le même arrêt ;
+  « Renvoyer au développement » (avec un commentaire) le remet au Développeur, puis il suit le chemin normal.
 - **PR fermée ou fusionnée à la main** sur GitHub : fusionnée, le ticket passe à « Terminé » ; fermée, il s'arrête,
   et « Relancer » ouvre une nouvelle PR.
-- **Annulation** : la PR est fermée, la branche distante et le worktree supprimés. Un nettoyage raté est retenté
-  toutes les 10 minutes.
+- **Annulation** : elle répond tout de suite ; en tâche de fond, la PR est fermée, la branche distante et le
+  worktree supprimés. La partie distante (PR, branche distante) ratée est retentée toutes les 10 minutes, 6 essais
+  au plus ; Newton écrit alors un dernier message au journal et abandonne : la PR ou la branche distante restent
+  peut-être sur GitHub, à supprimer à la main. Le worktree et la branche locale sont supprimés dans tous les cas.
+- **Titre des commits fusionnés** : `#<id> <titre du ticket>` pour les méthodes squash et merge.
 - Un dépôt distant local (un chemin ou `file://`) s'intègre sans GitHub : fusion squash directe, sans CI.
+
+### Mise à jour vers le socle 4a
+
+Au premier démarrage en socle 4a, les tickets que le socle 3/4 a laissés à l'étape « Intégration » sont poussés,
+ouverts en PR et fusionnés automatiquement. Le CLI `gh` doit donc être installé et connecté avant de démarrer.
+
+### Limite connue jusqu'au socle 4b
+
+Les agents ne sont pas encore isolés (bac à sable Docker du socle 4b). En attendant, un agent peut appeler
+l'interface locale de Newton, y compris l'autorisation des fichiers de CI (`POST /tickets/{id}/autoriser-ci`) qui
+devrait revenir à l'utilisateur seul, et lire `newton.db`, qui contient les tokens des abonnements.
 
 ### Les deux interdits des agents
 
