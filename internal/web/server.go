@@ -66,9 +66,14 @@ type Deps struct {
 	// Version : commit de l'exécutable ("" si inconnu). Update rend le commit plus récent sur main, "" sinon.
 	Version string
 	Update  func() string
+	// Usage reçoit les actions de l'utilisateur dans l'interface (nul : aucune collecte).
+	Usage UsageSink
 	// Log reçoit les erreurs du serveur (slog.Default() si nul). Celles de niveau Error vont aussi au journal technique.
 	Log *slog.Logger
 }
+
+// UsageSink est ce que les pages demandent à l'enregistreur des données d'usage. Record ne bloque jamais.
+type UsageSink interface{ Record(store.Usage) }
 
 //go:embed templates/*.html
 var templateFS embed.FS
