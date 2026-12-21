@@ -107,3 +107,36 @@ func TestCommandPassesSettings(t *testing.T) {
 		t.Fatal("--settings sans fichier")
 	}
 }
+
+func TestCommandDropsInheritedNewtonEnv(t *testing.T) {
+	s := spec
+	s.Env = []string{"NEWTON_AGENT=analyste", "NEWTON_TICKET=7", "NEWTON_PROJECT=1", "NEWTON_PORTS=20000-20009"}
+	c := runner.Command(context.Background(), s, []string{"PATH=/bin", "NEWTON_CLAUDE_BIN=/vrai/claude", "NEWTON_DATA=/d",
+		"NEWTON_DOCKER_SOCK=/s", "NEWTON_ADDR=x", "NEWTON_GH_BIN=gh"})
+	for _, kv := range c.Env {
+		for _, bad := range []string{"NEWTON_CLAUDE_BIN", "NEWTON_DATA", "NEWTON_DOCKER_SOCK", "NEWTON_ADDR", "NEWTON_GH_BIN"} {
+			if strings.HasPrefix(kv, bad+"=") {
+				t.Errorf("%s hérité", kv)
+			}
+		}
+	}
+	for _, kv := range s.Env {
+		if !slices.Contains(c.Env, kv) {
+			t.Errorf("%s absent", kv)
+		}
+	}
+}
+
+func TestCommandChainsRunMarks(t *testing.T) {
+	s := spec
+	s.Mark = "m"
+	c := runner.Command(context.Background(), s, []string{"NEWTON_RUN=ext"})
+	if !slices.Contains(c.Environ(), "NEWTON_RUN=ext,m") {
+		t.Fatalf("%q", c.Environ())
+	}
+	s.Mark = ""
+	c = runner.Command(context.Background(), s, []string{"NEWTON_RUN=ext"})
+	if !slices.Contains(c.Environ(), "NEWTON_RUN=ext") {
+		t.Fatalf("%q", c.Environ())
+	}
+}
