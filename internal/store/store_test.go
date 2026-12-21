@@ -379,3 +379,15 @@ func TestReplaceToken(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClearWindowUnknownWindow(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "newton.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	sub, _ := s.AddSubscription("a", "tok", "2027-06-01")
+	if err := s.ClearWindow(sub.ID, "hourly"); err == nil {
+		t.Error("une fenêtre inconnue doit être refusée")
+	}
+}

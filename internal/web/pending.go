@@ -184,8 +184,10 @@ type waitCtx struct {
 	subs    []store.Subscription
 	weights map[int64]map[int64]int // projet, puis abonnement
 	now     time.Time
-	claims  subpick.Claims   // demande des projets sur chaque abonnement, pour l'arbitrage de rareté
-	names   map[int64]string // nom de chaque projet
+	claims  subpick.Claims      // demande des projets sur chaque abonnement, pour l'arbitrage de rareté
+	names   map[int64]string    // nom de chaque projet
+	pending map[int64]bool      // tickets dont une exécution partirait dès qu'une place se libère (workflow.Pending)
+	lastRun map[int64]store.Run // dernière exécution des tickets en attente, déjà lue pour la demande
 }
 
 func (s *server) loadWaits() (waitCtx, error) {
@@ -228,8 +230,12 @@ func (s *server) newWaitCtx(subs []store.Subscription, weights map[int64]map[int
 			lastRuns[t.ID] = r
 		}
 	}
+	pendingIDs := map[int64]bool{}
+	for _, t := range pending {
+		pendingIDs[t.ID] = true
+	}
 	claims := subpick.Demand(pending, lastRuns, scoutProjects, subs, weights, now)
-	return waitCtx{st: st, subs: subs, weights: weights, now: now, claims: claims, names: names}, nil
+	return waitCtx{st: st, subs: subs, weights: weights, now: now, claims: claims, names: names, pending: pendingIDs, lastRun: lastRuns}, nil
 }
 
 func (c waitCtx) project(p store.Project) waitView {
@@ -241,13 +247,20 @@ func (c waitCtx) ticket(t store.Ticket, p store.Project) (waitView, error) {
 		return waitView{}, nil
 	}
 	var last *store.Run
-	if r, ok, err := c.st.LastRun(t.ID); err != nil {
-		return waitView{}, err
-	} else if ok {
+	if r, ok := c.lastRun[t.ID]; ok {
 		last = &r
+	} else if !c.pending[t.ID] {
+		if r, ok, err := c.st.LastRun(t.ID); err != nil {
+			return waitView{}, err
+		} else if ok {
+			last = &r
+		}
 	}
 	if w := ticketWait(t, p, last, c.subs, c.weights[p.ID], c.now); w.blocked() {
 		return w, nil
+	}
+	if !c.pending[t.ID] {
+		return waitView{}, nil // retenu par la limite de tickets en cours : la rareté n'est pas la raison
 	}
 	return c.scarceWait(t, p, last), nil
 }

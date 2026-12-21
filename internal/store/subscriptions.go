@@ -1,6 +1,9 @@
 package store
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // Subscription est un abonnement Claude avec son dernier état de quota connu.
 type Subscription struct {
@@ -93,9 +96,14 @@ func (s *Store) SetExhaustedUntil(subscriptionID, unix int64) error {
 
 // ClearWindow remet à 0 le taux d'une fenêtre ("five_hour" ou "seven_day") dont la réinitialisation est passée.
 func (s *Store) ClearWindow(id int64, window string) error {
-	col := "five_hour_util"
-	if window == "seven_day" {
+	var col string
+	switch window {
+	case "five_hour":
+		col = "five_hour_util"
+	case "seven_day":
 		col = "seven_day_util"
+	default:
+		return fmt.Errorf("fenêtre inconnue : %q", window)
 	}
 	_, err := s.db.Exec(`UPDATE subscriptions SET `+col+` = 0 WHERE id = ?`, id)
 	return err
