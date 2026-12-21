@@ -3,6 +3,8 @@ package engine
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"os"
@@ -63,6 +65,9 @@ type Engine struct {
 	repoLocks map[string]*sync.Mutex // opérations git qui modifient un clone, une à la fois par clone
 	portMu    sync.Mutex             // une attribution de plage de ports à la fois
 
+	instance  string // jeton de l'instance, préfixe des marqueurs d'exécution
+	ownRunDir bool   // le dossier des sockets est propre à l'instance : supprimé à l'arrêt
+
 	settingsOnce sync.Once // fichier de réglages des agents, écrit une fois
 	settingsPath string
 	settingsErr  error
@@ -85,12 +90,18 @@ func New(d Deps) *Engine {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	if d.RunDir == "" {
+	// Jeton propre à cette instance de Newton : les numéros d'exécution repartent de 1 dans chaque base
+	// (instance de test, tests), le marqueur des processus et le dossier des sockets ne doivent pas coïncider.
+	var raw [8]byte
+	rand.Read(raw[:])
+	instance := hex.EncodeToString(raw[:])
+	ownRunDir := d.RunDir == ""
+	if ownRunDir {
+		base := filepath.Join(d.DataDir, "run")
 		if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
-			d.RunDir = filepath.Join(x, "newton")
-		} else {
-			d.RunDir = filepath.Join(d.DataDir, "run")
+			base = filepath.Join(x, "newton")
 		}
+		d.RunDir = filepath.Join(base, instance)
 	}
 	if d.ModelFor == nil {
 		d.ModelFor = agents.DefaultModel
@@ -98,7 +109,7 @@ func New(d Deps) *Engine {
 	if d.Forge == nil {
 		d.Forge = func(remoteURL string) forge.Forge { return forge.For(remoteURL, "gh") }
 	}
-	return &Engine{d: d, wake: make(chan struct{}, 1), runs: map[int64]running{},
+	return &Engine{d: d, instance: instance, ownRunDir: ownRunDir, wake: make(chan struct{}, 1), runs: map[int64]running{},
 		polled: map[int64]time.Time{}, pollErrors: map[int64]int{}, cleaned: map[int64]time.Time{},
 		repoLocks: map[string]*sync.Mutex{}, scouting: map[int64]bool{}, scoutTries: map[int64]int{}}
 }
@@ -170,7 +181,13 @@ func (e *Engine) Run(ctx context.Context) {
 		}
 	}
 	e.Wait()
+	if e.ownRunDir {
+		e.logErr("suppression du dossier des sockets", os.RemoveAll(e.d.RunDir))
+	}
 }
+
+// mark rend le marqueur des processus d'une exécution, unique entre instances de Newton.
+func (e *Engine) mark(runID int64) string { return e.instance + "-" + strconv.FormatInt(runID, 10) }
 
 // Wake demande un passage d'ordonnancement. Ne bloque jamais.
 func (e *Engine) Wake() {

@@ -2,6 +2,8 @@ package runner_test
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -51,6 +53,13 @@ func waitDead(pid int) bool {
 	return false
 }
 
+// mark rend un marqueur aléatoire : un marqueur fixe pourrait être celui d'un vrai agent de la machine.
+func mark(t *testing.T) string {
+	var b [8]byte
+	rand.Read(b[:])
+	return "test-" + hex.EncodeToString(b[:])
+}
+
 func runWithShell(t *testing.T, shell string, mark string, timeout time.Duration) (runner.Result, error) {
 	t.Helper()
 	script, _ := filepath.Abs("testdata/ok.jsonl")
@@ -64,7 +73,7 @@ func runWithShell(t *testing.T, shell string, mark string, timeout time.Duration
 // Review Focus 1 : un serveur laissé en arrière-plan par l'agent est arrêté avec lui.
 func TestRunKillsBackgroundChildren(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	if _, err := runWithShell(t, "sleep 300 & echo $! > "+pidFile, "71", 0); err != nil {
+	if _, err := runWithShell(t, "sleep 300 & echo $! > "+pidFile, mark(t), 0); err != nil {
 		t.Fatal(err)
 	}
 	pid := readPid(t, pidFile)
@@ -77,7 +86,7 @@ func TestRunKillsBackgroundChildren(t *testing.T) {
 // Un processus détaché de son groupe (setsid) est retrouvé par le marqueur de l'exécution.
 func TestRunKillsDetachedMarked(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	if _, err := runWithShell(t, "setsid sleep 300 & echo $! > "+pidFile, "72", 0); err != nil {
+	if _, err := runWithShell(t, "setsid sleep 300 & echo $! > "+pidFile, mark(t), 0); err != nil {
 		t.Fatal(err)
 	}
 	pid := readPid(t, pidFile)
@@ -90,7 +99,7 @@ func TestRunKillsDetachedMarked(t *testing.T) {
 func TestRunKillsOnTimeout(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	t.Setenv("FAKECLAUDE_SLEEP_MS", "5000")
-	_, err := runWithShell(t, "setsid sleep 300 & echo $! > "+pidFile, "73", 300*time.Millisecond)
+	_, err := runWithShell(t, "setsid sleep 300 & echo $! > "+pidFile, mark(t), 300*time.Millisecond)
 	if !errors.Is(err, runner.ErrTimeout) {
 		t.Fatal(err)
 	}
@@ -102,24 +111,25 @@ func TestRunKillsOnTimeout(t *testing.T) {
 }
 
 func TestKillMarkedSparesOthers(t *testing.T) {
+	m := mark(t)
 	cmd := exec.Command("sleep", "300")
-	cmd.Env = append(os.Environ(), "NEWTON_RUN=12")
+	cmd.Env = append(os.Environ(), "NEWTON_RUN="+m)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan struct{})
 	go func() { cmd.Wait(); close(done) }()
 	t.Cleanup(func() { cmd.Process.Kill() })
-	for _, other := range []string{"1", "123", ""} {
+	for _, other := range []string{m[:len(m)-1], m + "3", ""} {
 		runner.KillMarked(other)
 		time.Sleep(50 * time.Millisecond)
 		select {
 		case <-done:
-			t.Fatalf("processus marqué 12 arrêté par le marqueur %q", other)
+			t.Fatalf("processus marqué %s arrêté par le marqueur %q", m, other)
 		default:
 		}
 	}
-	if n, err := runner.KillMarked("12"); err != nil || n != 1 {
+	if n, err := runner.KillMarked(m); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
 	select {

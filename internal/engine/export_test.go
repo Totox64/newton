@@ -29,3 +29,6 @@ func (e *Engine) AllocPortsForTest(ticketID int64) (int, error) { return e.alloc
 
 // AgentSettingsForTest expose agentSettings aux tests externes.
 var AgentSettingsForTest = agentSettings
+
+// RunDirForTest rend le dossier des sockets des exécutions de cette instance.
+func (e *Engine) RunDirForTest() string { return e.d.RunDir }

@@ -129,7 +129,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		fail(err.Error())
 		return
 	}
-	spec.Mark = strconv.FormatInt(run.ID, 10)
+	spec.Mark = e.mark(run.ID)
 	if spec.Settings, err = e.settingsFile(); err != nil {
 		e.logErr("clôture de l'exécution", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
 		fail(err.Error())
