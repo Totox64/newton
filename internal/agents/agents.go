@@ -63,6 +63,9 @@ func Get(name string) (Def, error) {
 			}
 		}
 	}
+	if name == "auditeur" {
+		d.Prompt += "\n\n" + MesuresHint()
+	}
 	return d, nil
 }
 
@@ -93,13 +96,15 @@ func CheckModel(agent, model string) error {
 // Schema est le schéma JSON du résultat que tout agent doit rendre.
 const Schema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"question":{"type":"string"},"touches_ui":{"type":"boolean"},"verdict":{"type":"string","enum":["ok","retour"]},"launch_sheet":{"type":"string"},"pr_title":{"type":"string"}},"required":["status"]}`
 
+// AuditSchema est le schéma du résultat de l'Auditeur : des propositions de tickets à la place d'une partie de fiche.
+const AuditSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"proposals":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["feature","bug"]},"title":{"type":"string"},"description":{"type":"string"}},"required":["type","title","description"]}}},"required":["status","proposals"]}`
+
 // Names liste les agents du workflow, dans l'ordre où ils interviennent.
 func Names() []string {
 	return []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"}
 }
 
-// MesuresHint rend le texte court de consigne qui annonce la commande « newton mesures ». Il n'est concaténé à
-// aucune consigne d'agent pour l'instant : l'Auditeur le recevra.
+// MesuresHint rend le texte court de consigne qui annonce la commande « newton mesures ». Seul l'Auditeur le reçoit.
 func MesuresHint() string {
 	b, err := defs.ReadFile("defs/_mesures.md")
 	if err != nil {
