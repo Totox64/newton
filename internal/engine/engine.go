@@ -170,7 +170,15 @@ func (e *Engine) lockForge(p store.Project) (unlock func()) {
 }
 
 func (e *Engine) worktreeDir(p store.Project, ticketID int64) string {
-	return filepath.Join(e.d.DataDir, "worktrees", p.Name, strconv.FormatInt(ticketID, 10))
+	return WorktreeDir(e.d.DataDir, p.Name, ticketID)
+}
+
+// WorktreeDir est le dossier de travail d'un ticket ; le ticket 0 est l'Éclaireur du projet.
+func WorktreeDir(dataDir, project string, ticketID int64) string {
+	if ticketID == 0 {
+		return filepath.Join(dataDir, "worktrees", project, "eclaireur")
+	}
+	return filepath.Join(dataDir, "worktrees", project, strconv.FormatInt(ticketID, 10))
 }
 
 // PiecesDir renvoie le dossier des pièces jointes d'un ticket (maquettes, captures).

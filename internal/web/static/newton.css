@@ -260,3 +260,13 @@ td.scarce { color: var(--warn); }
 .meas tr.killed td:first-child { box-shadow: inset 3px 0 0 var(--error); }
 .unk { color: var(--muted); font-style: italic; }
 .note { font-size: .85rem; color: var(--muted); margin: .25rem 0 .5rem; }
+
+.actions-table td { vertical-align: middle; }
+.actions-table code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.w { display: inline-block; min-width: 2rem; text-align: center; font-weight: 650; padding: .1rem .45rem; border-radius: 999px; font-variant-numeric: tabular-nums; }
+.w1, .w2 { color: var(--ok); background: var(--ok-bg); }
+.w3, .w4 { color: var(--warn); background: var(--warn-bg); }
+.w5 { color: var(--error); background: var(--error-bg); }
+.w.start { color: var(--muted); background: transparent; border: 1px dashed var(--muted); font-weight: 400; }
+tr.heavy td:first-child { box-shadow: inset 3px 0 0 var(--error); }
+tr.unlearned td:first-child code { color: var(--muted); }

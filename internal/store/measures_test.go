@@ -81,3 +81,32 @@ func TestCommandMeasuresSurviveReopen(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestMeasuresByProject(t *testing.T) {
+	s := open(t)
+	pa, _ := s.CreateProject("a", "u", "main")
+	pb, _ := s.CreateProject("b", "u", "main")
+	s.CreateSubscription("s", "tok")
+	ta, _ := s.CreateTicket(pa.ID, "bug", "t", "d")
+	tb, _ := s.CreateTicket(pb.ID, "bug", "t", "d")
+	ra, _ := s.StartRun(ta.ID, 1, "analyste", "opus")
+	rb, _ := s.StartRun(tb.ID, 1, "analyste", "opus")
+	sa, _ := s.StartProjectRun(pa.ID, 1, "eclaireur", "haiku")
+	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	for _, m := range []store.CommandMeasure{
+		{RunID: ra.ID, Command: "late", StartedAt: t0.Add(time.Second)},
+		{RunID: rb.ID, Command: "other", StartedAt: t0},
+		{RunID: sa.ID, Command: "early", StartedAt: t0},
+	} {
+		if err := s.AddCommandMeasure(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.MeasuresByProject(pa.ID)
+	if err != nil || len(got) != 2 || got[0].Command != "early" || got[1].Command != "late" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if got, _ := s.MeasuresByProject(pb.ID); len(got) != 1 || got[0].Command != "other" {
+		t.Fatalf("%+v", got)
+	}
+}
