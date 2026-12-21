@@ -90,3 +90,13 @@ func (s *Store) SetExhaustedUntil(subscriptionID, unix int64) error {
 	_, err := s.db.Exec(`UPDATE subscriptions SET exhausted_until = ? WHERE id = ?`, unix, subscriptionID)
 	return err
 }
+
+// ClearWindow remet à 0 le taux d'une fenêtre ("five_hour" ou "seven_day") dont la réinitialisation est passée.
+func (s *Store) ClearWindow(id int64, window string) error {
+	col := "five_hour_util"
+	if window == "seven_day" {
+		col = "seven_day_util"
+	}
+	_, err := s.db.Exec(`UPDATE subscriptions SET `+col+` = 0 WHERE id = ?`, id)
+	return err
+}

@@ -277,10 +277,49 @@ func (e *Engine) Tick(ctx context.Context) int {
 			subs[i].ExhaustedUntil = 0
 		}
 	}
+	// Une fenêtre au seuil dont la réinitialisation est passée est remise à 0 en base : la fin de la rareté
+	// change la base, les écrans s'en aperçoivent.
+	for i, s := range subs {
+		five, seven := subpick.Elapsed(s, now)
+		if five {
+			if err := st.ClearWindow(s.ID, "five_hour"); err != nil {
+				e.logErr("fin d'une fenêtre de 5 heures", err)
+			} else {
+				subs[i].FiveHourUtil = 0
+			}
+		}
+		if seven {
+			if err := st.ClearWindow(s.ID, "seven_day"); err != nil {
+				e.logErr("fin d'une fenêtre de 7 jours", err)
+			} else {
+				subs[i].SevenDayUtil = 0
+			}
+		}
+	}
+	// Dernières exécutions des tickets en attente, lues une seule fois par passage.
+	pending := workflow.Pending(tickets)
+	lastRuns := map[int64]store.Run{}
+	for _, t := range pending {
+		if last, found, err := st.LastRun(t.ID); err != nil {
+			e.logErr("lecture de la dernière exécution", err)
+			return launched
+		} else if found {
+			lastRuns[t.ID] = last
+		}
+	}
+	var scoutProjects []int64
+	for _, p := range projects {
+		if p.LaunchState == "" {
+			scoutProjects = append(scoutProjects, p.ID)
+		}
+	}
+	// Près de la limite d'un abonnement (rareté), ses tokens restants vont d'abord aux projets de plus gros poids
+	// dont le prochain lancement irait dessus ; un projet plus faible se replie sur un autre abonnement, ou attend.
+	claims := subpick.Demand(pending, lastRuns, scoutProjects, subs, weights, now)
 	// L'abonnement de chaque projet est choisi à chaque passage ; rien n'est réservé.
 	choice := map[int64]store.Subscription{}
 	for _, p := range projects {
-		if s, ok := subpick.Choose(subs, weights[p.ID], now); ok {
+		if s, ok := subpick.ChooseOpen(subs, weights[p.ID], claims, now); ok {
 			choice[p.ID] = s
 		}
 	}
@@ -299,12 +338,9 @@ func (e *Engine) Tick(ctx context.Context) int {
 	// propre abonnement tant qu'il reste autorisé et non expiré, et attend sa réinitialisation sinon.
 	assigned := map[int64]store.Subscription{}
 	usable := func(t store.Ticket) bool {
-		if last, found, err := st.LastRun(t.ID); err != nil {
-			e.logErr("lecture de la dernière exécution", err)
-			return false
-		} else if found {
+		if last, found := lastRuns[t.ID]; found {
 			if s, waits, ok := subpick.ResumeOn(last, t.Agent, subs, weights[t.ProjectID], now); ok {
-				if waits {
+				if waits || subpick.Blocked(s, weights[t.ProjectID][s.ID], claims, now) {
 					return false
 				}
 				assigned[t.ID] = s
