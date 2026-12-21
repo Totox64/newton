@@ -485,12 +485,17 @@ func TestMesuresUnderOneSecond(t *testing.T) {
 	for _, axe := range []string{"projet", "agent", "modele", "abonnement"} {
 		paths = append(paths, "/mesures?axe="+axe+"&periode=tout")
 	}
+	// Une seconde sans détecteur de courses ; sous -race, SQLite est environ 50 fois plus lent : budget élargi.
+	budget := time.Second
+	if raceEnabled {
+		budget = 10 * time.Second
+	}
 	for _, p := range paths {
 		start := time.Now()
 		rec := getPage(h, p)
 		d := time.Since(start)
 		t.Logf("%s : %s", p, d)
-		if rec.Code != 200 || d > time.Second {
+		if rec.Code != 200 || d > budget {
 			t.Fatalf("%s : %d en %s", p, rec.Code, d)
 		}
 	}
