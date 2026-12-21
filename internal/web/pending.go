@@ -272,11 +272,11 @@ func (s *server) newWaitCtx(subs []store.Subscription, weights map[int64]map[int
 		return waitCtx{}, err
 	}
 	names, newton := map[int64]string{}, map[int64]bool{}
-	var scoutProjects []int64
+	var projectRuns []int64
 	for _, p := range projects {
 		names[p.ID], newton[p.ID] = p.Name, p.IsNewton
 		if p.LaunchState == "" {
-			scoutProjects = append(scoutProjects, p.ID)
+			projectRuns = append(projectRuns, p.ID)
 		}
 	}
 	pending := workflow.Pending(tickets)
@@ -296,9 +296,9 @@ func (s *server) newWaitCtx(subs []store.Subscription, weights map[int64]map[int
 	if a, ok, err := st.OpenAudit(); err != nil {
 		return waitCtx{}, err
 	} else if ok && a.State == store.AuditIdle && newton[a.ProjectID] {
-		scoutProjects = append(scoutProjects, a.ProjectID)
+		projectRuns = append(projectRuns, a.ProjectID)
 	}
-	claims := subpick.Demand(pending, scoutProjects, subs, weights, now)
+	claims := subpick.Demand(pending, projectRuns, subs, weights, now)
 	return waitCtx{st: st, subs: subs, weights: weights, now: now, claims: claims, names: names, pending: pendingIDs, lastRun: lastRuns,
 		sched: s.d.Engine.Sched()}, nil
 }

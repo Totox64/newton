@@ -336,10 +336,10 @@ func (e *Engine) Tick(ctx context.Context) int {
 		}
 	}
 	pending := workflow.Pending(tickets)
-	var scoutProjects []int64
+	var projectRuns []int64
 	for _, p := range projects {
 		if p.LaunchState == "" {
-			scoutProjects = append(scoutProjects, p.ID)
+			projectRuns = append(projectRuns, p.ID)
 		}
 	}
 	e.autoAudit(projects, subs, weights, now)
@@ -347,11 +347,11 @@ func (e *Engine) Tick(ctx context.Context) int {
 	if a, ok, err := st.OpenAudit(); err != nil {
 		e.logErr("lecture de l'audit", err)
 	} else if ok && a.State == store.AuditIdle && byID[a.ProjectID].IsNewton {
-		scoutProjects = append(scoutProjects, a.ProjectID)
+		projectRuns = append(projectRuns, a.ProjectID)
 	}
 	// Près de la limite d'un abonnement (rareté), ses tokens restants vont d'abord aux projets de plus gros poids
 	// dont le prochain lancement irait dessus ; un projet plus faible se replie sur un autre abonnement, ou attend.
-	claims := subpick.Demand(pending, scoutProjects, subs, weights, now)
+	claims := subpick.Demand(pending, projectRuns, subs, weights, now)
 	// L'abonnement de chaque projet est choisi à chaque passage ; rien n'est réservé.
 	choice := map[int64]store.Subscription{}
 	for _, p := range projects {

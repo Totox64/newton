@@ -43,7 +43,9 @@ func TestTestInstanceReplaysAudit(t *testing.T) {
 	}
 
 	post(t, base, "/projets/1/audit", nil)
-	page := waitPage(t, project, "<b>2 propositions créées</b>, 0 écartée.")
+	waitPage(t, project, "<b>2 propositions créées</b>, 0 écartée.")
+	// Relue après la fin de l'audit : le premier rendu a pu lire les tickets avant la dernière passe.
+	page := get(t, project)
 	if strings.Count(page, "<td>Auditeur</td>") != 3 || strings.Count(page, "card proposition") != 3 { // avec la proposition d'exemple
 		t.Fatal(page)
 	}
