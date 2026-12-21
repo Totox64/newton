@@ -15,14 +15,14 @@ const (
 	Capacity = 10
 	// StartWeight est le poids d'une action sans mesure exploitable.
 	StartWeight = 3
-	// AgentWeight est le poids fixe d'un agent en cours d'exécution (défini, pas encore utilisé).
+	// AgentWeight est le poids fixe d'un agent en cours d'exécution.
 	AgentWeight = 1
 	// History est le nombre de mesures exploitables gardées pour apprendre le poids d'une action.
 	History = 10
 	// HeavyLoad est la charge (fraction de la part de machine) au-dessus de laquelle une action est « trop lourde ».
 	HeavyLoad = 0.50
-	// maxWeight est le poids le plus haut.
-	maxWeight = 5
+	// MaxWeight est le poids le plus haut d'une action.
+	MaxWeight = 5
 )
 
 // unweighed est la liste des commandes instantanées, qui ne forment pas d'action : le premier mot,
@@ -170,8 +170,8 @@ func Band(load float64) int {
 	if b < 1 {
 		return 1
 	}
-	if b > maxWeight {
-		return maxWeight
+	if b > MaxWeight {
+		return MaxWeight
 	}
 	return b
 }
@@ -228,4 +228,19 @@ func Actions(ms []store.CommandMeasure, workdir func(store.CommandMeasure) strin
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Command < out[j].Command })
 	return out
+}
+
+// Weigh rend le poids d'une commande lancée dans workdir : 0 si elle ne forme aucune action (commandes
+// instantanées), le poids appris si son action est connue dans actions, StartWeight sinon.
+func Weigh(actions []Action, cmd, workdir string) int {
+	norm, ok := Normalize(cmd, workdir)
+	if !ok {
+		return 0
+	}
+	for _, a := range actions {
+		if a.Command == norm {
+			return a.Weight
+		}
+	}
+	return StartWeight
 }

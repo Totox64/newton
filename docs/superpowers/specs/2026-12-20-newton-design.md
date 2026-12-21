@@ -412,22 +412,56 @@ tranche du plus grand de deux nombres : le 9e décile par rang de ces mesures, e
 la charge de la plus récente (c'est ce qui fait remonter le poids dès la fois
 suivante). Une valeur au-dessus de 50 % donne 5 et le signalement « trop
 lourde ». Sans mesure exploitable : poids de départ 3, affiché « 3 ? ». Poids
-fixe d'un agent : 1 (défini, pas encore utilisé). Constantes : `Capacity = 10`,
+fixe d'un agent : 1. Constantes : `Capacity = 10`,
 `StartWeight = 3`, `AgentWeight = 1`, `History = 10`, `HeavyLoad = 0,50`.
 
 ### Ordonnancement
 
-Newton prend deux décisions :
+Newton prend deux décisions, à partir d'une capacité de 10 points. Les points
+utilisés sont 1 par agent en cours (Éclaireurs compris, intégration exclue) plus
+le poids de chaque commande pesée en cours.
 
-1. **Démarrer une exécution d'agent**, s'il reste des points et du quota.
+1. **Démarrer une exécution d'agent**, s'il reste au moins 1 point libre (et du
+   quota).
 2. **Laisser passer une commande**, si son poids rentre dans les points libres.
    Sinon la commande attend son tour, dans l'ordre des priorités. L'agent ne
    voit qu'une commande plus longue.
 
 Le nombre d'agents simultanés est limité de façon à laisser toujours assez de
-points libres pour qu'une action de poids 5 puisse passer. Sans cela, des agents
-pourraient tous attendre une commande qu'aucun ne peut lancer.
-**[choix de rédaction]**
+points libres pour qu'une action de poids 5 puisse passer : **au plus 5 agents à
+la fois**, Éclaireurs compris (`(10 − 5) / 1`). Sans cela, des agents
+pourraient tous attendre une commande qu'aucun ne peut lancer. La limite fixe de
+deux agents disparaît ; la limite de tickets en cours par projet (3) ne change
+pas. **[choix de rédaction]**
+
+Règles de la file (décidées avec l'utilisateur, ticket #10) :
+
+- **Poids d'une commande** : le poids appris de son action dans son projet au
+  moment où elle se présente au hook, 3 si elle n'a jamais été mesurée. Il ne
+  change plus tant que la commande attend ou tourne. Une commande non pesée
+  (uniquement des commandes instantanées) vaut 0 point et passe toujours, même
+  si d'autres attendent.
+- **Ordre strict** : les commandes en attente passent dans l'ordre de la
+  section 6 (Éclaireurs d'abord, puis ticket le plus proche de la fin, bugs
+  avant features, projets à tour de rôle, ordre dans la colonne, ordre
+  d'arrivée). Une commande qui rentrerait dans les points libres ne double pas
+  une commande plus prioritaire qui attend. La file est réexaminée à chaque
+  point rendu.
+- **Restitution** : les points d'une commande sont rendus à sa fin, qu'elle soit
+  terminée, tuée (signal, délai de l'outil Bash, plafond mémoire), ou que son
+  exécution soit arrêtée ou annulée. Une commande en attente dont l'exécution
+  s'arrête sort de la file sans passer.
+- **Redémarrage de Newton** : l'état est en mémoire. Après un redémarrage il n'y
+  a plus aucune commande comptée ni en attente.
+- **Attente et durées** : le temps d'attente n'est compté ni dans la durée
+  mesurée de la commande, ni dans la durée maximale d'une exécution (60 minutes) :
+  une exécution dont les commandes ont attendu N minutes n'est arrêtée qu'après
+  60 + N minutes.
+- **Attente très longue** : le délai du hook est de 24 heures. Cinq minutes avant,
+  une commande encore en attente passe de force : elle est comptée pour son poids
+  et mesurée normalement, les points utilisés peuvent alors dépasser 10 jusqu'à sa
+  fin (aucune autre commande pesée ne passe d'ici là), l'écran signale le
+  dépassement, et l'exécution n'échoue pas.
 
 ### Mécanisme
 
@@ -444,8 +478,15 @@ Constaté par essai :
   commande.
 - Délai du hook : 10 minutes par défaut, réglable. Une attente de 11 minutes
   avec un délai porté à 15 minutes a fonctionné : la commande s'est exécutée
-  ensuite et l'agent a terminé normalement. Newton fixe donc ce délai à une
-  valeur large.
+  ensuite et l'agent a terminé normalement. Newton fixe ce délai à **24 heures**
+  (**[choix de rédaction]** : seule l'attente de 11 minutes a été éprouvée, pas
+  une attente proche de 24 heures).
+
+Construit ainsi : le hook parle à Newton par un socket Unix. Newton accuse
+réception tout de suite (un Newton muet reste détecté en 3 secondes), puis
+répond quand la commande peut passer. La fermeture de la connexion (hook tué)
+retire la commande de la file ; si Newton s'arrête, le hook ne reçoit rien et la
+commande passe sans être mesurée. Le hook abandonne une minute avant son délai.
 
 ### Docker réservé aux agents
 
@@ -643,7 +684,7 @@ Faits le 2026-12-20 sur la machine cible, CLI 2.1.353.
 | Tokens et coût | Vérifié. Le résultat final les donne, par modèle. |
 | Reprise de session | Vérifié avec le même compte. |
 | Isolation des skills | Vérifié. Un dossier de configuration vide ne charge que les skills natifs, aucun plugin personnel et aucun connecteur. |
-| Attente longue dans le hook | Vérifié. Une commande a attendu 11 minutes avant de passer, sans erreur ni coût en tokens pendant l'attente. |
+| Attente longue dans le hook | Vérifié. Une commande a attendu 11 minutes avant de passer, sans erreur ni coût en tokens pendant l'attente. **Non essayé** : une attente proche du délai de 24 heures réglé par Newton (ticket #10), sur laquelle repose le passage forcé. |
 | Token d'abonnement avec dossier vide | Non essayé (il faut un token). Documenté comme supporté. |
 | Reprise sous un autre abonnement | Partiel (CLI 2.1.353, essai du 2026-12-21 avec deux dossiers de configuration vides, sans connexion). L'identifiant de session seul est refusé dans un autre dossier (`No conversation found with session ID`), avec ou sans `--allow-account-switch`. Le chemin du transcript est accepté et charge la session, avec le même identifiant. La suite s'écrit dans le fichier d'origine, sous l'abonnement où la session est née. **Non prouvé** : le contrôle du compte par le CLI quand la session a été commencée sous un autre abonnement (il faut deux abonnements réels). Newton couvre ce risque par un repli en session neuve (section 9). |
 | Comportement exact à la limite de quota | Non essayé (impossible à provoquer). |

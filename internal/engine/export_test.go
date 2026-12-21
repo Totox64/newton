@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"net"
+	"time"
 
 	"newton/internal/store"
 )
@@ -80,3 +81,23 @@ func (e *Engine) MeasureSockForTest() string { return e.measure.sock }
 
 // CloseMeasureForTest ferme le service de mesure.
 func (e *Engine) CloseMeasureForTest() { e.measure.close() }
+
+// SetWeighForTest impose le poids des commandes : f reçoit la commande et le ticket (0 : Éclaireur).
+func (e *Engine) SetWeighForTest(f func(command string, ticketID int64) int) {
+	e.measure.mu.Lock()
+	defer e.measure.mu.Unlock()
+	e.measure.weigh = func(info runInfo, command string) int { return f(command, info.TicketID) }
+}
+
+// SetForceAfterForTest règle l'attente au bout de laquelle une commande passe de force.
+func (e *Engine) SetForceAfterForTest(d time.Duration) {
+	e.measure.mu.Lock()
+	defer e.measure.mu.Unlock()
+	e.measure.forceAfter = d
+}
+
+// SchedForTest rend l'état des points.
+func (e *Engine) SchedForTest() SchedState { return e.Sched() }
+
+// WaitedForTest rend le temps d'attente cumulé d'une exécution.
+func (e *Engine) WaitedForTest(mark string) time.Duration { return e.measure.waited(mark) }

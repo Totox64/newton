@@ -41,6 +41,8 @@ type Engine interface {
 	// SetShare enregistre la part de machine (pourcentages de CPU et de RAM) et l'applique tout de suite.
 	SetShare(cpu, mem int) error
 	QuotaStatus() engine.QuotaState
+	// Sched rend l'état des points : commandes en cours, file d'attente, dépassement.
+	Sched() engine.SchedState
 }
 
 // Deps regroupe ce dont les pages ont besoin.

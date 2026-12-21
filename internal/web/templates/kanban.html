@@ -90,6 +90,7 @@
     {{range .Cards}}
     <a class="card" href="/tickets/{{.Ticket.ID}}">
       <span class="t"><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</span>
+      {{if .Icon}}<span class="ic {{.Icon}}" title="{{.Hint}}" aria-label="{{.Hint}}">⏳</span>{{end}}
       {{if .State}}<span class="s {{.Class}}">{{.State}}</span>{{end}}
     </a>
     {{end}}

@@ -6,12 +6,14 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"newton/internal/measure"
 )
 
-// HookTimeout est le délai du hook PreToolUse des commandes Bash, écrit dans les réglages en secondes. Il dépasse
-// les 600 s par défaut du CLI : 900 s est la valeur éprouvée par essai (design, section 17). Aujourd'hui le hook
-// répond tout de suite ; le délai laisse de la marge à l'attente d'une commande qu'apportera l'ordonnancement.
-const HookTimeout = 900 * time.Second
+// HookTimeout est le délai du hook PreToolUse des commandes Bash, écrit dans les réglages en secondes : 24 heures.
+// Il dépasse de loin les 600 s par défaut du CLI, car une commande peut attendre des points libres dans la file
+// de Newton. Seule une attente de 11 minutes a été éprouvée par essai (design, section 17).
+const HookTimeout = measure.HookTimeout
 
 // shellQuote met un mot entre guillemets simples pour le shell.
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

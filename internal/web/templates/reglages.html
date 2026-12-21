@@ -63,7 +63,7 @@
     <p class="muted">Ce plafond est <b>partagé</b> par tous les agents en même temps, pas par agent. Il s'applique <b>tout de suite</b>, exécutions en cours comprises (conteneurs compris), sans redémarrer Newton. Si tu baisses la RAM sous ce que les agents utilisent déjà, le système peut tuer des commandes en cours ; elles sont alors signalées sur leur exécution.</p>
     <button>Enregistrer</button>
   </form>
-  <p class="hint">Par défaut 50 % / 50 % : assez pour deux agents, leurs tests et leurs conteneurs, et il reste la moitié de la machine pour ta session.</p>
+  <p class="hint">Par défaut 50 % / 50 % : assez pour tes agents, leurs tests et leurs conteneurs, et il reste la moitié de la machine pour ta session. Dans cette part, Newton compte 10 points : 1 point par agent (5 agents au plus) et, pour chaque commande, de 1 à 5 points selon ce qu'elle consomme. Une commande qui ne tient pas dans les points libres attend son tour.</p>
   {{if and .Applied .DockerPresent .DockerCapped}}<p><span class="cap"><span class="badge ok">Docker plafonné</span></span> <span class="muted">— les conteneurs des agents sont soumis au même plafond.</span></p>{{end}}
   </div>
   {{end}}

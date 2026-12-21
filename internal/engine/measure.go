@@ -7,13 +7,16 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"newton/internal/actweight"
 	"newton/internal/measure"
 	"newton/internal/quota"
 	"newton/internal/store"
+	"newton/internal/workflow"
 )
 
 // measurer reçoit les appels du hook et des commandes des agents (socket de l'instance), et mesure chaque commande
@@ -31,11 +34,44 @@ type measurer struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	watches sync.WaitGroup // surveillances de commandes en cours
+
+	// File d'attente et points : tout est en mémoire, un redémarrage de Newton repart d'un état vide.
+	queue      []*waiter            // commandes pesées qui attendent des points libres
+	counted    map[string]*cmdState // commandes pesées passées et pas finies, par jeton
+	served     map[int64]int64      // dernier passage par projet, pour le tour de rôle
+	stamp      int64
+	seq        int64
+	version    int64
+	quit       chan struct{} // fermé quand le service s'arrête : les hooks en attente sont libérés
+	forceAfter time.Duration // attente au bout de laquelle une commande passe de force
+
+	// weigh calcule le poids d'une commande ; remplacé dans les tests.
+	weigh func(info runInfo, command string) int
+}
+
+// runInfo dit à quel projet et à quel ticket appartient une exécution : l'ordre de la file et le poids en dépendent.
+type runInfo struct {
+	ProjectID   int64
+	ProjectName string
+	TicketID    int64 // 0 : Éclaireur
+	Step, Kind  string
+	Position    int64
+	Workdir     string
+}
+
+// runWait cumule le temps pendant lequel au moins une commande de l'exécution attend dans la file.
+type runWait struct {
+	waiting int
+	since   time.Time
+	total   time.Duration
 }
 
 type measuredRun struct {
 	id    int64
 	slice string // "" sans plafond
+	mark  string
+	info  runInfo
+	wait  *runWait
 }
 
 type pendingCmd struct {
@@ -43,8 +79,30 @@ type pendingCmd struct {
 	command string
 }
 
+// waiter est une commande pesée qui attend dans le hook.
+type waiter struct {
+	cmd     workflow.Cmd
+	run     measuredRun
+	command string
+	since   time.Time
+	ready   chan struct{} // fermé quand la décision est prise
+	token   string        // "" : la commande ne passe pas (exécution arrêtée)
+	forced  bool
+}
+
+// cmdState est une commande pesée qui a passé : ses points sont comptés jusqu'à release.
+type cmdState struct {
+	mark    string
+	weight  int
+	info    runInfo
+	command string
+	since   time.Time
+	forced  bool
+}
+
 func newMeasurer(e *Engine) *measurer {
-	return &measurer{e: e, sock: filepath.Join(e.d.RunDir, "hook.sock"), runs: map[string]measuredRun{}, pending: map[string]pendingCmd{}}
+	return &measurer{e: e, sock: filepath.Join(e.d.RunDir, "hook.sock"), runs: map[string]measuredRun{}, pending: map[string]pendingCmd{},
+		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin}
 }
 
 // ensureMeasure ouvre le socket de l'instance s'il ne l'est pas.
@@ -68,6 +126,7 @@ func (m *measurer) open() error {
 	m.ln = ln
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.serving = make(chan struct{})
+	m.quit = make(chan struct{})
 	go func() {
 		measure.Serve(ln, m)
 		close(m.serving)
@@ -75,36 +134,43 @@ func (m *measurer) open() error {
 	return nil
 }
 
-// close arrête le service, abandonne les surveillances en cours (rien n'est écrit pour elles) et les attend.
+// close arrête le service : libère les hooks en attente (ils ne rendent aucun jeton, leur commande passe sans
+// mesure), abandonne les surveillances en cours (rien n'est écrit pour elles) et les attend.
 func (m *measurer) close() {
 	m.mu.Lock()
-	ln, serving, cancel := m.ln, m.serving, m.cancel
+	ln, serving, cancel, quit := m.ln, m.serving, m.cancel, m.quit
 	m.ln = nil
 	m.mu.Unlock()
 	if ln == nil {
 		return
 	}
+	close(quit)
 	ln.Close()
 	<-serving
 	cancel()
 	m.watches.Wait()
 	os.Remove(m.sock)
-}
-
-// register annonce une exécution : ses commandes sont mesurées jusqu'à unregister.
-func (m *measurer) register(mark string, runID int64, slice string) {
 	m.mu.Lock()
-	m.runs[mark] = measuredRun{id: runID, slice: slice}
+	m.queue, m.counted = nil, map[string]*cmdState{}
+	m.version++
 	m.mu.Unlock()
 }
 
-// unregister oublie l'exécution et les jetons qu'elle n'a jamais démarrés.
+// register annonce une exécution : ses commandes sont mesurées jusqu'à unregister.
+func (m *measurer) register(mark string, runID int64, slice string, info runInfo) {
+	m.mu.Lock()
+	m.runs[mark] = measuredRun{id: runID, slice: slice, mark: mark, info: info, wait: &runWait{}}
+	m.mu.Unlock()
+}
+
+// unregister oublie l'exécution, les jetons qu'elle n'a jamais démarrés et ses commandes en attente, et rend les
+// points de ses commandes.
 func (m *measurer) unregister(mark string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	r, ok := m.runs[mark]
 	delete(m.runs, mark)
 	if !ok {
+		m.mu.Unlock()
 		return
 	}
 	for tok, p := range m.pending {
@@ -112,23 +178,251 @@ func (m *measurer) unregister(mark string) {
 			delete(m.pending, tok)
 		}
 	}
+	kept := m.queue[:0]
+	for _, w := range m.queue {
+		if w.run.mark == mark {
+			m.endWait(w.run)
+			close(w.ready) // sans jeton : la commande ne passe jamais
+			continue
+		}
+		kept = append(kept, w)
+	}
+	m.queue = kept
+	for tok, c := range m.counted {
+		if c.mark == mark {
+			delete(m.counted, tok)
+		}
+	}
+	m.version++
+	m.mu.Unlock()
+	m.e.Wake()
+	m.admit()
+}
+
+// endWait arrête de compter une commande en attente pour son exécution. Sous m.mu.
+func (m *measurer) endWait(r measuredRun) {
+	if r.wait == nil || r.wait.waiting == 0 {
+		return
+	}
+	r.wait.waiting--
+	if r.wait.waiting == 0 {
+		r.wait.total += time.Since(r.wait.since)
+	}
+}
+
+// waited rend le temps pendant lequel au moins une commande de l'exécution a attendu dans la file.
+func (m *measurer) waited(mark string) time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.runs[mark]
+	if !ok {
+		return 0
+	}
+	d := r.wait.total
+	if r.wait.waiting > 0 {
+		d += time.Since(r.wait.since)
+	}
+	return d
+}
+
+// points rend les points des commandes pesées en cours.
+func (m *measurer) points() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.pointsLocked()
+}
+
+func (m *measurer) pointsLocked() int {
+	n := 0
+	for _, c := range m.counted {
+		n += c.weight
+	}
+	return n
+}
+
+// admit réexamine la file : les commandes qui rentrent dans les points libres passent. Les agents sont comptés
+// avant de prendre le verrou du measurer.
+func (m *measurer) admit() {
+	agents := m.e.agentCount()
+	m.mu.Lock()
+	m.admitLocked(agents)
+	m.mu.Unlock()
+}
+
+func (m *measurer) queueCmds() []workflow.Cmd {
+	cmds := make([]workflow.Cmd, len(m.queue))
+	for i, w := range m.queue {
+		cmds[i] = w.cmd
+	}
+	return cmds
+}
+
+func (m *measurer) admitLocked(agents int) {
+	if len(m.queue) == 0 {
+		return
+	}
+	for _, c := range workflow.Admit(m.queueCmds(), agents, m.pointsLocked(), m.served) {
+		i := -1
+		for j, w := range m.queue {
+			if w.cmd.Seq == c.Seq {
+				i = j
+			}
+		}
+		if i < 0 {
+			continue
+		}
+		w := m.queue[i]
+		m.queue = append(m.queue[:i], m.queue[i+1:]...)
+		m.pass(w, false)
+	}
+}
+
+// pass laisse passer une commande en attente : jeton rendu, points comptés. Sous m.mu.
+func (m *measurer) pass(w *waiter, forced bool) {
+	tok := newToken()
+	m.pending[tok] = pendingCmd{run: w.run, command: w.command}
+	m.counted[tok] = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
+	if !forced {
+		m.stamp++
+		m.served[w.cmd.ProjectID] = m.stamp
+	}
+	m.endWait(w.run)
+	w.token, w.forced = tok, forced
+	m.version++
+	close(w.ready)
+}
+
+func newToken() string {
+	var raw [12]byte
+	rand.Read(raw[:])
+	return hex.EncodeToString(raw[:])
+}
+
+// release rend les points d'une commande. Sans effet si elle est déjà rendue.
+func (m *measurer) release(tok string) {
+	m.mu.Lock()
+	_, ok := m.counted[tok]
+	delete(m.counted, tok)
+	if ok {
+		m.version++
+	}
+	m.mu.Unlock()
+	if ok {
+		m.e.Wake()
+		m.admit()
+	}
+}
+
+// defaultWeigh est le poids appris de l'action de la commande dans son projet, 3 sans mesure, 0 si non pesée.
+func (m *measurer) defaultWeigh(info runInfo, command string) int {
+	if _, ok := actweight.Normalize(command, info.Workdir); !ok {
+		return 0
+	}
+	actions, err := m.e.ProjectActions(store.Project{ID: info.ProjectID, Name: info.ProjectName})
+	if err != nil {
+		m.e.logErr("poids d'une commande", err)
+		return actweight.StartWeight
+	}
+	return actweight.Weigh(actions, command, info.Workdir)
 }
 
 // Hook : le marqueur est la valeur de NEWTON_RUN, une liste séparée par des virgules dont le dernier élément est
 // l'exécution la plus intérieure. Rend "" pour une exécution inconnue : la commande n'est pas mesurée.
-func (m *measurer) Hook(marker, command string) string {
+// Une commande pesée qui ne rentre pas dans les points libres attend ici : le hook de l'agent reste ouvert.
+func (m *measurer) Hook(ctx context.Context, marker, command string) string {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	var run measuredRun
+	found := false
 	parts := strings.Split(marker, ",")
 	for i := len(parts) - 1; i >= 0; i-- {
 		if r, ok := m.runs[parts[i]]; ok {
-			var raw [12]byte
-			rand.Read(raw[:])
-			tok := hex.EncodeToString(raw[:])
-			m.pending[tok] = pendingCmd{run: r, command: command}
-			return tok
+			run, found = r, true
+			break
 		}
 	}
+	weigh, quit, forceAfter := m.weigh, m.quit, m.forceAfter
+	m.mu.Unlock()
+	if !found {
+		return ""
+	}
+	if weigh == nil {
+		weigh = m.defaultWeigh
+	}
+	weight := weigh(run.info, command)
+	agents := m.e.agentCount()
+
+	m.mu.Lock()
+	if _, ok := m.runs[run.mark]; !ok { // l'exécution s'est terminée pendant le calcul du poids
+		m.mu.Unlock()
+		return ""
+	}
+	if weight <= 0 {
+		tok := newToken()
+		m.pending[tok] = pendingCmd{run: run, command: command}
+		m.mu.Unlock()
+		return tok
+	}
+	m.seq++
+	w := &waiter{
+		cmd: workflow.Cmd{Seq: m.seq, Weight: weight, Scout: run.info.TicketID == 0, Step: run.info.Step, Kind: run.info.Kind,
+			ProjectID: run.info.ProjectID, Position: run.info.Position, TicketID: run.info.TicketID},
+		run: run, command: command, since: time.Now(), ready: make(chan struct{}),
+	}
+	m.queue = append(m.queue, w)
+	if run.wait.waiting == 0 {
+		run.wait.since = w.since
+	}
+	run.wait.waiting++
+	m.version++
+	m.admitLocked(agents)
+	m.mu.Unlock()
+
+	timer := time.NewTimer(forceAfter)
+	defer timer.Stop()
+	for {
+		select {
+		case <-w.ready:
+			return w.token
+		case <-timer.C:
+			m.mu.Lock()
+			if m.dequeue(w) {
+				m.pass(w, true)
+			}
+			m.mu.Unlock()
+		case <-ctx.Done():
+			return m.abandon(w)
+		case <-quit:
+			return m.abandon(w)
+		}
+	}
+}
+
+// dequeue retire w de la file. Rend faux s'il n'y était plus. Sous m.mu.
+func (m *measurer) dequeue(w *waiter) bool {
+	for i, x := range m.queue {
+		if x == w {
+			m.queue = append(m.queue[:i], m.queue[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// abandon : le hook a disparu (tué, ou Newton s'arrête) avant ou juste après la décision. Rend "".
+func (m *measurer) abandon(w *waiter) string {
+	m.mu.Lock()
+	if m.dequeue(w) {
+		m.endWait(w.run)
+		m.version++
+	} else if w.token != "" {
+		// Passée au dernier instant : personne ne la lancera, ses points sont rendus.
+		delete(m.pending, w.token)
+		delete(m.counted, w.token)
+		m.version++
+	}
+	m.mu.Unlock()
+	m.e.Wake()
+	m.admit()
 	return ""
 }
 
@@ -146,6 +440,7 @@ func (m *measurer) Start(token string, pid int) {
 	if !ok || pid <= 0 {
 		if ok {
 			m.watches.Done()
+			m.release(token)
 		}
 		return
 	}
@@ -160,6 +455,7 @@ func (m *measurer) Start(token string, pid int) {
 	}
 	go func() {
 		defer m.watches.Done()
+		defer m.release(token) // fin normale, signal, délai de l'outil Bash, plafond mémoire, mesure abandonnée
 		meas := store.CommandMeasure{RunID: p.run.id, Command: p.command, StartedAt: began}
 		if g != nil {
 			defer g.Remove()
@@ -174,4 +470,29 @@ func (m *measurer) Start(token string, pid int) {
 		meas.DurationMS = time.Since(began).Milliseconds()
 		m.e.logErr("enregistrement de la mesure d'une commande", m.e.d.Store.AddCommandMeasure(meas))
 	}()
+}
+
+// snapshot rend l'état des points pour l'écran.
+func (m *measurer) snapshot() SchedState {
+	agents := m.e.agentCount()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cmdPoints := m.pointsLocked()
+	st := SchedState{Capacity: actweight.Capacity, Used: workflow.Used(agents, cmdPoints), Free: workflow.Free(agents, cmdPoints),
+		Agents: agents, MaxAgents: workflow.MaxAgents, Version: m.version}
+	st.Over = st.Used > st.Capacity
+	for _, c := range m.counted {
+		st.Running = append(st.Running, SchedCmd{TicketID: c.info.TicketID, ProjectID: c.info.ProjectID, Scout: c.info.TicketID == 0,
+			Command: c.command, Weight: c.weight, Since: c.since, Forced: c.forced})
+	}
+	sort.Slice(st.Running, func(i, j int) bool { return st.Running[i].Since.Before(st.Running[j].Since) })
+	bySeq := map[int64]*waiter{}
+	for _, w := range m.queue {
+		bySeq[w.cmd.Seq] = w
+	}
+	for _, c := range workflow.Order(m.queueCmds(), m.served) {
+		w := bySeq[c.Seq]
+		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Command: w.command, Weight: c.Weight, Since: w.since})
+	}
+	return st
 }

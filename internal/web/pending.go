@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"newton/internal/engine"
 	"newton/internal/store"
 	"newton/internal/subpick"
 	"newton/internal/workflow"
@@ -130,6 +131,8 @@ type waitView struct {
 	Detail string // explication de l'encadré de la fiche
 	Link   string // action à faire : "poids" ou "reglages"
 	Until  int64  // heure de reprise pour un quota
+	Icon   string // "queue" : icône ⏳ dans le coin de la carte (attente de points), sans ligne d'état
+	Hint   string // infobulle de l'icône
 }
 
 func (w waitView) blocked() bool { return w.Reason != "" }
@@ -196,6 +199,7 @@ type waitCtx struct {
 	names   map[int64]string    // nom de chaque projet
 	pending map[int64]bool      // tickets dont une exécution partirait dès qu'une place se libère (workflow.Pending)
 	lastRun map[int64]store.Run // dernière exécution des tickets en attente, déjà lue pour la demande
+	sched   engine.SchedState   // points, commandes en cours et file d'attente
 }
 
 func (s *server) loadWaits() (waitCtx, error) {
@@ -243,7 +247,8 @@ func (s *server) newWaitCtx(subs []store.Subscription, weights map[int64]map[int
 		pendingIDs[t.ID] = true
 	}
 	claims := subpick.Demand(pending, scoutProjects, subs, weights, now)
-	return waitCtx{st: st, subs: subs, weights: weights, now: now, claims: claims, names: names, pending: pendingIDs, lastRun: lastRuns}, nil
+	return waitCtx{st: st, subs: subs, weights: weights, now: now, claims: claims, names: names, pending: pendingIDs, lastRun: lastRuns,
+		sched: s.d.Engine.Sched()}, nil
 }
 
 func (c waitCtx) project(p store.Project) waitView {
@@ -251,6 +256,9 @@ func (c waitCtx) project(p store.Project) waitView {
 }
 
 func (c waitCtx) ticket(t store.Ticket, p store.Project) (waitView, error) {
+	if w := commandWait(c.sched, t.ID, c.now); w.blocked() {
+		return w, nil
+	}
 	if !needsAgent(t) {
 		return waitView{}, nil
 	}
@@ -270,7 +278,10 @@ func (c waitCtx) ticket(t store.Ticket, p store.Project) (waitView, error) {
 	if !c.pending[t.ID] {
 		return waitView{}, nil // retenu par la limite de tickets en cours : la rareté n'est pas la raison
 	}
-	return c.scarceWait(p), nil
+	if w := c.scarceWait(p); w.blocked() {
+		return w, nil
+	}
+	return pointsWait(c.sched), nil
 }
 
 // scarceWait dit si un ticket attend parce que l'abonnement qu'il prendrait est en rareté et réservé à un projet de plus gros poids.

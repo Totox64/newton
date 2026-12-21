@@ -238,7 +238,7 @@ func TestSettingsFileDeclaresBashHook(t *testing.T) {
 		t.Fatalf("%+v", v.Hooks)
 	}
 	h := pre[0].Hooks[0]
-	if h.Type != "command" || h.Timeout != int(engine.HookTimeout/time.Second) || h.Timeout <= 600 {
+	if h.Type != "command" || h.Timeout != 86400 {
 		t.Fatalf("%+v", h)
 	}
 	if !strings.HasSuffix(h.Command, " hook '"+b.e.MeasureSockForTest()+"'") {

@@ -56,8 +56,12 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 
 - Un agent qui a un doute pose une question : le ticket attend ta réponse, puis l'agent reprend.
 - **Mode autonome** : réglable par projet et par ticket, à tout moment. Il saute les deux validations, jamais les questions.
-- **Limites** : 2 agents en même temps au plus, 3 tickets en cours par projet au plus, 3 retours au plus
-  du Relecteur ou du Testeur vers le Développeur.
+- **Limites** : 5 agents en même temps au plus (Éclaireurs compris), dans une capacité de 10 points (1 point par agent,
+  de 1 à 5 par commande), 3 tickets en cours par projet au plus, 3 retours au plus du Relecteur ou du Testeur vers le
+  Développeur. Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
+  voie : l'ordre est strict (ticket le plus proche de la fin d'abord, bugs avant features, projets à tour de rôle),
+  l'attente n'est comptée ni dans la durée de la commande ni dans les 60 minutes d'une exécution, le délai du hook
+  est de 24 heures et une commande qui attendrait jusque-là passe de force. La page Projets montre les points et la file.
 - **Échec** : une exécution qui échoue est relancée une fois. Au second échec, le ticket s'arrête et attend que tu le relances.
 - **Quota atteint** : plus rien ne démarre jusqu'à la réinitialisation, puis tout reprend seul.
 - **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
@@ -102,7 +106,7 @@ ouverts en PR et fusionnés automatiquement. Le CLI `gh` doit donc être install
 - **Éclaireur** (Haiku) : à l'ajout d'un projet, et pour chaque projet qui n'en a pas, il explore le dépôt et écrit
   la fiche de lancement : prérequis, démarrage, tests, vérification, et « À demander » pour ce qui manque (un secret,
   un accès). Il ne pose pas de question. La fiche est sur le Kanban, avec « Refaire la fiche ». Le Développeur et
-  le Testeur la reçoivent ; le Testeur la corrige quand elle ne marche plus. L'Éclaireur compte dans les 2 agents.
+  le Testeur la reçoivent ; le Testeur la corrige quand elle ne marche plus. L'Éclaireur compte dans les 5 agents.
 - **Ports** : chaque ticket reçoit 10 ports entre 20000 et 29999, libres sur la machine et propres au ticket,
   donnés aux agents (`NEWTON_PORTS=20000-20009` et dans la consigne). Ils sont gardés jusqu'à la fin du ticket.
 - **Rien ne survit à une exécution** : à la fin de chaque agent, réussite, échec ou délai dépassé, Newton arrête
@@ -113,7 +117,7 @@ ouverts en PR et fusionnés automatiquement. Le CLI `gh` doit donc être install
 
 Les agents, tout ce qu'ils lancent (tests, builds, serveurs, processus détachés) et leurs conteneurs Docker partagent
 **une part de la machine**, réglée dans Réglages › « Part de machine » : un pourcentage de CPU et un pourcentage de RAM,
-de 10 à 90, **50 % et 50 % par défaut** (assez pour deux agents, leurs tests et leurs conteneurs, et il reste la moitié
+de 10 à 90, **50 % et 50 % par défaut** (assez pour tes agents, leurs tests et leurs conteneurs, et il reste la moitié
 de la machine pour ta session). Le CPU est une part de tous les cœurs (50 % de 8 cœurs = 4 cœurs pleins), la RAM une part
 de la mémoire physique. Le plafond est **commun à tous les agents**, pas par agent, et le système le garantit : Newton
 demande au systemd de ton utilisateur (cgroups v2) un groupe `newton-<empreinte>.slice` par instance, dont chaque

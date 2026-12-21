@@ -32,6 +32,7 @@ type fakeEngine struct {
 	testErr error
 	data    string
 	qs      engine.QuotaState // état du plafond rendu par QuotaStatus
+	sched   engine.SchedState // état des points rendu par Sched
 }
 
 func (f *fakeEngine) log(format string, args ...any) error {

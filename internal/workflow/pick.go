@@ -50,11 +50,11 @@ func Pending(tickets []store.Ticket) []store.Ticket {
 // Pick choisit les tickets à lancer maintenant, dans l'ordre.
 // lastServed donne, par projet, l'instant de son dernier lancement. running est le nombre d'agents déjà en cours.
 func Pick(tickets []store.Ticket, lastServed map[int64]int64, running int) []store.Ticket {
-	return PickWhere(tickets, lastServed, running, nil)
+	return PickWhere(tickets, lastServed, AgentSlots(running, 0), nil)
 }
 
-// PickWhere est Pick avec un filtre : un ticket refusé par ok n'est pas candidat, mais compte toujours dans les tickets en cours.
-func PickWhere(tickets []store.Ticket, lastServed map[int64]int64, running int, ok func(store.Ticket) bool) []store.Ticket {
+// PickWhere est Pick avec un nombre de places d'agent (voir AgentSlots) et un filtre : un ticket refusé par ok n'est pas candidat, mais compte toujours dans les tickets en cours.
+func PickWhere(tickets []store.Ticket, lastServed map[int64]int64, slots int, ok func(store.Ticket) bool) []store.Ticket {
 	served := map[int64]int64{}
 	var latest int64
 	for id, at := range lastServed {
@@ -70,7 +70,7 @@ func PickWhere(tickets []store.Ticket, lastServed map[int64]int64, running int, 
 	}
 
 	var picked []store.Ticket
-	for len(picked) < MaxAgents-running && len(candidates) > 0 {
+	for len(picked) < slots && len(candidates) > 0 {
 		// Retrié à chaque tour : un projet qui vient d'être servi laisse passer les autres.
 		slices.SortStableFunc(candidates, func(a, b store.Ticket) int {
 			if d := stepRank[b.Step] - stepRank[a.Step]; d != 0 {

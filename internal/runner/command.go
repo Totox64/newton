@@ -29,7 +29,10 @@ type Spec struct {
 	AddDirs []string      // dossiers accessibles en plus du dossier de travail
 	Env     []string      // variables d'environnement ajoutées, "CLE=valeur"
 	Timeout time.Duration // 0 = DefaultTimeout
-	Mark    string        // marqueur de l'exécution (NEWTON_RUN) : tout ce qui le porte est arrêté à la fin
+	// Waited rend le temps déjà passé à attendre dans la file de Newton : il s'ajoute à la durée maximale, qui est
+	// repoussée d'autant. nil = aucune attente.
+	Waited func() time.Duration
+	Mark   string // marqueur de l'exécution (NEWTON_RUN) : tout ce qui le porte est arrêté à la fin
 	// Settings : fichier de réglages du CLI (règles d'accès des outils), vide pour aucun.
 	Settings string
 	// Wrap : préfixe de commande placé devant le binaire (lancement dans le groupe plafonné), vide pour aucun.

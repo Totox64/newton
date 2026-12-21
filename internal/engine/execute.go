@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"newton/internal/agents"
 	"newton/internal/gitops"
@@ -156,8 +157,10 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		runSpec := spec
 		runSpec.Env = append(append([]string(nil), spec.Env...), dockerEnv...)
 		runSpec.Wrap = e.d.Quota.WrapAgent(slice)
+		runSpec.Waited = func() time.Duration { return e.measure.waited(spec.Mark) }
 		e.logErr("socket de mesure des commandes", e.ensureMeasure())
-		e.measure.register(spec.Mark, run.ID, slice)
+		e.measure.register(spec.Mark, run.ID, slice, runInfo{ProjectID: p.ID, ProjectName: p.Name, TicketID: t.ID,
+			Step: t.Step, Kind: t.Kind, Position: t.Position, Workdir: wt})
 		res, runErr = e.d.Run(ctx, runSpec)
 		e.measure.unregister(spec.Mark)
 		stopDocker()

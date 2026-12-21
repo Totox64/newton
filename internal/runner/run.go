@@ -29,8 +29,9 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 	if timeout == 0 {
 		timeout = DefaultTimeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	go watchDeadline(ctx, cancel, timeout, s.Waited)
 
 	cmd := Command(ctx, s, os.Environ())
 	// Groupe de processus propre, pour arrêter aussi ce que l'agent a lancé.
@@ -52,7 +53,7 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	KillMarked(s.Mark)
 
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	if errors.Is(context.Cause(ctx), errDeadline) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return res, fmt.Errorf("%w (%s)", ErrTimeout, timeout)
 	}
 	if ctx.Err() != nil {
@@ -69,6 +70,32 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 		return res, fmt.Errorf("%w : %s", parseErr, detail)
 	}
 	return res, nil
+}
+
+var errDeadline = errors.New("durée maximale")
+
+// watchDeadline annule ctx quand la durée maximale est dépassée. L'échéance est début + timeout + temps d'attente
+// dans la file : elle glisse tant que des commandes attendent.
+func watchDeadline(ctx context.Context, cancel context.CancelCauseFunc, timeout time.Duration, waited func() time.Duration) {
+	begin := time.Now()
+	for {
+		left := timeout - time.Since(begin)
+		if waited != nil {
+			left += waited()
+		}
+		if left <= 0 {
+			cancel(errDeadline)
+			return
+		}
+		// Pendant une attente l'échéance recule : on revérifie au plus tard toutes les 250 ms.
+		timer := time.NewTimer(min(left, 250*time.Millisecond))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
 }
 
 // killedBySIGKILL dit si le processus s'est terminé sur un signal SIGKILL.
