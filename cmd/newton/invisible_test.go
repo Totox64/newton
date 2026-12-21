@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"net"
 	"os"
 	"os/exec"
@@ -23,7 +24,7 @@ type startRecorder struct {
 	pids []int
 }
 
-func (r *startRecorder) Hook(marker, command string) string { return "tok" }
+func (r *startRecorder) Hook(_ context.Context, marker, command string) string { return "tok" }
 func (r *startRecorder) Start(token string, pid int) {
 	r.mu.Lock()
 	r.pids = append(r.pids, pid)

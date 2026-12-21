@@ -1,7 +1,9 @@
 package measure_test
 
 import (
+	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"net"
 	"path/filepath"
@@ -14,12 +16,28 @@ import (
 
 type fakeHandler struct {
 	token    string
+	block    chan struct{} // non nil : Hook attend sa fermeture ou l'annulation de ctx
+	ctxDone  chan struct{} // fermé quand le ctx de Hook est annulé
+	entered  chan struct{} // fermé quand Hook est entré
 	markers  []string
 	commands []string
 	starts   chan int
 }
 
-func (f *fakeHandler) Hook(marker, command string) string {
+func (f *fakeHandler) Hook(ctx context.Context, marker, command string) string {
+	if f.entered != nil {
+		close(f.entered)
+	}
+	if f.block != nil {
+		select {
+		case <-f.block:
+		case <-ctx.Done():
+			if f.ctxDone != nil {
+				close(f.ctxDone)
+			}
+			return ""
+		}
+	}
 	f.markers = append(f.markers, marker)
 	f.commands = append(f.commands, command)
 	return f.token
@@ -189,5 +207,60 @@ func TestPrefixQuotes(t *testing.T) {
 	p := measure.Prefix("/o'pt/newton", "/tmp/a b/hook.sock", "tok")
 	if p != "'/o'\\''pt/newton' start-cmd '/tmp/a b/hook.sock' tok </dev/null >/dev/null 2>&1; " {
 		t.Fatalf("%q", p)
+	}
+}
+
+// Le hook attend la décision de Newton bien au-delà de la limite de 3 s de la connexion.
+func TestHookWaitsLongerThanReachTimeout(t *testing.T) {
+	h := &fakeHandler{token: "abc123", block: make(chan struct{}), entered: make(chan struct{})}
+	sock := serve(t, h)
+	go func() {
+		<-h.entered
+		time.Sleep(measure.ReachTimeout + time.Second)
+		close(h.block)
+	}()
+	code, out := hook(t, sock, input, "NEWTON_RUN=inst-4")
+	if code != 0 || !strings.Contains(out, `"permissionDecision":"allow"`) || !strings.Contains(out, "abc123") {
+		t.Fatalf("%d %q", code, out)
+	}
+}
+
+// Newton injoignable ou arrêté pendant l'attente : le hook ne rend rien et sort en 0.
+func TestHookSilentWhenServerGoesAway(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "hook.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		c, err := ln.Accept()
+		if err == nil {
+			bufio.NewReader(c).ReadBytes('\n')
+			c.Close()
+		}
+	}()
+	code, out := hook(t, sock, input, "NEWTON_RUN=inst-4")
+	ln.Close()
+	if code != 0 || out != "" {
+		t.Fatalf("%d %q", code, out)
+	}
+}
+
+// Le client qui ferme sa connexion (hook tué) annule le contexte de la commande en attente.
+func TestHookClientCloseCancelsContext(t *testing.T) {
+	h := &fakeHandler{token: "x", block: make(chan struct{}), ctxDone: make(chan struct{}), entered: make(chan struct{})}
+	sock := serve(t, h)
+	c, err := net.Dial("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(measure.Request{Op: "hook", Marker: "m", Command: "go test"})
+	c.Write(append(b, '\n'))
+	<-h.entered
+	c.Close()
+	select {
+	case <-h.ctxDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("le contexte n'est pas annulé")
 	}
 }

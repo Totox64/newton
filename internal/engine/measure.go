@@ -116,7 +116,7 @@ func (m *measurer) unregister(mark string) {
 
 // Hook : le marqueur est la valeur de NEWTON_RUN, une liste séparée par des virgules dont le dernier élément est
 // l'exécution la plus intérieure. Rend "" pour une exécution inconnue : la commande n'est pas mesurée.
-func (m *measurer) Hook(marker, command string) string {
+func (m *measurer) Hook(_ context.Context, marker, command string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	parts := strings.Split(marker, ",")
