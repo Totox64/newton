@@ -458,3 +458,18 @@ func TestSubscriptionTrial(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCheckModelAtLaunch(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	d := b.deps()
+	d.ModelFor = func(agent, kind string) string { return "fable" }
+	b.e = engine.New(d)
+	tk := b.ticket(t, "feature", "Filtre")
+	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.Agent, x.Branch = "developpement", "developpeur", "" })
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "failed" || !strings.Contains(got.Error, "réservé à l'Analyste") || len(b.f.callsOf("developpeur")) != 0 {
+		t.Fatalf("%+v, %d appels", got, len(b.f.callsOf("developpeur")))
+	}
+}

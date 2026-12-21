@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"newton/internal/agents"
 	"newton/internal/forge"
 	"newton/internal/runner"
 	"newton/internal/store"
@@ -28,6 +29,8 @@ type Deps struct {
 	Run       RunFunc
 	Now       func() time.Time // nil = time.Now
 	Log       *slog.Logger     // nil = slog.Default()
+	// ModelFor choisit le modèle d'un agent pour un type de ticket. nil = agents.DefaultModel.
+	ModelFor func(agent, kind string) string
 	// Forge rend la plateforme d'un dépôt distant. nil = forge.For(remoteURL, "gh").
 	Forge func(remoteURL string) forge.Forge
 }
@@ -71,6 +74,9 @@ func New(d Deps) *Engine {
 	}
 	if d.Log == nil {
 		d.Log = slog.Default()
+	}
+	if d.ModelFor == nil {
+		d.ModelFor = agents.DefaultModel
 	}
 	if d.Forge == nil {
 		d.Forge = func(remoteURL string) forge.Forge { return forge.For(remoteURL, "gh") }

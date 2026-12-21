@@ -101,7 +101,11 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		fail(err.Error())
 		return
 	}
-	model := agents.DefaultModel(agent, t.Kind)
+	model := e.d.ModelFor(agent, t.Kind)
+	if err := agents.CheckModel(agent, model); err != nil {
+		fail(err.Error())
+		return
+	}
 	spec := runner.Spec{
 		Binary: e.d.ClaudeBin, WorkDir: wt, ConfigDir: configDir, Token: sub.Token,
 		Model: model, SystemPrompt: def.Prompt, Schema: agents.Schema, Tools: def.Tools,
@@ -118,6 +122,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		fail(err.Error())
 		return
 	}
+	spec.Mark = strconv.FormatInt(run.ID, 10)
 	res, runErr := e.d.Run(ctx, spec)
 	e.recordQuota(sub.ID, res)
 	outcome := store.RunOutcome{
