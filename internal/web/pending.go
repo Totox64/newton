@@ -26,6 +26,7 @@ type chrome struct {
 	Alerts       []subAlert // abonnements dont le token expire bientôt ou a expiré
 	Test         bool       // instance de test
 	TempData     bool       // ses données sont temporaires
+	Copy         bool       // copie isolée de l'audit
 	Newer        string     // commit plus récent sur main, "" si à jour
 
 	// Ce que la page dit d'elle-même aux données d'usage (attributs de <body>, voir usage.go).
@@ -144,7 +145,7 @@ func (s *server) pending() ([]pendingItem, error) {
 
 // frame prépare la barre du haut d'une page et rend aussi la liste de ce qui attend l'utilisateur.
 func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, error) {
-	c := chrome{Title: title, Error: errMsg, Active: active, Keep: errMsg != "", Test: s.d.Test, TempData: s.d.TempData}
+	c := chrome{Title: title, Error: errMsg, Active: active, Keep: errMsg != "", Test: s.d.Test, TempData: s.d.TempData, Copy: s.d.Copy}
 	if s.d.Update != nil {
 		c.Newer = s.d.Update()
 	}

@@ -65,6 +65,8 @@ type Deps struct {
 	DockerSock string
 	// Test : instance de test (bandeau, dépôts locaux seulement, copiés dans les données avant usage).
 	Test bool
+	// Copy : copie isolée parcourue par l'Auditeur (bandeau).
+	Copy bool
 	// TempData : les données de l'instance de test sont effacées à l'arrêt.
 	TempData bool
 	// Mirror copie un dépôt local en dépôt nu (instance de test).
