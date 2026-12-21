@@ -146,7 +146,7 @@ func TestMachineDockerStates(t *testing.T) {
 	}
 	fe.qs.DockerCapped, fe.qs.DockerWhy = false, "le Docker réservé a le pilote cgroup « cgroupfs » au lieu de « systemd »"
 	body = main(t, do(h, "GET", "/reglages", nil).Body.String())
-	for _, want := range []string{"conteneurs non plafonnés", "scripts/docker-agents.sh install", "README", "cgroupfs"} {
+	for _, want := range []string{"conteneurs non plafonnés", "systemctl --user restart newton-docker", "native.cgroupdriver=systemd", "README", "cgroupfs"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("manque %q", want)
 		}

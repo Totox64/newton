@@ -70,7 +70,7 @@
 </section>
 <section id="docker">
   <h2>Docker réservé aux agents</h2>
-  {{with .Machine}}{{if and .Applied .DockerPresent (not .DockerCapped)}}<p class="msg warn" role="status"><span class="badge warn">conteneurs non plafonnés</span> {{.DockerWhy}}. Pour le plafonner, relance dans le dépôt de Newton : <code>scripts/docker-agents.sh install</code> (commande exacte dans le README). Newton fonctionne en attendant.</p>{{end}}{{end}}
+  {{with .Machine}}{{if and .Applied .DockerPresent (not .DockerCapped)}}<p class="msg warn" role="status"><span class="badge warn">conteneurs non plafonnés</span> {{.DockerWhy}}. Pour le plafonner : mets <code>{"exec-opts": ["native.cgroupdriver=systemd"]}</code> dans <code>~/.config/newton-docker/daemon.json</code>, puis relance <code>systemctl --user restart newton-docker</code> (détails dans le README). Newton fonctionne en attendant.</p>{{end}}{{end}}
   {{if .DockerOK}}<p><span class="s run">● disponible</span> <span class="muted">— socket <code>{{.DockerSock}}</code></span></p>
   <p class="muted">Les agents ne voient que ce Docker, jamais le tien. Leurs conteneurs sont supprimés à la fin de chaque exécution.</p>
   {{else}}<p><span class="s stop">absent</span> — les agents n'ont pas de Docker. Ton Docker reste invisible pour eux.</p>

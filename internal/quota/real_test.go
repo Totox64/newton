@@ -1,11 +1,13 @@
 package quota
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -43,10 +45,17 @@ func helper(m *Manager, slice, mode string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// cpuUsed rend le temps CPU du fil d'exécution courant, mesuré par l'ordonnanceur (schedstat) : getrusage est
+// échantillonné sur les ticks et se trompe sous charge. À appeler depuis un fil verrouillé.
 func cpuUsed() time.Duration {
-	var ru syscall.Rusage
-	syscall.Getrusage(syscall.RUSAGE_SELF, &ru)
-	return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
+	b, err := os.ReadFile("/proc/thread-self/schedstat")
+	if err != nil {
+		var ru syscall.Rusage
+		syscall.Getrusage(syscall.RUSAGE_SELF, &ru)
+		return time.Duration(ru.Utime.Nano() + ru.Stime.Nano())
+	}
+	n, _ := strconv.ParseInt(strings.Fields(string(b))[0], 10, 64)
+	return time.Duration(n)
 }
 
 // TestHelperProcess est le programme lancé dans le groupe plafonné : il n'a d'effet que relancé par ces tests.
@@ -76,6 +85,7 @@ func TestHelperProcess(t *testing.T) {
 		time.Sleep(30 * time.Second)
 		fmt.Println(mem[0])
 	case "spin": // consomme N ms de temps CPU
+		runtime.LockOSThread()
 		for cpuUsed() < time.Duration(num(0))*time.Millisecond {
 		}
 	case "nested": // une instance dans l'instance : son groupe doit être sous celui de l'exécution parente
@@ -270,16 +280,30 @@ func TestCapApplyChangesLiveGroup(t *testing.T) {
 	// Une exécution en cours : le groupe qui la contient reçoit la nouvelle limite et la tue.
 	slice, _ := m.StartRun(7)
 	cmd := helper(m, slice, "alloc", "300")
-	var out bytes.Buffer
-	cmd.Stdout = &out
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for !strings.Contains(out.String(), "READY") && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
-	if !strings.Contains(out.String(), "READY") {
+	ready := make(chan bool, 1)
+	go func() {
+		sc := bufio.NewScanner(pipe)
+		for sc.Scan() {
+			if sc.Text() == "READY" {
+				ready <- true
+				return
+			}
+		}
+		ready <- false
+	}()
+	select {
+	case ok := <-ready:
+		if !ok {
+			t.Fatal("l'aide s'est arrêtée avant d'avoir fini d'allouer")
+		}
+	case <-time.After(20 * time.Second):
 		t.Fatal("l'aide n'a pas fini d'allouer")
 	}
 	setProps(t, m, "MemoryMax=100M")
