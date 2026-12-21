@@ -40,7 +40,8 @@ func Hook(stdin io.Reader, stdout io.Writer, sock string, environ []string, self
 		return 0
 	}
 	var ti struct {
-		Command *string `json:"command"`
+		Command         *string `json:"command"`
+		RunInBackground *bool   `json:"run_in_background"`
 	}
 	if json.Unmarshal(ev.ToolInput, &ti) != nil || ti.Command == nil {
 		return 0
@@ -54,7 +55,8 @@ func Hook(stdin io.Reader, stdout io.Writer, sock string, environ []string, self
 	if marker == "" {
 		return 0
 	}
-	resp, err := call(sock, Request{Op: "hook", Marker: marker, Command: *ti.Command})
+	resp, err := call(sock, Request{Op: "hook", Marker: marker, Command: *ti.Command,
+		Background: ti.RunInBackground != nil && *ti.RunInBackground})
 	if err != nil || resp.Token == "" {
 		return 0
 	}

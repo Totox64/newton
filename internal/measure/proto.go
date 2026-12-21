@@ -31,8 +31,10 @@ type Request struct {
 	Op      string `json:"op"`                // "hook" ou "start"
 	Marker  string `json:"marker,omitempty"`  // hook : NEWTON_RUN de l'environnement du CLI
 	Command string `json:"command,omitempty"` // hook : commande d'origine
-	Token   string `json:"token,omitempty"`   // start : jeton rendu au hook
-	PID     int    `json:"pid,omitempty"`     // start : shell qui exécute la commande
+	// Background : hook, la commande est lancée avec run_in_background : l'agent n'attend pas sa fin.
+	Background bool   `json:"background,omitempty"`
+	Token      string `json:"token,omitempty"` // start : jeton rendu au hook
+	PID        int    `json:"pid,omitempty"`   // start : shell qui exécute la commande
 }
 
 // Response est la réponse de Newton. Token est vide quand la commande ne doit pas être mesurée.
@@ -47,7 +49,7 @@ type Response struct {
 // longtemps : ctx est annulé quand le hook ferme sa connexion (hook tué). Start est appelé quand la commande
 // démarre, et ne rend qu'une fois le shell pris en charge.
 type Handler interface {
-	Hook(ctx context.Context, marker, command string) string
+	Hook(ctx context.Context, marker, command string, background bool) string
 	Start(token string, pid int)
 }
 
@@ -89,7 +91,7 @@ func Serve(ln net.Listener, h Handler) {
 					io.Copy(io.Discard, br)
 					cancel()
 				}()
-				resp.Token = h.Hook(ctx, req.Marker, req.Command)
+				resp.Token = h.Hook(ctx, req.Marker, req.Command, req.Background)
 				if ctx.Err() != nil {
 					return
 				}

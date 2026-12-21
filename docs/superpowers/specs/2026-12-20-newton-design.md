@@ -447,10 +447,15 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   d'arrivée). Une commande qui rentrerait dans les points libres ne double pas
   une commande plus prioritaire qui attend. La file est réexaminée à chaque
   point rendu.
-- **Restitution** : les points d'une commande sont rendus à sa fin, qu'elle soit
-  terminée, tuée (signal, délai de l'outil Bash, plafond mémoire), ou que son
-  exécution soit arrêtée ou annulée. Une commande en attente dont l'exécution
-  s'arrête sort de la file sans passer.
+- **Restitution** : les points d'une commande sont rendus à la fin de son shell,
+  qu'elle soit terminée, tuée (signal, délai de l'outil Bash, plafond mémoire),
+  ou que son exécution soit arrêtée ou annulée, même s'il reste des processus
+  d'arrière-plan dans son groupe. Une commande en attente dont l'exécution
+  s'arrête sort de la file sans passer. Une commande `run_in_background` attend
+  son tour comme les autres, puis ne tient plus de points. La mesure attend
+  toujours le groupe vide (arrière-plan compris) et le plafond dur s'applique
+  toujours à l'arrière-plan. Ce qu'un agent laisse en arrière-plan ne compte donc
+  pas dans la garantie « 5 agents, poids 5 ».
 - **Redémarrage de Newton** : l'état est en mémoire. Après un redémarrage il n'y
   a plus aucune commande comptée ni en attente.
 - **Attente et durées** : le temps d'attente n'est compté ni dans la durée
