@@ -345,7 +345,7 @@ func subscriptionView(subs []store.Subscription, now time.Time) subView {
 		e := firstExpiry(subs, now, "soon")
 		return subView{Label: "⚠ " + e.Name + " expire bientôt", Class: "expiry", Title: "Le token de « " + e.Name + " » expire le " + day(e.ExpiresOn) + "."}
 	case sub.QuotaStatus == "allowed_warning":
-		// Le quota signale déjà « bientôt à la limite » : le texte reste, la teinte et l'infobulle disent la rareté.
+		// Le quota signale déjà « bientôt à la limite » : en rareté, le libellé porte les deux mentions, la teinte et l'infobulle disent la rareté.
 		if sc := firstScarce(subs, now); sc != nil {
 			return subView{Label: sc.Name + " : rareté · bientôt à la limite", Class: "scarce", Title: sc.Name + " en rareté, " + scarceWindows(subpick.Scarce(*sc, now)) + " : les tokens restants vont d'abord aux projets de plus gros poids."}
 		}
