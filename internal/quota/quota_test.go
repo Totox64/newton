@@ -207,7 +207,7 @@ func TestApplyAndStartRun(t *testing.T) {
 		t.Fatal(slice, err)
 	}
 	wrap := m.Wrap(slice)
-	wantWrap := "systemd-run --user --scope --quiet --collect --slice=" + slice + " --"
+	wantWrap := "systemd-run --user --scope --quiet --collect -p OOMPolicy=continue --slice=" + slice + " --"
 	if strings.Join(wrap, " ") != wantWrap {
 		t.Fatalf("%v", wrap)
 	}

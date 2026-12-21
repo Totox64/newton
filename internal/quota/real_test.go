@@ -338,3 +338,20 @@ func TestCapInUserService(t *testing.T) {
 		t.Fatalf("les essais n'ont pas tourné dans le service :\n%s", out)
 	}
 }
+
+// Une commande tuée par le plafond mémoire n'arrête pas le reste de l'exécution : le processus qui l'a lancée
+// continue (OOMPolicy=continue du scope).
+func TestCapCommandKillDoesNotStopTheRest(t *testing.T) {
+	m := requireCap(t)
+	m.Apply(50, 50)
+	setProps(t, m, "MemoryMax=200M", "MemorySwapMax=0")
+	slice, _ := m.StartRun(11)
+	argv := append(m.Wrap(slice), "sh", "-c", "head -c 600m /dev/zero | tail -n 1 > /dev/null; echo APRES")
+	out, err := exec.Command(argv[0], argv[1:]...).Output()
+	if err != nil || !strings.Contains(string(out), "APRES") {
+		t.Fatalf("%v %q", err, out)
+	}
+	if n := m.FinishRun(slice); n < 1 {
+		t.Fatalf("oom_kill = %d", n)
+	}
+}

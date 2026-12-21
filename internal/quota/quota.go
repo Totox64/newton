@@ -239,6 +239,9 @@ func (m *Manager) detect(o Options) string {
 
 // Status rend l'état courant.
 func (m *Manager) Status() Status {
+	if m == nil {
+		return Status{Reason: "plafond non configuré"}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return Status{Applied: m.applied, Reason: m.reason, NCPU: m.nCPU, MemTotal: m.memTotal,
@@ -246,6 +249,9 @@ func (m *Manager) Status() Status {
 }
 
 func (m *Manager) enabled() bool {
+	if m == nil {
+		return false
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.applied
@@ -311,13 +317,16 @@ func (m *Manager) StartRun(runID int64) (string, error) {
 	return slice, nil
 }
 
+// Slice rend le nom de la slice de l'instance.
+func (m *Manager) Slice() string { return m.instance }
+
 // Wrap rend le préfixe de commande qui lance un programme dans la slice : le pid ne change pas (scope),
 // le programme reste donc un enfant direct de Newton. Nil sans slice.
 func (m *Manager) Wrap(slice string) []string {
 	if slice == "" {
 		return nil
 	}
-	return []string{"systemd-run", "--user", "--scope", "--quiet", "--collect", "--slice=" + slice, "--"}
+	return []string{"systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "OOMPolicy=continue", "--slice=" + slice, "--"}
 }
 
 // FinishRun lit le nombre de processus tués par le plafond mémoire dans la slice de l'exécution, puis l'arrête :

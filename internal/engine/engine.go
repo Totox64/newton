@@ -15,6 +15,7 @@ import (
 
 	"newton/internal/agents"
 	"newton/internal/forge"
+	"newton/internal/quota"
 	"newton/internal/runner"
 	"newton/internal/store"
 	"newton/internal/subpick"
@@ -38,6 +39,8 @@ type Deps struct {
 	ModelFor func(agent, kind string) string
 	// Forge rend la plateforme d'un dépôt distant. nil = forge.For(remoteURL, "gh").
 	Forge func(remoteURL string) forge.Forge
+	// Quota plafonne les agents à la part de machine réglée. nil = pas de plafond.
+	Quota *quota.Manager
 }
 
 // tickInterval est le délai entre deux passages quand rien ne réveille la boucle :
@@ -185,6 +188,7 @@ func (e *Engine) Run(ctx context.Context) {
 		}
 	}
 	e.Wait()
+	e.d.Quota.Stop()
 	if e.ownRunDir {
 		e.logErr("suppression du dossier des sockets", os.RemoveAll(e.d.RunDir))
 	}
@@ -382,6 +386,10 @@ func (e *Engine) launch(ctx context.Context, ticketID int64, sub store.Subscript
 // ne reparte jamais avec deux agents dans le même espace de travail.
 // À n'appeler qu'au démarrage, en tenant le verrou du dossier de données.
 func (e *Engine) Recover() error {
+	// Le groupe de l'instance est arrêté d'abord, avec tout ce que les exécutions précédentes y ont laissé,
+	// puis recréé avec la part enregistrée.
+	e.d.Quota.Reset()
+	defer e.applyShare()
 	if e.ownRunDir {
 		cleanRunDirs(e.runBase, e.d.RunDir)
 	}

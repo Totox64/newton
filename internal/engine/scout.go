@@ -144,17 +144,24 @@ func (e *Engine) scout(ctx context.Context, p store.Project, sub store.Subscript
 		failed(err.Error())
 		return
 	}
-	dockerEnv, stopDocker, err := e.dockerFor(run.ID)
+	slice := e.startQuota(run.ID)
+	dockerEnv, stopDocker, err := e.dockerFor(run.ID, slice)
 	if err != nil {
+		e.finishQuota(slice)
 		e.logErr("clôture de l'exécution de l'Éclaireur", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
 		failed(err.Error())
 		return
 	}
 	defer stopDocker()
 	spec.Env = append(spec.Env, dockerEnv...)
+	spec.Wrap = e.d.Quota.Wrap(slice)
 	res, runErr := e.d.Run(ctx, spec)
+	oomKills := e.finishQuota(slice)
+	if errors.Is(runErr, runner.ErrKilled) && oomKills > 0 {
+		runErr = errors.New(e.memoryKillMessage())
+	}
 	e.recordQuota(sub.ID, res)
-	outcome := store.RunOutcome{SessionID: res.SessionID, DurationMS: res.DurationMS, CostUSD: res.CostUSD,
+	outcome := store.RunOutcome{OOMKills: oomKills, SessionID: res.SessionID, DurationMS: res.DurationMS, CostUSD: res.CostUSD,
 		InputTokens: res.Usage.Input, OutputTokens: res.Usage.Output,
 		CacheReadTokens: res.Usage.CacheRead, CacheCreationTokens: res.Usage.CacheCreation}
 	finish := func(status, msg string) {
