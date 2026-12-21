@@ -1,0 +1,95 @@
+package quota
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestWrapAgentExactForm(t *testing.T) {
+	m := New(opts(t, newFake(), "cpu memory"))
+	if m.WrapAgent("") != nil {
+		t.Fatal("sans slice : nil")
+	}
+	got := m.WrapAgent("newton-ab-r3.slice")
+	want := []string{"systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "OOMPolicy=continue", "-p", "Delegate=yes",
+		"--unit=newton-ab-r3-agent", "--slice=newton-ab-r3.slice", "--", "sh", "-c", agentScript, "newton-agent"}
+	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
+		t.Fatalf("%q", got)
+	}
+	// Le CLI garde son pid (exec) et reste dans le scope même si une étape de préparation échoue.
+	if !strings.Contains(agentScript, `exec "$@"`) || strings.Contains(agentScript, "set -e") {
+		t.Fatal(agentScript)
+	}
+	// Wrap ne change pas.
+	if w := m.Wrap("s.slice"); strings.Join(w, " ") != "systemd-run --user --scope --quiet --collect -p OOMPolicy=continue --slice=s.slice --" {
+		t.Fatal(w)
+	}
+}
+
+// groupOn construit un groupe de commande dans un faux sysfs.
+func groupOn(t *testing.T) (*Group, string) {
+	t.Helper()
+	m := New(opts(t, newFake(), "cpu memory"))
+	if m.CommandGroup("", "cmd-x") != nil {
+		t.Fatal("sans slice : nil")
+	}
+	g := &Group{dir: filepath.Join(t.TempDir(), "cmd-x")}
+	os.MkdirAll(g.dir, 0o755)
+	return g, g.dir
+}
+
+func put(dir, name, content string) { os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644) }
+
+func TestGroupWaitReadsUsage(t *testing.T) {
+	g, dir := groupOn(t)
+	put(dir, "cgroup.events", "populated 0\nfrozen 0\n")
+	put(dir, "memory.peak", "209715200\n")
+	put(dir, "cpu.stat", "usage_usec 1234567\nuser_usec 1000000\nsystem_usec 234567\n")
+	put(dir, "memory.events", "low 0\nmax 4\noom 1\noom_kill 1\n")
+	u, err := g.Wait(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u.PeakBytes == nil || *u.PeakBytes != 209715200 || u.CPUMS == nil || *u.CPUMS != 1234 || u.OOMKills == nil || *u.OOMKills != 1 {
+		t.Fatalf("%+v", u)
+	}
+}
+
+func TestGroupWaitUnknownPeak(t *testing.T) {
+	g, dir := groupOn(t)
+	put(dir, "cgroup.events", "populated 0\n")
+	put(dir, "cpu.stat", "usage_usec 0\n")
+	put(dir, "memory.events", "oom_kill 0\n")
+	u, err := g.Wait(context.Background())
+	if err != nil || u.PeakBytes != nil {
+		t.Fatalf("memory.peak absent : inconnu, pas 0 : %+v %v", u, err)
+	}
+	if u.CPUMS == nil || *u.CPUMS != 0 || u.OOMKills == nil || *u.OOMKills != 0 {
+		t.Fatalf("zéro connu : %+v", u)
+	}
+}
+
+func TestGroupWaitVanishedAndCanceled(t *testing.T) {
+	g, dir := groupOn(t)
+	os.RemoveAll(dir)
+	if _, err := g.Wait(context.Background()); err == nil {
+		t.Fatal("dossier disparu : une erreur est attendue")
+	}
+	g, dir = groupOn(t)
+	put(dir, "cgroup.events", "populated 1\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	if _, err := g.Wait(ctx); err == nil {
+		t.Fatal("groupe jamais vidé : une erreur est attendue")
+	}
+	// Illisible : pas de mesure.
+	g, dir = groupOn(t)
+	put(dir, "cgroup.events", "populated 0\n")
+	if _, err := g.Wait(context.Background()); err == nil {
+		t.Fatal("cpu.stat absent : une erreur est attendue")
+	}
+}

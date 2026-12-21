@@ -4,7 +4,30 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 )
+
+// HookTimeout est le délai du hook PreToolUse des commandes Bash, écrit dans les réglages en secondes. Il dépasse
+// les 600 s par défaut du CLI : 900 s est la valeur éprouvée par essai (design, section 17). Aujourd'hui le hook
+// répond tout de suite ; le délai laisse de la marge à l'attente d'une commande qu'apportera l'ordonnancement.
+const HookTimeout = 900 * time.Second
+
+// shellQuote met un mot entre guillemets simples pour le shell.
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// withBashHook ajoute aux réglages le hook PreToolUse limité à l'outil Bash : command est la ligne de commande du hook.
+func withBashHook(settings []byte, command string) ([]byte, error) {
+	var v map[string]any
+	if err := json.Unmarshal(settings, &v); err != nil {
+		return nil, err
+	}
+	v["hooks"] = map[string]any{"PreToolUse": []any{map[string]any{
+		"matcher": "Bash",
+		"hooks":   []any{map[string]any{"type": "command", "command": command, "timeout": int(HookTimeout / time.Second)}},
+	}}}
+	return json.MarshalIndent(v, "", "  ")
+}
 
 // agentSettings rend le fichier de réglages passé à chaque agent : les outils de fichiers du CLI (Read, Edit,
 // Write, Glob, Grep) n'ont accès ni à la base de Newton, qui contient les tokens, ni aux dossiers des abonnements,
@@ -40,6 +63,10 @@ func (e *Engine) settingsFile() (string, error) {
 		return "", err
 	}
 	b, err := agentSettings(e.d.DataDir, home)
+	if err != nil {
+		return "", err
+	}
+	b, err = withBashHook(b, shellQuote(e.d.Self)+" hook "+shellQuote(e.measure.sock))
 	if err != nil {
 		return "", err
 	}

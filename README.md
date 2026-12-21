@@ -152,6 +152,44 @@ trouvé, et Newton fonctionne en attendant. Pour y remédier, avec cgroup v2 : m
 `{"exec-opts": ["native.cgroupdriver=systemd"]}` dans `~/.config/newton-docker/daemon.json`, puis relance
 `systemctl --user restart newton-docker`.
 
+### Mesure des commandes des agents
+
+Chaque commande Bash d'un agent est mesurée : durée, pic de RAM, temps CPU et arrêts forcés par le plafond. Les mesures
+sont enregistrées avec la commande d'origine, l'exécution, le ticket et le projet, et se lisent sur la fiche du ticket
+(« Mesures des commandes », une exécution par bloc ; l'onglet « Mesures » viendra plus tard).
+
+**Mécanisme.** Les réglages passés aux agents déclarent un hook `PreToolUse` sur l'outil Bash, délai de 900 s
+(`engine.HookTimeout`). Le hook (`newton hook <socket>`) demande un jeton à Newton par un socket Unix de l'instance
+(`hook.sock`, dans le dossier des sockets) et répond « allow » avec la commande réécrite : **une ligne est ajoutée
+devant la commande d'origine, qui reste intacte sur les lignes suivantes** et s'exécute donc dans le même shell, avec
+le même dossier courant et le même environnement. Cette ligne (`newton start-cmd`) dit à Newton, sans rien écrire, que
+la commande démarre et quel shell l'exécute. Newton place alors ce shell dans un sous-groupe du groupe plafonné
+(les limites s'appliquent toujours) et relève, quand le sous-groupe est vide (arrière-plan compris), `memory.peak`,
+`cpu.stat` et `memory.events`. Newton est hors du groupe : la mesure survit à une commande tuée par un signal, par le
+délai de l'outil Bash ou par le plafond mémoire. Le temps passé dans le hook n'est pas compté.
+
+**Sans plafond posable** (pas de systemd utilisateur, ou contrôleurs non délégués, comme sur la CI) : la commande est
+enregistrée avec sa durée seule ; pic de RAM, temps CPU et arrêts forcés sont « inconnus » (jamais zéro).
+
+**Newton injoignable** (redémarrage pendant une exécution) : le hook rend la main au bout de 3 s au plus
+(`measure.ReachTimeout`) sans rien écrire, la commande d'origine s'exécute, sans mesure. Une mesure n'est jamais
+partielle : si Newton s'arrête ou si le groupe disparaît avant la fin de la commande, elle est abandonnée.
+
+**Limites.**
+- Un agent peut contourner la mesure (sortir du groupe, ou envoyer lui-même un faux `start-cmd`) : voir la limite du
+  plafond ci-dessus.
+- La dernière commande d'une exécution peut ne pas être mesurée si le CLI se termine aussitôt après elle : son groupe
+  disparaît avec lui.
+- Les conteneurs Docker lancés par une commande restent sous le plafond, mais leur consommation n'entre pas dans la
+  mesure de la commande qui les a lancés. Les outils autres que Bash ne sont ni interceptés ni mesurés.
+- Le faux CLI ne lance pas de hook : le hook et l'enrobage sont testés directement. Ce qui ne se vérifie qu'avec le vrai
+  CLI est listé dans la recette du ticket.
+
+**Voir une mesure sans le vrai CLI** (instance de test, `make essai`) : avec `FAKECLAUDE_SCRIPT_DIR` pointant un
+dossier qui contient `analyste.sh`, le script lit le fichier de réglages dans `/proc/$PPID/cmdline` (`--settings`),
+donne une entrée JSON `{"tool_name":"Bash","tool_input":{"command":"…"}}` à la commande du hook, puis exécute avec
+`sh -c` le champ `hookSpecificOutput.updatedInput.command` de sa réponse. La mesure apparaît sur la fiche du ticket.
+
 ### Docker réservé aux agents
 
 Les agents n'ont pas ton Docker. Ils ont un second démon Docker, sans droits administrateur, lancé par un service

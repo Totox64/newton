@@ -67,3 +67,16 @@ var CleanRunDirsForTest = cleanRunDirs
 func (e *Engine) DockerForSliceForTest(runID int64, slice string) ([]string, func(), error) {
 	return e.dockerFor(runID, slice)
 }
+
+// PendingMeasuresForTest rend le nombre de jetons de commande rendus par le hook et jamais démarrés.
+func (e *Engine) PendingMeasuresForTest() int {
+	e.measure.mu.Lock()
+	defer e.measure.mu.Unlock()
+	return len(e.measure.pending)
+}
+
+// MeasureSockForTest rend le socket du hook de cette instance.
+func (e *Engine) MeasureSockForTest() string { return e.measure.sock }
+
+// CloseMeasureForTest ferme le service de mesure.
+func (e *Engine) CloseMeasureForTest() { e.measure.close() }
