@@ -151,6 +151,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /tickets/{id}/etat", s.ticketState)
 	mux.HandleFunc("GET /tickets/{id}/journal", s.journal)
 	mux.HandleFunc("GET /tickets/{id}/pieces/{fichier}", s.piece)
+	mux.HandleFunc("GET /tickets/{id}/jointes/{fichier}", s.userPiece)
 	mux.HandleFunc("POST /tickets/{id}/repondre", s.track(fixedAction(store.ActRepondre), store.ScreenFiche, s.answer))
 	mux.HandleFunc("POST /tickets/{id}/valider", s.track(fixedAction(store.ActValider), store.ScreenFiche, s.validate))
 	mux.HandleFunc("POST /tickets/{id}/modifier", s.track(fixedAction(store.ActDemanderModification), store.ScreenFiche, s.requestChange))

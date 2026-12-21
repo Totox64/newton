@@ -1,0 +1,305 @@
+package web_test
+
+import (
+	"bytes"
+	"fmt"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"newton/internal/store"
+	"newton/internal/web"
+)
+
+func TestCheckAttachments(t *testing.T) {
+	many := func(n int) []web.AttachSpec {
+		var l []web.AttachSpec
+		for i := 0; i < n; i++ {
+			l = append(l, web.AttachSpec{Name: fmt.Sprintf("f%d.png", i), Size: 1})
+		}
+		return l
+	}
+	one := func(name string, size int64) []web.AttachSpec { return []web.AttachSpec{{name, size}} }
+	cases := []struct {
+		name  string
+		in    []web.AttachSpec
+		names []string
+		msg   []string // morceaux attendus du refus ; vide : accepté
+	}{
+		{"dix", many(10), nil, nil},
+		{"onze", many(11), nil, []string{"10"}},
+		{"50 Mo pile", one("a.png", 50<<20), []string{"a.png"}, nil},
+		{"50 Mo + 1", one("gros.png", 50<<20+1), nil, []string{"gros.png", "50 Mo"}},
+		{"zip", one("x.zip", 1), nil, []string{"x.zip", "png", "pdf"}},
+		{"exe", one("x.exe", 1), nil, []string{"x.exe", "Types acceptés"}},
+		{"chemin", one("../x.png", 1), []string{"x.png"}, nil},
+		{"antislash", one(`a\..\b.png`, 1), []string{"b.png"}, nil},
+		{"point", one(".png", 1), nil, []string{".png"}},
+		{"vide", one("", 1), nil, []string{"nom"}},
+		{"deux points", one("..", 1), nil, []string{".."}},
+		{"majuscules", one("A.PNG", 1), []string{"A.PNG"}, nil},
+		{"doublon", []web.AttachSpec{{"a.png", 1}, {"a.png", 2}}, nil, []string{"a.png"}},
+		{"doublon par chemin", []web.AttachSpec{{"a.png", 1}, {"d/a.png", 2}}, nil, []string{"a.png"}},
+	}
+	for _, c := range cases {
+		names, msg := web.CheckAttachmentsForTest(c.in)
+		if len(c.msg) == 0 {
+			if msg != "" || (c.names != nil && !slices.Equal(names, c.names)) {
+				t.Errorf("%s : %q %v", c.name, msg, names)
+			}
+			continue
+		}
+		for _, w := range c.msg {
+			if !strings.Contains(msg, w) {
+				t.Errorf("%s : %q absent de %q", c.name, w, msg)
+			}
+		}
+	}
+}
+
+type part struct {
+	name string
+	data []byte
+}
+
+// postMultipart envoie le formulaire de création avec des pièces.
+func postMultipart(h http.Handler, path string, fields url.Values, files []part, hdr ...map[string]string) *httptest.ResponseRecorder {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for k, vs := range fields {
+		for _, v := range vs {
+			mw.WriteField(k, v)
+		}
+	}
+	for _, f := range files {
+		w, _ := mw.CreateFormFile("pieces", f.name)
+		w.Write(f.data)
+	}
+	mw.Close()
+	req := httptest.NewRequest("POST", path, &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	for _, m := range hdr {
+		for k, v := range m {
+			req.Header.Set(k, v)
+		}
+	}
+	req.Host = "127.0.0.1:7777"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+var okForm = url.Values{"kind": {"bug"}, "title": {"Bouton cassé"}, "description": {"Voir la capture."}}
+
+func TestCreateTicketWithAttachments(t *testing.T) {
+	h, s, fe, data := app(t)
+	s.CreateProject("boutique", "u", "main")
+	png := append([]byte("\x89PNG\r\n\x1a\n"), 0, 1, 2, 255, 254)
+	pdf := []byte("%PDF-1.4\n\x00\xff binaire")
+	files := []part{{"capture.png", png}, {"erreur.txt", []byte("boom\n")}, {"cahier.pdf", pdf}}
+	rec := postMultipart(h, "/projets/1/tickets", okForm, files)
+	if rec.Code != 303 || rec.Header().Get("Location") != "/tickets/1" || !slices.Contains(fe.got(), "Wake") {
+		t.Fatal(rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	dir := filepath.Join(data, "pieces", "1", "utilisateur")
+	for _, f := range files {
+		got, err := os.ReadFile(filepath.Join(dir, f.name))
+		if err != nil || !bytes.Equal(got, f.data) {
+			t.Errorf("%s : %v", f.name, err)
+		}
+		if fi, _ := os.Stat(filepath.Join(dir, f.name)); fi.Mode().Perm() != 0o444 {
+			t.Errorf("%s : droits %v", f.name, fi.Mode())
+		}
+	}
+	// La fiche liste les pièces et chacune s'ouvre, dans un bac à sable.
+	page := do(h, "GET", "/tickets/1", nil).Body.String()
+	for _, f := range files {
+		if !strings.Contains(page, `href="/tickets/1/jointes/`+f.name+`"`) {
+			t.Errorf("lien de %s absent", f.name)
+		}
+	}
+	if !strings.Contains(page, "Pièces jointes par l'utilisateur") {
+		t.Fatal("bloc absent")
+	}
+}
+
+func TestCreateTicketExactly50MB(t *testing.T) {
+	h, s, _, data := app(t)
+	s.CreateProject("boutique", "u", "main")
+	big := bytes.Repeat([]byte("a"), 50<<20)
+	if rec := postMultipart(h, "/projets/1/tickets", okForm, []part{{"gros.log", big}}); rec.Code != 303 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	if fi, err := os.Stat(filepath.Join(data, "pieces", "1", "utilisateur", "gros.log")); err != nil || fi.Size() != 50<<20 {
+		t.Fatal(err)
+	}
+}
+
+func TestCreateTicketRefusals(t *testing.T) {
+	small := func(n string) part { return part{n, []byte("x")} }
+	var eleven []part
+	for i := 0; i < 11; i++ {
+		eleven = append(eleven, small(fmt.Sprintf("f%d.png", i)))
+	}
+	cases := []struct {
+		name   string
+		fields url.Values
+		files  []part
+		want   string
+	}{
+		{"onze", okForm, eleven, "10 fichiers"},
+		{"trop gros", okForm, []part{{"gros.log", bytes.Repeat([]byte("a"), 50<<20+1)}}, "50 Mo"},
+		{"zip", okForm, []part{small("x.zip")}, "Types acceptés"},
+		{"doublon", okForm, []part{small("a.png"), small("a.png")}, "Deux fichiers"},
+		{"titre vide", url.Values{"kind": {"bug"}, "title": {" "}, "description": {"d"}}, []part{small("a.png")}, "obligatoire"},
+	}
+	for _, c := range cases {
+		h, s, fe, data := app(t)
+		s.CreateProject("boutique", "u", "main")
+		rec := postMultipart(h, "/projets/1/tickets", c.fields, c.files)
+		body := rec.Body.String()
+		if rec.Code != 422 {
+			t.Errorf("%s : %d", c.name, rec.Code)
+			continue
+		}
+		i := strings.Index(body, "<dialog")
+		j := strings.Index(body, "</dialog>")
+		if i < 0 || j < i || !strings.Contains(body[i:j], c.want) || !strings.Contains(body[i:j], `role="alert"`) ||
+			!strings.Contains(body[i:j], "Choisis de nouveau les fichiers") || !strings.Contains(body[i:strings.Index(body[i:], ">")+i], "data-open") {
+			t.Errorf("%s : message absent de la modale ouverte", c.name)
+		}
+		if f := c.fields.Get("description"); !strings.Contains(body[i:j], f) || !strings.Contains(body[i:j], strings.TrimSpace(c.fields.Get("title"))) {
+			t.Errorf("%s : saisie perdue", c.name)
+		}
+		if ts, _ := s.TicketsByProject(1); len(ts) != 0 {
+			t.Errorf("%s : ticket créé", c.name)
+		}
+		if left, _ := filepath.Glob(filepath.Join(data, "pieces", "*")); len(left) != 0 {
+			t.Errorf("%s : fichiers conservés : %v", c.name, left)
+		}
+		if slices.Contains(fe.got(), "Wake") {
+			t.Errorf("%s : Wake", c.name)
+		}
+	}
+}
+
+func TestCreateTicketWithoutAttachments(t *testing.T) {
+	h, s, _, data := app(t)
+	s.CreateProject("boutique", "u", "main")
+	// Multipart sans fichier choisi : le navigateur envoie une partie vide.
+	rec := postMultipart(h, "/projets/1/tickets", okForm, []part{{"", nil}})
+	if rec.Code != 303 || rec.Header().Get("Location") != "/tickets/1" {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(data, "pieces", "1", "utilisateur")); err == nil {
+		t.Fatal("dossier créé sans pièce")
+	}
+	if page := do(h, "GET", "/tickets/1", nil).Body.String(); strings.Contains(page, "Pièces jointes par l'utilisateur") {
+		t.Fatal("bloc affiché sans pièce")
+	}
+}
+
+func TestDangerousNameStaysInside(t *testing.T) {
+	h, s, _, data := app(t)
+	s.CreateProject("boutique", "u", "main")
+	if rec := postMultipart(h, "/projets/1/tickets", okForm, []part{{"../../x.png", []byte("x")}}); rec.Code != 303 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(data, "pieces", "1", "utilisateur", "x.png")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(data, "x.png")); err == nil {
+		t.Fatal("écrit hors du dossier")
+	}
+	if _, err := os.Stat(filepath.Join(data, "pieces", "x.png")); err == nil {
+		t.Fatal("écrit hors du dossier")
+	}
+}
+
+func TestKanbanModalMarkup(t *testing.T) {
+	h, s, _, _ := app(t)
+	s.CreateProject("boutique", "u", "main")
+	body := do(h, "GET", "/projets/1", nil).Body.String()
+	for _, want := range []string{`id="nouveau-ticket-ouvrir"`, `<dialog id="nouveau-ticket"`, `enctype="multipart/form-data"`, `type="file" name="pieces" multiple`,
+		"10 fichiers", "50 Mo", "png", "pdf", `data-max-files="10"`, `data-max-size="52428800"`, "Créer le ticket", "Annuler", "Fermer", "autofocus"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("%q absent", want)
+		}
+	}
+	if strings.Contains(body, `<details id="nouveau-ticket"`) {
+		t.Fatal("ancien bloc dépliable")
+	}
+	if strings.Contains(body[strings.Index(body, "<dialog"):], "data-open") && !strings.Contains(body, `<dialog id="nouveau-ticket" aria-labelledby="nouveau-ticket-titre">`) {
+		t.Fatal("modale ouverte sans erreur")
+	}
+}
+
+func TestUserPiecesServedAndSeparated(t *testing.T) {
+	h, s, _, data := app(t)
+	tk := sheet(t, s)
+	root := filepath.Join(data, "pieces", "1")
+	os.MkdirAll(filepath.Join(root, "utilisateur"), 0o755)
+	os.WriteFile(filepath.Join(root, "utilisateur", "p.html"), []byte("<script>alert(1)</script>"), 0o444)
+	os.WriteFile(filepath.Join(root, "utilisateur", "x.png"), []byte("png"), 0o444)
+	os.WriteFile(filepath.Join(root, "utilisateur", "maquette.html"), []byte("utilisateur"), 0o444)
+	os.WriteFile(filepath.Join(root, "maquette.html"), []byte("agent"), 0o644)
+	os.Symlink("/etc/passwd", filepath.Join(root, "utilisateur", "lien.txt"))
+	s.PutSection(tk.ID, "design", "d")
+	s.PutSection(tk.ID, "recette", "r")
+
+	rec := do(h, "GET", "/tickets/1/jointes/p.html", nil)
+	if rec.Code != 200 || rec.Header().Get("Content-Security-Policy") != "sandbox" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal(rec.Code, rec.Header())
+	}
+	for _, p := range []string{"/tickets/1/jointes/lien.txt", "/tickets/1/jointes/..%2Fmaquette.html", "/tickets/1/jointes/absent.txt", "/tickets/1/jointes/utilisateur"} {
+		if rec := do(h, "GET", p, nil); rec.Code != 404 {
+			t.Errorf("%s : %d", p, rec.Code)
+		}
+	}
+	// Le fichier de l'agent reste servi par l'ancienne route, sans être celui de l'utilisateur.
+	if rec := do(h, "GET", "/tickets/1/pieces/maquette.html", nil); rec.Body.String() != "agent" {
+		t.Fatal(rec.Body.String())
+	}
+	if rec := do(h, "GET", "/tickets/1/pieces/p.html", nil); rec.Code != 404 {
+		t.Fatal("pièce de l'utilisateur servie comme pièce d'agent")
+	}
+	design := do(h, "GET", "/tickets/1?partie=design", nil).Body.String()
+	if !strings.Contains(design, "/pieces/maquette.html") || strings.Contains(design, "/pieces/p.html") || strings.Contains(design, "/pieces/x.png") {
+		t.Error("onglet Design")
+	}
+	recette := do(h, "GET", "/tickets/1?partie=recette", nil).Body.String()
+	if strings.Contains(recette, "/pieces/x.png") || strings.Contains(recette, `jointes/x.png"`) && strings.Contains(recette, "Captures") {
+		t.Error("onglet Recette")
+	}
+	if !strings.Contains(recette, "/jointes/x.png") {
+		t.Error("liste des pièces de l'utilisateur absente de la fiche")
+	}
+}
+
+func TestAttachmentsCountOnceAndNameNothing(t *testing.T) {
+	sink := &memSink{}
+	h, s, _ := usageApp(t, sink)
+	s.CreateProject("boutique", "u", "main")
+	rec := postMultipart(h, "/projets/1/tickets", okForm, []part{{"secret-client.png", []byte("x")}, {"notes.txt", []byte("y")}}, nav)
+	if rec.Code != 303 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	rows := sink.all()
+	if len(rows) != 1 || rows[0].Action != store.ActCreerTicket || rows[0].TicketID != 1 {
+		t.Fatalf("%+v", rows)
+	}
+	if strings.Contains(fmt.Sprintf("%+v", rows), "secret-client") {
+		t.Fatal("nom de pièce dans l'usage")
+	}
+	// Un refus est aussi compté une seule fois, sans nom de fichier.
+	postMultipart(h, "/projets/1/tickets", okForm, []part{{"secret.zip", []byte("x")}}, nav)
+	if rows := sink.all(); len(rows) != 2 || rows[1].Result != store.UsageRefusee || strings.Contains(fmt.Sprintf("%+v", rows), "secret") {
+		t.Fatalf("%+v", rows)
+	}
+}

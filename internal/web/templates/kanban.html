@@ -5,6 +5,7 @@
     <h1>{{.Project.Name}}{{if .Project.NoCI}} <span class="badge warn" title="Les tickets de ce projet sont fusionnés sans contrôle de CI.">sans CI</span>{{end}}</h1>
   </div>
   <span class="grow"></span>
+  <button id="nouveau-ticket-ouvrir" type="button" aria-haspopup="dialog">Nouveau ticket</button>
   <form class="inline" method="post" action="/projets/{{.Project.ID}}/fusion">
     <label title="Comment Newton fusionne les PR de ce projet.">Fusion
       <select name="methode">
@@ -54,15 +55,19 @@
   {{if .WeightsNote}}<p class="msg ok" role="status">{{.WeightsNote}}</p>{{end}}
 </details>
 {{end}}
-<details id="nouveau-ticket"{{if or .Form.Title .Form.Description}} open{{end}}>
-  <summary>Nouveau ticket</summary>
-  <form method="post" action="/projets/{{.Project.ID}}/tickets">
+<dialog id="nouveau-ticket" aria-labelledby="nouveau-ticket-titre"{{if .Form.Error}} data-open{{end}}>
+  <div class="modal-h"><h2 id="nouveau-ticket-titre">Nouveau ticket</h2><button class="quiet" type="button" data-modal-close autofocus>✕ Fermer</button></div>
+  <form method="post" action="/projets/{{.Project.ID}}/tickets" enctype="multipart/form-data">
+    {{if .Form.Error}}<p class="msg error" role="alert">{{.Form.Error}}</p>{{end}}
     <label>Type <select name="kind"><option value="feature">Feature</option><option value="bug"{{if eq .Form.Kind "bug"}} selected{{end}}>Bug</option></select></label>
     <label>Titre <input name="title" required maxlength="200" value="{{.Form.Title}}"></label>
     <label>Description <textarea name="description" rows="5" maxlength="20000">{{.Form.Description}}</textarea></label>
-    <button>Créer le ticket</button>
+    <label>Pièces jointes <input type="file" name="pieces" multiple accept="{{.AttachAccept}}" data-max-files="{{.MaxFiles}}" data-max-size="{{.MaxSize}}" data-ext="{{.AttachExt}}"></label>
+    <p class="muted limits">{{.AttachLimits}}</p>
+    <ul class="files" id="pieces-choisies" aria-live="polite"></ul>
+    <div class="actions"><button type="submit">Créer le ticket</button><button class="quiet" type="button" data-modal-close>Annuler</button></div>
   </form>
-</details>
+</dialog>
 {{if not .Total}}<p class="muted">Aucun ticket. Crée le premier : il partira tout seul.</p>{{end}}
 <div class="board">
   {{range .Columns}}

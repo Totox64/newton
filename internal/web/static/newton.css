@@ -340,3 +340,18 @@ td.points { color: var(--warn); }
 .badge.t-info{color:var(--accent);background:var(--accent-bg)}
 .empty h2{margin:0 0 .4rem}
 .notes{margin-top:1rem}
+
+/* Modale « Nouveau ticket » */
+dialog{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:12px;width:100%;max-width:38rem;max-height:92vh;overflow:auto;padding:1.25rem 1.5rem;box-shadow:0 12px 40px rgba(0,0,0,.35)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+.modal-h{display:flex;align-items:center;gap:1rem}
+.modal-h h2{margin:0;flex:1;font-size:1.15rem}
+dialog form{max-width:none;margin:.75rem 0 0}
+.limits{font-size:.82rem;margin:0}
+.files{list-style:none;margin:0;padding:0;display:grid;gap:.35rem}
+.files li{display:flex;align-items:center;gap:.6rem;padding:.35rem .6rem;border:1px solid var(--line);border-radius:6px;background:var(--sunk);overflow-wrap:anywhere}
+.files .n{flex:1}
+.files .sz{color:var(--muted);font-size:.85rem;white-space:nowrap}
+dialog .actions{display:flex;gap:.6rem;align-items:center}
+.pj{margin:.5rem 0}
+.pj a{margin-right:1rem}

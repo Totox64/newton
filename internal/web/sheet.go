@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"newton/internal/engine"
 	"newton/internal/forge"
 	"newton/internal/store"
 	"newton/internal/workflow"
@@ -44,6 +45,7 @@ type ticketData struct {
 	Part        string   // partie affichée, vide au Backlog
 	Content     string   // son contenu, en Markdown
 	Working     string   // l'agent qui y travaille, s'il y en a un
+	UserFiles   []string // pièces jointes par l'utilisateur à la création
 	Files       []string // pièces qui ne sont pas des images (maquettes), montrées avec le design
 	Shots       []string // images des pièces (captures), montrées avec la recette
 	Verdict     string
@@ -203,6 +205,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	if part != "" && part == working {
 		data.Working = agentName(t.Agent)
 	}
+	data.UserFiles = engine.ListUserPieces(s.userPiecesDir(t.ID))
 	files, shots := s.pieces(t.ID)
 	switch part {
 	case "design":
@@ -249,17 +252,40 @@ func safePiece(name string) bool {
 	return name != "" && name == filepath.Base(name) && !strings.HasPrefix(name, ".") && !strings.ContainsAny(name, `/\`)
 }
 
-// piece sert une pièce jointe du ticket. Elle est écrite par un agent : elle est donc servie
-// dans un bac à sable, sans pouvoir exécuter de script ni agir sur Newton.
+// userPiecesDir est le dossier des pièces jointes par l'utilisateur à un ticket.
+func (s *server) userPiecesDir(id int64) string {
+	return filepath.Join(s.d.Engine.PiecesDir(id), engine.UserPiecesSub)
+}
+
+// piece sert une pièce du ticket écrite par un agent.
 func (s *server) piece(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.loadTicket(r)
-	name := r.PathValue("fichier")
-	if !ok || !safePiece(name) {
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	// Sans suivre de lien : un agent ne doit pas pouvoir faire servir un fichier situé ailleurs.
-	f, err := os.OpenFile(filepath.Join(s.d.Engine.PiecesDir(t.ID), name), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	servePiece(w, r, s.d.Engine.PiecesDir(t.ID))
+}
+
+// userPiece sert une pièce jointe par l'utilisateur à la création du ticket.
+func (s *server) userPiece(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.loadTicket(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	servePiece(w, r, s.userPiecesDir(t.ID))
+}
+
+// servePiece sert un fichier de dir dans un bac à sable, sans pouvoir exécuter de script ni agir sur Newton.
+func servePiece(w http.ResponseWriter, r *http.Request, dir string) {
+	name := r.PathValue("fichier")
+	if !safePiece(name) {
+		http.NotFound(w, r)
+		return
+	}
+	// Sans suivre de lien : un fichier ne doit pas pouvoir en faire servir un autre situé ailleurs.
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		http.NotFound(w, r)
 		return
