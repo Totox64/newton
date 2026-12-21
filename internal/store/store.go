@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -24,7 +25,12 @@ var (
 var schema string
 
 // Store donne accès à la base.
-type Store struct{ db *sql.DB }
+type Store struct {
+	db *sql.DB
+	// usageMu et usageChanges : les écritures des données d'usage ne comptent pas dans Changes (voir usage.go).
+	usageMu      sync.Mutex
+	usageChanges int64
+}
 
 // Open ouvre la base, la crée au besoin (lisible par l'utilisateur seul) et applique les migrations manquantes.
 func Open(path string) (*Store, error) {
@@ -55,10 +61,14 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // Changes renvoie le nombre de lignes modifiées depuis l'ouverture de la base.
 // Il augmente à chaque écriture : les pages s'en servent pour savoir qu'il y a du nouveau.
+// Les écritures des données d'usage n'y comptent pas : chaque page ouverte en ajoute une, et toutes les pages
+// ouvertes se rechargeraient à chaque fois.
 func (s *Store) Changes() (int64, error) {
+	s.usageMu.Lock()
+	defer s.usageMu.Unlock()
 	var n int64
 	err := s.db.QueryRow(`SELECT total_changes()`).Scan(&n)
-	return n, err
+	return n - s.usageChanges, err
 }
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
