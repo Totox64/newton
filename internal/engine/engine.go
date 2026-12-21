@@ -402,6 +402,8 @@ func (e *Engine) Recover() error {
 	// Le groupe de l'instance est arrêté d'abord, avec tout ce que les exécutions précédentes y ont laissé,
 	// puis recréé avec la part enregistrée.
 	e.d.Quota.Reset()
+	// Puis les groupes des instances disparues sans arrêt propre (instances de test tuées).
+	e.d.Quota.Sweep()
 	defer e.applyShare()
 	if e.ownRunDir {
 		cleanRunDirs(e.runBase, e.d.RunDir)

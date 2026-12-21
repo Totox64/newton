@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"net"
@@ -245,5 +246,59 @@ func TestRealCapFailedStartLeavesNoGroup(t *testing.T) {
 	}
 	if sliceActive(t, sliceOf(data)) {
 		t.Fatalf("le groupe %s reste après l'échec du démarrage", sliceOf(data))
+	}
+}
+
+// Le groupe d'une instance de test tuée net (SIGKILL) est retiré au démarrage d'une autre instance, même sur un
+// autre dossier de données. Ports 20002 et 20003.
+func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
+	requireRealCap(t)
+	cmd := exec.Command(buildNewton(t), "serve", "--test", "--addr", "127.0.0.1:20002")
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill() })
+	dataCh := make(chan string, 1)
+	go func() {
+		sc := bufio.NewScanner(stderr)
+		for sc.Scan() {
+			if rest, ok := strings.CutPrefix(sc.Text(), "Instance de test : données dans "); ok {
+				dataCh <- strings.SplitN(rest, ",", 2)[0]
+			}
+		}
+	}()
+	var data string
+	select {
+	case data = <-dataCh:
+	case <-time.After(20 * time.Second):
+		t.Fatal("l'instance de test ne dit pas son dossier de données")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if r, err := http.Get("http://127.0.0.1:20002/healthz"); err == nil {
+			r.Body.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("l'instance de test ne répond pas")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	slice := sliceOf(data)
+	if !sliceActive(t, slice) {
+		t.Fatalf("le groupe %s devrait exister", slice)
+	}
+	cmd.Process.Kill()
+	cmd.Wait()
+	_, stop := start(t, config.Config{Test: true, TempData: true, DataDir: t.TempDir(), Addr: "127.0.0.1:20003", ClaudeBin: buildFake(t)})
+	stop()
+	if sliceActive(t, slice) {
+		systemctl := exec.Command("systemctl", "--user", "stop", slice)
+		systemctl.Run()
+		t.Fatalf("le groupe %s de l'instance tuée reste", slice)
 	}
 }
