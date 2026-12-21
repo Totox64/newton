@@ -27,6 +27,8 @@ const (
 var (
 	// ErrNotWaiting : le ticket n'est pas dans l'état qui permet l'action demandée.
 	ErrNotWaiting = errors.New("le ticket n'est pas en attente de cette action")
+	// ErrProposal refuse la pause et l'annulation d'une proposition.
+	ErrProposal = errors.New("une proposition se valide ou se rejette avec un motif")
 	// ErrBadPart : la partie de fiche désignée ne peut pas être modifiée ici.
 	ErrBadPart = errors.New("partie de fiche invalide pour cette action")
 	// ErrBadOutcome : le résultat rendu par l'agent n'est pas utilisable.
