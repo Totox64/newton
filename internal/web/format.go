@@ -33,6 +33,7 @@ var funcs = template.FuncMap{
 	"agentDe":      agentDe,
 	"articleLe":    articleLe,
 	"when":         when,
+	"day":          day,
 }
 
 var runLabels = map[string]string{

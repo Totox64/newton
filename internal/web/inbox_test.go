@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"newton/internal/store"
 )
@@ -225,5 +226,56 @@ func TestNoCommitOffersSendBack(t *testing.T) {
 	sheet = main(t, do(h, "GET", "/tickets/"+itoa(other.ID), nil).Body.String())
 	if strings.Contains(sheet, renvoi(other.ID)) {
 		t.Fatal("renvoi proposé sur la fiche d'un autre arrêt")
+	}
+}
+
+// day donne le jour AAAA-MM-JJ décalé de n jours par rapport à aujourd'hui.
+func day(n int) string { return time.Now().AddDate(0, 0, n).Format("2006-01-02") }
+
+func frDay(n int) string { return time.Now().AddDate(0, 0, n).Format("02/01/2006") }
+
+func TestInboxAlertsExpiry(t *testing.T) {
+	h, s, _, _ := app(t)
+	s.AddSubscription("stable", "t1", day(300))
+	s.AddSubscription("perso", "t2", day(5))
+	// Aucune tâche : le bloc d'alertes est quand même là, pour le deuxième abonnement.
+	body := main(t, do(h, "GET", "/a-traiter", nil).Body.String())
+	for _, want := range []string{`class="alerts"`, "perso", frDay(5), "dans 5 jours", `href="/reglages"`, "Remplacer le token"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("manque %q dans %s", want, body)
+		}
+	}
+	if strings.Contains(body, "stable") {
+		t.Error("abonnement sans échéance proche signalé")
+	}
+	// Avec des tâches : le bloc est aussi au-dessus de la liste.
+	four(t, s)
+	body = main(t, do(h, "GET", "/a-traiter", nil).Body.String())
+	if !strings.Contains(body, `class="alerts"`) || strings.Index(body, `class="alerts"`) > strings.Index(body, `class="inbox"`) {
+		t.Error("alertes absentes ou sous la liste")
+	}
+	// La barre du haut prévient sur toutes les pages.
+	if b := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(b, "perso expire bientôt") {
+		t.Error("pastille de la barre")
+	}
+}
+
+func TestInboxExpiredReplacesWarning(t *testing.T) {
+	h, s, _, _ := app(t)
+	s.AddSubscription("ancien", "t", day(-2))
+	body := main(t, do(h, "GET", "/a-traiter", nil).Body.String())
+	if !strings.Contains(body, "expiré") || !strings.Contains(body, frDay(-2)) || strings.Contains(body, "expire le") {
+		t.Fatal(body)
+	}
+	if b := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(b, "ancien expiré") {
+		t.Error("pastille de la barre")
+	}
+}
+
+func TestInboxNoAlertFarFromExpiry(t *testing.T) {
+	h, s, _, _ := app(t)
+	s.AddSubscription("a", "t", day(30))
+	if body := main(t, do(h, "GET", "/a-traiter", nil).Body.String()); strings.Contains(body, `class="alerts"`) {
+		t.Fatal(body)
 	}
 }

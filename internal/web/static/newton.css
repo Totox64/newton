@@ -199,3 +199,16 @@ form.inline select { width: auto; }
 
 .bar .update { font-size: .85rem; font-weight: 600; color: var(--warn, #b45309); text-decoration: none; white-space: nowrap; margin-right: .75rem; }
 .bar .update:hover { text-decoration: underline; }
+
+/* Expiration du token d'un abonnement */
+.alerts { display: grid; gap: .5rem; margin: 0 0 1.25rem; padding: 0; list-style: none; }
+.alerts li { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; }
+.alerts li.expired { border-color: var(--error); color: var(--error); background: var(--error-bg); }
+.alerts a { font-weight: 600; margin-left: auto; }
+.bar .sub.expiry { color: var(--warn); font-weight: 600; }
+.bar .sub.expiry .dot { background: var(--warn); }
+.bar .sub.expired { color: var(--error); font-weight: 600; }
+.bar .sub.expired .dot { background: var(--error); }
+tr.soon td:first-child, tr.gone td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+tr.gone td:first-child { box-shadow: inset 3px 0 0 var(--error); }
+.badge.err { color: var(--error); background: var(--error-bg); }

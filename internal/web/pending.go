@@ -19,8 +19,8 @@ type chrome struct {
 	Keep         bool   // la page porte un message ou une saisie à garder : la mise à jour n'y touche pas
 	Sub          subView
 	Alerts       []subAlert // abonnements dont le token expire bientôt ou a expiré
-	Test         bool   // instance de test
-	Newer        string // commit plus récent sur main, "" si à jour
+	Test         bool       // instance de test
+	Newer        string     // commit plus récent sur main, "" si à jour
 }
 
 // subView est l'état de l'abonnement montré dans la barre.
