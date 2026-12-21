@@ -161,6 +161,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /tickets/{id}/autonome", s.track(fixedAction(store.ActReglerAutonomeTicket), store.ScreenFiche, s.ticketAutonomous))
 	mux.HandleFunc("POST /tickets/{id}/premier", s.track(fixedAction(store.ActPasserPremier), store.ScreenFiche, s.moveFirst))
 	mux.HandleFunc("POST /tickets/{id}/annuler", s.track(fixedAction(store.ActAnnuler), store.ScreenFiche, s.cancel))
+	mux.HandleFunc("POST /usage", s.usageBeacon)
 	mux.HandleFunc("GET /reglages", s.settings)
 	mux.HandleFunc("POST /reglages/part-machine", s.track(fixedAction(store.ActReglerPartMachine), store.ScreenReglages, s.setMachineShare))
 	mux.HandleFunc("POST /reglages/abonnements", s.track(fixedAction(store.ActAjouterAbonnement), store.ScreenReglages, s.addSubscription))

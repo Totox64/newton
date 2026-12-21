@@ -187,6 +187,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		part = defaultPart(t)
 	}
 	data.Part = part
+	data.usage(store.ScreenFiche, part, t.ProjectID, t.ID)
 	data.Path = ticketPath(t.ID)
 	if part != "" {
 		data.Path += "?partie=" + part
@@ -361,6 +362,7 @@ func (s *server) journal(w http.ResponseWriter, r *http.Request) {
 	}
 	data := journalData{chrome: frame, Ticket: t}
 	data.Path = ticketPath(t.ID) + "/journal"
+	data.usage(store.ScreenJournal, "", t.ProjectID, t.ID)
 	data.Project, _ = st.Project(t.ProjectID)
 	data.RunTable = runRows(runs, names)
 	agentOf := map[int64]string{}

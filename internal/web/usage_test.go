@@ -264,3 +264,142 @@ func TestNoTypedTextReachesUsage(t *testing.T) {
 		}
 	}
 }
+
+func bodyOf(h http.Handler, path string) string { return doAs(h, "GET", path, nil, nav).Body.String() }
+
+func TestPagesDescribeThemselves(t *testing.T) {
+	sink := &memSink{}
+	h, s, _ := usageApp(t, sink)
+	p, tk, _ := seed(t, s)
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.State = "validation"; x.Step = "specification" })
+	tid, pid := fmt.Sprint(tk.ID), fmt.Sprint(p.ID)
+	cases := []struct {
+		path string
+		want []string
+		not  []string
+	}{
+		{"/projets", []string{`data-ecran="projets"`}, []string{"data-projet=", "data-ticket=", "data-partie="}},
+		{"/projets/" + pid, []string{`data-ecran="kanban"`, `data-projet="` + pid + `"`}, []string{"data-ticket="}},
+		{"/tickets/" + tid + "?partie=architecture", []string{`data-ecran="fiche"`, `data-partie="architecture"`, `data-projet="` + pid + `"`, `data-ticket="` + tid + `"`}, nil},
+		{"/tickets/" + tid + "?partie=nimporte", []string{`data-ecran="fiche"`}, []string{`data-partie="nimporte"`}},
+		{"/tickets/" + tid + "/journal", []string{`data-ecran="journal"`, `data-projet="` + pid + `"`, `data-ticket="` + tid + `"`}, []string{"data-partie="}},
+		{"/a-traiter?ticket=" + tid, []string{`data-ecran="a_traiter"`, `data-projet="` + pid + `"`, `data-ticket="` + tid + `"`}, nil},
+		{"/reglages", []string{`data-ecran="reglages"`}, []string{"data-projet=", "data-ticket="}},
+	}
+	for _, c := range cases {
+		body := bodyOf(h, c.path)
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s : %s absent", c.path, w)
+			}
+		}
+		for _, n := range c.not {
+			if strings.Contains(body, n) {
+				t.Errorf("%s : %s présent", c.path, n)
+			}
+		}
+	}
+	// « À traiter » sans rien à traiter : l'écran seul.
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.State = "idle"; x.Step = "backlog" })
+	if body := bodyOf(h, "/a-traiter"); !strings.Contains(body, `data-ecran="a_traiter"`) || strings.Contains(body, "data-ticket=") {
+		t.Error("à traiter vide")
+	}
+	if len(sink.all()) != 0 {
+		t.Fatal("un affichage ne doit rien enregistrer côté serveur")
+	}
+}
+
+func TestPieceAndPRLinksAreMarked(t *testing.T) {
+	h, s, fe := usageApp(t, &memSink{})
+	_, tk, _ := seed(t, s)
+	dir := fe.PiecesDir(tk.ID)
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "capture.png"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("x"), 0o644)
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.PRNumber = 7; x.PRURL = "https://github.com/x/y/pull/7" })
+	body := bodyOf(h, fmt.Sprintf("/tickets/%d?partie=design", tk.ID)) + bodyOf(h, fmt.Sprintf("/tickets/%d?partie=recette", tk.ID))
+	if n := strings.Count(body, `data-usage="ouvrir_piece"`); n != 2 {
+		t.Fatal("pièces marquées :", n)
+	}
+	if !strings.Contains(body, `data-usage="ouvrir_pr"`) {
+		t.Fatal("PR non marquée")
+	}
+}
+
+func beacon(h http.Handler, form url.Values, hdr map[string]string) *httptest.ResponseRecorder {
+	return doAs(h, "POST", "/usage", form, hdr)
+}
+
+var same = map[string]string{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "no-cors"}
+
+func TestBeacon(t *testing.T) {
+	sink := &memSink{}
+	h, s, _ := usageApp(t, sink)
+	p, tk, _ := seed(t, s)
+	good := url.Values{"a": {"ouvrir_ecran"}, "u": {"0123456789abcdef.1.1.fiche"}, "part": {"revue"}, "project": {fmt.Sprint(p.ID)}, "ticket": {fmt.Sprint(tk.ID)}}
+	if rec := beacon(h, good, same); rec.Code != 204 {
+		t.Fatal(rec.Code)
+	}
+	rows := sink.all()
+	if len(rows) != 1 {
+		t.Fatalf("%+v", rows)
+	}
+	r := rows[0]
+	if r.Action != "ouvrir_ecran" || r.Screen != "fiche" || r.Part != "revue" || r.ProjectID != p.ID || r.TicketID != tk.ID ||
+		r.Journey != "0123456789abcdef" || r.Rank != 1 || r.Clicks != 1 || r.Result != store.UsageAcceptee {
+		t.Fatalf("%+v", r)
+	}
+	with := func(k, v string) url.Values {
+		f := url.Values{}
+		for kk, vv := range good {
+			f[kk] = vv
+		}
+		f.Set(k, v)
+		return f
+	}
+	for name, form := range map[string]url.Values{
+		"action métier":   with("a", "valider"),
+		"action inconnue": with("a", "texte libre saisi"),
+		"écran libre":     with("u", "0123456789abcdef.1.1.mon-ecran"),
+		"parcours libre":  with("u", "mon texte"),
+		"partie libre":    with("part", "mon texte"),
+		"projet libre":    with("project", "1; DROP"),
+		"ticket libre":    with("ticket", "abc"),
+	} {
+		if rec := beacon(h, form, same); rec.Code != 204 {
+			t.Errorf("%s : %d", name, rec.Code)
+		}
+	}
+	if len(sink.all()) != 1 {
+		t.Fatalf("balises invalides enregistrées : %+v", sink.all()[1:])
+	}
+	// Sans navigateur (pas de Sec-Fetch-Site) ou depuis un autre site : rien.
+	beacon(h, good, nil)
+	beacon(h, good, map[string]string{"Sec-Fetch-Site": "cross-site"})
+	if len(sink.all()) != 1 {
+		t.Fatal("balise sans navigateur enregistrée")
+	}
+	for _, a := range []string{"ouvrir_piece", "ouvrir_pr"} {
+		beacon(h, with("a", a), same)
+	}
+	if len(sink.all()) != 3 {
+		t.Fatal(len(sink.all()))
+	}
+}
+
+func TestNonActionRequestsLeaveNothing(t *testing.T) {
+	sink := &memSink{}
+	h, s, _ := usageApp(t, sink)
+	_, tk, _ := seed(t, s)
+	curl := map[string]string{"User-Agent": "curl/8"}
+	for _, path := range []string{"/healthz", "/version", "/static/newton.css", fmt.Sprintf("/tickets/%d/etat", tk.ID), "/projets", "/a-traiter", "/reglages",
+		fmt.Sprintf("/tickets/%d", tk.ID), "/", "/inconnu"} {
+		doAs(h, "GET", path, nil, curl)
+		doAs(h, "GET", path, nil, map[string]string{"Sec-Fetch-Mode": "cors"}) // fetch de la mise à jour en direct
+	}
+	doAs(h, "POST", fmt.Sprintf("/tickets/%d/valider", tk.ID), nil, curl)
+	doAs(h, "POST", "/inconnu", nil, nav)
+	if len(sink.all()) != 0 {
+		t.Fatalf("%+v", sink.all())
+	}
+}

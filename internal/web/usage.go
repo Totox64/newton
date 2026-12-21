@@ -116,3 +116,42 @@ func (s *server) recordUsage(u store.Usage) {
 	}()
 	s.d.Usage.Record(u)
 }
+
+// openings sont les actions que la page signale elle-même : une ouverture ne change rien côté serveur.
+var openings = map[string]bool{store.ActOuvrirEcran: true, store.ActOuvrirPiece: true, store.ActOuvrirPR: true}
+
+var idRe = regexp.MustCompile(`^[0-9]{1,15}$`)
+
+// maxBeacon est la taille maximale du corps d'une balise : quelques champs courts.
+const maxBeacon = 1024
+
+// usageBeacon reçoit la balise qu'envoie newton.js à l'ouverture d'un écran, d'une pièce ou d'une PR.
+// Seules sont lues des valeurs de listes fermées et des nombres ; une balise qui sort de ces règles est ignorée.
+// Seul un navigateur envoie « Sec-Fetch-Site » : un appel de curl, d'un script ou d'un agent ne laisse rien.
+// La réponse est toujours vide (204) : la page n'attend rien.
+func (s *server) usageBeacon(w http.ResponseWriter, r *http.Request) {
+	defer w.WriteHeader(http.StatusNoContent)
+	if s.d.Usage == nil || r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBeacon)
+	if r.ParseForm() != nil {
+		return
+	}
+	action := r.PostForm.Get("a")
+	c := parseClient(r.PostForm.Get("u"))
+	part := r.PostForm.Get("part")
+	if !openings[action] || !c.known || (part != "" && !usageParts[part]) {
+		return
+	}
+	u := store.Usage{Action: action, Screen: c.screen, Part: part, Result: store.UsageAcceptee, Journey: c.journey, Rank: c.rank, Clicks: c.clicks}
+	for field, dst := range map[string]*int64{"project": &u.ProjectID, "ticket": &u.TicketID} {
+		if v := r.PostForm.Get(field); v != "" {
+			if !idRe.MatchString(v) {
+				return
+			}
+			*dst, _ = strconv.ParseInt(v, 10, 64)
+		}
+	}
+	s.recordUsage(u)
+}
