@@ -302,7 +302,8 @@ func TestMesuresTechniqueOrderAndPages(t *testing.T) {
 var allActions = []string{store.ActOuvrirEcran, store.ActOuvrirPiece, store.ActOuvrirPR, store.ActCreerProjet, store.ActCreerTicket, store.ActRepondre,
 	store.ActValider, store.ActDemanderModification, store.ActRenvoyer, store.ActRelancer, store.ActAutoriserCI, store.ActMettreEnPause,
 	store.ActReprendre, store.ActReglerAutonomeTicket, store.ActPasserPremier, store.ActAnnuler, store.ActReglerAutonomeProjet, store.ActReglerFusion,
-	store.ActRefaireFicheLancement, store.ActReglerPoids, store.ActReglerPartMachine, store.ActAjouterAbonnement, store.ActTesterAbonnement, store.ActRemplacerToken}
+	store.ActRefaireFicheLancement, store.ActReglerPoids, store.ActReglerPartMachine, store.ActAjouterAbonnement, store.ActTesterAbonnement, store.ActRemplacerToken,
+	store.ActValiderProposition, store.ActRejeterProposition}
 
 var allScreens = []string{store.ScreenATraiter, store.ScreenProjets, store.ScreenKanban, store.ScreenFiche, store.ScreenJournal, store.ScreenReglages, store.ScreenMesures}
 

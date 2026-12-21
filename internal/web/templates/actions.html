@@ -1,6 +1,30 @@
 {{/* Blocs d'action d'un ticket, partagés par « À traiter » et la fiche. Donnée : actionView. */}}
 {{define "retour"}}{{if .Retour}}<input type="hidden" name="retour" value="{{.Retour}}">{{end}}{{end}}
 
+{{define "origine"}}{{if or .Audit .Pass}}<p class="origin">Origine : <b>audit {{.Audit}}</b> · passe <b>{{.Pass}}</b></p>{{end}}{{end}}
+
+{{/* Les deux décisions d'une proposition : « Valider » et « Rejeter » ont la même forme, seule la couleur change. */}}
+{{define "action-proposition"}}
+<section class="callout proposition">
+  <h2>À toi : cette proposition attend ta décision</h2>
+  <p class="muted">Valider l'envoie au Backlog, en dernier. Rejeter l'archive avec ton motif : elle est gardée pour ne pas être proposée de nouveau.</p>
+  <div class="decide">
+    <form method="post" action="/tickets/{{.Ticket.ID}}/valider-proposition">
+      {{template "retour" .}}
+      <button>Valider et envoyer au Backlog</button>
+    </form>
+    <details id="rejeter-{{.Ticket.ID}}">
+      <summary>Rejeter la proposition</summary>
+      <form method="post" action="/tickets/{{.Ticket.ID}}/rejeter-proposition">
+        {{template "retour" .}}
+        <label>Motif du rejet (obligatoire) <textarea name="reason" rows="3" required maxlength="10000"></textarea></label>
+        <button class="reject">Confirmer le rejet</button>
+      </form>
+    </details>
+  </div>
+</section>
+{{end}}
+
 {{define "action-question"}}
 <section class="callout">
   <h2>Question {{agentDe .Ticket.Agent}}</h2>
@@ -111,6 +135,7 @@
 
 {{define "action"}}
 {{if eq .Kind "question"}}{{if .Question}}{{template "action-question" .}}{{end}}
+{{else if eq .Kind "proposition"}}{{template "action-proposition" .}}
 {{else if eq .Kind "spec"}}{{template "action-gate1" .}}
 {{else if eq .Kind "recette"}}{{template "action-gate2" .}}
 {{else if eq .Kind "cifiles"}}{{template "action-cifiles" .}}

@@ -16,7 +16,8 @@ func TestConstants(t *testing.T) {
 }
 
 func TestUnweighed(t *testing.T) {
-	for s, want := range map[string]bool{"ls -la": true, "git status -s": true, "git commit -m x": false, "go test ./...": false, "git": false} {
+	for s, want := range map[string]bool{"ls -la": true, "git status -s": true, "git commit -m x": false, "go test ./...": false, "git": false,
+		"newton mesures tokens --par modele": true, "newton mesures": true, "newton serve --test": false, "newton": false} {
 		if isUnweighed(s) != want {
 			t.Errorf("isUnweighed(%q) != %v", s, want)
 		}

@@ -43,6 +43,8 @@ const (
 	ActAjouterAbonnement     = "ajouter_abonnement"
 	ActTesterAbonnement      = "tester_abonnement"
 	ActRemplacerToken        = "remplacer_token"
+	ActValiderProposition    = "valider_proposition"
+	ActRejeterProposition    = "rejeter_proposition"
 )
 
 // Résultats d'une action.

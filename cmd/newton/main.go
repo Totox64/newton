@@ -21,8 +21,10 @@ import (
 	"newton/internal/forge"
 	"newton/internal/gitops"
 	"newton/internal/measure"
+	"newton/internal/mesures"
 	"newton/internal/quota"
 	"newton/internal/runner"
+	"newton/internal/self"
 	"newton/internal/store"
 	"newton/internal/testmode"
 	"newton/internal/update"
@@ -48,6 +50,17 @@ func main() {
 			}
 			measure.Hook(os.Stdin, os.Stdout, sock, os.Environ(), measure.Self())
 			os.Exit(0)
+		case "lire-mesures", "mesures":
+			// Lecture des mesures par un agent. lire-mesures est appelé par le lanceur « newton » de l'instance
+			// (avec son socket) ; « mesures » seul, lancé directement, n'a aucune instance à lire.
+			sock, rest := "", os.Args[2:]
+			if os.Args[1] == "lire-mesures" {
+				if len(rest) == 0 {
+					os.Exit(mesures.CodeNoNews)
+				}
+				sock, rest = rest[0], rest[1:]
+			}
+			os.Exit(mesures.Client(sock, rest, os.Environ(), os.Stdout, os.Stderr))
 		case "start-cmd":
 			if len(os.Args) >= 4 {
 				measure.StartCmd(os.Args[2], os.Args[3])
@@ -127,6 +140,16 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		}
 	}
 
+	// Le dépôt de Newton : les projets qui le suivent montrent les propositions.
+	src := self.New(ctx, cfg.SourceDir)
+	isNewton := src.IsLocal // l'instance de test juge le dépôt donné, avant sa copie, et garde le résultat
+	if !cfg.Test {
+		isNewton = func(_ context.Context, address string) bool { return src.IsRemote(address) }
+		if err := markNewton(ctx, st, isNewton); err != nil {
+			return fmt.Errorf("reconnaissance du projet Newton : %w", err)
+		}
+	}
+
 	// Le groupe est créé par Recover : toute sortie en erreur d'ici là doit le retirer (Stop est idempotent).
 	q := quota.Detect(cfg.DataDir)
 	defer q.Stop()
@@ -155,7 +178,7 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	var notice update.Notice
 	srv := &http.Server{
 		Handler: web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, Mirror: gitops.Mirror, DockerSock: cfg.DockerSock,
-			Test: cfg.Test, TempData: cfg.TempData, Version: cfg.Commit, Update: notice.Get, Usage: usageRec}),
+			Test: cfg.Test, TempData: cfg.TempData, Version: cfg.Commit, Update: notice.Get, Usage: usageRec, IsNewton: isNewton}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -187,6 +210,22 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 	defer cancel()
 	if err := srv.Shutdown(shutdown); err != nil && !errors.Is(err, context.DeadlineExceeded) {
 		return err
+	}
+	return nil
+}
+
+// markNewton recalcule, pour chaque projet enregistré, s'il est celui de Newton.
+func markNewton(ctx context.Context, st *store.Store, isNewton func(context.Context, string) bool) error {
+	projects, err := st.Projects()
+	if err != nil {
+		return err
+	}
+	for _, p := range projects {
+		if on := isNewton(ctx, p.RemoteURL); on != p.IsNewton {
+			if err := st.SetNewton(p.ID, on); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

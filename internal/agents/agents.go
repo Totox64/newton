@@ -97,3 +97,13 @@ const Schema = `{"type":"object","properties":{"status":{"type":"string","enum":
 func Names() []string {
 	return []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"}
 }
+
+// MesuresHint rend le texte court de consigne qui annonce la commande « newton mesures ». Il n'est concaténé à
+// aucune consigne d'agent pour l'instant : l'Auditeur le recevra.
+func MesuresHint() string {
+	b, err := defs.ReadFile("defs/_mesures.md")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}

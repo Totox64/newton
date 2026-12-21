@@ -85,6 +85,24 @@ func (s *server) validate(w http.ResponseWriter, r *http.Request) {
 	s.act(w, r, "", func(t store.Ticket) error { return s.d.Engine.Validate(t.ID) })
 }
 
+func (s *server) validateProposal(w http.ResponseWriter, r *http.Request) {
+	s.act(w, r, "", func(t store.Ticket) error { return s.d.Engine.ValidateProposal(t.ID) })
+}
+
+// rejectProposal archive une proposition : sa fiche n'existe plus, on revient à l'accueil comme après une annulation.
+func (s *server) rejectProposal(w http.ResponseWriter, r *http.Request) {
+	s.act(w, r, "/", func(t store.Ticket) error {
+		if strings.TrimSpace(r.FormValue("reason")) == "" {
+			return errors.New("Le motif est obligatoire.")
+		}
+		v, err := text(r, "reason", "Le motif")
+		if err != nil {
+			return err
+		}
+		return s.d.Engine.RejectProposal(t.ID, v)
+	})
+}
+
 func (s *server) requestChange(w http.ResponseWriter, r *http.Request) {
 	s.act(w, r, "", func(t store.Ticket) error {
 		v, err := text(r, "comment", "Le commentaire")

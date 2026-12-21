@@ -17,6 +17,7 @@ import (
 	"newton/internal/engine"
 	"newton/internal/store"
 	"newton/internal/subpick"
+	"newton/internal/testmode"
 )
 
 // home envoie vers « À traiter » s'il y a quelque chose à traiter, sinon vers « Projets ».
@@ -57,12 +58,14 @@ var boardSteps = []string{"backlog", "specification", "developpement", "revue", 
 
 // needsAgent dit si un ticket attend qu'un agent le prenne.
 func needsAgent(t store.Ticket) bool {
-	return t.State == "idle" && !t.Paused && stepRank[t.Step] < stepRank["integration"]
+	return t.State == "idle" && !t.Paused && t.Step != store.StepPropositions && stepRank[t.Step] < stepRank["integration"]
 }
 
 // cardState donne l'état court d'un ticket sur sa carte, et la classe qui le colore.
 func cardState(t store.Ticket, wait waitView) (label, class string) {
 	switch kind := pendingKind(t); {
+	case kind == "proposition":
+		return "À valider ou rejeter", "proposition"
 	case t.State == "running" && t.Step == "integration":
 		return "● intégration", "run"
 	case t.State == "running":
@@ -156,6 +159,9 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 		running, queued, scarce, held := 0, 0, 0, 0
 		var scarceW waitView
 		for _, t := range tickets {
+			if t.Step == store.StepPropositions {
+				continue // ni colonne, ni place : elle n'est comptée que dans ce qui est à traiter
+			}
 			if i := stepRank[t.Step]; i < len(row.Counts) {
 				row.Counts[i]++
 			}
@@ -233,6 +239,8 @@ func (s *server) addProject(w http.ResponseWriter, r *http.Request) {
 		refuse("Un projet porte déjà ce nom.")
 		return
 	}
+	// Jugé sur le dépôt donné : l'instance de test en remplace l'adresse par celle de sa copie.
+	newton := s.d.IsNewton != nil && s.d.IsNewton(r.Context(), form.RemoteURL)
 	if s.d.Test {
 		// L'instance de test pousse dans une copie gardée dans ses données, jamais dans le dépôt donné.
 		mirror := filepath.Join(s.d.DataDir, "mirrors", form.Name+".git")
@@ -257,7 +265,24 @@ func (s *server) addProject(w http.ResponseWriter, r *http.Request) {
 		refuse(msg)
 		return
 	}
+	if newton {
+		s.markNewton(p)
+	}
 	http.Redirect(w, r, "/projets/"+strconv.FormatInt(p.ID, 10), http.StatusSeeOther)
+}
+
+// markNewton note que le projet ajouté est celui de Newton. L'instance de test y crée alors une proposition
+// d'exemple. Le projet est déjà créé : un échec est seulement journalisé.
+func (s *server) markNewton(p store.Project) {
+	if err := s.d.Store.SetNewton(p.ID, true); err != nil {
+		s.log.Error("reconnaissance du projet Newton", "erreur", err)
+		return
+	}
+	if s.d.Test {
+		if err := testmode.ExampleProposal(s.d.Store, p.ID); err != nil {
+			s.log.Error("proposition d'exemple", "erreur", err)
+		}
+	}
 }
 
 type boardCard struct {
@@ -394,7 +419,11 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		}
 		data.ScoutRuns = runRows(scoutRuns, names)
 	}
-	for _, step := range boardSteps {
+	steps := boardSteps
+	if p.IsNewton {
+		steps = append([]string{store.StepPropositions}, boardSteps...)
+	}
+	for _, step := range steps {
 		col := boardColumn{Step: step}
 		for _, t := range tickets {
 			if t.Step == step {

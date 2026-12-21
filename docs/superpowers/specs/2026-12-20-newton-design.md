@@ -159,6 +159,21 @@ Propositions → Backlog → Spécification → ⏸ → Développement → Revue
 - Filet séparé pour la CI : si elle échoue 3 fois de suite sur la même erreur,
   le ticket s'arrête et pose la question. **[choix de rédaction]**
 
+### Propositions
+
+- La colonne « Propositions » n'existe que sur le projet Newton : celui dont le
+  dépôt est le même que l'`origin` du dossier source inscrit dans l'exécutable
+  à la construction. Deux écritures d'un même dépôt (SSH, HTTPS, avec ou sans
+  `.git`, casse) sont équivalentes. Sans dossier source ou sans `origin`, aucun
+  projet n'est reconnu. L'instance de test juge le dépôt donné à l'ajout, pas sa
+  copie : il est reconnu s'il est le dossier source ou s'il a le même `origin`.
+- Une proposition ne démarre jamais et ne compte ni dans les tickets en cours ni
+  dans les places d'agent. L'utilisateur la valide (dernière du Backlog) ou la
+  rejette avec un motif ; le rejet l'archive avec son motif et sa date.
+- Pas de pause ni d'annulation sur une proposition. « Passer en premier » la met
+  en tête de la colonne. Le mode autonome ne la valide jamais.
+- L'origine (audit et passe) reste sur le ticket après validation.
+
 ### Opérations sur un ticket **[choix de rédaction]**
 
 - **Pause** : l'exécution en cours se termine, puis le ticket n'avance plus
@@ -545,7 +560,7 @@ l'utilisateur. Son rattachement au plafond dur arrive avec l'étape 3.
 
 | Onglet | Contenu |
 |---|---|
-| À traiter | Tout ce qui bloque sur l'utilisateur, tous projets confondus : questions, specs à valider, recettes à valider, propositions de l'Auditeur. Liste à gauche, détail et réponse à droite. |
+| À traiter | Tout ce qui bloque sur l'utilisateur, tous projets confondus : questions, specs à valider, recettes à valider, propositions de l'Auditeur (après les tickets plus avancés). Liste à gauche, détail et réponse à droite. |
 | Projets | Vue d'ensemble : une ligne par projet, le nombre de tickets à chaque étape, ce qui tourne en ce moment. Un clic sur une ligne ouvre le Kanban du projet. |
 | Mesures | Métriques et journaux (section 13). |
 
@@ -583,8 +598,10 @@ poids, au suivi des quotas et à l'auto-amélioration.
 | Exécutions et actions | Durée, tokens, coût, CPU, RAM, poids, temps d'attente, résultat, allers-retours, questions posées |
 | Technique | Erreurs du serveur, échecs et relances d'agents, pauses pour quota, arrêts forcés par le plafond |
 
-Accès : l'utilisateur par l'onglet « Mesures », les agents en lecture seule par
-une commande dédiée.
+Accès : l'utilisateur par l'onglet « Mesures » (à venir), les agents en lecture seule par
+la commande `newton mesures <vue>` (vues `journal`, `executions`, `commandes`, `usage`,
+`tokens`), qui lit l'instance qui les a lancés et ne donne jamais token, secret, texte
+saisi, cause d'échec, message du journal ni texte de commande.
 
 ### Journal technique, retours et attentes **[choix de rédaction]**
 
@@ -621,7 +638,8 @@ une commande dédiée.
 
 Table `usage_actions` (migration 012), une ligne par action de l'utilisateur. L'onglet
 « Mesures » (vue « Usage de l'interface ») en montre le classement des actions et des écrans,
-avec le nombre moyen de clics ; la commande de lecture pour les agents vient ensuite.
+avec le nombre moyen de clics ; les agents lisent ces données par la commande
+`newton mesures usage` (voir « Lecture des mesures par les agents » du README).
 
 - **Champs.** `at` (date UTC, RFC 3339) ; `screen` : `a_traiter`, `projets`, `kanban`,
   `fiche`, `journal`, `reglages` ou `mesures` (migration 013 ; l'onglet « Mesures » compte
@@ -645,6 +663,7 @@ avec le nombre moyen de clics ; la commande de lecture pour les agents vient ens
     `refaire_fiche_lancement`, `regler_poids`.
   - Réglages : `regler_part_machine`, `ajouter_abonnement`, `tester_abonnement`,
     `remplacer_token`.
+  - Propositions : `valider_proposition`, `rejeter_proposition`.
   Une action lancée depuis un autre écran que la fiche (« Valider » depuis « À traiter »)
   porte l'écran d'où elle est partie.
 - **Nombre de clics.**

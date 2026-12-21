@@ -39,11 +39,16 @@ type Ticket struct {
 
 	// PRTitle : titre de PR proposé par le Développeur (type(scope): description), vide si aucun.
 	PRTitle string
+
+	// Origin : ce qui a produit la proposition dont vient le ticket, vide pour un ticket créé par l'utilisateur.
+	Origin Origin
 }
 
 const ticketCols = `id, project_id, kind, title, description, step, state, branch, error,
 	agent, autonomous, paused, archived, touches_ui, returns, retries, position, feedback, feedback_from,
-	pr_number, pr_url, ci_since, ci_fix, fix_base, ci_failures, ci_signature, ci_pending, ci_approved, pushed_sha, cleanup_tries, port_base, pr_title`
+	pr_number, pr_url, ci_since, ci_fix, fix_base, ci_failures, ci_signature, ci_pending, ci_approved, pushed_sha, cleanup_tries, port_base, pr_title,
+	COALESCE((SELECT origin_audit FROM proposals WHERE ticket_id = tickets.id), ''),
+	COALESCE((SELECT origin_pass FROM proposals WHERE ticket_id = tickets.id), '')`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -52,7 +57,7 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	)
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
-		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle)
+		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -151,7 +156,7 @@ func (s *Store) Claim(id int64, from ...string) (bool, error) {
 }
 
 // UpdateTicket relit le ticket, applique fn et enregistre le résultat, dans une transaction.
-// fn ne peut pas changer l'identité du ticket (projet, type, titre, description).
+// fn ne peut pas changer l'identité du ticket (projet, type, titre, description, origine).
 // fn ne doit pas appeler la base : la transaction tient la seule connexion.
 func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 	tx, err := s.db.Begin()
@@ -166,6 +171,7 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 	frozen := t
 	fn(&t)
 	t.ID, t.ProjectID, t.Kind, t.Title, t.Description = frozen.ID, frozen.ProjectID, frozen.Kind, frozen.Title, frozen.Description
+	t.Origin = frozen.Origin
 	var auto any
 	if t.Autonomous != nil {
 		auto = *t.Autonomous

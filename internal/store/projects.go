@@ -18,16 +18,19 @@ type Project struct {
 	LaunchState     string    // "" à écrire, "running", "done" ou "failed"
 	LaunchError     string    // dernière erreur de l'Éclaireur
 	LaunchUpdatedAt time.Time // dernière écriture de la fiche
+
+	IsNewton bool // le dépôt du projet est celui de Newton : son Kanban montre les propositions
 }
 
 const projectCols = `id, name, remote_url, default_branch, autonomous, last_served_at, merge_method, no_ci,
-	launch_sheet, launch_state, launch_error, launch_updated_at`
+	launch_sheet, launch_state, launch_error, launch_updated_at,
+	EXISTS (SELECT 1 FROM newton_projects WHERE project_id = projects.id)`
 
 func scanProject(row interface{ Scan(...any) error }) (Project, error) {
 	var p Project
 	var updated string
 	err := row.Scan(&p.ID, &p.Name, &p.RemoteURL, &p.DefaultBranch, &p.Autonomous, &p.LastServedAt, &p.MergeMethod, &p.NoCI,
-		&p.LaunchSheet, &p.LaunchState, &p.LaunchError, &updated)
+		&p.LaunchSheet, &p.LaunchState, &p.LaunchError, &updated, &p.IsNewton)
 	p.LaunchUpdatedAt, _ = time.Parse(time.RFC3339, updated)
 	return p, mapErr(err)
 }
@@ -75,6 +78,16 @@ func (s *Store) SetProjectAutonomous(id int64, on bool) error {
 // TouchProject note l'instant du dernier lancement d'agent pour ce projet.
 func (s *Store) TouchProject(id, unix int64) error {
 	_, err := s.db.Exec(`UPDATE projects SET last_served_at = ? WHERE id = ?`, unix, id)
+	return err
+}
+
+// SetNewton note si le projet est celui de Newton.
+func (s *Store) SetNewton(id int64, on bool) error {
+	query := `DELETE FROM newton_projects WHERE project_id = ?`
+	if on {
+		query = `INSERT OR IGNORE INTO newton_projects (project_id) VALUES (?)`
+	}
+	_, err := s.db.Exec(query, id)
 	return err
 }
 

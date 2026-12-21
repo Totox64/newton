@@ -70,6 +70,20 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   Après un arrêt brutal, les agents restés seuls sont arrêtés au démarrage suivant.
 - **Une seule instance** par dossier de données : une seconde refuse de démarrer.
 
+### Propositions (projet Newton seulement)
+
+Le Kanban du projet Newton a une colonne « Propositions », avant le Backlog. Une proposition y attend ta décision : elle
+ne démarre jamais seule et ne compte ni dans les tickets en cours ni dans les places d'agent. Depuis le Kanban, la fiche
+ou « À traiter », tu la **valides** (elle entre au Backlog, en dernier) ou tu la **rejettes** avec un motif obligatoire.
+Une proposition rejetée est archivée avec son motif et sa date, jamais effacée. Elle n'a ni pause ni annulation ;
+« Passer en premier » la met en tête de la colonne, et le mode autonome ne prend effet qu'après validation. Rien ne
+crée encore de proposition dans l'instance réelle.
+
+**Comment Newton reconnaît son projet.** Le dépôt du projet est le même que l'`origin` du dossier source inscrit dans
+l'exécutable par `make build`. Les écritures `git@hôte:chemin`, `https://` et `ssh://`, avec ou sans `.git` ou barre
+finale, sans tenir compte de la casse, désignent le même dépôt. Sans dossier source (exécutable construit hors du
+Makefile, dossier absent ou sans `origin`), aucun projet n'est reconnu.
+
 ### L'intégration
 
 - Newton pousse la branche du ticket, ouvre la pull request avec `gh`, lit l'état de la CI toutes les 30 secondes,
@@ -165,7 +179,8 @@ trouvé, et Newton fonctionne en attendant. Pour y remédier, avec cgroup v2 : m
 
 Chaque commande Bash d'un agent est mesurée : durée, pic de RAM, temps CPU et arrêts forcés par le plafond. Les mesures
 sont enregistrées avec la commande d'origine, l'exécution, le ticket et le projet, et se lisent sur la fiche du ticket
-(« Mesures des commandes », une exécution par bloc ; l'onglet « Mesures » viendra plus tard).
+(« Mesures des commandes », une exécution par bloc). Les agents lisent les mesures par `newton mesures` (voir « Lecture des
+mesures par les agents ») ; l'onglet « Mesures » de l'interface viendra plus tard.
 
 **Mécanisme.** Les réglages passés aux agents déclarent un hook `PreToolUse` sur l'outil Bash, délai de 900 s
 (`engine.HookTimeout`). Le hook (`newton hook <socket>`) demande un jeton à Newton par un socket Unix de l'instance
@@ -201,6 +216,51 @@ partielle : si Newton s'arrête ou si le groupe disparaît avant la fin de la co
 dossier qui contient `analyste.sh`, le script lit le fichier de réglages dans `/proc/$PPID/cmdline` (`--settings`),
 donne une entrée JSON `{"tool_name":"Bash","tool_input":{"command":"…"}}` à la commande du hook, puis exécute avec
 `sh -c` le champ `hookSpecificOutput.updatedInput.command` de sa réponse. La mesure apparaît sur la fiche du ticket.
+
+### Lecture des mesures par les agents
+
+`newton mesures <vue> [options]` donne à un agent, **en lecture seule**, les mesures de l'instance de Newton qui l'a lancé.
+L'agent la tape telle quelle depuis son worktree : Newton met un lanceur `newton` en tête de son `PATH`, il n'a pas à
+connaître le chemin d'installation. `newton mesures --aide` donne le mode d'emploi.
+
+| Vue | Ce qu'elle rend |
+|---|---|
+| `journal` | nombre d'événements techniques par type, puis les événements (date, type, identifiants du projet, du ticket, de l'exécution et de l'abonnement) |
+| `executions` | nombre d'exécutions par état, puis les exécutions : agent, modèle, état, verdict, durée, tokens (entrée, sortie, cache lu, cache créé), coût, arrêts par le plafond, questions |
+| `commandes` | durée, pic de RAM, temps CPU, arrêts par le plafond, attente et poids des commandes ; « inconnu » (`null` en JSON) reste distinct de zéro |
+| `usage` | actions de l'interface par écran puis par action, part de refusées, nombre de clics moyen (lignes aux clics inconnus écartées et comptées à part) |
+| `tokens` | totaux par `--par agent` (défaut), `etape`, `modele` ou `projet` : exécutions, tokens, part de cache, coût, retours vers le Développeur par origine, relances |
+
+Options : `--depuis` et `--jusqu-a` (date `AAAA-MM-JJ` ou RFC 3339 en UTC, ou durée en arrière comme `24h` ou `7j` ; début
+compris, fin exclue ; **par défaut les 7 derniers jours**, rappelés dans la sortie), `--projet <id|courant>` (`courant` :
+le projet de l'exécution qui appelle), `--agent <nom>` (pas pour `usage`), `--par` (vue `tokens`), `--limite N`
+(**50 lignes de détail** par défaut ; la sortie donne le total et le nombre de lignes omises, les comptes et totaux portent
+toujours sur toute la période) et `--json` (une ligne JSON compacte). « Par étape » désigne la partie de fiche de
+l'agent (spec, design, architecture, développement, revue, recette) ; l'Éclaireur est compté « hors étape ». Part de
+cache : cache lu sur (entrée + cache lu + cache créé). Une période sans donnée le dit et rend le code 0.
+
+**Ce qu'elle ne donne jamais** : un token d'abonnement, un secret de fiche de lancement, un texte saisi (noms et titres :
+projets, tickets et abonnements ne sont désignés que par leur identifiant), la cause d'un échec (`runs.error`), le message
+d'un événement du journal, ni le texte d'une commande Bash. La passe « fiabilité » de l'Auditeur voit donc qu'il y a des
+échecs et lesquels, pas leur cause. Chaque vue ne fait que des `SELECT` aux colonnes listées une à une ; la commande n'a
+ni requête libre, ni chemin de base, et n'écrit rien (ni journal technique, ni usage). Un test pose un repère dans chaque
+colonne de texte et vérifie qu'il n'apparaît dans aucune sortie.
+
+**Quelle instance.** La commande passe par le socket de l'instance (`hook.sock`) : elle n'ouvre jamais la base. Elle envoie
+le dernier élément de `NEWTON_RUN`, l'exécution la plus intérieure ; l'instance l'accepte seulement s'il désigne une
+exécution qu'elle connaît (il commence par un jeton propre à l'instance). Une instance de test lancée pendant une recette
+lit donc sa propre base, jamais celle de l'instance réelle, y compris quand elle a été lancée depuis un agent de celle-ci.
+Hors d'un agent (terminal de l'utilisateur) la commande refuse : « se lance depuis un agent de Newton ».
+
+**Newton injoignable** (arrêté, en redémarrage) : message sur la sortie d'erreur, rien sur la sortie standard, code 3, en
+4 secondes au plus. Un appel n'attend jamais dans la file d'attente des commandes pesées (`newton mesures` est une commande
+non pesée). Codes : 0 réussite, 1 erreur de lecture, 2 arguments invalides, 3 Newton injoignable ou appel refusé.
+
+**Consigne.** Le texte court qui annonce la commande est `agents.MesuresHint()` (`internal/agents/defs/_mesures.md`). Il
+n'est rattaché à aucun des sept agents actuels : l'Auditeur le recevra.
+
+**Limite.** Un agent peut toujours lire `newton.db` par une commande Bash (voir « Ce qui protège Newton des agents ») : la
+commande garantit seulement qu'elle ne donne pas ces données.
 
 ### Docker réservé aux agents
 
@@ -242,9 +302,9 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 
 | Écran | Ce qu'on y fait |
 |---|---|
-| À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, fichiers de CI modifiés à autoriser, tickets arrêtés. La liste à gauche, le détail et la réponse à droite. C'est l'accueil dès qu'il y a quelque chose à traiter. |
+| À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés. La liste à gauche, le détail et la réponse à droite. C'est l'accueil dès qu'il y a quelque chose à traiter. |
 | Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. C'est l'accueil quand rien ne t'attend. |
-| Kanban d'un projet | Une colonne par étape, une carte par ticket avec son état. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. La marque « sans CI » y apparaît si le projet n'a pas de CI. |
+| Kanban d'un projet | Une colonne par étape (dont « Propositions » sur le projet Newton), une carte par ticket avec son état. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. La marque « sans CI » y apparaît si le projet n'a pas de CI. |
 | Fiche d'un ticket | Les six parties en onglets, ouverte sur l'étape en cours. L'interrupteur « Autonome », le journal, et le menu « ⋯ » (pause, passer en premier, annuler). |
 | Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), l'état du Docker réservé, la version en service. |
@@ -298,7 +358,8 @@ temporaire effacé à l'arrêt, avec le faux CLI (`bin/fakeclaude`) et deux abon
 et le Développeur commite un fichier. Elle refuse les dépôts qui ne sont pas locaux, le dossier de données réel, et tout dossier de données dont un projet
 pointe ailleurs que dans ce dossier. Un dépôt local ajouté est d'abord copié dans ses données : les fusions vont dans
 cette copie, jamais dans le dépôt donné. Elle n'appelle jamais `gh` et ignore `NEWTON_DATA`.
-Un bandeau rayé la distingue de l'instance réelle. Pour recetter un ticket de Newton sans toucher à ton instance.
+Ajouter le projet Newton (le dossier source, ou un dépôt local qui a le même `origin`) y crée une proposition
+d'exemple, une seule fois. Un bandeau rayé la distingue de l'instance réelle. Pour recetter un ticket de Newton sans toucher à ton instance.
 
 *Rejouer une bascule d'abonnement.* Le dossier de données est affiché au démarrage ; son sous-dossier `scenario/`
 accepte deux fichiers témoins, consommés à l'usage :
