@@ -179,19 +179,18 @@ func TestQuotaMeasureWaitsEmptyGroup(t *testing.T) {
 // Critère 5 : une commande en arrière-plan attend son tour comme les autres.
 func TestBackgroundWaitsItsTurn(t *testing.T) {
 	var b *bench
-	var order []string
-	var passedAfter atomic.Bool
+	var once, passedAfter atomic.Bool
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
-		if ticketOfSpec(sp) != 1 || len(order) > 0 {
+		if ticketOfSpec(sp) != 1 || once.Swap(true) {
 			return
 		}
-		order = append(order, "x")
+		began := time.Now()
 		a := h.run("sleep 1 #w7") // 1 agent + 7
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
 			if upd := h.hookBg("sleep 0 #w3"); upd != "" { // 8 + 3 > 10
-				passedAfter.Store(a.ProcessState != nil)
+				passedAfter.Store(time.Since(began) > 900*time.Millisecond) // le sleep 1 de la première est fini
 				runShell(t, upd)
 			}
 		}()
@@ -224,13 +223,16 @@ func TestBackgroundHoldsNoPoints(t *testing.T) {
 		}
 		c := exec.Command("sh", "-c", upd)
 		c.Start()
-		defer c.Wait()
+		var ended atomic.Bool
+		waited := make(chan struct{})
+		go func() { c.Wait(); ended.Store(true); close(waited) }()
+		defer func() { <-waited }()
 		waitFor(t, "arrière-plan lancée", func() bool { return len(b.e.SchedForTest().Queue) == 0 })
 		time.Sleep(200 * time.Millisecond)
 		s := b.e.SchedForTest()
 		ok.Store(s.Used == 1 && len(s.Running) == 0)
 		if h.hook("true #w9") != "" { // 1 + 9 : ne passerait pas si la précédente comptait
-			nextOK.Store(c.ProcessState == nil)
+			nextOK.Store(!ended.Load())
 		}
 	})
 	b.ticket(t, "feature", "A")
