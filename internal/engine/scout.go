@@ -86,6 +86,8 @@ func (e *Engine) scout(ctx context.Context, p store.Project, sub store.Subscript
 		state := "failed"
 		if retry {
 			state = "" // une relance, au prochain passage
+			e.event(store.Event{Kind: store.EventRelance, ProjectID: p.ID, SubscriptionID: sub.ID,
+				Message: "Relance automatique de l'Éclaireur après un échec"})
 		}
 		e.logErr("fiche de lancement", st.SetLaunch(p.ID, state, p.LaunchSheet, msg))
 	}
@@ -128,7 +130,7 @@ func (e *Engine) scout(ctx context.Context, p store.Project, sub store.Subscript
 	}
 	portBase, releasePorts, err := e.holdPorts()
 	if err != nil {
-		e.logErr("clôture de l'exécution de l'Éclaireur", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
+		e.logErr("clôture de l'exécution de l'Éclaireur", e.closeRun(ctx, run, "failed", store.RunOutcome{Error: err.Error()}))
 		failed(err.Error())
 		return
 	}
@@ -141,7 +143,7 @@ func (e *Engine) scout(ctx context.Context, p store.Project, sub store.Subscript
 		Prompt: scoutPrompt(p), Mark: e.mark(run.ID),
 	}
 	if spec.Settings, err = e.settingsFile(); err != nil {
-		e.logErr("clôture de l'exécution de l'Éclaireur", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
+		e.logErr("clôture de l'exécution de l'Éclaireur", e.closeRun(ctx, run, "failed", store.RunOutcome{Error: err.Error()}))
 		failed(err.Error())
 		return
 	}
@@ -149,7 +151,7 @@ func (e *Engine) scout(ctx context.Context, p store.Project, sub store.Subscript
 	dockerEnv, stopDocker, err := e.dockerFor(run.ID, slice)
 	if err != nil {
 		e.finishQuota(slice)
-		e.logErr("clôture de l'exécution de l'Éclaireur", st.FinishRun(run.ID, "failed", store.RunOutcome{Error: err.Error()}))
+		e.logErr("clôture de l'exécution de l'Éclaireur", e.closeRun(ctx, run, "failed", store.RunOutcome{Error: err.Error()}))
 		failed(err.Error())
 		return
 	}
@@ -171,7 +173,7 @@ func (e *Engine) scout(ctx context.Context, p store.Project, sub store.Subscript
 		CacheReadTokens: res.Usage.CacheRead, CacheCreationTokens: res.Usage.CacheCreation}
 	finish := func(status, msg string) {
 		outcome.Error = msg
-		e.logErr("clôture de l'exécution de l'Éclaireur", st.FinishRun(run.ID, status, outcome))
+		e.logErr("clôture de l'exécution de l'Éclaireur", e.closeRun(ctx, run, status, outcome))
 	}
 	switch {
 	case errors.Is(runErr, runner.ErrCanceled):
@@ -183,7 +185,7 @@ func (e *Engine) scout(ctx context.Context, p store.Project, sub store.Subscript
 		if res.Quota != nil && res.Quota.ResetsAt > e.d.Now().Unix() {
 			until = res.Quota.ResetsAt
 		}
-		e.logErr("pause de quota", st.SetExhaustedUntil(sub.ID, until))
+		e.logErr("pause de quota", e.pauseSub(sub, until, run.ID))
 		finish("quota", res.Text)
 		e.logErr("fiche de lancement", st.SetLaunch(p.ID, "", p.LaunchSheet, ""))
 		return

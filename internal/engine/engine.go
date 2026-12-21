@@ -309,6 +309,7 @@ func (e *Engine) Tick(ctx context.Context) int {
 				e.logErr("fin de la pause de quota", err)
 				continue
 			}
+			e.resumeSub(s)
 			subs[i].ExhaustedUntil = 0
 		}
 	}
@@ -470,7 +471,11 @@ func (e *Engine) TestSubscription(ctx context.Context, subscriptionID int64) (ru
 	e.recordQuota(sub.ID, res)
 	if err == nil && !res.IsError {
 		// Un essai réussi prouve que le quota est de nouveau disponible.
-		e.logErr("fin de la pause de quota", e.d.Store.SetExhaustedUntil(sub.ID, 0))
+		err := e.d.Store.SetExhaustedUntil(sub.ID, 0)
+		e.logErr("fin de la pause de quota", err)
+		if err == nil && sub.ExhaustedUntil > 0 {
+			e.resumeSub(sub)
+		}
 		e.Wake()
 	}
 	return res, err

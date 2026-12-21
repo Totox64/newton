@@ -115,7 +115,12 @@ func (e *Engine) RequestChange(ticketID int64, part, comment string) error {
 
 // SendBack renvoie le ticket au Développeur depuis le second point d'arrêt, avec un commentaire.
 func (e *Engine) SendBack(ticketID int64, comment string) error {
-	return e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) { return workflow.SendBack(t, comment) })
+	if err := e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) { return workflow.SendBack(t, comment) }); err != nil {
+		return err
+	}
+	// Le retour est daté ; une écriture ratée ne défait pas l'action de l'utilisateur.
+	e.logErr("enregistrement du retour", e.d.Store.AddReturn(ticketID, store.ReturnUtilisateur, 0))
+	return nil
 }
 
 // AllowCIFiles autorise les modifications des fichiers de CI qui ont arrêté le ticket.
