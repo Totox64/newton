@@ -182,3 +182,51 @@ func TestMigration005KeepsRuns(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+// Une base en version 5 reçoit une date d'expiration un an après la création, sans rien changer d'autre.
+func TestMigration006(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:5] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version = 5`)
+	db.Exec(`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`)
+	db.Exec(`INSERT INTO subscriptions (name, token, quota_status, five_hour_util, exhausted_until, created_at)
+		VALUES ('a','tok','allowed',0.4,1797810000,'2026-03-10T08:00:00Z')`)
+	db.Exec(`INSERT INTO tickets (project_id, kind, title, description, created_at) VALUES (1,'bug','t','d','x')`)
+	if _, err := db.Exec(`INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at)
+		VALUES (1, 1, 1, 'testeur', 'sonnet', 'done', '2026-03-11T10:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	sub, err := s.Subscription(1)
+	if err != nil || sub.ExpiresOn != "2027-03-10" || sub.Name != "a" || sub.Token != "tok" ||
+		sub.QuotaStatus != "allowed" || sub.FiveHourUtil != 0.4 || sub.ExhaustedUntil != 1797810000 {
+		t.Fatalf("%+v %v", sub, err)
+	}
+	if r, err := s.Run(1); err != nil || r.SubscriptionID != 1 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	rows, _ := s.db.Query(`PRAGMA foreign_key_check`)
+	if rows.Next() {
+		t.Fatal("clé étrangère cassée après la migration")
+	}
+	rows.Close()
+	var v int
+	s.db.QueryRow(`PRAGMA user_version`).Scan(&v)
+	if v != len(migrations) {
+		t.Fatal("version", v)
+	}
+}

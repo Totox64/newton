@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"newton/internal/store"
@@ -139,24 +140,46 @@ func (s *server) cancel(w http.ResponseWriter, r *http.Request) {
 	s.act(w, r, "/", func(t store.Ticket) error { return s.d.Engine.Cancel(r.Context(), t.ID) })
 }
 
+// subRow est une ligne du tableau des abonnements, avec l'état d'expiration de son token.
+type subRow struct {
+	store.Subscription
+	State string // "", "soon" ou "expired"
+	Days  int    // jours restants avant l'expiration (négatif si expiré)
+}
+
 type settingsData struct {
 	chrome
 	Notice        string
-	Subscriptions []store.Subscription
+	Subscriptions []subRow
 	DockerOK      bool   // le Docker réservé aux agents répond
 	DockerSock    string // son socket
 	Version       string // commit de l'exécutable
+	DefaultDate   string // date proposée : un an après aujourd'hui
+	AddName       string // saisie gardée après un ajout refusé
+	AddDate       string // date saisie gardée après un ajout refusé, sinon DefaultDate
+	AddOpen       bool   // le formulaire d'ajout reste ouvert
+	ReplaceID     int64  // abonnement dont le formulaire de remplacement reste ouvert après un refus
+	ReplaceDate   string // date saisie dans ce formulaire
 }
 
 func (s *server) renderSettings(w http.ResponseWriter, status int, errMsg, notice string) {
+	s.renderSettingsWith(w, status, errMsg, notice, settingsData{})
+}
+
+// renderSettingsWith rend les réglages ; form porte ce qu'un formulaire refusé doit retrouver (jamais un token).
+func (s *server) renderSettingsWith(w http.ResponseWriter, status int, errMsg, notice string, form settingsData) {
 	subs, err := s.d.Store.Subscriptions()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	// Le token ne quitte jamais le serveur.
-	for i := range subs {
-		subs[i].Token = ""
+	now := time.Now()
+	rows := make([]subRow, len(subs))
+	for i, sub := range subs {
+		// Le token ne quitte jamais le serveur.
+		sub.Token = ""
+		rows[i] = subRow{Subscription: sub}
+		rows[i].State, rows[i].Days = expiryOf(sub.ExpiresOn, now)
 	}
 	frame, _, err := s.frame("Réglages", "reglages", errMsg)
 	if err != nil {
@@ -165,9 +188,16 @@ func (s *server) renderSettings(w http.ResponseWriter, status int, errMsg, notic
 	}
 	frame.Path = "/reglages"
 	frame.Keep = frame.Keep || notice != ""
-	s.render(w, status, "reglages", settingsData{chrome: frame, Notice: notice, Subscriptions: subs,
-		DockerOK: s.dockerUp(), DockerSock: s.d.DockerSock,
-		Version: s.d.Version})
+	form.chrome, form.Notice, form.Subscriptions = frame, notice, rows
+	form.DockerOK, form.DockerSock, form.Version = s.dockerUp(), s.d.DockerSock, s.d.Version
+	form.DefaultDate = defaultExpiry(now)
+	if form.AddDate == "" {
+		form.AddDate = form.DefaultDate
+	}
+	if form.ReplaceDate == "" {
+		form.ReplaceDate = form.DefaultDate
+	}
+	s.render(w, status, "reglages", form)
 }
 
 func (s *server) settings(w http.ResponseWriter, _ *http.Request) {
@@ -177,20 +207,59 @@ func (s *server) settings(w http.ResponseWriter, _ *http.Request) {
 func (s *server) addSubscription(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.FormValue("name"))
 	token := strings.Join(strings.Fields(r.FormValue("token")), "")
+	// Le token n'est jamais renvoyé : seuls le nom et la date saisis sont gardés.
+	refused := settingsData{AddName: name, AddDate: strings.TrimSpace(r.FormValue("expires")), AddOpen: true}
 	if name == "" || token == "" {
-		s.renderSettings(w, http.StatusUnprocessableEntity, "Le nom et le token sont obligatoires.", "")
+		s.renderSettingsWith(w, http.StatusUnprocessableEntity, "Le nom et le token sont obligatoires.", "", refused)
 		return
 	}
-	if _, err := s.d.Store.CreateSubscription(name, token); err != nil {
+	expires, err := parseExpiry(r.FormValue("expires"), time.Now())
+	if err != nil {
+		s.renderSettingsWith(w, http.StatusUnprocessableEntity, err.Error(), "", refused)
+		return
+	}
+	if _, err := s.d.Store.AddSubscription(name, token, expires); err != nil {
 		msg := "Enregistrement impossible."
 		if errors.Is(err, store.ErrDuplicate) {
 			msg = "Un abonnement porte déjà ce nom."
 		}
-		s.renderSettings(w, http.StatusUnprocessableEntity, msg, "")
+		s.renderSettingsWith(w, http.StatusUnprocessableEntity, msg, "", refused)
 		return
 	}
 	s.d.Engine.Wake() // des tickets attendaient peut-être un abonnement
 	http.Redirect(w, r, "/reglages", http.StatusSeeOther)
+}
+
+// replaceToken remplace le token d'un abonnement et sa date d'expiration ; le reste de l'abonnement est conservé.
+func (s *server) replaceToken(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	sub, err := s.d.Store.Subscription(id)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	token := strings.Join(strings.Fields(r.FormValue("token")), "")
+	refused := settingsData{ReplaceID: id, ReplaceDate: strings.TrimSpace(r.FormValue("expires"))}
+	const unchanged = " L'ancien token et l'ancienne date sont inchangés."
+	if token == "" {
+		s.renderSettingsWith(w, http.StatusUnprocessableEntity, "Le nouveau token est obligatoire."+unchanged, "", refused)
+		return
+	}
+	expires, err := parseExpiry(r.FormValue("expires"), time.Now())
+	if err != nil {
+		s.renderSettingsWith(w, http.StatusUnprocessableEntity, err.Error()+unchanged, "", refused)
+		return
+	}
+	if err := s.d.Store.ReplaceToken(id, token, expires); err != nil {
+		s.renderSettingsWith(w, http.StatusUnprocessableEntity, "Remplacement impossible."+unchanged, "", refused)
+		return
+	}
+	s.d.Engine.Wake()
+	s.renderSettings(w, http.StatusOK, "", "Token de « "+sub.Name+" » remplacé. Nouvelle expiration : "+day(expires)+".")
 }
 
 func (s *server) testSubscription(w http.ResponseWriter, r *http.Request) {

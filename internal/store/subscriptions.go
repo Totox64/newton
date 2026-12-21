@@ -1,12 +1,15 @@
 package store
 
+import "time"
+
 // Subscription est un abonnement Claude avec son dernier état de quota connu.
 type Subscription struct {
 	ID                                 int64
 	Name, Token, QuotaStatus           string
 	FiveHourUtil, SevenDayUtil         float64
-	FiveHourResetsAt, SevenDayResetsAt int64 // secondes Unix, 0 si inconnu
-	ExhaustedUntil                     int64 // secondes Unix ; quota atteint jusqu'à cet instant, 0 = disponible
+	FiveHourResetsAt, SevenDayResetsAt int64  // secondes Unix, 0 si inconnu
+	ExhaustedUntil                     int64  // secondes Unix ; quota atteint jusqu'à cet instant, 0 = disponible
+	ExpiresOn                          string // jour d'expiration du token, AAAA-MM-JJ (fuseau local), vide si inconnu
 }
 
 // QuotaUpdate est l'état de quota rapporté par une exécution.
@@ -16,22 +19,39 @@ type QuotaUpdate struct {
 	FiveHourResetsAt, SevenDayResetsAt int64
 }
 
-const subCols = `id, name, token, quota_status, five_hour_util, seven_day_util, five_hour_resets_at, seven_day_resets_at, exhausted_until`
+const subCols = `id, name, token, quota_status, five_hour_util, seven_day_util, five_hour_resets_at, seven_day_resets_at, exhausted_until, expires_on`
 
 func scanSub(row interface{ Scan(...any) error }) (Subscription, error) {
 	var s Subscription
-	err := row.Scan(&s.ID, &s.Name, &s.Token, &s.QuotaStatus, &s.FiveHourUtil, &s.SevenDayUtil, &s.FiveHourResetsAt, &s.SevenDayResetsAt, &s.ExhaustedUntil)
+	err := row.Scan(&s.ID, &s.Name, &s.Token, &s.QuotaStatus, &s.FiveHourUtil, &s.SevenDayUtil, &s.FiveHourResetsAt, &s.SevenDayResetsAt, &s.ExhaustedUntil, &s.ExpiresOn)
 	return s, mapErr(err)
 }
 
-// CreateSubscription enregistre un abonnement.
+// CreateSubscription enregistre un abonnement dont le token expire dans un an.
 func (s *Store) CreateSubscription(name, token string) (Subscription, error) {
-	res, err := s.db.Exec(`INSERT INTO subscriptions (name, token, created_at) VALUES (?, ?, ?)`, name, token, now())
+	return s.AddSubscription(name, token, time.Now().AddDate(1, 0, 0).Format("2006-01-02"))
+}
+
+// AddSubscription enregistre un abonnement avec le jour d'expiration de son token (AAAA-MM-JJ).
+func (s *Store) AddSubscription(name, token, expiresOn string) (Subscription, error) {
+	res, err := s.db.Exec(`INSERT INTO subscriptions (name, token, expires_on, created_at) VALUES (?, ?, ?, ?)`, name, token, expiresOn, now())
 	if err != nil {
 		return Subscription{}, mapErr(err)
 	}
 	id, _ := res.LastInsertId()
 	return s.Subscription(id)
+}
+
+// ReplaceToken remplace le token et la date d'expiration d'un abonnement ; le reste (id, quota, exécutions) est conservé.
+func (s *Store) ReplaceToken(id int64, token, expiresOn string) error {
+	res, err := s.db.Exec(`UPDATE subscriptions SET token = ?, expires_on = ? WHERE id = ?`, token, expiresOn, id)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 // Subscriptions liste les abonnements, du plus ancien au plus récent.

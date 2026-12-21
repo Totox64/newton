@@ -146,7 +146,7 @@ func waitState(t *testing.T, base, want string) {
 
 func setup(t *testing.T, base string) {
 	t.Helper()
-	post(t, base, "/reglages/abonnements", url.Values{"name": {"perso"}, "token": {"tok"}})
+	post(t, base, "/reglages/abonnements", url.Values{"name": {"perso"}, "token": {"tok"}, "expires": {time.Now().AddDate(1, 0, 0).Format("2006-01-02")}})
 	post(t, base, "/projets", url.Values{"name": {"boutique"}, "remote_url": {remote(t)}})
 }
 
@@ -186,7 +186,7 @@ func TestE2EToTermine(t *testing.T) {
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
 	data, bare := t.TempDir(), remote(t)
 	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t), GhBin: "gh-absent"})
-	post(t, base, "/reglages/abonnements", url.Values{"name": {"perso"}, "token": {"tok"}})
+	post(t, base, "/reglages/abonnements", url.Values{"name": {"perso"}, "token": {"tok"}, "expires": {time.Now().AddDate(1, 0, 0).Format("2006-01-02")}})
 	post(t, base, "/projets", url.Values{"name": {"boutique"}, "remote_url": {bare}})
 	post(t, base, "/projets/1/autonome", url.Values{"on": {"1"}})
 	post(t, base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Livre"}, "description": {"d"}})

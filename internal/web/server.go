@@ -132,6 +132,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /reglages", s.settings)
 	mux.HandleFunc("POST /reglages/abonnements", s.addSubscription)
 	mux.HandleFunc("POST /reglages/abonnements/{id}/tester", s.testSubscription)
+	mux.HandleFunc("POST /reglages/abonnements/{id}/token", s.replaceToken)
 
 	// Newton lance des agents qui exécutent des commandes : une page web ouverte ailleurs
 	// ne doit pas pouvoir le piloter, ni par une requête intersite, ni par un nom de domaine

@@ -32,7 +32,7 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 
 // version donne le compteur de changements de la base : les pages ouvertes le lisent pour se mettre à jour.
 func (s *server) version(w http.ResponseWriter, _ *http.Request) {
-	v, err := s.d.Store.Changes()
+	v, err := s.changes()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
