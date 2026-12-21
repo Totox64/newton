@@ -427,3 +427,71 @@ func TestMesuresUsageCollection(t *testing.T) {
 		t.Fatalf("un GET ne doit rien enregistrer : %+v", rows)
 	}
 }
+
+// Avec un gros historique, chaque vue répond en moins d'une seconde.
+func TestMesuresUnderOneSecond(t *testing.T) {
+	h, _, db := mesApp(t)
+	for _, q := range []string{
+		`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('alpha','u','main','x'), ('beta','u','main','x'), ('gamma','u','main','x')`,
+		`INSERT INTO subscriptions (name, token, created_at) VALUES ('perso','t1','x'), ('pro','t2','x')`,
+		`INSERT INTO tickets (project_id, kind, title, description, created_at) VALUES (1,'bug','T1','d','x'), (2,'bug','T2','d','x'), (3,'bug','T3','d','x')`,
+	} {
+		mustExec(t, db, q)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().AddDate(0, 0, -120)
+	at := func(i, n int) string {
+		return stamp(base.Add(time.Duration(i) * 120 * 24 * time.Hour / time.Duration(n)))
+	}
+	agents, models := []string{"developpeur", "relecteur", "testeur", "analyste", "designer", "architecte"}, []string{"opus", "sonnet", "haiku"}
+	for i := 0; i < 5000; i++ {
+		tk := i%3 + 1
+		if _, err := tx.Exec(`INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, duration_ms, input_tokens, output_tokens, cost_usd, started_at)
+			VALUES (?,?,?,?,?,?,?,1000,100,0.1,?)`, tk, tk, i%2+1, agents[i%6], models[i%3], []string{"done", "failed", "quota"}[i%3], 1000+i, at(i, 5000)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 50000; i++ {
+		if _, err := tx.Exec(`INSERT INTO command_measures (run_id, ticket_id, project_id, command, started_at, duration_ms, peak_bytes, cpu_ms, wait_ms, weight)
+			SELECT id, ticket_id, project_id, 'cmd', started_at, 10, 1000000, 50, 5, 2 FROM runs WHERE id = ?`, i%5000+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 5000; i++ {
+		if _, err := tx.Exec(`INSERT INTO events (at, kind, message, project_id, ticket_id) VALUES (?, 'echec', ?, 1, 1)`, at(i, 5000), fmt.Sprint("événement ", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 50000; i++ {
+		if _, err := tx.Exec(`INSERT INTO usage_actions (at, screen, action, result, clicks) VALUES (?, 'fiche', ?, 'acceptee', ?)`, at(i, 50000), []string{"valider", "repondre", "creer_ticket"}[i%3], i%4); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2000; i++ {
+		if _, err := tx.Exec(`INSERT INTO ticket_returns (ticket_id, origin, run_id, at) VALUES (1, 'relecteur', ?, ?)`, i+1, at(i, 2000)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(`INSERT INTO questions (ticket_id, run_id, text, asked_at) VALUES (1, ?, 'q', 'x')`, i+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{"/mesures/technique?page=20", "/mesures/usage?periode=90j", "/mesures?axe=agent&valeur=developpeur&periode=tout&page=10"}
+	for _, axe := range []string{"projet", "agent", "modele", "abonnement"} {
+		paths = append(paths, "/mesures?axe="+axe+"&periode=tout")
+	}
+	for _, p := range paths {
+		start := time.Now()
+		rec := getPage(h, p)
+		d := time.Since(start)
+		t.Logf("%s : %s", p, d)
+		if rec.Code != 200 || d > time.Second {
+			t.Fatalf("%s : %d en %s", p, rec.Code, d)
+		}
+	}
+}
