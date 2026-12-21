@@ -11,6 +11,7 @@ import (
 
 	"newton/internal/agents"
 	"newton/internal/store"
+	"newton/internal/workflow"
 )
 
 // MaxAuditProposals est le nombre de propositions qu'un audit peut créer, toutes passes confondues.
@@ -235,8 +236,23 @@ func (e *Engine) auditPass(ctx context.Context, a store.Audit, p store.Project, 
 		res = projectResult{status: projectFailed, msg: err.Error(), runID: res.runID}
 	}
 	if res.status == projectFailed {
-		e.logErr("échec de la passe d'audit", st.FailPass(a.ID, res.msg, false, e.d.Now()))
+		e.auditFailed(a, sub, res)
 		return
 	}
 	e.logErr("reprise de la passe d'audit", st.ReleaseAudit(a.ID))
+}
+
+// auditFailed note l'échec d'une passe : une relance, puis l'audit est arrêté.
+func (e *Engine) auditFailed(a store.Audit, sub store.Subscription, res projectResult) {
+	// Sans exécution enregistrée, aucune clôture n'a écrit l'échec au journal.
+	if res.runID == 0 {
+		e.event(store.Event{Kind: store.EventEchec, ProjectID: a.ProjectID, SubscriptionID: sub.ID,
+			Message: "Échec d'une passe de l'Auditeur avant son exécution"})
+	}
+	retry := a.Tries < workflow.MaxRetries
+	if retry {
+		e.event(store.Event{Kind: store.EventRelance, ProjectID: a.ProjectID, SubscriptionID: sub.ID,
+			Message: "Relance automatique de l'Auditeur après un échec"})
+	}
+	e.logErr("échec de la passe d'audit", e.d.Store.FailPass(a.ID, res.msg, retry, e.d.Now()))
 }

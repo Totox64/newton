@@ -1,15 +1,21 @@
 package engine_test
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"newton/internal/engine"
+	"newton/internal/gitops"
 	"newton/internal/runner"
 	"newton/internal/store"
+	"newton/internal/workflow"
 )
 
 // auditBench : le projet du banc est celui de Newton, sans audit automatique.
@@ -108,7 +114,7 @@ func TestAuditPassPromptAndProposals(t *testing.T) {
 		audited(), audited())
 	before := b.refs(t)
 	b.start(t)
-	b.e.Tick(t.Context())
+	b.e.Tick(context.Background())
 	b.e.Wait()
 
 	c := b.f.callsOf("auditeur")
@@ -156,7 +162,7 @@ func TestAuditPassPromptAndProposals(t *testing.T) {
 	}
 
 	// La passe suivante voit les propositions de la précédente.
-	b.e.Tick(t.Context())
+	b.e.Tick(context.Background())
 	b.e.Wait()
 	p := b.f.callsOf("auditeur")[1].Prompt
 	if !strings.Contains(p, "Première") || !strings.Contains(p, "Passe : usage") || !strings.Contains(p, "permises : 3") {
@@ -180,4 +186,203 @@ func TestAuditKeepsFirstUpToCap(t *testing.T) {
 	if a.State != store.AuditDone || a.Pass != store.PassUsage || a.Created != 5 || a.Discarded != 2 || len(b.f.callsOf("auditeur")) != 2 {
 		t.Fatalf("%+v %d", a, len(b.f.callsOf("auditeur")))
 	}
+}
+
+func passes(calls []runner.Spec) string {
+	var out []string
+	for _, c := range calls {
+		for _, kv := range c.Env {
+			if v, ok := strings.CutPrefix(kv, "NEWTON_PASSE="); ok {
+				out = append(out, v)
+			}
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+func (b *bench) step(ctx context.Context) int {
+	n := b.e.Tick(ctx)
+	b.e.Wait()
+	return n
+}
+
+func TestAuditRunsThreePassesInOrder(t *testing.T) {
+	b := auditBench(t)
+	b.f.set("auditeur", audited())
+	before := b.refs(t)
+	b.start(t)
+	release := b.f.hold()
+	b.e.Tick(context.Background())
+	if n := b.e.Tick(context.Background()); n != 0 {
+		t.Fatal("deux passes en parallèle")
+	}
+	release()
+	b.e.Wait()
+	b.drain()
+	c := b.f.callsOf("auditeur")
+	if got := passes(c); got != "fiabilite,usage,tokens" || b.f.peak != 1 {
+		t.Fatal(got, b.f.peak)
+	}
+	a := b.lastAudit(t)
+	if a.State != store.AuditDone || a.Created != 0 || a.Discarded != 0 || len(b.proposals(t)) != 0 || b.refs(t) != before {
+		t.Fatalf("%+v", a)
+	}
+}
+
+func TestAuditFailureRetriesOnceThenStops(t *testing.T) {
+	bad := map[string]runner.Result{
+		"erreur du CLI": {IsError: true, Text: "CHAINE-TEMOIN"},
+		"question":      {Structured: json.RawMessage(`{"status":"question","question":"?","proposals":[]}`)},
+		"sans liste":    {Structured: json.RawMessage(`{"status":"done"}`)},
+		"type inconnu":  audited(prop("idee", "t")),
+		"titre vide":    audited(prop("bug", " ")),
+	}
+	for name, res := range bad {
+		t.Run(name, func(t *testing.T) {
+			b := auditBench(t)
+			b.f.set("auditeur", audited(prop("bug", "gardée")), res)
+			before := b.refs(t)
+			b.start(t)
+			b.drain()
+			a := b.lastAudit(t)
+			if a.State != store.AuditFailed || a.Pass != store.PassUsage || a.Error == "" || a.Created != 1 {
+				t.Fatalf("%+v", a)
+			}
+			if got := passes(b.f.callsOf("auditeur")); got != "fiabilite,usage,usage" {
+				t.Fatal(got)
+			}
+			if titles(b.proposals(t)) != "gardée" || b.refs(t) != before {
+				t.Fatal(titles(b.proposals(t)))
+			}
+			fails, retries := eventsOf(t, b.s, store.EventEchec), eventsOf(t, b.s, store.EventRelance)
+			if len(fails) != 2 || len(retries) != 1 || fails[1].RunID == 0 || retries[0].ProjectID != 1 {
+				t.Fatalf("%+v %+v", fails, retries)
+			}
+			for _, e := range append(fails, retries...) {
+				if strings.Contains(e.Message, "CHAINE-TEMOIN") {
+					t.Fatal(e.Message)
+				}
+			}
+			// Arrêté : il ne repart pas tout seul.
+			b.drain()
+			if n := len(b.f.callsOf("auditeur")); n != 3 {
+				t.Fatal(n)
+			}
+		})
+	}
+}
+
+// Un échec avant l'enregistrement de l'exécution (dépôt illisible) laisse aussi ses événements.
+func TestAuditFailureBeforeRun(t *testing.T) {
+	b := auditBench(t)
+	if err := os.RemoveAll(filepath.Join(b.data, "repos", "boutique")); err != nil {
+		t.Fatal(err)
+	}
+	b.start(t)
+	b.drain()
+	a := b.lastAudit(t)
+	if a.State != store.AuditFailed || len(eventsOf(t, b.s, store.EventEchec)) != 2 || len(eventsOf(t, b.s, store.EventRelance)) != 1 || len(b.f.all()) != 0 {
+		t.Fatalf("%+v %+v", a, eventsOf(t, b.s, store.EventEchec))
+	}
+}
+
+func TestAuditQuotaIsNotAFailure(t *testing.T) {
+	b := auditBench(t)
+	cut := runner.Result{SessionID: "s", IsError: true, Text: "You've hit your session limit",
+		Quota: &runner.Quota{Status: "rejected", ResetsAt: b.clock().Unix() + 600}}
+	b.f.set("auditeur", cut, audited())
+	b.start(t)
+	b.drain()
+	a := b.lastAudit(t)
+	sub, _ := b.s.Subscription(1)
+	if a.State != store.AuditIdle || a.Tries != 0 || a.Pass != store.PassFiabilite || sub.ExhaustedUntil == 0 || len(b.f.all()) != 1 {
+		t.Fatalf("%+v %+v", a, sub)
+	}
+	b.advance(11 * time.Minute)
+	b.drain()
+	if got := passes(b.f.callsOf("auditeur")); got != "fiabilite,fiabilite,usage,tokens" || b.lastAudit(t).State != store.AuditDone {
+		t.Fatal(got)
+	}
+}
+
+func TestAuditSurvivesRestart(t *testing.T) {
+	b := auditBench(t)
+	b.f.set("auditeur", audited())
+	b.f.hold()
+	b.start(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	b.e.Tick(ctx)
+	for deadline := time.Now().Add(5 * time.Second); len(b.f.all()) == 0; sleepShort() {
+		if time.Now().After(deadline) {
+			t.Fatal("passe non lancée")
+		}
+	}
+	cancel()
+	b.e.Wait()
+	a := b.lastAudit(t)
+	if a.State != store.AuditIdle || a.Tries != 0 || len(eventsOf(t, b.s, store.EventEchec)) != 0 {
+		t.Fatalf("%+v", a)
+	}
+	b.f.block = nil
+	d := b.deps()
+	d.NoAutoAudit = true
+	b.e = engine.New(d)
+	if err := b.e.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	if got := passes(b.f.callsOf("auditeur")); got != "fiabilite,fiabilite,usage,tokens" {
+		t.Fatal(got)
+	}
+}
+
+func TestAuditWaitsForSubscription(t *testing.T) {
+	b := auditBench(t)
+	b.f.set("auditeur", audited())
+	if err := b.s.SetWeights(1, map[int64]int{1: 0}); err != nil {
+		t.Fatal(err)
+	}
+	b.start(t)
+	b.drain()
+	if a := b.lastAudit(t); a.State != store.AuditIdle || a.Tries != 0 || len(b.f.all()) != 0 {
+		t.Fatalf("%+v", a)
+	}
+	b.s.SetWeights(1, map[int64]int{1: 3})
+	b.drain()
+	if a := b.lastAudit(t); a.State != store.AuditDone {
+		t.Fatalf("%+v", a)
+	}
+}
+
+func TestAuditCountsAsAnAgent(t *testing.T) {
+	b := auditBench(t)
+	b.happy()
+	b.f.set("auditeur", audited())
+	// Deux projets : un seul n'a que 3 tickets en cours.
+	if _, err := gitops.Clone(context.Background(), remote(t), filepath.Join(b.data, "repos", "second")); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := b.s.CreateProject("second", "inutile", "main")
+	b.s.SetLaunch(second.ID, "done", "", "")
+	for i := range 4 {
+		b.ticket(t, "feature", fmt.Sprint("t", i))
+		b.s.CreateTicket(second.ID, "feature", fmt.Sprint("s", i), "d")
+	}
+	b.start(t)
+	release := b.f.hold()
+	b.e.Tick(context.Background())
+	for deadline := time.Now().Add(5 * time.Second); len(b.f.all()) < workflow.MaxAgents; sleepShort() {
+		if time.Now().After(deadline) {
+			t.Fatal(len(b.f.all()))
+		}
+	}
+	if st := b.e.SchedForTest(); st.Agents != workflow.MaxAgents {
+		t.Fatal(st.Agents)
+	}
+	b.e.Tick(context.Background())
+	if n := len(b.f.all()); n != workflow.MaxAgents || len(b.f.callsOf("auditeur")) != 1 {
+		t.Fatal(n)
+	}
+	release()
+	b.e.Wait()
 }
