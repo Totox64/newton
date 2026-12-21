@@ -26,7 +26,7 @@ const (
 )
 
 // unweighed est la liste des commandes instantanées, qui ne forment pas d'action : le premier mot,
-// ou les deux premiers pour git. C'est le seul endroit où elle est définie.
+// ou les deux premiers pour git et pour « newton mesures ». C'est le seul endroit où elle est définie.
 var unweighed = map[string]bool{
 	"ls": true, "cd": true, "pwd": true, "echo": true, "printf": true, "cat": true, "head": true, "tail": true,
 	"wc": true, "grep": true, "rg": true, "find": true, "sort": true, "uniq": true, "cut": true, "sed": true,
@@ -34,6 +34,8 @@ var unweighed = map[string]bool{
 	"true": true, "test": true, "[": true,
 	"git status": true, "git diff": true, "git log": true, "git show": true, "git branch": true,
 	"git add": true, "git rev-parse": true,
+	// La lecture des mesures par un agent : elle ne fait que lire, elle n'attend jamais dans la file.
+	"newton mesures": true,
 }
 
 // isUnweighed dit si un segment (déjà aux blancs réduits) est une commande non pesée.
@@ -42,7 +44,7 @@ func isUnweighed(segment string) bool {
 	if len(words) == 0 {
 		return true
 	}
-	if words[0] == "git" && len(words) > 1 && unweighed["git "+words[1]] {
+	if (words[0] == "git" || words[0] == "newton") && len(words) > 1 && unweighed[words[0]+" "+words[1]] {
 		return true
 	}
 	return unweighed[words[0]]

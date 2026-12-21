@@ -139,7 +139,7 @@ func (e *Engine) scout(ctx context.Context, p store.Project, sub store.Subscript
 		Binary: e.d.ClaudeBin, WorkDir: dir, ConfigDir: configDir, Token: sub.Token,
 		Model: model, SystemPrompt: def.Prompt, Schema: agents.Schema, Tools: def.Tools,
 		Env: []string{"NEWTON_AGENT=eclaireur", "NEWTON_PROJECT=" + strconv.FormatInt(p.ID, 10),
-			"NEWTON_PORTS=" + portRange(portBase)},
+			"NEWTON_PORTS=" + portRange(portBase), e.agentPath()},
 		Prompt: scoutPrompt(p), Mark: e.mark(run.ID),
 	}
 	if spec.Settings, err = e.settingsFile(); err != nil {

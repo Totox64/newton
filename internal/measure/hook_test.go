@@ -267,6 +267,62 @@ func TestHookClientCloseCancelsContext(t *testing.T) {
 	}
 }
 
+type mesuresHandler struct {
+	fakeHandler
+	marker string
+	args   []string
+}
+
+func (m *mesuresHandler) Mesures(marker string, args []string) measure.Response {
+	m.marker, m.args = marker, args
+	return measure.Response{Out: "sortie\n", Err: "msg", Code: 3}
+}
+
+func TestMesuresRoundTrip(t *testing.T) {
+	h := &mesuresHandler{}
+	sock := serve(t, h)
+	resp, err := measure.CallMesures(sock, measure.Request{Marker: "a-1", Args: []string{"tokens", "--json"}}, 4*time.Second)
+	if err != nil || resp.Out != "sortie\n" || resp.Err != "msg" || resp.Code != 3 {
+		t.Fatalf("%+v %v", resp, err)
+	}
+	if h.marker != "a-1" || len(h.args) != 2 || h.args[1] != "--json" {
+		t.Fatalf("%q %v", h.marker, h.args)
+	}
+}
+
+// Un gestionnaire sans Mesures répond par une erreur, pas par un silence.
+func TestMesuresWithoutHandlerIsAnError(t *testing.T) {
+	sock := serve(t, &fakeHandler{})
+	resp, err := measure.CallMesures(sock, measure.Request{Marker: "a-1"}, 4*time.Second)
+	if err != nil || resp.Code == 0 || resp.Err == "" || resp.Out != "" {
+		t.Fatalf("%+v %v", resp, err)
+	}
+}
+
+// Un serveur qui accepte sans répondre fait échouer l'appel dans l'échéance.
+func TestMesuresMuteServerTimesOut(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "mute.sock")
+	ln, _ := net.Listen("unix", sock)
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+		}
+	}()
+	start := time.Now()
+	_, err := measure.CallMesures(sock, measure.Request{Marker: "a-1"}, 600*time.Millisecond)
+	if err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("%v %s", err, time.Since(start))
+	}
+	if _, err := measure.CallMesures(filepath.Join(t.TempDir(), "absent.sock"), measure.Request{}, time.Second); err == nil {
+		t.Fatal("socket absent")
+	}
+}
+
 func updatedFields(t *testing.T, out string) map[string]json.RawMessage {
 	t.Helper()
 	var got struct {

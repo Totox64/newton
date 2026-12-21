@@ -583,8 +583,10 @@ poids, au suivi des quotas et à l'auto-amélioration.
 | Exécutions et actions | Durée, tokens, coût, CPU, RAM, poids, temps d'attente, résultat, allers-retours, questions posées |
 | Technique | Erreurs du serveur, échecs et relances d'agents, pauses pour quota, arrêts forcés par le plafond |
 
-Accès : l'utilisateur par l'onglet « Mesures », les agents en lecture seule par
-une commande dédiée.
+Accès : l'utilisateur par l'onglet « Mesures » (à venir), les agents en lecture seule par
+la commande `newton mesures <vue>` (vues `journal`, `executions`, `commandes`, `usage`,
+`tokens`), qui lit l'instance qui les a lancés et ne donne jamais token, secret, texte
+saisi, cause d'échec, message du journal ni texte de commande.
 
 ### Journal technique, retours et attentes **[choix de rédaction]**
 
@@ -621,7 +623,8 @@ une commande dédiée.
 
 Table `usage_actions` (migration 012), une ligne par action de l'utilisateur. L'onglet
 « Mesures » (vue « Usage de l'interface ») en montre le classement des actions et des écrans,
-avec le nombre moyen de clics ; la commande de lecture pour les agents vient ensuite.
+avec le nombre moyen de clics ; les agents lisent ces données par la commande
+`newton mesures usage` (voir « Lecture des mesures par les agents » du README).
 
 - **Champs.** `at` (date UTC, RFC 3339) ; `screen` : `a_traiter`, `projets`, `kanban`,
   `fiche`, `journal`, `reglages` ou `mesures` (migration 013 ; l'onglet « Mesures » compte

@@ -28,13 +28,15 @@ const (
 
 // Request est ce que le hook ou la ligne ajoutée dit à Newton.
 type Request struct {
-	Op      string `json:"op"`                // "hook" ou "start"
+	Op      string `json:"op"`                // "hook", "start" ou "mesures"
 	Marker  string `json:"marker,omitempty"`  // hook : NEWTON_RUN de l'environnement du CLI
 	Command string `json:"command,omitempty"` // hook : commande d'origine
 	// Background : hook, la commande est lancée avec run_in_background : l'agent n'attend pas sa fin.
 	Background bool   `json:"background,omitempty"`
 	Token      string `json:"token,omitempty"` // start : jeton rendu au hook
 	PID        int    `json:"pid,omitempty"`   // start : shell qui exécute la commande
+	// Args : mesures, arguments de la commande « newton mesures ». Marker est alors le dernier élément de NEWTON_RUN.
+	Args []string `json:"args,omitempty"`
 }
 
 // Response est la réponse de Newton. Token est vide quand la commande ne doit pas être mesurée.
@@ -43,6 +45,10 @@ type Response struct {
 	// Wait : accusé de réception d'un « hook », envoyé tout de suite ; la décision suit, peut-être bien plus tard.
 	// Un Newton qui n'accuse pas réception dans ReachTimeout est tenu pour injoignable.
 	Wait bool `json:"wait,omitempty"`
+	// Réponse à « mesures » : la sortie, le message d'erreur et le code de retour de la commande.
+	Out  string `json:"out,omitempty"`
+	Err  string `json:"err,omitempty"`
+	Code int    `json:"code,omitempty"`
 }
 
 // Handler traite les requêtes. Hook rend le jeton de la commande ("" : exécution inconnue), et peut attendre
@@ -51,6 +57,12 @@ type Response struct {
 type Handler interface {
 	Hook(ctx context.Context, marker, command string, background bool) string
 	Start(token string, pid int)
+}
+
+// MesuresHandler est la lecture des mesures par un agent. Interface facultative du gestionnaire : un gestionnaire
+// qui ne l'a pas répond par une erreur. Mesures ne doit jamais attendre longtemps ni rien écrire.
+type MesuresHandler interface {
+	Mesures(marker string, args []string) Response
 }
 
 // Serve répond aux connexions de l'écouteur jusqu'à sa fermeture, puis attend les réponses en cours.
@@ -97,6 +109,12 @@ func Serve(ln net.Listener, h Handler) {
 				}
 			case "start":
 				h.Start(req.Token, req.PID)
+			case "mesures":
+				if mh, ok := h.(MesuresHandler); ok {
+					resp = mh.Mesures(req.Marker, req.Args)
+				} else {
+					resp = Response{Err: "newton mesures : non pris en charge par cette instance", Code: 1}
+				}
 			}
 			b, _ := json.Marshal(resp)
 			c.Write(append(b, '\n'))
@@ -129,6 +147,29 @@ func call(sock string, req Request) (Response, error) {
 	c.SetDeadline(time.Now().Add(HookWait))
 	resp = Response{}
 	if line, err = br.ReadBytes('\n'); err != nil {
+		return resp, err
+	}
+	return resp, json.Unmarshal(line, &resp)
+}
+
+// CallMesures envoie une requête « mesures » et lit la réponse. La connexion, l'envoi et la lecture
+// partagent une seule échéance de total : au-delà, l'appel échoue.
+func CallMesures(sock string, req Request, total time.Duration) (Response, error) {
+	var resp Response
+	end := time.Now().Add(total)
+	c, err := net.DialTimeout("unix", sock, total)
+	if err != nil {
+		return resp, err
+	}
+	defer c.Close()
+	c.SetDeadline(end)
+	req.Op = "mesures"
+	b, _ := json.Marshal(req)
+	if _, err := c.Write(append(b, '\n')); err != nil {
+		return resp, err
+	}
+	line, err := bufio.NewReaderSize(c, 8<<20).ReadBytes('\n')
+	if err != nil {
 		return resp, err
 	}
 	return resp, json.Unmarshal(line, &resp)

@@ -165,7 +165,8 @@ trouvé, et Newton fonctionne en attendant. Pour y remédier, avec cgroup v2 : m
 
 Chaque commande Bash d'un agent est mesurée : durée, pic de RAM, temps CPU et arrêts forcés par le plafond. Les mesures
 sont enregistrées avec la commande d'origine, l'exécution, le ticket et le projet, et se lisent sur la fiche du ticket
-(« Mesures des commandes », une exécution par bloc ; l'onglet « Mesures » viendra plus tard).
+(« Mesures des commandes », une exécution par bloc). Les agents lisent les mesures par `newton mesures` (voir « Lecture des
+mesures par les agents ») ; l'onglet « Mesures » de l'interface viendra plus tard.
 
 **Mécanisme.** Les réglages passés aux agents déclarent un hook `PreToolUse` sur l'outil Bash, délai de 900 s
 (`engine.HookTimeout`). Le hook (`newton hook <socket>`) demande un jeton à Newton par un socket Unix de l'instance
@@ -201,6 +202,51 @@ partielle : si Newton s'arrête ou si le groupe disparaît avant la fin de la co
 dossier qui contient `analyste.sh`, le script lit le fichier de réglages dans `/proc/$PPID/cmdline` (`--settings`),
 donne une entrée JSON `{"tool_name":"Bash","tool_input":{"command":"…"}}` à la commande du hook, puis exécute avec
 `sh -c` le champ `hookSpecificOutput.updatedInput.command` de sa réponse. La mesure apparaît sur la fiche du ticket.
+
+### Lecture des mesures par les agents
+
+`newton mesures <vue> [options]` donne à un agent, **en lecture seule**, les mesures de l'instance de Newton qui l'a lancé.
+L'agent la tape telle quelle depuis son worktree : Newton met un lanceur `newton` en tête de son `PATH`, il n'a pas à
+connaître le chemin d'installation. `newton mesures --aide` donne le mode d'emploi.
+
+| Vue | Ce qu'elle rend |
+|---|---|
+| `journal` | nombre d'événements techniques par type, puis les événements (date, type, identifiants du projet, du ticket, de l'exécution et de l'abonnement) |
+| `executions` | nombre d'exécutions par état, puis les exécutions : agent, modèle, état, verdict, durée, tokens (entrée, sortie, cache lu, cache créé), coût, arrêts par le plafond, questions |
+| `commandes` | durée, pic de RAM, temps CPU, arrêts par le plafond, attente et poids des commandes ; « inconnu » (`null` en JSON) reste distinct de zéro |
+| `usage` | actions de l'interface par écran puis par action, part de refusées, nombre de clics moyen (lignes aux clics inconnus écartées et comptées à part) |
+| `tokens` | totaux par `--par agent` (défaut), `etape`, `modele` ou `projet` : exécutions, tokens, part de cache, coût, retours vers le Développeur par origine, relances |
+
+Options : `--depuis` et `--jusqu-a` (date `AAAA-MM-JJ` ou RFC 3339 en UTC, ou durée en arrière comme `24h` ou `7j` ; début
+compris, fin exclue ; **par défaut les 7 derniers jours**, rappelés dans la sortie), `--projet <id|courant>` (`courant` :
+le projet de l'exécution qui appelle), `--agent <nom>` (pas pour `usage`), `--par` (vue `tokens`), `--limite N`
+(**50 lignes de détail** par défaut ; la sortie donne le total et le nombre de lignes omises, les comptes et totaux portent
+toujours sur toute la période) et `--json` (une ligne JSON compacte). « Par étape » désigne la partie de fiche de
+l'agent (spec, design, architecture, développement, revue, recette) ; l'Éclaireur est compté « hors étape ». Part de
+cache : cache lu sur (entrée + cache lu + cache créé). Une période sans donnée le dit et rend le code 0.
+
+**Ce qu'elle ne donne jamais** : un token d'abonnement, un secret de fiche de lancement, un texte saisi (noms et titres :
+projets, tickets et abonnements ne sont désignés que par leur identifiant), la cause d'un échec (`runs.error`), le message
+d'un événement du journal, ni le texte d'une commande Bash. La passe « fiabilité » de l'Auditeur voit donc qu'il y a des
+échecs et lesquels, pas leur cause. Chaque vue ne fait que des `SELECT` aux colonnes listées une à une ; la commande n'a
+ni requête libre, ni chemin de base, et n'écrit rien (ni journal technique, ni usage). Un test pose un repère dans chaque
+colonne de texte et vérifie qu'il n'apparaît dans aucune sortie.
+
+**Quelle instance.** La commande passe par le socket de l'instance (`hook.sock`) : elle n'ouvre jamais la base. Elle envoie
+le dernier élément de `NEWTON_RUN`, l'exécution la plus intérieure ; l'instance l'accepte seulement s'il désigne une
+exécution qu'elle connaît (il commence par un jeton propre à l'instance). Une instance de test lancée pendant une recette
+lit donc sa propre base, jamais celle de l'instance réelle, y compris quand elle a été lancée depuis un agent de celle-ci.
+Hors d'un agent (terminal de l'utilisateur) la commande refuse : « se lance depuis un agent de Newton ».
+
+**Newton injoignable** (arrêté, en redémarrage) : message sur la sortie d'erreur, rien sur la sortie standard, code 3, en
+4 secondes au plus. Un appel n'attend jamais dans la file d'attente des commandes pesées (`newton mesures` est une commande
+non pesée). Codes : 0 réussite, 1 erreur de lecture, 2 arguments invalides, 3 Newton injoignable ou appel refusé.
+
+**Consigne.** Le texte court qui annonce la commande est `agents.MesuresHint()` (`internal/agents/defs/_mesures.md`). Il
+n'est rattaché à aucun des sept agents actuels : l'Auditeur le recevra.
+
+**Limite.** Un agent peut toujours lire `newton.db` par une commande Bash (voir « Ce qui protège Newton des agents ») : la
+commande garantit seulement qu'elle ne donne pas ces données.
 
 ### Docker réservé aux agents
 
