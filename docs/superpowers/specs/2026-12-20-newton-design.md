@@ -612,6 +612,100 @@ une commande dédiée.
   démarrage, et seulement à ce moment. Les mesures, les exécutions, les
   questions et les retours datés ne sont pas purgés.
 
+### Usage de l'interface **[choix de rédaction]**
+
+Table `usage_actions` (migration 012), une ligne par action de l'utilisateur. Aucun écran
+ne la montre : les données se lisent dans la base (onglet « Mesures » et commande de lecture
+viennent ensuite).
+
+- **Champs.** `at` (date UTC, RFC 3339) ; `screen` : `a_traiter`, `projets`, `kanban`,
+  `fiche`, `journal` ou `reglages` ; `part` : la partie de la fiche affichée (`spec`,
+  `design`, `architecture`, `developpement`, `revue`, `recette`) quand l'écran est la fiche,
+  sinon vide ; `action` (liste ci-dessous) ; `result` : `acceptee` ou `refusee` (formulaire
+  invalide, ticket qui n'attend plus cette action) ; `project_id` et `ticket_id` quand il y
+  en a ; `journey` (identifiant du parcours), `rank` et `clicks` (règle plus bas). La base
+  refuse par `CHECK` un écran, une partie, une action ou un résultat hors liste.
+- **Actions (liste fermée).**
+  - Ouvertures : `ouvrir_ecran` (l'écran noté est celui qui s'ouvre ; choisir un ticket dans
+    « À traiter » et changer d'onglet de la fiche en font partie), `ouvrir_piece` (pièce
+    jointe ou capture), `ouvrir_pr` (lien de la PR).
+  - Création : `creer_projet`, `creer_ticket`.
+  - Points d'arrêt : `repondre`, `valider`, `demander_modification`, `renvoyer`,
+    `relancer`, `autoriser_ci`.
+  - Menu de la fiche : `mettre_en_pause`, `reprendre`, `regler_autonome_ticket`,
+    `passer_premier`, `annuler`.
+  - Page du projet : `regler_autonome_projet`, `regler_fusion`,
+    `refaire_fiche_lancement`, `regler_poids`.
+  - Réglages : `regler_part_machine`, `ajouter_abonnement`, `tester_abonnement`,
+    `remplacer_token`.
+  Une action lancée depuis un autre écran que la fiche (« Valider » depuis « À traiter »)
+  porte l'écran d'où elle est partie.
+- **Nombre de clics.**
+  - Un *parcours* commence à l'arrivée dans l'interface : première action dans un onglet du
+    navigateur, ou première action après 30 minutes sans geste dans cet onglet. Il est tenu
+    par la page, dans `sessionStorage` (propre à chaque onglet) : identifiant, rang, clics.
+  - Compte pour un clic : un clic (ou son équivalent au clavier) sur un lien, un bouton ou
+    un titre dépliable. Un clic dans le vide ou dans un champ de saisie ne compte pas. Un
+    chargement qui ne suit pas un clic sur un lien de l'onglet (retour arrière ou avant,
+    rechargement, adresse saisie, première arrivée) compte pour un clic, et pour une
+    ouverture d'écran.
+  - `clicks` d'une action : les clics faits depuis la dernière action qui n'est pas une
+    ouverture (`ouvrir_*`), ou depuis le début du parcours, le clic qui déclenche l'action
+    compris. Les ouvertures portent le compte courant, qui ne repart pas de zéro.
+  - `rank` : le rang de la ligne dans le parcours (1, 2, 3…), pour recompter depuis
+    l'arrivée. Exemple : arrivée sur « Projets » (rang 1, 1 clic), clic sur un projet
+    (rang 2, 2 clics), « Nouveau ticket », « Créer le ticket » : `creer_ticket`, rang 3,
+    4 clics ; l'action suivante repart de zéro.
+  - **Limites acceptées.** Plusieurs onglets : chaque onglet a son parcours, et un onglet
+    ouvert depuis un autre en commence un neuf, sans reprendre ses clics (un garde sur
+    `window.name` écarte le `sessionStorage` recopié). Retour arrière : il compte pour un
+    clic, sans annuler les clics déjà comptés. Un lien qui ne fait que changer le
+    `#ancre` de la page n'ouvre rien. Quand le nombre de clics ne peut pas être connu
+    (JavaScript coupé, stockage de la page inutilisable), l'action est enregistrée avec
+    parcours, rang et clics **NULL**, « inconnu », distinct de zéro, et l'écran de la route
+    par défaut. Le nombre mesure le chemin réellement suivi, pas le plus court possible.
+- **Ce qui n'est pas une action de l'utilisateur.** Seul un geste fait dans une page affichée
+  par un navigateur est enregistré. Les actions (formulaires) ne sont relevées que si la
+  requête porte `Sec-Fetch-Mode: navigate`, que les navigateurs seuls envoient : curl, un
+  script ou un agent obtient la même réponse et l'action est exécutée, sans ligne. Les
+  ouvertures sont signalées par la page elle-même (balise `POST /usage`, envoyée par
+  `newton.js`, acceptée seulement avec `Sec-Fetch-Site: same-origin`) : sans navigateur, pas
+  de JavaScript, donc pas de ligne. Ainsi ne laissent aucune trace : la mise à jour en
+  direct (`/version`, rechargement en place, `/tickets/{id}/etat`), `/healthz`, les
+  fichiers statiques, les images qu'une page charge, les adresses inconnues (404), et la
+  page affichée à la suite d'une action (la page pose un drapeau à l'envoi du formulaire ;
+  pour `/`, la redirection n'exécute aucun script et seul l'écran d'arrivée compte). Une
+  page qui se déplace seule (ticket annulé ailleurs) ne compte pas non plus. Limite : un
+  navigateur piloté par un agent (Playwright) est vu comme un utilisateur ; les agents ne
+  pilotent aujourd'hui que l'instance de test, qui a sa propre base. Le cas de l'instance
+  réelle relève de la passe « usage » de l'Auditeur.
+- **Aucun contenu saisi.** Ni réponse, commentaire, titre ou description de ticket, nom ou
+  adresse de projet, nom d'abonnement, token, valeur de poids ou de part de machine, nom
+  de pièce, paramètre d'adresse ou message d'erreur. Les valeurs textuelles viennent de
+  listes fermées ; le paramètre `_u` (`parcours.rang.clics.écran`) et la balise sont lus
+  par des règles strictes (hexadécimal, entiers, listes), le reste est ignoré.
+- **Ne jamais gêner l'interface.** Les lignes passent par une file de 256 entrées, écrite
+  par une seule goroutine : l'ajout ne bloque jamais, et si la file est pleine (base
+  bloquée) la ligne est abandonnée. Un échec d'écriture est signalé sur la sortie d'erreur
+  du serveur, sans contenu saisi, et ne change ni statut ni page. Ces écritures ne font
+  pas bouger le compteur de la mise à jour en direct (`Store.Changes`) : sinon chaque
+  ouverture ferait recharger toutes les pages ouvertes.
+- **Conservation.** Les données d'usage sont gardées **90 jours** (constante
+  `store.UsageRetention`). Newton supprime les plus anciennes au démarrage, puis toutes les
+  24 heures tant qu'il tourne ; la purge ne touche aucune autre table.
+- **Instance de test.** Elle enregistre dans la base de son propre dossier de données,
+  jamais dans celle de l'instance réelle.
+- **Lecture : fréquence.** Deux requêtes, sans jointure, entre deux dates (début compris,
+  fin exclue) :
+
+  ```sql
+  SELECT action, COUNT(*) AS n FROM usage_actions WHERE at >= ? AND at < ? GROUP BY action ORDER BY n DESC
+  SELECT screen, COUNT(*) AS n FROM usage_actions WHERE at >= ? AND at < ? GROUP BY screen ORDER BY n DESC
+  ```
+
+  Les dates sont au format de `at` (par exemple `2026-12-01T00:00:00Z`). Le nombre de
+  clics moyen d'une action se lit de la même façon, sur `clicks` (en écartant les NULL).
+
 ## 14. Auto-amélioration (projet Newton seulement)
 
 ### Auditeur
