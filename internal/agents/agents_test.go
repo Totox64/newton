@@ -108,7 +108,7 @@ func TestSixAgents(t *testing.T) {
 	if err := json.Unmarshal([]byte(agents.Schema), &schema); err != nil {
 		t.Fatal("schéma illisible :", err)
 	}
-	for _, k := range []string{"status", "section", "question", "touches_ui", "verdict"} {
+	for _, k := range []string{"status", "section", "question", "touches_ui", "verdict", "pr_title"} {
 		if _, ok := schema.Properties[k]; !ok {
 			t.Errorf("propriété %s absente du schéma", k)
 		}

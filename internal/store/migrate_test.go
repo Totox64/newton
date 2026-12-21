@@ -292,10 +292,41 @@ func TestMigrateV8AddsCommandMeasures(t *testing.T) {
 	}
 	var v int
 	s.db.QueryRow(`PRAGMA user_version`).Scan(&v)
-	if v != 9 {
+	if v < 9 || v != len(migrations) {
 		t.Fatal(v)
 	}
 	if ps, _ := s.Projects(); len(ps) != 1 {
 		t.Fatal(ps)
+	}
+}
+
+// Une base en version 9 gagne pr_title, vide, sans perdre ses tickets.
+func TestMigrateV9AddsPRTitle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:9] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version = 9`)
+	db.Exec(`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`)
+	db.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	tk, err := s.CreateTicket(1, "bug", "T", "d")
+	if err != nil || tk.PRTitle != "" {
+		t.Fatalf("%+v %v", tk, err)
+	}
+	var v int
+	s.db.QueryRow(`PRAGMA user_version`).Scan(&v)
+	if v != 10 {
+		t.Fatal(v)
 	}
 }

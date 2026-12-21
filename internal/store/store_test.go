@@ -391,3 +391,16 @@ func TestClearWindowUnknownWindow(t *testing.T) {
 		t.Error("une fenêtre inconnue doit être refusée")
 	}
 }
+
+func TestUpdateTicketKeepsPRTitle(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	if _, err := s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.PRTitle = "fix(x): y" }); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := s.Ticket(tk.ID)
+	if again.PRTitle != "fix(x): y" {
+		t.Fatalf("%+v", again)
+	}
+}

@@ -39,6 +39,8 @@ type Outcome struct {
 	Verdict   string // Relecteur et Testeur : "ok" ou "retour"
 	// LaunchSheet : Testeur, fiche de lancement corrigée du projet (vide si elle n'a pas changé).
 	LaunchSheet string
+	// PRTitle : Développeur, titre de PR proposé (type(scope): description).
+	PRTitle string
 }
 
 type role struct{ step, part string }
@@ -127,6 +129,10 @@ func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 		t.Agent, t.State = "", "validation"
 		return t
 	case "developpeur":
+		// Un correctif de CI ne change pas la nature du ticket : sa proposition de titre est ignorée.
+		if p := strings.TrimSpace(o.PRTitle); p != "" && !t.CIFix {
+			t.PRTitle = p
+		}
 		return to(t, "relecteur")
 	case "relecteur", "testeur":
 		if o.Verdict == "retour" {

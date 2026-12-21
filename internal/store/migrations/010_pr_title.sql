@@ -1,0 +1,1 @@
+ALTER TABLE tickets ADD COLUMN pr_title TEXT NOT NULL DEFAULT '';

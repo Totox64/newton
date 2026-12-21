@@ -128,6 +128,7 @@ func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
 		TouchesUI bool   `json:"touches_ui"`
 		Verdict   string `json:"verdict"`
 		Launch    string `json:"launch_sheet"`
+		PRTitle   string `json:"pr_title"`
 	}
 	if len(raw) == 0 || string(raw) == "null" {
 		return workflow.Outcome{}, errors.New("aucun résultat structuré")
@@ -135,5 +136,5 @@ func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
 	if err := json.Unmarshal(raw, &o); err != nil {
 		return workflow.Outcome{}, errors.New("résultat structuré illisible")
 	}
-	return workflow.Outcome{Status: o.Status, Section: o.Section, Question: o.Question, TouchesUI: o.TouchesUI, Verdict: o.Verdict, LaunchSheet: o.Launch}, nil
+	return workflow.Outcome{Status: o.Status, Section: o.Section, Question: o.Question, TouchesUI: o.TouchesUI, Verdict: o.Verdict, LaunchSheet: o.Launch, PRTitle: o.PRTitle}, nil
 }

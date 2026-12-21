@@ -12,24 +12,25 @@ import (
 
 // fakeForge joue une plateforme en mémoire : les états de PR sont rendus dans l'ordre, le dernier est rejoué.
 type fakeForge struct {
-	mu        sync.Mutex
-	statuses  []forge.Status
-	existing  *forge.PR // PR ouverte pour la branche, rendue par OpenPR
-	next      int
-	logs      string
-	openErr   error
-	openFails int // nombre d'appels d'OpenPR qui échouent avant de réussir
-	statusErr error
-	closeErr  error
-	stateErr  error // erreur de PRState
-	blockPR   int   // non nul : Status de cette PR attend blockCh ou l'annulation du contexte
-	blockCh   chan struct{}
-	stateCh   chan struct{} // non nil : PRState attend sa fermeture ou l'annulation du contexte
-	closeCh   chan struct{} // idem pour Close
-	mergeErr  error
-	logsBlock chan struct{} // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
-	calls     []string
-	bodies    []string
+	mu            sync.Mutex
+	statuses      []forge.Status
+	existing      *forge.PR // PR ouverte pour la branche, rendue par OpenPR
+	next          int
+	mergeMessages []string // messages de fusion reçus par Merge
+	logs          string
+	openErr       error
+	openFails     int // nombre d'appels d'OpenPR qui échouent avant de réussir
+	statusErr     error
+	closeErr      error
+	stateErr      error // erreur de PRState
+	blockPR       int   // non nul : Status de cette PR attend blockCh ou l'annulation du contexte
+	blockCh       chan struct{}
+	stateCh       chan struct{} // non nil : PRState attend sa fermeture ou l'annulation du contexte
+	closeCh       chan struct{} // idem pour Close
+	mergeErr      error
+	logsBlock     chan struct{} // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
+	calls         []string
+	bodies        []string
 }
 
 func (f *fakeForge) record(format string, a ...any) {
@@ -126,9 +127,10 @@ func (f *fakeForge) FailedLogs(ctx context.Context, _ string, _ []forge.Check) (
 	return f.logs, nil
 }
 
-func (f *fakeForge) Merge(_ context.Context, _ string, pr forge.PR, _, _, method, head, _ string) error {
+func (f *fakeForge) Merge(_ context.Context, _ string, pr forge.PR, _, _, method, head, message string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.mergeMessages = append(f.mergeMessages, message)
 	f.record("Merge %d %s %s", pr.Number, method, head)
 	return f.mergeErr
 }
