@@ -28,7 +28,8 @@ import (
 // realBench rend un banc dont les exécutions passent par le vrai lanceur et le vrai plafond, limité à 200 Mo.
 // Le dossier de scénario du faux CLI donne à l'Analyste un résultat valide ; script, s'il n'est pas vide, est
 // lancé par le faux CLI avant son résultat (dans le même groupe).
-func realBench(t *testing.T, script string) *bench {
+func realBench(t *testing.T, script string, opts ...bool) *bench {
+	needMemory := len(opts) > 0 && opts[0]
 	t.Helper()
 	b := newBench(t)
 	m := quota.Detect(b.data)
@@ -36,6 +37,11 @@ func realBench(t *testing.T, script string) *bench {
 		t.Skipf("plafond impossible sur cette machine : %s", st.Reason)
 	}
 	t.Cleanup(m.Stop)
+	if needMemory {
+		if ok, why := m.AgentScopeMemory(); !ok {
+			t.Skipf("scope d'agent sans mesure de la mémoire sur cette machine : %s", why)
+		}
+	}
 	bin := filepath.Join(t.TempDir(), "fakeclaude")
 	if out, err := exec.Command("go", "build", "-o", bin, "newton/cmd/fakeclaude").CombinedOutput(); err != nil {
 		t.Fatalf("%s", out)
@@ -250,7 +256,7 @@ func agentScriptFor(t *testing.T, b *bench, command string) string {
 // temps CPU et aucun arrêt forcé.
 func TestRealCapCommandIsMeasured(t *testing.T) {
 	cmd := `head -c 70m /dev/zero | tr '\0' a | tail -n 1 | wc -c >/dev/null`
-	b := realBench(t, "")
+	b := realBench(t, "", true)
 	script := agentScriptFor(t, b, cmd)
 	os.WriteFile(filepath.Join(os.Getenv("FAKECLAUDE_SCRIPT_DIR"), "analyste.sh"), []byte(script), 0o644)
 	b.ticket(t, "feature", "Filtre")
@@ -280,7 +286,7 @@ func TestRealCapCommandIsMeasured(t *testing.T) {
 // Critère 14 : une commande tuée par le plafond a une mesure avec au moins un arrêt forcé, et l'exécution le compte.
 func TestRealCapCommandKilledIsMeasured(t *testing.T) {
 	cmd := `head -c 600m /dev/zero | tr '\0' a | tail -n 1 | wc -c >/dev/null`
-	b := realBench(t, "")
+	b := realBench(t, "", true)
 	script := agentScriptFor(t, b, cmd)
 	os.WriteFile(filepath.Join(os.Getenv("FAKECLAUDE_SCRIPT_DIR"), "analyste.sh"), []byte(script), 0o644)
 	b.ticket(t, "feature", "Filtre")

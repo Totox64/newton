@@ -427,7 +427,10 @@ func agentShell(t *testing.T, m *Manager, slice, script string, alive bool) (int
 	if err != nil {
 		t.Fatal(err)
 	}
-	pid, _ := strconv.Atoi(strings.TrimSpace(line))
+	pid, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		t.Fatalf("première ligne du faux CLI : %q", line)
+	}
 	t.Cleanup(func() { w.Close(); cmd.Process.Kill(); cmd.Wait() })
 	return pid, w, cmd
 }
@@ -437,6 +440,7 @@ func release(w *os.File) { w.WriteString("go\n") }
 // Le faux CLI lancé par WrapAgent est dans <scope>/agent, et garde son pid.
 func TestCapAgentScopeLayout(t *testing.T) {
 	m := requireCap(t)
+	requireAgentScope(t, m)
 	m.Apply(50, 50)
 	slice, _ := m.StartRun(20)
 	defer m.FinishRun(slice)
@@ -451,6 +455,14 @@ func TestCapAgentScopeLayout(t *testing.T) {
 	release(w)
 }
 
+// requireAgentScope saute le test si le scope délégué d'un agent ne permet pas de mesurer la mémoire.
+func requireAgentScope(t *testing.T, m *Manager) {
+	t.Helper()
+	if ok, why := m.AgentScopeMemory(); !ok {
+		t.Skipf("scope d'agent sans mesure de la mémoire sur cette machine : %s", why)
+	}
+}
+
 func commandGroup(t *testing.T, m *Manager, slice string, pid int) *Group {
 	t.Helper()
 	g := m.CommandGroup(slice, "cmd-t")
@@ -463,6 +475,7 @@ func commandGroup(t *testing.T, m *Manager, slice string, pid int) *Group {
 // Critères 11 et 12 : le relevé couvre tous les processus de la commande.
 func TestCapCommandGroupUsage(t *testing.T) {
 	m := requireCap(t)
+	requireAgentScope(t, m)
 	m.Apply(50, 50)
 	slice, _ := m.StartRun(21)
 	defer m.FinishRun(slice)
@@ -490,6 +503,7 @@ func TestCapCommandGroupUsage(t *testing.T) {
 // Critère 14 : une commande qui dépasse le plafond mémoire est tuée ; le groupe et l'exécution le comptent.
 func TestCapCommandGroupOOM(t *testing.T) {
 	m := requireCap(t)
+	requireAgentScope(t, m)
 	m.Apply(50, 50)
 	setProps(t, m, "MemoryMax=200M", "MemorySwapMax=0")
 	slice, _ := m.StartRun(22)
@@ -514,6 +528,7 @@ func TestCapCommandGroupOOM(t *testing.T) {
 // Critère 16 : un processus détaché prolonge la mesure jusqu'à sa fin.
 func TestCapCommandGroupBackground(t *testing.T) {
 	m := requireCap(t)
+	requireAgentScope(t, m)
 	m.Apply(50, 50)
 	slice, _ := m.StartRun(23)
 	defer m.FinishRun(slice)
