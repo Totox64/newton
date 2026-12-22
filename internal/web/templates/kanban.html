@@ -97,7 +97,7 @@
 <div class="board">
   {{range .Columns}}
   <section class="col" data-step="{{.Step}}">
-    <h2><span>{{step .Step}}</span>{{if .Cards}} <span class="count">{{len .Cards}}</span>{{end}}</h2>
+    <h2><span>{{step .Step}}</span>{{if .Cards}} <span class="count">{{.Count}}</span>{{end}}</h2>
     {{range .Cards}}
     {{if eq .Ticket.Step "propositions"}}
     {{/* Un lien ne peut pas contenir de formulaire : la carte d'une proposition est un bloc, son titre un lien. */}}

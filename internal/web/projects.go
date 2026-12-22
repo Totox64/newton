@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -302,6 +303,7 @@ type boardCard struct {
 type boardColumn struct {
 	Step  string
 	Cards []boardCard
+	Count int // nombre de tickets de l'étape, cartes masquées comprises
 }
 
 type ticketForm struct{ Kind, Title, Description, Error string }
@@ -466,21 +468,45 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		steps = append([]string{store.StepPropositions}, boardSteps...)
 	}
 	for _, step := range steps {
-		col := boardColumn{Step: step}
+		var inStep []store.Ticket
 		for _, t := range tickets {
 			if t.Step == step {
-				tw, err := wc.ticket(t, p)
-				if err != nil {
-					http.Error(w, err.Error(), http.StatusInternalServerError)
-					return
-				}
-				label, class := cardState(t, tw)
-				col.Cards = append(col.Cards, boardCard{Ticket: t, State: label, Class: class, Icon: tw.Icon, Hint: tw.Hint})
+				inStep = append(inStep, t)
 			}
+		}
+		col := boardColumn{Step: step, Count: len(inStep)}
+		if step == "termine" {
+			inStep = lastDone(inStep)
+		}
+		for _, t := range inStep {
+			tw, err := wc.ticket(t, p)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			label, class := cardState(t, tw)
+			col.Cards = append(col.Cards, boardCard{Ticket: t, State: label, Class: class, Icon: tw.Icon, Hint: tw.Hint})
 		}
 		data.Columns = append(data.Columns, col)
 	}
 	s.render(w, status, "kanban", data)
+}
+
+// maxDone : nombre de cartes de la colonne « Terminé ». Les tickets plus anciens ne sont plus au Kanban.
+const maxDone = 10
+
+// lastDone rend les maxDone derniers tickets terminés, le plus récemment fusionné d'abord. Une date de fusion
+// inconnue (0) passe après les dates connues, et ces tickets-là se départagent par la date de leur PR. À égalité,
+// le numéro le plus grand passe devant.
+func lastDone(tickets []store.Ticket) []store.Ticket {
+	slices.SortFunc(tickets, func(a, b store.Ticket) int {
+		c := cmp.Compare(b.MergedAt, a.MergedAt)
+		if c == 0 && a.MergedAt == 0 {
+			c = cmp.Compare(b.CISince, a.CISince)
+		}
+		return cmp.Or(c, cmp.Compare(b.ID, a.ID))
+	})
+	return tickets[:min(len(tickets), maxDone)]
 }
 
 // loadProject renvoie le projet désigné par la requête.
