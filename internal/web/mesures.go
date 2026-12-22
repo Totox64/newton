@@ -530,7 +530,7 @@ func (s *server) measuresUsage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d.Family, d.Path = "usage", "/mesures/usage"
+	d.Family, d.Path = "usage", usagePeriodURL(period.Key)
 	d.FamLinks = famLinks("usage")
 	d.PeriodLabel, d.PeriodNote = period.Label, period.note(now)
 	for _, p := range periods[:4] {
