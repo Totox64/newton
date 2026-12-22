@@ -266,6 +266,16 @@ dossier qui contient `analyste.sh`, le script lit le fichier de réglages dans `
 donne une entrée JSON `{"tool_name":"Bash","tool_input":{"command":"…"}}` à la commande du hook, puis exécute avec
 `sh -c` le champ `hookSpecificOutput.updatedInput.command` de sa réponse. La mesure apparaît sur la fiche du ticket.
 
+### Poids des commandes et rejeu
+
+Le poids d'une commande est **appris** des mesures de la même commande, sinon **estimé** d'après les commandes proches du
+même projet (même programme et même sous-commande, par exemple `go test`), sinon le poids de **départ** 3.
+
+`./bin/newton rejeu` compare cette règle à l'ancienne (commande identique ou 3) sur les commandes enregistrées : origines
+des poids, commandes sous-estimées et surestimées, répartition des poids 3 enregistrés. Il lit la base de l'instance
+(`--data dossier` pour une autre) sans la modifier, travaille sur une copie temporaire sans secrets et ne donne aucun
+texte de commande. Il peut tourner pendant que Newton sert.
+
 ### Lecture des mesures par les agents
 
 `newton mesures <vue> [options]` donne à un agent, **en lecture seule**, les mesures de l'instance de Newton qui l'a lancé.
@@ -276,7 +286,7 @@ connaître le chemin d'installation. `newton mesures --aide` donne le mode d'emp
 |---|---|
 | `journal` | nombre d'événements techniques par type, puis les événements (date, type, identifiants du projet, du ticket, de l'exécution et de l'abonnement) |
 | `executions` | nombre d'exécutions par état, puis les exécutions : agent, modèle, état, verdict, durée, tokens (entrée, sortie, cache lu, cache créé), coût, arrêts par le plafond, questions |
-| `commandes` | durée, pic de RAM, temps CPU, arrêts par le plafond, attente et poids des commandes ; « inconnu » (`null` en JSON) reste distinct de zéro |
+| `commandes` | durée, pic de RAM, temps CPU, arrêts par le plafond, attente, poids des commandes et origine de ce poids (`appris`, `estimé`, `départ` ; `aucune` pour une commande non pesée) ; « inconnu » (`null` en JSON) reste distinct de zéro |
 | `usage` | actions de l'interface par écran puis par action, part de refusées, nombre de clics moyen (lignes aux clics inconnus écartées et comptées à part) |
 | `tokens` | totaux par `--par agent` (défaut), `etape`, `modele` ou `projet` : exécutions, tokens, part de cache, coût, retours vers le Développeur par origine, relances |
 

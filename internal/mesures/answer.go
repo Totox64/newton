@@ -124,7 +124,7 @@ func fill(st *store.Store, r *Report, f store.MesuresFilter, q Query) error {
 		r.Total, r.Vide = total, total == 0
 		for _, m := range rows {
 			r.Commandes = append(r.Commandes, CommandLine{Execution: m.RunID, Date: m.StartedAt.UTC().Format(time.RFC3339Nano), Projet: m.ProjectID, DureeMS: m.DurationMS,
-				PicRAMOctets: m.PeakBytes, CPUMS: m.CPUMS, ArretsPlafond: m.OOMKills, AttenteMS: m.WaitMS, Poids: m.Weight})
+				PicRAMOctets: m.PeakBytes, CPUMS: m.CPUMS, ArretsPlafond: m.OOMKills, AttenteMS: m.WaitMS, Poids: m.Weight, Origine: m.Origin})
 		}
 	case ViewUsage:
 		screens, rows, total, err := st.MesuresUsage(f)

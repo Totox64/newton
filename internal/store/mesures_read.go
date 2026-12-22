@@ -156,16 +156,17 @@ type CommandRow struct {
 	OOMKills         *int
 	WaitMS           *int64
 	Weight           *int
+	Origin           *string // origine du poids ; nul : inconnue
 }
 
 // MesuresCommands rend les mesures de commandes de la plus récente à la plus ancienne, et leur nombre total.
 func (s *Store) MesuresCommands(f MesuresFilter) (rows []CommandRow, total int, err error) {
 	cond, args := f.where("m.started_at", "m.project_id", "r.agent")
-	from := ` FROM command_measures m JOIN runs r ON r.id = m.run_id WHERE ` + cond
+	from := ` FROM command_measures m JOIN runs r ON r.id = m.run_id LEFT JOIN command_weight_origins o ON o.measure_id = m.id WHERE ` + cond
 	if total, err = s.mesuresTotal(`SELECT COUNT(*)`+from, args); err != nil {
 		return
 	}
-	q, err2 := s.db.Query(`SELECT m.run_id, m.project_id, m.started_at, m.duration_ms, m.peak_bytes, m.cpu_ms, m.oom_kills, m.wait_ms, m.weight`+
+	q, err2 := s.db.Query(`SELECT m.run_id, m.project_id, m.started_at, m.duration_ms, m.peak_bytes, m.cpu_ms, m.oom_kills, m.wait_ms, m.weight, o.origin`+
 		from+` ORDER BY julianday(m.started_at) DESC, m.id DESC LIMIT ?`, append(args, f.Limit)...)
 	if err2 != nil {
 		return nil, 0, err2
@@ -174,7 +175,7 @@ func (s *Store) MesuresCommands(f MesuresFilter) (rows []CommandRow, total int, 
 	for q.Next() {
 		var r CommandRow
 		var at string
-		if err = q.Scan(&r.RunID, &r.ProjectID, &at, &r.DurationMS, &r.PeakBytes, &r.CPUMS, &r.OOMKills, &r.WaitMS, &r.Weight); err != nil {
+		if err = q.Scan(&r.RunID, &r.ProjectID, &at, &r.DurationMS, &r.PeakBytes, &r.CPUMS, &r.OOMKills, &r.WaitMS, &r.Weight, &r.Origin); err != nil {
 			return
 		}
 		r.StartedAt, _ = time.Parse(time.RFC3339Nano, at)

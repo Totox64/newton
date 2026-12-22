@@ -134,6 +134,15 @@ func parseMemInfo(s string) (uint64, error) {
 	return 0, errors.New("MemTotal introuvable dans /proc/meminfo")
 }
 
+// MachineMemory rend la mémoire physique de la machine, en octets.
+func MachineMemory() (uint64, error) {
+	b, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0, err
+	}
+	return parseMemInfo(string(b))
+}
+
 func parseOOMKills(events string) int { return eventField(events, "oom_kill") }
 
 // Exec lance une commande et rend sa sortie. Remplaçable dans les tests.
