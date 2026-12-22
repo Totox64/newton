@@ -142,7 +142,7 @@ func newServer(d Deps) *server {
 // New construit le routeur HTTP.
 func New(d Deps) http.Handler {
 	s := newServer(d)
-	for _, page := range []string{"a-traiter", "projets", "kanban", "ticket", "journal", "reglages", "mesures"} {
+	for _, page := range []string{"a-traiter", "projets", "kanban", "ticket", "journal", "reglages", "mesures", "recharger"} {
 		s.pages[page] = template.Must(template.New("layout.html").Funcs(funcs).
 			ParseFS(templateFS, "templates/layout.html", "templates/actions.html", "templates/"+page+".html"))
 	}
@@ -199,7 +199,7 @@ func New(d Deps) http.Handler {
 	// Newton lance des agents qui exécutent des commandes : une page web ouverte ailleurs
 	// ne doit pas pouvoir le piloter, ni par une requête intersite, ni par un nom de domaine
 	// qui pointerait vers 127.0.0.1, ni en l'affichant dans un cadre.
-	return localOnly(noFraming(s.record500(http.NewCrossOriginProtection().Handler(s.holdDuringControl(mux)))))
+	return localOnly(noFraming(s.record500(http.NewCrossOriginProtection().Handler(s.holdDuringControl(staleTabs(mux))))))
 }
 
 // localOnly refuse les requêtes dont l'hôte demandé n'est pas la machine locale.
@@ -241,7 +241,25 @@ func noFraming(next http.Handler) http.Handler {
 	})
 }
 
+// staleTab marque la réponse à un script d'une version antérieure.
+type staleTab struct{ http.ResponseWriter }
+
+// staleTabs repère les relectures de page faites par un script d'une version antérieure : un onglet resté ouvert
+// pendant une mise à jour. Le script à jour se déclare par X-Newton-Direct ; une navigation n'a pas pour destination
+// « empty » et reçoit toujours la page complète.
+func staleTabs(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.Header.Get("Sec-Fetch-Dest") == "empty" && r.Header.Get("X-Newton-Direct") == "" {
+			w = staleTab{w}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *server) render(w http.ResponseWriter, status int, page string, data any) {
+	if _, stale := w.(staleTab); stale {
+		page = "recharger" // le contenu neuf resterait inerte sous l'ancien script : seule la demande de rechargement part
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := s.pages[page].ExecuteTemplate(w, "layout.html", data); err != nil {

@@ -45,7 +45,9 @@
     // L'adresse à relire est donnée par la page : celle du navigateur peut être celle d'une action
     // (après un formulaire refusé), et « À traiter » y épingle le ticket affiché.
     var path = document.body.getAttribute("data-path") || location.href;
-    fetch(path, { cache: "no-store" })
+    // L'en-tête dit au serveur que ce script sait se protéger d'un changement de version : sans lui, la réponse
+    // ne contient qu'une demande de rechargement, pour les onglets d'une version antérieure.
+    fetch(path, { cache: "no-store", headers: { "X-Newton-Direct": "1" } })
       .then(function (r) {
         if (r.status === 404) { usageAuto(); location.href = "/"; return null; } // la page n'existe plus (ticket annulé)
         return r.ok ? r.text() : null;
@@ -56,6 +58,9 @@
         var main = doc.querySelector("main");
         var bar = doc.querySelector("header.bar");
         if (!main || !bar) return;
+        // Une autre version a répondu depuis la lecture de /version : rien d'elle n'entre dans la page, que le
+        // prochain passage de check() recharge.
+        if (doc.body.getAttribute("data-commit") !== commit) return;
         var version = Number(doc.body.getAttribute("data-version"));
         if (version > seen) seen = version;
 
@@ -112,10 +117,12 @@
         updating = data.maj || data.controle;
         banner(data.controle ? "Contrôle en cours : actions suspendues." : "");
         // Une autre version répond : la page entière est à relire, script et styles compris. Une saisie en cours
-        // la retient ; le prochain passage réessaie.
-        if (data.commit !== commit && !typing() && !document.querySelector("dialog[open]")) {
-          usageAuto();
-          location.reload();
+        // la retient, sans rien changer à la page ; le prochain passage réessaie.
+        if (data.commit !== commit) {
+          if (!typing() && !document.querySelector("dialog[open]")) {
+            usageAuto();
+            location.reload();
+          }
           return;
         }
         // De retour après une coupure (retour arrière compris) : le compteur a pu retomber sur la même valeur.

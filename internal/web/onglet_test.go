@@ -3,6 +3,8 @@ package web_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -52,5 +54,56 @@ func TestStaticFilesNeverFromAnotherVersion(t *testing.T) {
 				t.Errorf("%s : %d, Cache-Control %q", file, rec.Code, rec.Header().Get("Cache-Control"))
 			}
 		}
+	}
+}
+
+var mainContent = regexp.MustCompile(`(?s)<main[^>]*>(.*)</main>`)
+
+// Un script qui relit la page sans se déclarer est celui d'une version antérieure : il insère <main> tel quel, qui ne
+// doit donc contenir que la demande de rechargement.
+func TestOldScriptIsToldToReload(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	s.SetLaunch(p.ID, "done", "", "")
+	if _, err := s.CreateTicket(p.ID, "bug", "t", "d"); err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string, headers ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Host = "127.0.0.1:7777"
+		for i := 0; i < len(headers); i += 2 {
+			req.Header.Set(headers[i], headers[i+1])
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, path := range []string{"/projets", "/projets/1", "/a-traiter", "/reglages", "/mesures", "/tickets/1", "/tickets/1?partie=spec", "/tickets/1/journal"} {
+		full := get(path).Body.String()
+		old := get(path, "Sec-Fetch-Dest", "empty")
+		body := old.Body.String()
+		at := bodyPath.FindStringSubmatch(body)
+		main := mainContent.FindStringSubmatch(body)
+		if old.Code != 200 || at == nil || main == nil || !strings.Contains(body, `<header class="bar">`) || !strings.Contains(body, `data-version="`) {
+			t.Errorf("%s : page incomplète pour un ancien script : %d %s", path, old.Code, body)
+			continue
+		}
+		reload := `<meta http-equiv="refresh" content="0;url=` + at[1] + `">`
+		if strings.TrimSpace(main[1]) != reload {
+			t.Errorf("%s : <main> = %q, attendu %q", path, strings.TrimSpace(main[1]), reload)
+		}
+		for name, headers := range map[string][]string{
+			"script à jour": {"Sec-Fetch-Dest", "empty", "X-Newton-Direct", "1"},
+			"navigation":    {"Sec-Fetch-Dest", "document"},
+			"sans en-tête":  nil,
+		} {
+			got := get(path, headers...).Body.String()
+			if strings.Contains(got, `http-equiv="refresh"`) || len(mainContent.FindString(got)) != len(mainContent.FindString(full)) {
+				t.Errorf("%s, %s : la page complète est attendue", path, name)
+			}
+		}
+	}
+	if rec := get("/tickets/99", "Sec-Fetch-Dest", "empty"); rec.Code != 404 {
+		t.Error("ticket inexistant :", rec.Code)
 	}
 }
