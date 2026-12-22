@@ -45,3 +45,34 @@ browser tests among them.
 - Code is formatted with `gofmt`.
 - Add no dependency unless necessary. There are two direct ones: `goldmark` and `modernc.org/sqlite`.
 - The interface is plain HTML, CSS and JS embedded in the executable: no Node, no build step.
+
+## Tests
+
+- Tests never call the real `claude` or `gh` CLI: they use `cmd/fakeclaude` and `cmd/fakegh`.
+- Tests that depend on the machine (systemd, cgroups, reserved Docker daemon, Chrome) skip themselves and say why.
+- Browser tests are in `cmd/newton/*browser_test.go`. They need Node and Chrome.
+
+## Database
+
+- Every schema change is a new numbered migration, `internal/store/migrations/NNN_*.sql`, with a `//go:embed`
+  variable in `internal/store/migrate.go`, appended **at the end** of the `migrations` list: the database
+  version is the number of migrations applied.
+- Never edit or rename a merged migration. This includes `internal/store/schema.sql`, the first one.
+
+## Documentation
+
+- `README.md` describes visible behavior (screens, limits, data, options). A ticket that changes behavior
+  updates the matching section of `README.md`.
+
+## Commits and pull requests
+
+- Title: `type(scope): description`, scope optional. The description is in French, without a ticket number.
+- Example: `feat(action): amélioration de l'ux d'une action`.
+
+## Pitfalls
+
+- Changing CI files (`.github/workflows/`) stops the ticket at a checkpoint.
+- Modifying or deleting an existing test must be justified by the spec.
+- Never try things on the running instance (`127.0.0.1:7777`) or the real data directory: use `make essai`.
+- `internal/agents/defs/` holds the instructions of all agents, for all projects: touch them only if the ticket
+  asks for it.
