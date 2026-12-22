@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"newton/internal/runner"
+	"newton/internal/store"
 )
 
 // gated rend un banc de trois projets et neuf tickets, dont les agents restent en cours : un envoi sur gate en
@@ -44,6 +45,56 @@ func (b *bench) tick(t *testing.T, want int) {
 	if n := b.e.Tick(context.Background()); n != want {
 		t.Fatalf("%d agents lancés, attendu %d", n, want)
 	}
+}
+
+// gatedOne est gated avec un seul projet et n tickets prêts au Backlog.
+func gatedOne(t *testing.T, n int) (b *bench, gate chan struct{}) {
+	t.Helper()
+	gate = make(chan struct{})
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+		}
+	})
+	for i := range n {
+		b.ticket(t, "feature", fmt.Sprint("T", i))
+	}
+	t.Cleanup(func() { close(gate); b.e.Wait() })
+	return b, gate
+}
+
+// Un seul projet : quand un des 5 agents se termine, un autre démarre au tour suivant.
+func TestSingleProjectRefillsFreedAgent(t *testing.T) {
+	b, gate := gatedOne(t, 6)
+	b.tick(t, 5)
+	b.tick(t, 0)
+	gate <- struct{}{}
+	waitFor(t, "fin d'un agent", func() bool { return b.e.SchedForTest().Agents == 4 })
+	b.tick(t, 1)
+}
+
+// Aucun autre plafond par projet : la limite réglée à 8 donne 8 agents sur un seul projet.
+func TestSingleProjectFollowsRaisedAgentLimit(t *testing.T) {
+	b, _ := gatedOne(t, 8)
+	b.maxAgents(t, 8)
+	b.tick(t, 8)
+}
+
+// Des tickets qui attendent l'utilisateur ne retiennent pas le Backlog de leur projet.
+func TestTicketsWaitingForUserDoNotHoldBacklog(t *testing.T) {
+	b, _ := gatedOne(t, 11)
+	all, err := b.s.ActiveTickets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tk := range all[:5] {
+		state := []string{"question", "validation"}[i%2]
+		if _, err := b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State = "specification", state }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.tick(t, 5)
 }
 
 // Critère 1 : un agent en cours n'occupe aucun point.

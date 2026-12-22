@@ -252,7 +252,7 @@ func TestQuestionStopsTicket(t *testing.T) {
 }
 
 // Review Focus 5 : charge.
-func TestNeverMoreThanThreeInProgressPerProject(t *testing.T) {
+func TestSingleProjectFillsAgentLimit(t *testing.T) {
 	b := newBench(t)
 	b.happy()
 	b.s.SetProjectAutonomous(1, true)
@@ -260,32 +260,15 @@ func TestNeverMoreThanThreeInProgressPerProject(t *testing.T) {
 		b.ticket(t, "feature", fmt.Sprintf("T%d", i))
 	}
 	release := b.f.hold()
-	// Plus de limite fixe à deux agents : seule la limite de tickets en cours du projet retient le quatrième.
-	if n := b.e.Tick(context.Background()); n != 3 {
+	if n := b.e.Tick(context.Background()); n != 5 {
 		t.Fatal("lancés :", n)
 	}
 	if n := b.e.Tick(context.Background()); n != 0 {
-		t.Fatal("quatrième ticket lancé")
+		t.Fatal("sixième agent lancé")
 	}
 	release()
-	for i := 0; i < 500; i++ { // on avance pas à pas en vérifiant la limite de tickets en cours
-		b.e.Wait()
-		inProgress := 0
-		all, _ := b.s.ActiveTickets()
-		for _, x := range all {
-			if x.Step != "backlog" && x.Step != "integration" {
-				inProgress++
-			}
-		}
-		if inProgress > 3 {
-			t.Fatal("tickets en cours :", inProgress)
-		}
-		if b.e.Tick(context.Background()) == 0 {
-			break
-		}
-	}
-	b.e.Wait()
-	if b.f.peak > 3 {
+	b.drain()
+	if b.f.peak > 5 {
 		t.Fatal("agents simultanés :", b.f.peak)
 	}
 	all, _ := b.s.ActiveTickets()
