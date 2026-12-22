@@ -218,3 +218,43 @@ func TestAuditDirRemovedAfterBrutalStop(t *testing.T) {
 	waitPage(t, in.base+"/projets/1", "Audit 1 · terminé")
 	in.cleanedAfterPass(t)
 }
+
+// Newton arrêté pendant une action du navigateur : rien ne reste de la copie ni du profil, même un instant après.
+func TestStopDuringBrowsingRemovesAuditDir(t *testing.T) {
+	// Arrêt à des moments différents de la navigation, chacun sur une instance neuve.
+	for _, delay := range []time.Duration{0, 200 * time.Millisecond, 500 * time.Millisecond} {
+		t.Run(delay.String(), func(t *testing.T) {
+			in, source := newTestInstance(t)
+			post(t, in.base, "/projets", url.Values{"name": {"source"}, "remote_url": {source}})
+			waitPage(t, in.base+"/projets/1", "écrite")
+			// La première capture dit que Chrome est lancé ; les pages suivantes le gardent occupé.
+			script := "{ echo 'ouvrir /projets'; echo 'capture a.png'; for i in $(seq 500); do echo 'ouvrir /projets'; done; } | newton navigateur\n"
+			if err := os.WriteFile(filepath.Join(in.data, "scenario", "auditeur.ergonomie.sh"), []byte(script), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			audit := filepath.Join(in.data, "audit")
+			post(t, in.base, "/projets/1/audit", nil)
+			waitFile(t, filepath.Join(audit, "captures", "a.png"))
+			time.Sleep(delay)
+			in.kill()
+			time.Sleep(2 * time.Second) // un Chrome qui finirait après Newton recréerait le dossier
+			if _, err := os.Stat(audit); !os.IsNotExist(err) {
+				var left []string
+				filepath.WalkDir(audit, func(path string, _ os.DirEntry, _ error) error {
+					left = append(left, strings.TrimPrefix(path, audit))
+					return nil
+				})
+				t.Fatal("dossier de l'audit restant :", left)
+			}
+			if n := processesCiting(audit); n != 0 {
+				t.Fatal("processus restants :", n)
+			}
+			links, _ := filepath.Glob("/tmp/newton-nav-*/t")
+			for _, link := range links {
+				if to, err := os.Readlink(link); err == nil && strings.HasPrefix(to, audit) {
+					t.Fatal("raccourci restant :", link, "->", to)
+				}
+			}
+		})
+	}
+}

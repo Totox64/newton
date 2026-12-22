@@ -17,6 +17,7 @@ import (
 	"newton/internal/forge"
 	"newton/internal/journal"
 	"newton/internal/measure"
+	"newton/internal/navigateur"
 	"newton/internal/quota"
 	"newton/internal/runner"
 	"newton/internal/store"
@@ -458,7 +459,7 @@ func (e *Engine) Recover() error {
 		return err
 	}
 	// La copie d'une passe ergonomie coupée par un arrêt brutal.
-	e.logErr("suppression du dossier de l'audit", os.RemoveAll(e.auditRoot()))
+	e.logErr("suppression du dossier de l'audit", navigateur.Remove(e.auditRoot()))
 	// Le journal technique ne garde que EventRetention : purge une fois, au démarrage.
 	e.logErr("purge du journal technique", e.purgeEvents())
 	_, err := e.d.Store.InterruptRunning()

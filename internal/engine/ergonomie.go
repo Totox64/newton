@@ -34,8 +34,8 @@ func (e *Engine) prepareErgonomie(portBase int, spec *runner.Spec) (stop func(),
 		return nil, errors.New("copie isolée indisponible")
 	}
 	root := e.auditRoot()
-	remove := func() { e.logErr("suppression du dossier de l'audit", os.RemoveAll(root)) }
-	if err := os.RemoveAll(root); err != nil {
+	remove := func() { e.logErr("suppression du dossier de l'audit", navigateur.Remove(root)) }
+	if err := navigateur.Remove(root); err != nil {
 		return nil, fmt.Errorf("dossier de l'audit : %w", err)
 	}
 	if err := os.MkdirAll(e.captureDir(), 0o700); err != nil {
