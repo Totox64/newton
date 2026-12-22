@@ -633,6 +633,8 @@ l'utilisateur. Son rattachement au plafond dur arrive avec l'étape 3.
 | Projets | Vue d'ensemble : une ligne par projet, le nombre de tickets à chaque étape, ce qui tourne en ce moment. Un clic sur une ligne ouvre le Kanban du projet. |
 | Mesures | Métriques et journaux (section 13). |
 
+Entre « À traiter » et « Projets », la barre porte en plus un lien au nom du dernier projet consulté (kanban, fiche ou journal), vers son Kanban ; sans consultation, il n'apparaît que s'il n'existe qu'un projet.
+
 **Accueil** : « À traiter » s'il y a quelque chose à traiter, sinon « Projets ».
 
 Les réglages (part de machine, abonnements, pondérations, modèles, projets)
