@@ -83,6 +83,8 @@ type pendingCmd struct {
 	command string
 	weight  int   // poids avec lequel la commande a été comptée (0 : non pesée)
 	waitMS  int64 // temps passé dans la file d'attente
+	// timeout est le délai de l'appel Bash (0 : inconnu).
+	timeout time.Duration
 	// state : les points tenus par la commande, nil si elle n'en tient pas (non pesée, ou run_in_background).
 	state *cmdState
 }
@@ -99,6 +101,7 @@ type waiter struct {
 	// background : commande lancée avec run_in_background, l'agent n'attend pas sa fin : elle fait la queue
 	// comme les autres mais ne tient pas de points une fois passée.
 	background bool
+	timeout    time.Duration // délai de l'appel Bash
 }
 
 // cmdState est une commande pesée attendue par l'agent qui a passé : ses points sont comptés jusqu'à release (fin
@@ -340,7 +343,7 @@ func (m *measurer) admitLocked(agents int) {
 // pass laisse passer une commande en attente : jeton rendu, points comptés. Sous m.mu.
 func (m *measurer) pass(w *waiter, forced bool) {
 	tok := newToken()
-	p := pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds()}
+	p := pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds(), timeout: w.timeout}
 	if !w.background {
 		p.state = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
 		m.counted[tok] = p.state
@@ -413,6 +416,12 @@ func (m *measurer) defaultWeigh(info runInfo, command string) int {
 // l'exécution la plus intérieure. Rend "" pour une exécution inconnue : la commande n'est pas mesurée.
 // Une commande pesée qui ne rentre pas dans les points libres attend ici : le hook de l'agent reste ouvert.
 func (m *measurer) Hook(ctx context.Context, marker, command string, background bool) string {
+	return m.HookRequest(ctx, measure.Request{Marker: marker, Command: command, Background: background})
+}
+
+// HookRequest est Hook avec la requête entière : le délai de l'appel Bash en plus.
+func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string {
+	marker, command, background := req.Marker, req.Command, req.Background
 	m.mu.Lock()
 	var run measuredRun
 	found := false
@@ -450,6 +459,7 @@ func (m *measurer) Hook(ctx context.Context, marker, command string, background 
 		cmd: workflow.Cmd{Seq: m.seq, Weight: weight, Scout: run.info.TicketID == 0, Step: run.info.Step, Kind: run.info.Kind,
 			ProjectID: run.info.ProjectID, Position: run.info.Position, TicketID: run.info.TicketID},
 		run: run, command: command, since: time.Now(), ready: make(chan struct{}), background: background,
+		timeout: time.Duration(req.TimeoutMS) * time.Millisecond,
 	}
 	m.queue = append(m.queue, w)
 	if run.wait.waiting == 0 {
