@@ -54,6 +54,8 @@ type CommandLine struct {
 	ArretsPlafond *int   `json:"arrets_plafond"`
 	AttenteMS     *int64 `json:"attente_ms"`
 	Poids         *int   `json:"poids"`
+	// Origine du poids : appris, estimé, départ, ou aucune (commande non pesée).
+	Origine *string `json:"origine"`
 }
 
 // UsageLine résume les actions d'un écran (Action vide) ou d'une action d'un écran.
@@ -195,8 +197,8 @@ func (r Report) Text() string {
 			x.DureeMS, x.Entree, x.Sortie, x.CacheLu, x.CacheCree, x.CoutUSD, x.ArretsPlafond, x.Questions)
 	}
 	for _, c := range r.Commandes {
-		fmt.Fprintf(&b, "commande execution=%d %s projet=%d duree_ms=%d pic_ram_octets=%s cpu_ms=%s arrets_plafond=%s attente_ms=%s poids=%s\n",
-			c.Execution, c.Date, c.Projet, c.DureeMS, unk(c.PicRAMOctets), unk(c.CPUMS), unk(c.ArretsPlafond), unk(c.AttenteMS), unk(c.Poids))
+		fmt.Fprintf(&b, "commande execution=%d %s projet=%d duree_ms=%d pic_ram_octets=%s cpu_ms=%s arrets_plafond=%s attente_ms=%s poids=%s origine=%s\n",
+			c.Execution, c.Date, c.Projet, c.DureeMS, unk(c.PicRAMOctets), unk(c.CPUMS), unk(c.ArretsPlafond), unk(c.AttenteMS), unk(c.Poids), unk(c.Origine))
 	}
 	for _, u := range r.Usage {
 		b.WriteString(usageText(u) + "\n")
