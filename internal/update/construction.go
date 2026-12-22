@@ -10,13 +10,12 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"newton/internal/store"
 )
 
 // BuildTimeout borne une construction complète.
 const BuildTimeout = 20 * time.Minute
-
-// outputTail est la fin de sortie gardée d'une construction en échec.
-const outputTail = 4000
 
 // Postponed : la construction n'a pas pu être tentée. Ce n'est pas un échec de la version.
 type Postponed struct {
@@ -133,13 +132,13 @@ func command(ctx context.Context, dir, name string, args ...string) (string, err
 	return strings.ToValidUTF8(string(out.b), ""), err
 }
 
-// tailBuffer garde les outputTail derniers octets écrits.
+// tailBuffer garde les store.UpdateOutputKept derniers octets écrits.
 type tailBuffer struct{ b []byte }
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
 	t.b = append(t.b, p...)
-	if len(t.b) > outputTail {
-		t.b = t.b[len(t.b)-outputTail:]
+	if len(t.b) > store.UpdateOutputKept {
+		t.b = t.b[len(t.b)-store.UpdateOutputKept:]
 	}
 	return len(p), nil
 }

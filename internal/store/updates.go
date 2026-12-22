@@ -49,6 +49,11 @@ func StageName(stage string) string { return stageLabels[stage].Name }
 // UpdateErrorMax est la longueur gardée d'une erreur de mise à jour : la fin de la sortie, où est la cause.
 const UpdateErrorMax = 4000
 
+// UpdateOutputKept est la fin de sortie à garder avant RecordUpdate, qui masque puis coupe à UpdateErrorMax. Bien
+// plus longue : un token entamé par la première coupure disparaît à la seconde, même après le raccourcissement
+// dû au masquage.
+const UpdateOutputKept = 64 * UpdateErrorMax
+
 // Update est le résultat d'une tentative de mise à jour.
 type Update struct {
 	Attempt    string    `json:"tentative"` // identifiant de la tentative : un résultat n'est enregistré qu'une fois

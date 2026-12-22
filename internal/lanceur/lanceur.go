@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"newton/internal/store"
 	"newton/internal/update"
 	"newton/internal/verrou"
 )
@@ -140,12 +141,10 @@ func (c *child) code() int {
 // tailWriter garde la fin de ce qui est écrit. Lu seulement après la sortie du processus.
 type tailWriter struct{ b []byte }
 
-const tailSize = 3000
-
 func (t *tailWriter) Write(p []byte) (int, error) {
 	t.b = append(t.b, p...)
-	if len(t.b) > tailSize {
-		t.b = t.b[len(t.b)-tailSize:]
+	if len(t.b) > store.UpdateOutputKept {
+		t.b = t.b[len(t.b)-store.UpdateOutputKept:]
 	}
 	return len(p), nil
 }
