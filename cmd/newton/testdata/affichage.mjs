@@ -106,6 +106,12 @@ const MISPLACED = `(() => {
   }
   return bad;
 })()`;
+// Commandes de plusieurs lignes dont la première, puis « … », ne tient pas dans la place laissée au texte.
+const CLIPPED = `[...document.querySelectorAll('.points .cmdline code')].filter(c => c.textContent.includes('\\n')).filter(c => {
+  const ctx = document.createElement('canvas').getContext('2d'), s = getComputedStyle(c);
+  ctx.font = s.fontSize + ' ' + s.fontFamily;
+  return c.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) < ctx.measureText(c.textContent.split('\\n')[0] + '…').width - 0.5;
+}).map(c => c.parentElement.id)`;
 const TABLE_TOP = "document.querySelector('.overview').getBoundingClientRect().top + window.scrollY";
 
 try {
@@ -133,6 +139,8 @@ try {
       const one = short.filter(c => !c.text.includes("\n")), two = short.filter(c => c.text.includes("\n"));
       check(`${width} px : une commande d'une ligne est entière`, one.length > 0 && one.every(c => !c.cut && c.height < 30), JSON.stringify(one));
       check(`${width} px : une commande de deux lignes est coupée à une`, two.length > 0 && two.every(c => c.cut && c.height < 30), JSON.stringify(two));
+      const clipped = await page.js(CLIPPED);
+      check(`${width} px : la première ligne d'une commande de deux lignes n'est pas rognée`, clipped.length === 0, clipped.join(" "));
     }
   });
 
@@ -149,6 +157,10 @@ try {
       const expected = prefix === "cmd-attente-" ? texts.attente[0] : texts.cours[0];
       check(`${prefix} : un clic montre la commande entière`, c.open && !c.cut && c.height > 30 && c.text === expected,
         JSON.stringify([c.open, c.cut, c.height, c.text === expected]));
+      if (prefix === "cmd-attente-") {
+        const [w, room] = await page.js(`(() => { const b = document.getElementById('${target.id}'); return [b.getBoundingClientRect().width, b.parentElement.getBoundingClientRect().width]; })()`);
+        check("une commande dépliée dans la file prend toute la largeur de sa ligne", w >= room - 1, `${w} sur ${room}`);
+      }
       const others = (await page.js(COMMANDS)).filter(o => o.id !== target.id);
       check(`${prefix} : les autres restent repliées`, others.every(o => !o.open && o.height < 30));
       await page.click("#" + target.id);
@@ -231,6 +243,30 @@ try {
       const width = await page.js("document.querySelector('main').getBoundingClientRect().width");
       check(`${path} : 1376 px de large à 2532 px`, Math.abs(width - 1376) < 1, String(width));
     }
+  });
+
+  await scenario("largeurs et thèmes", async () => {
+    for (const width of [420, 1280, 2532]) {
+      for (const theme of ["light", "dark"]) {
+        await page.view(width, theme);
+        for (const [name, path, cas] of [["projets", "/projets", "3000"], ["projets-courtes", "/projets", "courtes"], ["kanban", "/projets/1", "courtes"]]) {
+          await state(cas);
+          await page.goto(path);
+          const over = await page.js("document.documentElement.scrollWidth - document.documentElement.clientWidth");
+          check(`${width} px, ${theme}, ${name} : rien ne dépasse de la fenêtre`, over <= 0, over + " px");
+          if (path === "/projets") {
+            const bad = await page.js(MISPLACED);
+            check(`${width} px, ${theme}, ${name} : aucun chevauchement`, bad.length === 0, bad.slice(0, 4).join(" ; "));
+          }
+          await page.shot(`${name}-${width}-${theme}`);
+        }
+      }
+    }
+    await state("3000");
+    await page.view(1280);
+    await page.goto("/projets");
+    await page.click("[id^=cmd-attente-]");
+    await page.shot("projets-depliee-1280-light");
   });
 } catch (e) {
   check("déroulement", false, e.message);

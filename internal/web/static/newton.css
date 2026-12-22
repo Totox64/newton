@@ -306,7 +306,8 @@ tr.unlearned td:first-child code { color: var(--muted); }
 .queue li:last-child { border-bottom: 0; }
 /* La commande reste à côté du ticket s'il y a la place, sinon elle passe dessous. */
 .queue .what { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .4rem; min-width: 0; }
-.queue .what .cmdline { flex: 1 1 8rem; min-width: 0; }
+.queue .what .cmdline { flex: 1 1 8rem; width: auto; min-width: 0; }
+.queue .what .cmdline[aria-expanded=true] { flex-basis: 100%; }
 .queue li::before { counter-increment: q; content: counter(q); color: var(--muted); font-variant-numeric: tabular-nums; }
 .queue .since { color: var(--warn); font-size: .85rem; white-space: nowrap; }
 .queue .next { font-size: .72rem; }
@@ -319,9 +320,9 @@ td.points { color: var(--warn); }
 .card .ic.queue { color: var(--warn); }
 .points .over-msg { margin: .6rem 0 0; }
 /* Commande du bloc « Machine » : une ligne coupée par « … », un clic la déplie. */
-.cmdline { display: inline-block; max-width: 100%; vertical-align: top; padding: 0; font-weight: 400; text-align: left; color: inherit; background: none; border: 0; border-radius: 4px; }
+.cmdline { display: block; width: 100%; padding: 0; font-weight: 400; text-align: left; color: inherit; background: none; border: 0; border-radius: 4px; }
 .cmdline:hover { filter: none; }
-.cmdline code { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; width: fit-content; max-width: 100%; overflow: hidden; white-space: pre-wrap; word-break: break-all; }
+.cmdline code { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; white-space: pre-wrap; word-break: break-all; }
 .cmdline:hover code { outline: 1px solid var(--line); }
 .cmdline[aria-expanded=true] code { -webkit-line-clamp: none; }
 
