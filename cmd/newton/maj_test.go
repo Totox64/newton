@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -301,7 +302,7 @@ func TestUpdateThatFailsTheControl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	broken := strings.Replace(string(migrate), "migration016, migration017}", "migration016, migration017, migrationCasse}", 1) +
+	broken := regexp.MustCompile(`(?m)^(var migrations = \[\]string\{.*)\}$`).ReplaceAllString(string(migrate), "${1}, migrationCasse}") +
 		"\nvar migrationCasse = `DELETE FROM usage_actions; DELETE FROM events; DELETE FROM updates; DELETE FROM tickets;`\n"
 	if broken == string(migrate) || !strings.Contains(broken, "migrationCasse}") {
 		t.Fatal("liste des migrations introuvable")
