@@ -71,3 +71,7 @@ func (e *Engine) agentCount() int {
 
 // forceMargin est l'avance sur le délai du hook à laquelle une commande encore en attente passe de force.
 const forceMargin = 5 * time.Minute
+
+// startGrace est le délai entre l'admission d'une commande et son démarrage au-delà duquel ses points sont rendus :
+// le CLI peut refuser une commande après la réponse du hook, elle ne démarre alors jamais.
+const startGrace = 30 * time.Second

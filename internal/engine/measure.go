@@ -46,6 +46,7 @@ type measurer struct {
 	version    int64
 	quit       chan struct{} // fermé quand le service s'arrête : les hooks en attente sont libérés
 	forceAfter time.Duration // attente au bout de laquelle une commande passe de force
+	startGrace time.Duration // délai laissé à une commande admise pour démarrer avant de rendre ses points
 
 	// weigh calcule le poids d'une commande ; remplacé dans les tests.
 	weigh func(info runInfo, command string) int
@@ -82,6 +83,8 @@ type pendingCmd struct {
 	command string
 	weight  int   // poids avec lequel la commande a été comptée (0 : non pesée)
 	waitMS  int64 // temps passé dans la file d'attente
+	// state : les points tenus par la commande, nil si elle n'en tient pas (non pesée, ou run_in_background).
+	state *cmdState
 }
 
 // waiter est une commande pesée qui attend dans le hook.
@@ -111,7 +114,7 @@ type cmdState struct {
 
 func newMeasurer(e *Engine) *measurer {
 	return &measurer{e: e, sock: filepath.Join(e.d.RunDir, "hook.sock"), runs: map[string]measuredRun{}, pending: map[string]pendingCmd{},
-		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin}
+		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin, startGrace: startGrace}
 }
 
 // ensureMeasure ouvre le socket de l'instance s'il ne l'est pas.
@@ -337,10 +340,13 @@ func (m *measurer) admitLocked(agents int) {
 // pass laisse passer une commande en attente : jeton rendu, points comptés. Sous m.mu.
 func (m *measurer) pass(w *waiter, forced bool) {
 	tok := newToken()
-	m.pending[tok] = pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds()}
+	p := pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds()}
 	if !w.background {
-		m.counted[tok] = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
+		p.state = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
+		m.counted[tok] = p.state
+		time.AfterFunc(m.startGrace, func() { m.expire(tok) })
 	}
+	m.pending[tok] = p
 	if !forced {
 		m.stamp++
 		m.served[w.cmd.ProjectID] = m.stamp
@@ -370,6 +376,24 @@ func (m *measurer) release(tok string) {
 		m.e.Wake()
 		m.admit()
 	}
+}
+
+// expire rend les points d'une commande admise qui n'a pas démarré à temps (refusée par le CLI, par exemple). Son
+// jeton reste : si elle démarre plus tard, Start la recompte et la mesure.
+func (m *measurer) expire(tok string) {
+	m.mu.Lock()
+	// Vérification et retrait sous le même verrou : un Start simultané ne doit pas perdre ses points.
+	_, pending := m.pending[tok]
+	_, counted := m.counted[tok]
+	if !pending || !counted {
+		m.mu.Unlock()
+		return
+	}
+	delete(m.counted, tok)
+	m.version++
+	m.mu.Unlock()
+	m.e.Wake()
+	m.admit()
 }
 
 // defaultWeigh est le poids appris de l'action de la commande dans son projet, 3 sans mesure, 0 si non pesée.

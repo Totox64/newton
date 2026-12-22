@@ -1,0 +1,83 @@
+package engine_test
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"newton/internal/runner"
+)
+
+// playOnce est scripted où seul le premier agent lancé joue le script.
+func playOnce(t *testing.T, script func(b *bench, sp runner.Spec, h hooker)) *bench {
+	t.Helper()
+	var once atomic.Bool
+	var b *bench
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if !once.Swap(true) {
+			script(b, sp, h)
+		}
+	})
+	return b
+}
+
+// Critères 1, 2, 18 : les points d'une commande admise et jamais démarrée reviennent, l'agent tournant toujours, et la
+// commande en file passe sans autre événement.
+func TestNeverStartedCommandReturnsPoints(t *testing.T) {
+	var played atomic.Bool
+	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
+		admitted := time.Now()
+		if h.hook("jq . #w1") == "" { // refusée par le CLI : jamais démarrée
+			return
+		}
+		passed := make(chan string, 1)
+		go func() { passed <- h.hook("true #w9") }() // 1 + 1 + 9 = 11
+		select {
+		case upd := <-passed:
+			if upd == "" || time.Since(admitted) < 300*time.Millisecond {
+				t.Errorf("passée %q après %s", upd, time.Since(admitted))
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("la commande en file n'a pas passé")
+			return
+		}
+		s := b.e.SchedForTest()
+		if s.Used != 10 || len(s.Running) != 1 || s.Running[0].Weight != 9 {
+			t.Errorf("état : %+v", s)
+		}
+		played.Store(true)
+	})
+	b.e.SetStartGraceForTest(400 * time.Millisecond)
+	b.ticket(t, "feature", "A")
+	b.drain()
+	if !played.Load() {
+		t.Fatal("scénario non joué")
+	}
+}
+
+// Critère 4 : de deux commandes admises en parallèle, seuls les points de celle qui ne démarre pas sont rendus.
+func TestOnlyNeverStartedParallelCommandReturnsPoints(t *testing.T) {
+	var played atomic.Bool
+	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
+		upd := h.hook("sleep 2 #w3")
+		if upd == "" || h.hook("jq . #w2") == "" {
+			return
+		}
+		done := make(chan struct{})
+		go func() { defer close(done); runShell(t, upd) }()
+		defer func() { <-done }()
+		time.Sleep(900 * time.Millisecond)
+		s := b.e.SchedForTest()
+		if s.Used != 4 || len(s.Running) != 1 || s.Running[0].Command != "sleep 2 #w3" {
+			t.Errorf("état : %+v", s)
+		}
+		played.Store(true)
+	})
+	b.e.SetStartGraceForTest(400 * time.Millisecond)
+	b.ticket(t, "feature", "A")
+	b.drain()
+	if !played.Load() {
+		t.Fatal("scénario non joué")
+	}
+}
