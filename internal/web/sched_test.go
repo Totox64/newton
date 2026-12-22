@@ -257,3 +257,63 @@ func TestMachineCommandsAreFoldableButtons(t *testing.T) {
 		t.Errorf("id instables : %v puis %v", ids, again)
 	}
 }
+
+var queueLine = regexp.MustCompile(`(?s)<li><span class="what">.*?</li>`)
+
+// Chaque commande en attente dit pourquoi, et la protégée porte son badge (scènes de la maquette).
+func TestQueueReasonsAndProtectedBadge(t *testing.T) {
+	h, _, fe, _, _ := schedScene(t)
+	cmd := func(command string, weight int, protected bool) engine.SchedCmd {
+		return engine.SchedCmd{TicketID: 98, ProjectID: 2, Command: command, Weight: weight, Since: time.Now(), Protected: protected}
+	}
+	type line struct {
+		why       string // "" : aucune raison affichée
+		protected bool
+	}
+	scenes := map[string]struct {
+		queue []engine.SchedCmd
+		want  []line
+	}{
+		"dépassement": {[]engine.SchedCmd{cmd("a", 5, false), cmd("b", 4, false)},
+			[]line{{"Il manque 2 points.", false}, {"Il manque 1 point.", false}}},
+		"première protégée": {[]engine.SchedCmd{cmd("a", 5, true), cmd("b", 2, false), cmd("c", 4, false)},
+			[]line{{"Il manque 2 points.", true}, {"Retenue par la n° 1.", false}, {"Il manque 1 point.", false}}},
+		"protégée en 2e": {[]engine.SchedCmd{cmd("a", 4, false), cmd("b", 5, true), cmd("c", 1, false), cmd("d", 1, true)},
+			[]line{{"Il manque 1 point.", false}, {"Il manque 2 points.", true}, {"Retenue par la n° 2.", false}, {"Retenue par la n° 2.", true}}},
+		"points tout juste libérés": {[]engine.SchedCmd{cmd("a", 3, false)}, []line{{"", false}}},
+	}
+	for name, s := range scenes {
+		fe.setSched(engine.SchedState{Capacity: 10, Used: 7, Free: 3, Queue: s.queue})
+		raw := html.UnescapeString(do(h, "GET", "/projets", nil).Body.String())
+		lines := queueLine.FindAllString(raw, -1)
+		if len(lines) != len(s.want) {
+			t.Fatalf("%s : %d lignes, attendu %d", name, len(lines), len(s.want))
+		}
+		for i, w := range s.want {
+			got := lines[i]
+			if w.why == "" && strings.Contains(got, `class="why"`) || w.why != "" && !strings.Contains(got, `<span class="why">`+w.why+`</span>`) {
+				t.Errorf("%s, ligne %d : raison attendue %q dans %s", name, i+1, w.why, got)
+			}
+			if strings.Contains(got, `<span class="badge pause next">ne peut plus être doublée</span>`) != w.protected {
+				t.Errorf("%s, ligne %d : badge attendu %v dans %s", name, i+1, w.protected, got)
+			}
+		}
+		if !strings.Contains(raw, "En attente · dans l'ordre de priorité") || strings.Contains(raw, "ordre strict") {
+			t.Errorf("%s : %s", name, raw)
+		}
+	}
+}
+
+// La page du ticket d'une commande qui tiendrait, mais qu'une protégée retient, le dit.
+func TestSheetOfCommandHeldByProtectedOne(t *testing.T) {
+	h, _, fe, running, _ := schedScene(t)
+	fe.setSched(engine.SchedState{Capacity: 10, Used: 7, Free: 3, Queue: []engine.SchedCmd{
+		{TicketID: 98, ProjectID: 2, Command: "docker compose up", Weight: 5, Since: time.Now().Add(-6 * time.Minute), Protected: true},
+		{TicketID: running.ID, ProjectID: running.ProjectID, Command: "npm run lint", Weight: 2, Since: time.Now().Add(-65 * time.Second)},
+	}})
+	sheet := sheetOf(h, running)
+	const want = "L'agent a lancé « npm run lint » (poids 2). Retenue par une commande qui attend depuis plus de 5 min. 2e de la file, depuis 1 min 05 s."
+	if !strings.Contains(sheet, want) {
+		t.Errorf("fiche : %s", sheet)
+	}
+}
