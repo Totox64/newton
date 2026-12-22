@@ -53,6 +53,8 @@ type measurer struct {
 	movedAt    time.Time
 	stallStep  int
 	stallAfter time.Duration
+	// protectedSeen est le nombre de commandes protégées déjà signalées par la version.
+	protectedSeen int
 
 	protectAfter time.Duration // attente au bout de laquelle une commande n'est plus doublée
 
@@ -618,6 +620,17 @@ func (m *measurer) snapshot() SchedState {
 	cmdPoints := m.pointsLocked()
 	st := SchedState{Capacity: actweight.Capacity, Used: cmdPoints, Free: workflow.Free(cmdPoints), Agents: agents, MaxAgents: limit}
 	st.Stalled = m.stalledLocked()
+	// Devenir protégée ne libère aucune place : aucun minuteur, mais la version change pour les pages ouvertes.
+	cmds, protected := m.queueCmds(), 0
+	for _, c := range cmds {
+		if c.Protected {
+			protected++
+		}
+	}
+	if protected != m.protectedSeen {
+		m.protectedSeen = protected
+		m.version++
+	}
 	st.Version = m.version
 	st.Over = st.Used > st.Capacity
 	for _, c := range m.counted {
@@ -629,9 +642,9 @@ func (m *measurer) snapshot() SchedState {
 	for _, w := range m.queue {
 		bySeq[w.cmd.Seq] = w
 	}
-	for _, c := range workflow.Order(m.queueCmds(), m.served) {
+	for _, c := range workflow.Order(cmds, m.served) {
 		w := bySeq[c.Seq]
-		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Agent: w.run.info.Agent, Command: w.command, Weight: c.Weight, Since: w.since})
+		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Agent: w.run.info.Agent, Command: w.command, Weight: c.Weight, Since: w.since, Protected: c.Protected})
 	}
 	return st
 }

@@ -748,3 +748,43 @@ func TestForcedPassReleasesHeldCommands(t *testing.T) {
 		t.Fatal("la petite commande est restée retenue après le passage forcé")
 	}
 }
+
+// Le franchissement du seuil n'est pas un événement : Sched() le montre et change la version une seule fois.
+func TestSchedShowsProtectedCommand(t *testing.T) {
+	var ok atomic.Bool
+	var b *bench
+	var played sync.Map
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if _, again := played.LoadOrStore(ticketOfSpec(sp), true); again {
+			return
+		}
+		switch ticketOfSpec(sp) {
+		case 1:
+			a := h.run("sleep 1.5 #w6")
+			waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
+			before := b.e.SchedForTest()
+			if before.Queue[0].Protected {
+				t.Errorf("protégée trop tôt : %+v", before.Queue[0])
+			}
+			time.Sleep(600 * time.Millisecond)
+			after, again := b.e.SchedForTest(), b.e.SchedForTest()
+			if !after.Queue[0].Protected || after.Version != before.Version+1 || again.Version != after.Version {
+				t.Errorf("protégée %v, versions %d %d %d", after.Queue[0].Protected, before.Version, after.Version, again.Version)
+			}
+			ok.Store(true)
+			a.Wait()
+		case 2:
+			afterRunning(t, b, 1)
+			if c := h.run("true #w5"); c != nil {
+				c.Wait()
+			}
+		}
+	})
+	b.e.SetProtectAfterForTest(500 * time.Millisecond)
+	b.ticket(t, "feature", "A")
+	b.ticket(t, "feature", "B")
+	b.drain()
+	if !ok.Load() {
+		t.Fatal("scénario incomplet")
+	}
+}
