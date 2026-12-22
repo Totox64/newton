@@ -293,6 +293,11 @@ func (p *Pilot) Record() {
 	if s.Result == nil || !p.record(*s.Result) {
 		return
 	}
+	// La version en échec est plus récente que celle en service : le dire sans attendre la vérification de main,
+	// qui corrigera si main a bougé depuis.
+	if r := s.Result; !r.OK && r.Commit != p.Commit {
+		p.change(func() { p.notice.Set(r.Commit) })
+	}
 	s.Result = nil
 	if err := p.Dir.SaveState(s); err != nil {
 		p.logger().Error("état de la mise à jour", "erreur", err)
