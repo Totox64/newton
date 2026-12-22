@@ -1,0 +1,233 @@
+// Mise à jour en direct. La page lit le compteur de changements du serveur toutes les 2 secondes ;
+// s'il a bougé, elle recharge la barre du haut et son contenu en place. Une saisie en cours n'est jamais
+// écrasée : tant qu'elle dure, seule la barre suit. Essayé dans Chrome par TestLiveUpdateInBrowser.
+(function () {
+  "use strict";
+
+  var PERIOD = 2000;
+  var IDLE = 30 * 60 * 1000;   // sans geste pendant ce temps, un nouveau parcours commence
+  var SENT_TTL = 10 * 60 * 1000; // validité du drapeau « la page qui vient suit une action »
+  var NAV_TTL = 30 * 1000;       // validité du drapeau « ce chargement suit un clic sur un lien »
+  var seen = Number(document.body.getAttribute("data-version")); // version connue du serveur
+  var staleBar = false;  // la barre du haut n'est plus à jour
+  var staleMain = false; // le contenu n'est plus à jour
+  var busy = false;      // un rechargement est en cours
+
+  // Vrai si l'utilisateur est en train d'écrire ou de choisir : on ne touche alors à rien.
+  function typing() {
+    var active = document.activeElement;
+    if (active && active.matches && active.matches("input:not([type=hidden]), textarea, select")) return true;
+    var fields = document.querySelectorAll("main input:not([type=hidden]), main textarea");
+    for (var i = 0; i < fields.length; i++) {
+      if (fields[i].value !== fields[i].defaultValue) return true;
+    }
+    // Une liste est modifiée si son choix n'est plus celui d'origine (le premier, sauf indication contraire).
+    var selects = document.querySelectorAll("main select");
+    for (var j = 0; j < selects.length; j++) {
+      var original = 0;
+      for (var k = 0; k < selects[j].options.length; k++) {
+        if (selects[j].options[k].defaultSelected) original = k;
+      }
+      if (selects[j].selectedIndex !== original) return true;
+    }
+    return false;
+  }
+
+  // Vrai si le contenu ne doit pas être remplacé maintenant : une saisie est en cours,
+  // ou la page porte un message ou un formulaire refusé à garder (data-keep).
+  function blocked() {
+    return document.querySelector("main").hasAttribute("data-keep") || typing();
+  }
+
+  function refresh() {
+    if (busy) return;
+    busy = true;
+    // L'adresse à relire est donnée par la page : celle du navigateur peut être celle d'une action
+    // (après un formulaire refusé), et « À traiter » y épingle le ticket affiché.
+    var path = document.body.getAttribute("data-path") || location.href;
+    fetch(path, { cache: "no-store" })
+      .then(function (r) {
+        if (r.status === 404) { usageAuto(); location.href = "/"; return null; } // la page n'existe plus (ticket annulé)
+        return r.ok ? r.text() : null;
+      })
+      .then(function (html) {
+        if (html === null) return;
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        var main = doc.querySelector("main");
+        var bar = doc.querySelector("header.bar");
+        if (!main || !bar) return;
+        var version = Number(doc.body.getAttribute("data-version"));
+        if (version > seen) seen = version;
+
+        // La barre du haut ne porte aucune saisie : elle suit toujours.
+        document.querySelector("header.bar").innerHTML = bar.innerHTML;
+        staleBar = false;
+        if (blocked()) return; // le contenu attendra : nouvel essai quand la saisie sera finie
+
+        // Ce que l'utilisateur a déplié ou fait défiler reste en place.
+        var open = [];
+        document.querySelectorAll("details[open][id]").forEach(function (d) { open.push(d.id); });
+        var board = document.querySelector(".board");
+        var left = board ? board.scrollLeft : 0;
+        var top = window.scrollY;
+
+        document.querySelector("main").innerHTML = main.innerHTML;
+        document.title = doc.title;
+        document.body.setAttribute("data-path", doc.body.getAttribute("data-path") || "");
+
+        open.forEach(function (id) {
+          var d = document.getElementById(id);
+          if (d) d.open = true;
+        });
+        board = document.querySelector(".board");
+        if (board) board.scrollLeft = left;
+        window.scrollTo(0, top);
+        staleMain = false;
+      })
+      .catch(function () {})
+      .then(function () { busy = false; });
+  }
+
+  function check() {
+    if (document.hidden || busy) return;
+    fetch("/version", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data) return;
+        if (data.v !== seen) { seen = data.v; staleBar = true; staleMain = true; }
+        if (staleBar || (staleMain && !blocked())) refresh();
+      })
+      .catch(function () {});
+  }
+
+  // Part de machine : la valeur concrète (cœurs, Go) se recalcule à la frappe. Délégué au document : le contenu
+  // de la page est remplacé à chaque mise à jour en direct.
+  function fmt(n) { return n.toFixed(1).replace(".", ",").replace(/,0$/, ""); }
+  document.addEventListener("input", function (e) {
+    var i = e.target;
+    if (!i.matches || !i.matches("#part-machine input[data-unit]")) return;
+    var out = document.querySelector('[data-conc="' + i.dataset.unit + '"]');
+    var total = parseFloat(i.dataset.total);
+    if (!out || isNaN(total)) return;
+    var v = /^[0-9]+$/.test(i.value.trim()) ? parseInt(i.value, 10) : NaN;
+    if (isNaN(v) || v < 10 || v > 90) { out.textContent = "valeur entière de 10 à 90 attendue"; return; }
+    var x = total * v / 100;
+    out.textContent = i.dataset.unit === "cpu"
+      ? "= " + fmt(x) + (x <= 1 ? " cœur" : " cœurs") + " sur " + fmt(total)
+      : "= " + fmt(x) + " Go sur " + fmt(total) + " Go";
+  });
+
+  // Données d'usage (voir la section 13 du design). Le parcours de l'onglet (identifiant, rang, clics) vit dans
+  // sessionStorage, propre à chaque onglet. La page signale ses ouvertures par une balise, et joint le parcours à
+  // chaque formulaire par le paramètre _u. Rien de ce qui est saisi n'y entre. Sans stockage, rien n'est envoyé.
+  var KEY = "newton-usage";
+
+  function hex(n) {
+    var a = new Uint8Array(n), out = "";
+    crypto.getRandomValues(a);
+    for (var i = 0; i < a.length; i++) out += ("0" + a[i].toString(16)).slice(-2);
+    return out;
+  }
+
+  // Renvoie l'état du parcours de cet onglet, ou null si le stockage est inutilisable. Un état qui n'est pas celui
+  // de l'onglet (copié par sessionStorage à l'ouverture d'un nouvel onglet : window.name ne le suit pas) ou resté
+  // trop longtemps sans geste est remplacé par un parcours neuf.
+  function usageState(now) {
+    try {
+      var s = JSON.parse(sessionStorage.getItem(KEY) || "null");
+      if (!s || !window.name || s.tab !== window.name || now - s.last > IDLE) {
+        var tab = s && window.name && s.tab === window.name ? s.tab : "n" + hex(6);
+        window.name = tab;
+        s = { tab: tab, id: hex(8), rank: 0, clicks: 0, last: now, sent: 0, nav: 0 };
+      }
+      return s;
+    } catch (e) { return null; }
+  }
+  function usageSave(s) {
+    try { sessionStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {}
+  }
+  function screen() { return document.body.getAttribute("data-ecran") || ""; }
+  function journey(s) { return s.id + "." + s.rank + "." + s.clicks + "." + screen(); }
+
+  // Une ouverture (écran, pièce, PR) : le rang monte, les clics ne repartent pas de zéro.
+  function usageOpen(action, s) {
+    if (!screen()) return;
+    s.rank++;
+    var f = new URLSearchParams();
+    f.set("a", action);
+    f.set("u", journey(s));
+    ["partie:part", "projet:project", "ticket:ticket"].forEach(function (p) {
+      var v = document.body.getAttribute("data-" + p.split(":")[0]);
+      if (v) f.set(p.split(":")[1], v);
+    });
+    try { navigator.sendBeacon("/usage", f); } catch (e) {}
+  }
+
+  // Arrivée sur une page (chargement, ou retour depuis le cache du navigateur).
+  function usageArrive() {
+    var now = Date.now();
+    var s = usageState(now);
+    if (!s) return;
+    if (s.sent && now - s.sent < SENT_TTL) {
+      // La page qui suit une action : ni clic ni ouverture, l'action seule est comptée.
+      s.sent = 0; s.nav = 0;
+    } else {
+      // Un chargement qui ne suit pas un clic sur un lien de cet onglet (retour, rechargement, adresse saisie,
+      // première arrivée) compte pour un clic.
+      if (!(s.nav && now - s.nav < NAV_TTL)) s.clicks++;
+      s.sent = 0; s.nav = 0;
+      usageOpen("ouvrir_ecran", s);
+    }
+    s.last = now;
+    usageSave(s);
+  }
+
+  // Un changement de page fait par la mise à jour en direct n'est pas un geste de l'utilisateur.
+  function usageAuto() {
+    var s = usageState(Date.now());
+    if (!s) return;
+    s.sent = Date.now();
+    usageSave(s);
+  }
+
+  document.addEventListener("click", function (e) {
+    var el = e.target && e.target.closest ? e.target.closest("a[href], button, summary, [type=submit]") : null;
+    if (!el || el.disabled) return;
+    var now = Date.now();
+    var s = usageState(now);
+    if (!s) return;
+    s.clicks++;
+    s.last = now;
+    if (el.matches("a[href]")) {
+      var sameTab = e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && (!el.target || el.target === "_self");
+      var onlyHash = el.pathname === location.pathname && el.search === location.search && el.hash;
+      if (sameTab && !onlyHash) s.nav = now;
+      var action = el.getAttribute("data-usage");
+      if (action === "ouvrir_piece" || action === "ouvrir_pr") usageOpen(action, s);
+    }
+    usageSave(s);
+  }, true);
+
+  document.addEventListener("submit", function (e) {
+    var form = e.target;
+    if (!form || form.tagName !== "FORM" || String(form.method).toLowerCase() !== "post" || !screen()) return;
+    var now = Date.now();
+    var s = usageState(now);
+    if (!s) return;
+    s.rank++;
+    var u = journey(s);
+    s.clicks = 0; // après une action, les clics repartent de zéro
+    s.sent = now;
+    s.last = now;
+    usageSave(s);
+    var url = new URL(form.getAttribute("action") || location.pathname, location.href);
+    url.searchParams.set("_u", u);
+    form.setAttribute("action", url.pathname + url.search);
+  }, true);
+
+  window.addEventListener("pageshow", function (e) { if (e.persisted) usageArrive(); });
+  usageArrive();
+
+  setInterval(check, PERIOD);
+  document.addEventListener("visibilitychange", check);
+})();
