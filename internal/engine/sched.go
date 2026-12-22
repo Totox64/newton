@@ -35,25 +35,44 @@ type SchedState struct {
 // Sched rend l'état des points : en cours, file d'attente, dépassement.
 func (e *Engine) Sched() SchedState { return e.measure.snapshot() }
 
-// ProjectActions calcule les actions d'un projet à partir de ses mesures et de la part de machine réglée maintenant.
-func (e *Engine) ProjectActions(p store.Project) ([]actweight.Action, error) {
-	return ProjectActions(e.d.Store, e.d.DataDir, e.QuotaStatus(), p)
-}
-
-// ProjectActions calcule les actions d'un projet : le moteur et les écrans s'en servent, il n'existe qu'ici.
+// ProjectActions calcule les actions d'un projet à partir de ses mesures et de la part de machine réglée
+// maintenant : les écrans s'en servent, il n'existe qu'ici.
 func ProjectActions(st *store.Store, dataDir string, q QuotaState, p store.Project) ([]actweight.Action, error) {
-	ms, err := st.MeasuresByProject(p.ID)
+	ms, sh, workdir, err := projectMeasures(st, dataDir, q, p)
 	if err != nil {
 		return nil, err
+	}
+	return actweight.Actions(ms, workdir, sh), nil
+}
+
+// ProjectBook range les mesures d'un projet par action et par famille : le poids d'une commande en vient.
+func ProjectBook(st *store.Store, dataDir string, q QuotaState, p store.Project) (*actweight.Book, error) {
+	ms, sh, workdir, err := projectMeasures(st, dataDir, q, p)
+	if err != nil {
+		return nil, err
+	}
+	book := actweight.NewBook()
+	for _, m := range ms {
+		load, ok := actweight.Load(m, sh)
+		book.Add(m.Command, workdir(m), load, ok)
+	}
+	return book, nil
+}
+
+// projectMeasures lit les mesures d'un projet, la part de machine réglée maintenant et le dossier de travail de
+// chaque mesure.
+func projectMeasures(st *store.Store, dataDir string, q QuotaState, p store.Project) ([]store.CommandMeasure, actweight.Share, func(store.CommandMeasure) string, error) {
+	var sh actweight.Share
+	ms, err := st.MeasuresByProject(p.ID)
+	if err != nil {
+		return nil, sh, nil, err
 	}
 	cpu, mem, err := st.MachineShare()
 	if err != nil {
-		return nil, err
+		return nil, sh, nil, err
 	}
-	sh := actweight.Share{RAMBytes: float64(q.MemTotal) * float64(mem) / 100, CPUCores: float64(q.NCPU) * float64(cpu) / 100}
-	return actweight.Actions(ms, func(m store.CommandMeasure) string {
-		return WorktreeDir(dataDir, p.Name, m.TicketID)
-	}, sh), nil
+	sh = actweight.Share{RAMBytes: float64(q.MemTotal) * float64(mem) / 100, CPUCores: float64(q.NCPU) * float64(cpu) / 100}
+	return ms, sh, func(m store.CommandMeasure) string { return WorktreeDir(dataDir, p.Name, m.TicketID) }, nil
 }
 
 // agentCount rend le nombre d'agents en cours : exécutions de tickets (pas l'intégration), Éclaireurs et Auditeur.
