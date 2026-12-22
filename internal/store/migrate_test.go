@@ -432,19 +432,19 @@ func TestMigration011KeepsData(t *testing.T) {
 	}
 }
 
-// Une base en version 20 garde ses actions d'usage, accepte la nouvelle et refuse toujours une inconnue.
-func TestMigration021KeepsUsageActions(t *testing.T) {
+// Une base en version 21 garde ses actions d'usage, accepte la nouvelle et refuse toujours une inconnue.
+func TestMigration022KeepsUsageActions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range migrations[:20] {
+	for _, m := range migrations[:21] {
 		if _, err := db.Exec(m); err != nil {
 			t.Fatal(err)
 		}
 	}
-	db.Exec(`PRAGMA user_version = 20`)
+	db.Exec(`PRAGMA user_version = 21`)
 	insert := `INSERT INTO usage_actions (at, screen, action, result) VALUES ('2026-12-20T10:00:00Z', 'reglages', ?, 'acceptee')`
 	if _, err := db.Exec(insert, "regler_part_machine"); err != nil {
 		t.Fatal(err)

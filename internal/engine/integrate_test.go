@@ -894,3 +894,48 @@ func TestIntegrationInvalidPRTitleFallsBack(t *testing.T) {
 		t.Fatalf("%+v %v", got, b.ff.mergeMessages)
 	}
 }
+
+// La date de fusion est notée à l'heure de l'horloge, que Newton fusionne ou que la PR l'ait été sans lui.
+func TestMergeDateIsNoted(t *testing.T) {
+	for name, status := range map[string]forge.Status{"par Newton": open("pass"), "hors de Newton": {State: "MERGED"}} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.ff.set(status)
+			tk := b.toCI(t, "Filtre")
+			if tk.MergedAt != 0 {
+				t.Fatalf("date notée avant la fusion : %+v", tk)
+			}
+			b.poll()
+			got, _ := b.s.Ticket(tk.ID)
+			if got.Step != "termine" || got.MergedAt != b.clock().Unix() {
+				t.Fatalf("date de fusion attendue %d : %+v", b.clock().Unix(), got)
+			}
+		})
+	}
+}
+
+// Le nettoyage retenté après la fusion ne déplace pas la date de fusion.
+func TestCleanupKeepsMergeDate(t *testing.T) {
+	b := newBench(t)
+	b.ff.set(open("pass"))
+	tk := b.toCI(t, "Filtre")
+	repo := filepath.Join(b.data, "repos", "boutique")
+	url, err := exec.Command("git", "-C", repo, "remote", "get-url", "origin").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := strings.TrimSpace(string(url))
+	git(t, origin, "config", "receive.denyDeletes", "true")
+	b.poll()
+	merged, _ := b.s.Ticket(tk.ID)
+	if merged.Step != "termine" || merged.Branch == "" || merged.MergedAt != b.clock().Unix() {
+		t.Fatalf("fusion avec nettoyage distant raté attendue : %+v", merged)
+	}
+	git(t, origin, "config", "receive.denyDeletes", "false")
+	b.advance(10 * time.Minute)
+	b.drain()
+	got, _ := b.s.Ticket(tk.ID)
+	if got.Branch != "" || got.MergedAt != merged.MergedAt {
+		t.Fatalf("branche vidée et date inchangée attendues : %+v", got)
+	}
+}

@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"context"
+	"fmt"
 	"html"
 	"net/http"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -295,4 +297,174 @@ func TestTestBanner(t *testing.T) {
 	if b := do(h2, "GET", "/projets", nil).Body.String(); strings.Contains(b, "Instance de test") {
 		t.Fatal("bandeau sur l'instance réelle")
 	}
+}
+
+// finished crée un ticket terminé, avec sa date de fusion (0 = inconnue) et celle de sa dernière PR.
+func finished(t *testing.T, s *store.Store, projectID int64, title string, mergedAt, ciSince int64) store.Ticket {
+	t.Helper()
+	tk := waiting(t, s, projectID, title, "termine", "idle", "")
+	tk, err := s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.MergedAt, x.CISince = mergedAt, ciSince })
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tk
+}
+
+// colonne rend la seule section d'une colonne du Kanban du projet, les numéros de ses cartes dans l'ordre et son compteur.
+func colonne(t *testing.T, h http.Handler, projectID int64, step string) (string, []int64, string) {
+	t.Helper()
+	rec := do(h, "GET", fmt.Sprintf("/projets/%d", projectID), nil)
+	if rec.Code != 200 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	col := column(t, main(t, rec.Body.String()), step)
+	col, _, ok := strings.Cut(col, "</section>")
+	if !ok {
+		t.Fatal("colonne non fermée")
+	}
+	var ids []int64
+	for _, m := range regexp.MustCompile(`href="/tickets/(\d+)"`).FindAllStringSubmatch(col, -1) {
+		id, _ := strconv.ParseInt(m[1], 10, 64)
+		ids = append(ids, id)
+	}
+	count := ""
+	if m := regexp.MustCompile(`class="count">(\d+)<`).FindStringSubmatch(col); m != nil {
+		count = m[1]
+	}
+	return col, ids, count
+}
+
+func wantColumn(t *testing.T, h http.Handler, projectID int64, step string, count int, ids ...int64) {
+	t.Helper()
+	_, got, n := colonne(t, h, projectID, step)
+	if !slices.Equal(got, ids) || n != strconv.Itoa(count) {
+		t.Fatalf("colonne %s : cartes %v (voulu %v), compteur %s (voulu %d)", step, got, ids, n, count)
+	}
+}
+
+func TestKanbanDoneShowsTheTenLastMerged(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	// 15 tickets fusionnés dans un ordre sans rapport avec leur numéro : le ticket n est fusionné au rang (n*7)%15.
+	order := make([]int64, 15) // du plus récemment fusionné au plus ancien
+	for n := int64(1); n <= 15; n++ {
+		rank := n * 7 % 15
+		finished(t, s, p.ID, fmt.Sprintf("T%02d", n), 1000+rank, 0)
+		order[14-rank] = n
+	}
+	wantColumn(t, h, p.ID, "termine", 15, order[:10]...)
+}
+
+func TestKanbanDoneEleventhMerge(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	late := waiting(t, s, p.ID, "Tardif", "integration", "idle", "")
+	for n := int64(1); n <= 10; n++ {
+		finished(t, s, p.ID, "t", 1000+n, 0)
+	}
+	wantColumn(t, h, p.ID, "termine", 10, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2)
+	s.UpdateTicket(late.ID, func(x *store.Ticket) { x.Step, x.MergedAt = "termine", 2000 })
+	wantColumn(t, h, p.ID, "termine", 11, 1, 11, 10, 9, 8, 7, 6, 5, 4, 3)
+}
+
+func TestKanbanDoneUpToTenAllShown(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	for n := int64(1); n <= 9; n++ {
+		finished(t, s, p.ID, "t", 1000+n, 0)
+	}
+	wantColumn(t, h, p.ID, "termine", 9, 9, 8, 7, 6, 5, 4, 3, 2, 1)
+	finished(t, s, p.ID, "t", 1010, 0)
+	wantColumn(t, h, p.ID, "termine", 10, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1)
+}
+
+// À date de fusion égale, le plus grand numéro passe devant, quelle que soit la date de la PR.
+func TestKanbanDoneSameMergeDate(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	finished(t, s, p.ID, "a", 1000, 900)
+	finished(t, s, p.ID, "b", 1000, 800)
+	finished(t, s, p.ID, "c", 1000, 700)
+	wantColumn(t, h, p.ID, "termine", 3, 3, 2, 1)
+}
+
+// Les tickets terminés avant l'enregistrement des dates viennent après, par dernière PR puis par numéro.
+func TestKanbanDoneUnknownMergeDates(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	finished(t, s, p.ID, "sans rien", 0, 0)
+	finished(t, s, p.ID, "PR récente", 0, 9000)
+	finished(t, s, p.ID, "fusion ancienne", 100, 0)
+	finished(t, s, p.ID, "PR ancienne", 0, 500)
+	finished(t, s, p.ID, "PR récente aussi", 0, 9000)
+	finished(t, s, p.ID, "sans rien non plus", 0, 0)
+	finished(t, s, p.ID, "fusion récente", 200, 0)
+	wantColumn(t, h, p.ID, "termine", 7, 7, 3, 5, 2, 4, 6, 1)
+}
+
+func TestKanbanDoneHiddenTickets(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	for n := int64(1); n <= 12; n++ {
+		finished(t, s, p.ID, fmt.Sprintf("Ticket-%02d", n), 1000+n, 0)
+	}
+	cancelled := finished(t, s, p.ID, "Annulé", 5000, 0)
+	s.UpdateTicket(cancelled.ID, func(x *store.Ticket) { x.Archived = true })
+	shown := []int64{12, 11, 10, 9, 8, 7, 6, 5, 4, 3}
+	wantColumn(t, h, p.ID, "termine", 12, shown...)
+
+	// « Passer en premier » sur un ticket masqué ne le fait pas revenir.
+	if err := s.MoveFirst(1); err != nil {
+		t.Fatal(err)
+	}
+	wantColumn(t, h, p.ID, "termine", 12, shown...)
+
+	// La colonne ne contient que son titre, son compteur et ses cartes : rien sur les tickets masqués.
+	col, _, _ := colonne(t, h, p.ID, "termine")
+	rest := regexp.MustCompile(`(?s)<h2>.*?</h2>|<a class="card".*?</a>`).ReplaceAllString(col, "")
+	if _, after, _ := strings.Cut(rest, ">"); strings.TrimSpace(after) != "" {
+		t.Fatalf("contenu en trop dans la colonne : %q", after)
+	}
+
+	// La fiche et le journal d'un ticket masqué restent accessibles.
+	for _, path := range []string{"/tickets/1", "/tickets/1/journal"} {
+		rec := do(h, "GET", path, nil)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Ticket-01") {
+			t.Fatal(path, rec.Code)
+		}
+	}
+}
+
+func TestKanbanDonePerProject(t *testing.T) {
+	h, s, _, _ := app(t)
+	a, _ := s.CreateProject("boutique", "u", "main")
+	b, _ := s.CreateProject("vitrine", "u", "main")
+	for n := int64(1); n <= 11; n++ {
+		finished(t, s, a.ID, "a", 1000+n, 0) // numéros impairs
+		finished(t, s, b.ID, "b", 2000+n, 0) // numéros pairs
+	}
+	wantColumn(t, h, a.ID, "termine", 11, 21, 19, 17, 15, 13, 11, 9, 7, 5, 3)
+	wantColumn(t, h, b.ID, "termine", 11, 22, 20, 18, 16, 14, 12, 10, 8, 6, 4)
+}
+
+// La limite ne touche que « Terminé » : les autres colonnes gardent toutes leurs cartes, dans l'ordre choisi.
+func TestKanbanOtherColumnsAreNotLimited(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("newton", "u", "main")
+	s.SetNewton(p.ID, true)
+	var backlog, proposals []int64
+	for n := 0; n < 12; n++ {
+		backlog = append(backlog, waiting(t, s, p.ID, "b", "backlog", "idle", "").ID)
+	}
+	for n := 0; n < 12; n++ {
+		tk, err := s.CreateProposal(p.ID, "feature", "p", "d", store.Origin{Audit: "1", Pass: "Usage"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		proposals = append(proposals, tk.ID)
+	}
+	s.MoveFirst(backlog[11])
+	backlog = append([]int64{backlog[11]}, backlog[:11]...)
+	wantColumn(t, h, p.ID, "backlog", 12, backlog...)
+	wantColumn(t, h, p.ID, "propositions", 12, proposals...)
 }
