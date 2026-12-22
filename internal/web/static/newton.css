@@ -423,3 +423,13 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 .lire > summary .muted { font-size: .85rem; }
 .lire[open] > summary { border-bottom: 1px solid var(--line); border-radius: var(--radius) var(--radius) 0 0; }
 .lire-body { padding: .85rem; }
+
+/* Lien du projet (ticket #36) : le nom long est coupé ; sur fenêtre étroite, la navigation passe dessous. */
+.bar .tab.project { display: inline-flex; align-items: center; gap: .4rem; max-width: 18rem; min-width: 0; }
+.bar .tab.project svg { flex: none; width: .85rem; height: .85rem; fill: currentColor; }
+.bar .tab.project span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) {
+  .bar nav:has(.project) { order: 1; flex-basis: 100%; min-width: 0; }
+  .bar nav:has(.project) .tab { white-space: nowrap; }
+  .bar .tab.project { flex: 0 1 auto; min-width: 4.5rem; }
+}

@@ -13,6 +13,7 @@
   <a class="brand" href="/">Newton</a>
   <nav aria-label="Navigation principale">
     <a class="tab{{if eq .Active "a-traiter"}} on{{end}}" href="/a-traiter">À traiter · {{.Pending}}</a>
+    {{with .BarProject}}<a class="tab project{{if eq $.Active "projet"}} on{{end}}" href="/projets/{{.ID}}" title="{{.Name}}"><svg aria-hidden="true" viewBox="0 0 12 12"><rect width="3" height="12" rx="1"/><rect x="4.5" width="3" height="8" rx="1"/><rect x="9" width="3" height="10" rx="1"/></svg><span>{{.Name}}</span></a>{{end}}
     <a class="tab{{if eq .Active "projets"}} on{{end}}" href="/projets">Projets</a>
     <a class="tab{{if eq .Active "mesures"}} on{{end}}" href="/mesures">Mesures</a>
   </nav>

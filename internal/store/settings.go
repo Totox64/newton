@@ -26,3 +26,25 @@ func (s *Store) SetMachineShare(cpu, mem int) error {
 		ON CONFLICT(id) DO UPDATE SET cpu = excluded.cpu, mem = excluded.mem`, cpu, mem)
 	return err
 }
+
+// SetLastProject note le dernier projet consulté. Rien n'est écrit si c'est déjà lui, ou si le projet n'existe pas :
+// Changes ne bouge alors pas, et les pages ouvertes ne se rafraîchissent pas.
+func (s *Store) SetLastProject(id int64) error {
+	_, err := s.db.Exec(`INSERT INTO last_project (id, project_id) SELECT 1, id FROM projects WHERE id = ?
+		ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id WHERE project_id <> excluded.project_id`, id)
+	return err
+}
+
+// LastProject renvoie le dernier projet consulté ; sans consultation, le seul projet existant, sinon rien.
+func (s *Store) LastProject() (Project, bool, error) {
+	p, err := scanProject(s.db.QueryRow(`SELECT ` + projectCols + ` FROM projects
+		WHERE id = (SELECT project_id FROM last_project WHERE id = 1)`))
+	if !errors.Is(err, ErrNotFound) {
+		return p, err == nil, err
+	}
+	all, err := s.Projects()
+	if err != nil || len(all) != 1 {
+		return Project{}, false, err
+	}
+	return all[0], true, nil
+}

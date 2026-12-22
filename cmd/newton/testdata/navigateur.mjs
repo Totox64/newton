@@ -1,6 +1,7 @@
 // Essai de la mise à jour en direct dans un vrai Chrome, piloté par son protocole de débogage.
 // Aucune dépendance : Node 22 ou plus (WebSocket intégré). Lancé par TestLiveUpdateInBrowser.
-//   node navigateur.mjs <adresse de Newton> <dépôt git à cloner> <exécutable Chrome>
+//   node navigateur.mjs <adresse de Newton> <dépôt git à cloner> <exécutable Chrome> <dossier de données>
+// Avec NEWTON_CAPTURES=<dossier>, les captures de la barre du haut y sont enregistrées.
 // Code de sortie : 0 tout est bon, 1 un contrôle échoue, 77 essai impossible ici.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -8,8 +9,10 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const [base, remote, chrome] = process.argv.slice(2);
+const [base, remote, chrome, data] = process.argv.slice(2);
 if (typeof WebSocket === "undefined") { console.log("Node sans WebSocket intégré"); process.exit(77); }
+let DatabaseSync;
+try { ({ DatabaseSync } = await import("node:sqlite")); } catch { console.log("node:sqlite absent"); process.exit(77); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Envoie un formulaire à Newton, comme le ferait une autre fenêtre.
@@ -245,6 +248,82 @@ try {
   check("en-tête : « Nouveau ticket », la fusion et « Autonome » sont sur le même axe", Math.max(...milieux) - Math.min(...milieux) <= 1.5, milieux.join(" / "));
   check("en-tête : « Nouveau ticket » a la hauteur du choix de fusion", Math.abs(boxes[0].hauteur - boxes[1].hauteur) <= 1.5, boxes[0].hauteur + " / " + boxes[1].hauteur);
   rmSync(dir, { recursive: true, force: true });
+
+  // 6. Le lien du projet dans la barre : clic, mise à jour en direct, retour arrière.
+  const LIEN = "document.querySelector('header.bar .tab.project')";
+  const lien = () => page.js(`(a => a ? a.getAttribute('href') + (a.classList.contains('on') ? ' actif ' : ' ') + a.textContent.trim() : 'absent')(${LIEN})`);
+  const lire = (sql, ...args) => {
+    const db = new DatabaseSync(join(data, "newton.db"), { readOnly: true, timeout: 5000 });
+    try { return db.prepare(sql).get(...args); } finally { db.close(); }
+  };
+  const ouvertures = () => lire("SELECT count(*) AS n FROM usage_actions WHERE action = 'ouvrir_ecran' AND screen = 'kanban' AND project_id = 1").n;
+  const dernier = () => lire("SELECT project_id AS id FROM last_project")?.id;
+  await page.goto("/reglages");
+  const avantClic = ouvertures();
+  await page.js(`${LIEN}.click(); 1`);
+  await page.waitFor("kanban par la barre", "location.pathname === '/projets/1' && document.readyState === 'complete'", 8000).catch(() => {});
+  check("barre : un clic sur le lien ouvre le kanban du projet", (await page.js("location.pathname")) === "/projets/1" && (await lien()) === "/projets/1 actif boutique", await lien());
+  await until("ouverture comptée", () => ouvertures() > avantClic, 8000).catch(() => {});
+  check("barre : l'ouverture par le lien est comptée comme une ouverture du kanban", ouvertures() === avantClic + 1, avantClic + " puis " + ouvertures());
+
+  // Une autre fenêtre consulte un second projet : la page rechargée en place garde son projet, actif.
+  await post("/projets", { name: "atelier", remote_url: remote });
+  await new Promise((resolve, reject) => {
+    http.get(base + "/projets/2", { headers: { "Sec-Fetch-Mode": "navigate" } }, res => { res.resume(); res.on("end", resolve); }).on("error", reject);
+  });
+  await page.js(`window.__marque = 1; ${LIEN}.dataset.ancien = 1; 1`);
+  await post("/projets/1/tickets", { kind: "feature", title: "Ticket direct", description: "d" });
+  await page.waitFor("barre rechargée", `!!${LIEN} && !${LIEN}.dataset.ancien && document.querySelector('.board').innerText.includes('Ticket direct')`, 10000).catch(() => {});
+  check("barre : après la mise à jour en direct, même lien, toujours actif", (await lien()) === "/projets/1 actif boutique" && !(await page.js(`!!${LIEN}.dataset.ancien`)) && (await page.js("window.__marque")) === 1, await lien());
+  check("barre : la mise à jour en direct n'est pas une consultation", dernier() === 2, String(dernier()));
+
+  await page.goto("/projets/1");
+  await page.goto("/projets/2");
+  await page.js("history.back(); 1");
+  await page.waitFor("retour arrière", "location.pathname === '/projets/1' && document.readyState === 'complete'", 8000).catch(() => {});
+  await until("retour arrière noté", () => dernier() === 1, 8000).catch(() => {});
+  await page.goto("/reglages");
+  check("barre : après un retour arrière, le lien désigne le kanban réaffiché", (await lien()) === "/projets/1 boutique", await lien());
+
+  // 7. La barre sur une fenêtre étroite, avec un nom de projet de 80 caractères sans espace.
+  // Le formulaire s'arrête à 40 : le nom est allongé directement dans la base de l'essai.
+  await post("/projets", { name: "long", remote_url: remote });
+  const long = "x".repeat(80);
+  const db = new DatabaseSync(join(data, "newton.db"), { timeout: 5000 });
+  const longId = db.prepare("SELECT id FROM projects WHERE name = 'long'").get().id;
+  db.prepare("UPDATE projects SET name = ? WHERE id = ?").run(long, longId);
+  db.close();
+  await page.goto("/projets/" + longId);
+  // La fiche est désignée par son titre : les numéros dépendent des tickets créés plus haut.
+  const fiche = "/tickets/" + lire("SELECT id FROM tickets WHERE title = 'Ticket direct'").id;
+  const capture = async nom => {
+    if (!process.env.NEWTON_CAPTURES) return;
+    const r = await page.send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(process.env.NEWTON_CAPTURES, nom), Buffer.from(r.result.data, "base64"));
+  };
+  for (const width of [420, 1280]) {
+    await page.send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    for (const [ecran, path] of [["kanban", "/projets/" + longId], ["reglages", "/reglages"], ["a-traiter", "/a-traiter"], ["mesures", "/mesures"], ["projets", "/projets"], ["fiche", fiche]]) {
+      await page.goto(path);
+      const m = await page.js(`({
+        scroll: document.documentElement.scrollWidth, width: document.documentElement.clientWidth,
+        links: [...document.querySelectorAll('header.bar a')].map(a => {
+          const r = a.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+          return { nom: a.textContent.trim().slice(0, 20), ok: r.width > 0 && r.left >= 0 && r.right <= document.documentElement.clientWidth && a.contains(hit) };
+        }),
+      })`);
+      const bar = await page.js("document.querySelector('header.bar').scrollWidth <= document.querySelector('header.bar').clientWidth");
+      check(`${width} px, ${ecran} : la barre tient`, bar);
+      // À 420 px, les tableaux de Mesures débordent d'eux-mêmes, avec ou sans lien de projet : seule la barre y est jugée.
+      if (ecran !== "mesures" || width > 420) check(`${width} px, ${ecran} : pas de défilement horizontal`, m.scroll <= m.width, m.scroll + " / " + m.width);
+      // Newton, À traiter, le projet, Projets, Mesures, l'abonnement et ⚙.
+      check(`${width} px, ${ecran} : les 7 liens de la barre sont visibles et cliquables`, m.links.length === 7 && m.links.every(l => l.ok), JSON.stringify(m.links.filter(l => !l.ok)));
+      await capture(`barre-${width}-${ecran}.png`);
+    }
+  }
+  await page.goto("/projets/" + longId);
+  check("nom tronqué : le nom complet est au survol et dans le texte du lien", (await page.js(`const a = document.querySelector('.bar .tab.project'); a.title === '${long}' && a.textContent.trim() === '${long}'`)));
+  check("nom tronqué : le texte est bien coupé à l'affichage", await page.js("const s = document.querySelector('.bar .tab.project span'); s.scrollWidth > s.clientWidth"));
 } catch (err) {
   failed++;
   console.log("ÉCHEC " + err.message);
