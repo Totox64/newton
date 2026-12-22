@@ -67,12 +67,19 @@ func projectMeasures(st *store.Store, dataDir string, q QuotaState, p store.Proj
 	if err != nil {
 		return nil, sh, nil, err
 	}
-	cpu, mem, err := st.MachineShare()
-	if err != nil {
+	if sh, err = Share(st, q); err != nil {
 		return nil, sh, nil, err
 	}
-	sh = actweight.Share{RAMBytes: float64(q.MemTotal) * float64(mem) / 100, CPUCores: float64(q.NCPU) * float64(cpu) / 100}
 	return ms, sh, func(m store.CommandMeasure) string { return WorktreeDir(dataDir, p.Name, m.TicketID) }, nil
+}
+
+// Share rend la part de machine réglée maintenant, en octets de RAM et en cœurs.
+func Share(st *store.Store, q QuotaState) (actweight.Share, error) {
+	cpu, mem, err := st.MachineShare()
+	if err != nil {
+		return actweight.Share{}, err
+	}
+	return actweight.Share{RAMBytes: float64(q.MemTotal) * float64(mem) / 100, CPUCores: float64(q.NCPU) * float64(cpu) / 100}, nil
 }
 
 // agentCount rend le nombre d'agents en cours : exécutions de tickets (pas l'intégration), Éclaireurs et Auditeur.
