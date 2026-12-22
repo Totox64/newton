@@ -1,7 +1,11 @@
 package engine_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
@@ -214,5 +218,115 @@ func TestAgentsCannotReadTheCopy(t *testing.T) {
 	raw, err := engine.AgentSettingsForTest("/d", "/home/x")
 	if err != nil || !strings.Contains(string(raw), `"Read(//d/audit/donnees/**)"`) {
 		t.Fatal(string(raw), err)
+	}
+}
+
+func seen(kind, title, capture string) string {
+	raw, _ := json.Marshal(map[string]string{"type": kind, "title": title, "description": "## Constaté\n\nillisible", "capture": capture})
+	return string(raw)
+}
+
+func pngBytes(t *testing.T) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 4, 3))); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// shoots fait écrire à l'Auditeur, pendant la passe, les captures données.
+func (b *bench) shoots(t *testing.T, files map[string][]byte) {
+	t.Helper()
+	b.f.do("auditeur", func(string) {
+		dir := filepath.Join(b.data, "audit", "captures")
+		for name, content := range files {
+			os.WriteFile(filepath.Join(dir, name), content, 0o600)
+		}
+	})
+}
+
+func (b *bench) capture(id int64) string {
+	return filepath.Join(b.e.PiecesDir(id), "auditeur", "capture.png")
+}
+
+func TestErgonomieProposalsKeepTheirCapture(t *testing.T) {
+	b := auditBench(t)
+	rejected := b.proposal(t, "Déjà refusé")
+	b.s.RejectProposal(rejected.ID, "non")
+	b.toErgonomie(t)
+	img := pngBytes(t)
+	b.shoots(t, map[string][]byte{"a.png": img, "b.png": img, "c.png": img})
+	b.f.set("auditeur", audited(seen("feature", "Bouton introuvable", "a.png"), seen("bug", " DÉJÀ refusé ", "b.png"), seen("bug", "Contraste faible", "c.png")))
+	b.step(context.Background())
+	a := b.lastAudit(t)
+	if a.State != store.AuditDone || a.Created != 2 || a.Discarded != 1 {
+		t.Fatalf("%+v", a)
+	}
+	got := b.proposals(t)
+	if titles(got) != "Bouton introuvable,Contraste faible" {
+		t.Fatal(titles(got))
+	}
+	for _, tk := range got {
+		content, err := os.ReadFile(b.capture(tk.ID))
+		if tk.Capture != "capture.png" || tk.Origin != (store.Origin{Audit: "1", Pass: "ergonomie"}) || err != nil || !bytes.Equal(content, img) {
+			t.Fatalf("%+v %v", tk, err)
+		}
+	}
+	// La capture de la proposition écartée n'est gardée nulle part.
+	all, _ := filepath.Glob(filepath.Join(b.data, "pieces", "*", "auditeur", "*"))
+	if len(all) != 2 {
+		t.Fatal(all)
+	}
+	c := b.f.callsOf("auditeur")
+	if !strings.Contains(c[len(c)-1].Schema, `"capture"`) || strings.Contains(c[0].Schema, "capture") {
+		t.Fatal("schéma", c[len(c)-1].Schema, c[0].Schema)
+	}
+}
+
+func TestErgonomieInvalidCaptureFailsThePass(t *testing.T) {
+	outside := filepath.Join(t.TempDir(), "dehors.png")
+	os.WriteFile(outside, pngBytes(t), 0o600)
+	for name, capture := range map[string]string{
+		"absente": "", "fichier manquant": "rien.png", "chemin": "../captures/bon.png", "lien": "lien.png",
+		"faux png": "faux.png", "tronqué": "tronque.png", "dossier": "dossier.png",
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := auditBench(t)
+			b.toErgonomie(t)
+			img := pngBytes(t)
+			b.f.do("auditeur", func(string) {
+				dir := filepath.Join(b.data, "audit", "captures")
+				os.WriteFile(filepath.Join(dir, "bon.png"), img, 0o600)
+				os.WriteFile(filepath.Join(dir, "faux.png"), []byte("du texte"), 0o600)
+				os.WriteFile(filepath.Join(dir, "tronque.png"), img[:len(img)-20], 0o600)
+				os.Symlink(outside, filepath.Join(dir, "lien.png"))
+				os.Mkdir(filepath.Join(dir, "dossier.png"), 0o700)
+			})
+			b.f.set("auditeur", audited(seen("bug", "bonne", "bon.png"), seen("bug", "mauvaise", capture)))
+			b.drain()
+			a := b.lastAudit(t)
+			if a.State != store.AuditFailed || a.Pass != store.PassErgonomie || !strings.Contains(a.Error, "capture") || a.Created != 0 {
+				t.Fatalf("%+v", a)
+			}
+			if len(b.proposals(t)) != 0 {
+				t.Fatal(titles(b.proposals(t)))
+			}
+		})
+	}
+}
+
+func TestErgonomieRespectsTheCap(t *testing.T) {
+	b := auditBench(t)
+	b.f.set("auditeur", audited(prop("bug", "p1"), prop("bug", "p2")), audited(prop("bug", "p3"), prop("bug", "p4")), audited())
+	b.start(t)
+	for range 3 {
+		b.step(context.Background())
+	}
+	b.shoots(t, map[string][]byte{"a.png": pngBytes(t)})
+	b.f.set("auditeur", audited(seen("bug", "p5", "a.png"), seen("bug", "p6", "a.png")))
+	b.step(context.Background())
+	if a := b.lastAudit(t); a.State != store.AuditDone || a.Created != 5 || a.Discarded != 1 || titles(b.proposals(t)) != "p1,p2,p3,p4,p5" {
+		t.Fatalf("%+v %s", a, titles(b.proposals(t)))
 	}
 }

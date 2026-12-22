@@ -219,14 +219,16 @@ func (e *Engine) auditPrompt(p store.Project, a store.Audit) (string, error) {
 }
 
 // parseAudit lit le résultat d'une passe. L'Auditeur ne pose pas de question, et une proposition mal formée
-// fait échouer toute la passe.
-func parseAudit(raw json.RawMessage) ([]store.NewProposal, error) {
+// fait échouer toute la passe. attach, s'il est là (passe ergonomie), lit la capture que chaque proposition doit
+// porter et rend de quoi la ranger.
+func parseAudit(raw json.RawMessage, attach func(name string) (func(ticketID int64) error, error)) ([]store.NewProposal, error) {
 	var o struct {
 		Status    string `json:"status"`
 		Proposals []struct {
 			Type        string `json:"type"`
 			Title       string `json:"title"`
 			Description string `json:"description"`
+			Capture     string `json:"capture"`
 		} `json:"proposals"`
 	}
 	if err := json.Unmarshal(raw, &o); err != nil {
@@ -248,6 +250,12 @@ func parseAudit(raw json.RawMessage) ([]store.NewProposal, error) {
 			return nil, errors.New("titre de proposition vide ou trop long")
 		case n.Description == "" || utf8.RuneCountInString(n.Description) > store.MaxDescription:
 			return nil, errors.New("description de proposition vide ou trop longue")
+		}
+		if attach != nil {
+			var err error
+			if n.Attach, err = attach(p.Capture); err != nil {
+				return nil, fmt.Errorf("capture de la proposition « %s » : %w", n.Title, err)
+			}
 		}
 		out = append(out, n)
 	}
@@ -299,17 +307,19 @@ func (e *Engine) auditPass(ctx context.Context, a store.Audit, p store.Project, 
 	if err != nil {
 		res = projectResult{status: projectFailed, msg: err.Error()}
 	} else {
+		var attach func(string) (func(int64) error, error) // passe ergonomie seulement
 		ps := projectSpec{
 			agent: "auditeur", dir: auditDir(e.d.DataDir, p.Name), prompt: prompt, schema: agents.AuditSchema,
 			env:     []string{"NEWTON_PASSE=" + a.Pass},
 			started: func(run store.Run) error { return st.AddAuditRun(a.ID, run.ID, a.Pass) },
 			check: func(raw json.RawMessage) (err error) {
-				found, err = parseAudit(raw)
+				found, err = parseAudit(raw, attach)
 				return err
 			},
 		}
 		if a.Pass == store.PassErgonomie {
-			ps.prepare = e.prepareErgonomie
+			ps.schema, ps.prepare = agents.AuditErgonomieSchema, e.prepareErgonomie
+			attach = e.readCapture
 		}
 		res = e.projectRun(ctx, p, sub, ps)
 	}

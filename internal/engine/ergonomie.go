@@ -1,14 +1,17 @@
 package engine
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strconv"
 
 	"newton/internal/navigateur"
 	"newton/internal/runner"
+	"newton/internal/store"
 )
 
 // Passe ergonomie : l'Auditeur parcourt une copie isolée de l'instance, sur un port de son exécution, avec
@@ -51,5 +54,45 @@ func (e *Engine) prepareErgonomie(portBase int, spec *runner.Spec) (stop func(),
 	return func() {
 		stopCopy()
 		remove()
+	}, nil
+}
+
+// maxCapture borne la taille d'une capture ; maxPixels, les dimensions d'une image à décoder.
+const (
+	maxCapture = 10 << 20
+	maxPixels  = 40_000_000
+)
+
+var errCapture = errors.New("capture absente ou qui n'est pas une image PNG prise pendant la passe")
+
+// readCapture contrôle la capture nommée et la lit tant que le dossier de l'audit existe. Elle rend de quoi la
+// ranger dans les pièces de la proposition, quand son numéro est connu.
+func (e *Engine) readCapture(name string) (func(ticketID int64) error, error) {
+	if !navigateur.CaptureName.MatchString(name) {
+		return nil, errCapture
+	}
+	path := filepath.Join(e.captureDir(), name)
+	// Lstat : l'agent écrit dans ce dossier, un lien vers un autre fichier n'est pas suivi.
+	fi, err := os.Lstat(path)
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() > maxCapture {
+		return nil, errCapture
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return nil, errCapture
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(content))
+	if err != nil || cfg.Width*cfg.Height > maxPixels {
+		return nil, errCapture
+	}
+	if _, err := png.Decode(bytes.NewReader(content)); err != nil {
+		return nil, errCapture
+	}
+	return func(ticketID int64) error {
+		dir := filepath.Join(e.PiecesDir(ticketID), store.CaptureSub)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dir, store.CaptureName), content, 0o644)
 	}, nil
 }

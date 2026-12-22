@@ -58,7 +58,8 @@ type action struct {
 	width, height         int
 }
 
-var captureName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.png$`)
+// CaptureName est la forme d'un nom de capture : un nom simple en .png.
+var CaptureName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*\.png$`)
 
 // parse lit toutes les actions avant de lancer Chrome : une ligne refusée ne laisse rien se jouer.
 func parse(r io.Reader) ([]action, error) {
@@ -100,7 +101,7 @@ func parse(r io.Reader) ([]action, error) {
 				err = fmt.Errorf("%s ne prend pas d'argument", verb)
 			}
 		case "capture":
-			if !captureName.MatchString(a.arg) {
+			if !CaptureName.MatchString(a.arg) {
 				err = errors.New("nom de capture refusé : un nom simple en .png, sans dossier")
 			}
 		default:
