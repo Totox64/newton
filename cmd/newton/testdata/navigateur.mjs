@@ -324,6 +324,55 @@ try {
   await page.goto("/projets/" + longId);
   check("nom tronqué : le nom complet est au survol et dans le texte du lien", (await page.js(`const a = document.querySelector('.bar .tab.project'); a.title === '${long}' && a.textContent.trim() === '${long}'`)));
   check("nom tronqué : le texte est bien coupé à l'affichage", await page.js("const s = document.querySelector('.bar .tab.project span'); s.scrollWidth > s.clientWidth"));
+  // 8. Mesures : la mise à jour en direct garde l'axe, la période, le détail et la page choisis.
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+  const modele = "modèle & co ? #1 100%+";
+  const ecrire = fn => {
+    const db = new DatabaseSync(join(data, "newton.db"), { timeout: 5000 });
+    try { fn(db); } finally { db.close(); }
+  };
+  const maintenant = () => new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  const executions = (db, agent, model, n) => {
+    const q = db.prepare("INSERT INTO runs (project_id, subscription_id, agent, model, status, duration_ms, started_at) VALUES (1, 1, ?, ?, 'done', 1000, ?)");
+    for (let i = 0; i < n; i++) q.run(agent, model, maintenant());
+  };
+  ecrire(db => {
+    executions(db, "testeur", modele, 120);
+    const q = db.prepare("INSERT INTO events (at, kind, message) VALUES (?, 'echec', ?)");
+    for (let i = 0; i < 120; i++) q.run(maintenant(), "essai " + i);
+  });
+  // Ce que l'utilisateur a choisi : famille, axe, période, titre, colonne d'axe et page de la liste.
+  const vue = () => page.js(`[...document.querySelectorAll('main .fam a.on, main .pills a.on, main .crumb, main h1, main table.axis tr:not(.grp) th:first-child, main .pager span:not(.off)')]
+    .map(e => e.textContent.trim().replace(/ · \\d+ exécutions/, '')).join(' | ')`);
+  const executionsAgent = () => page.js("Number(document.querySelector('main tfoot td').textContent.replace(/\\s/g, ''))");
+  let changements = 0;
+  const vues = [
+    ["axe et période", "/mesures?axe=agent&periode=30j", ["Agent", "30 jours"]],
+    ["détail en page 2", "/mesures?" + new URLSearchParams({ axe: "modele", page: "2", periode: "30j", valeur: modele }), [modele, "30 jours", "Page 2 sur 3"]],
+    ["technique en page 2", "/mesures/technique?page=2", ["Technique", "Page 2 sur 3"]],
+    ["usage sur 30 jours", "/mesures/usage?periode=30j", ["Usage de l'interface", "30 jours"]],
+  ];
+  for (const [nom, path, attendu] of vues) {
+    await page.goto(path);
+    const avantMaj = await vue();
+    check(`mesures, ${nom} : la vue demandée est affichée`, attendu.every(t => avantMaj.includes(t)), avantMaj);
+    await page.js("window.__marque = 1");
+    for (const tour of [1, 2]) {
+      // La première vue reçoit aussi une exécution : elle doit apparaître seule.
+      const total = nom === "axe et période" ? await executionsAgent() : null;
+      if (total !== null) ecrire(db => executions(db, "architecte", "opus", 1));
+      await page.js("window.__ancien = document.querySelector('main h1'); 1");
+      await post("/projets/1/tickets", { kind: "feature", title: "Changement " + ++changements, description: "d" });
+      await page.waitFor("contenu remplacé sur " + path, "!window.__ancien.isConnected", 20000);
+      const apres = await vue();
+      check(`mesures, ${nom}, mise à jour ${tour} : la vue ne change pas`, apres === avantMaj, apres);
+      check(`mesures, ${nom}, mise à jour ${tour} : sans rechargement complet`, (await page.js("window.__marque")) === 1);
+      if (total !== null) {
+        await page.waitFor("nouvelle exécution", `Number(document.querySelector('main tfoot td').textContent.replace(/\\s/g, '')) > ${total}`, 20000).catch(() => {});
+        check(`mesures, ${nom}, mise à jour ${tour} : la nouvelle exécution apparaît seule`, (await executionsAgent()) > total, total + " puis " + (await executionsAgent()));
+      }
+    }
+  }
 } catch (err) {
   failed++;
   console.log("ÉCHEC " + err.message);
