@@ -23,7 +23,8 @@ var (
 const stderrTail = 2000
 
 // Run lance le CLI et attend son résultat. Un code de sortie non nul accompagné d'un résultat
-// lisible n'est pas une erreur : le résultat porte IsError.
+// lisible n'est pas une erreur : le résultat porte IsError. La durée du résultat est mesurée ici, du lancement
+// du CLI à sa fin, attente dans la file comprise, y compris quand l'exécution échoue ou est coupée.
 func Run(ctx context.Context, s Spec) (Result, error) {
 	timeout := s.Timeout
 	if timeout == 0 {
@@ -44,11 +45,13 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("lancement du CLI : %w", err)
 	}
+	begin := time.Now()
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("lancement du CLI %q : %w", s.Binary, err)
 	}
 	res, parseErr := ParseStream(stdout)
 	waitErr := cmd.Wait()
+	res.DurationMS = time.Since(begin).Milliseconds()
 	// Rien de ce que l'agent a lancé ne lui survit : son groupe de processus, puis tout ce qui porte son marqueur.
 	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	KillMarked(s.Mark)

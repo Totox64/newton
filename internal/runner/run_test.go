@@ -198,3 +198,24 @@ func TestRunTimeoutAndCancelAreNotKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// La durée est celle que Newton mesure, du lancement du CLI à sa fin : le duration_ms annoncé, qui ne porte que sur
+// le dernier tour, ne compte pas.
+func TestRunMeasuresDuration(t *testing.T) {
+	short := filepath.Join(t.TempDir(), "short.jsonl")
+	os.WriteFile(short, []byte(`{"type":"result","is_error":false,"result":"ok","session_id":"s","duration_ms":10}`+"\n"), 0o644)
+	ok, _ := filepath.Abs("testdata/ok.jsonl") // annonce 5672 ms
+	t.Setenv("FAKECLAUDE_SLEEP_MS", "700")
+	bin := buildFake(t)
+	for _, script := range []string{short, ok} {
+		t.Setenv("FAKECLAUDE_SCRIPT", script)
+		s := spec
+		s.Binary, s.WorkDir = bin, t.TempDir()
+		start := time.Now()
+		r, err := runner.Run(context.Background(), s)
+		elapsed := time.Since(start).Milliseconds()
+		if err != nil || r.DurationMS < 700 || r.DurationMS > elapsed {
+			t.Fatalf("%s : durée %d, temps écoulé %d, %v", filepath.Base(script), r.DurationMS, elapsed, err)
+		}
+	}
+}
