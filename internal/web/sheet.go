@@ -235,6 +235,7 @@ func (s *server) ticket(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	s.consult(r, t.ProjectID)
 	s.renderTicket(w, http.StatusOK, t, r.URL.Query().Get("partie"), "")
 }
 
@@ -386,6 +387,7 @@ func (s *server) journal(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	s.consult(r, t.ProjectID)
 	st := s.d.Store
 	project, err := st.Project(t.ProjectID)
 	if err != nil {

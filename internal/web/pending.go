@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -194,6 +195,21 @@ func (s *server) projectFrame(title string, p store.Project, errMsg string) (chr
 	c, _, err := s.frame(title, "projet", errMsg)
 	c.BarProject = &p
 	return c, err
+}
+
+// consult note le projet de la page comme dernier consulté. Seule une navigation compte : la mise à jour en
+// direct relit la page toute seule, et curl ou un agent ne consultent rien. À appeler avant frame : l'écriture
+// entre alors dans la version de la page. Un échec va au journal et ne bloque pas la page.
+func (s *server) consult(r *http.Request, projectID int64) {
+	if r.Header.Get("Sec-Fetch-Mode") == "navigate" {
+		s.noteProject(projectID)
+	}
+}
+
+func (s *server) noteProject(projectID int64) {
+	if err := s.d.Store.SetLastProject(projectID); err != nil {
+		s.log.Warn("dernier projet consulté non enregistré", "projet", projectID, "erreur", err)
+	}
 }
 
 // waitView est la raison pour laquelle un projet ou un ticket n'a pas d'agent.

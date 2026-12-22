@@ -98,3 +98,66 @@ func TestProjectLinkAbsentAndEscaped(t *testing.T) {
 		t.Fatal(*link)
 	}
 }
+
+// wantLink vérifie le projet désigné par la barre de « Réglages ».
+func wantLink(t *testing.T, h http.Handler, p store.Project, after string) {
+	t.Helper()
+	link, _ := barOf(t, h, "/reglages", nil)
+	if link == nil || link.href != projectPath(p) || link.on {
+		t.Fatalf("après %s : %+v, attendu %s", after, link, p.Name)
+	}
+}
+
+// Le kanban, la fiche et le journal ouverts par navigation désignent leur projet ; « À traiter » non.
+func TestProjectLinkFollowsNavigation(t *testing.T) {
+	h, s, _, _ := app(t)
+	a, _ := s.CreateProject("a", "u", "main")
+	b, _ := s.CreateProject("b", "u", "main")
+	ta, _ := s.CreateTicket(a.ID, "bug", "ta", "d")
+	tb, _ := s.CreateTicket(b.ID, "bug", "tb", "d")
+	ticket := func(tk store.Ticket) string { return fmt.Sprintf("/tickets/%d", tk.ID) }
+	visit := func(path string, p store.Project) {
+		t.Helper()
+		barOf(t, h, path, nav)
+		wantLink(t, h, p, path)
+	}
+	visit(projectPath(a), a)
+	visit(projectPath(b), b)
+	visit(projectPath(a), a)
+	visit(ticket(tb), b)
+	visit(ticket(ta), a)
+	visit(ticket(tb)+"/journal", b)
+	visit(ticket(ta)+"/journal", a)
+	visit(fmt.Sprintf("/a-traiter?ticket=%d", tb.ID), a)
+}
+
+// Une relecture par la mise à jour en direct, curl ou un agent n'est pas une consultation.
+func TestProjectLinkIgnoresReloads(t *testing.T) {
+	h, s, _, _ := app(t)
+	a, _ := s.CreateProject("a", "u", "main")
+	b, _ := s.CreateProject("b", "u", "main")
+	ta, _ := s.CreateTicket(a.ID, "bug", "ta", "d")
+	barOf(t, h, projectPath(b), nav)
+	for _, hdr := range []map[string]string{nil, {"Sec-Fetch-Mode": "cors"}} {
+		for _, path := range []string{projectPath(a), fmt.Sprintf("/tickets/%d", ta.ID), fmt.Sprintf("/tickets/%d/journal", ta.ID)} {
+			link, active := barOf(t, h, path, hdr)
+			if link == nil || link.href != projectPath(a) || !link.on || strings.Join(active, ",") != "projet" {
+				t.Fatal(path, link, active)
+			}
+			wantLink(t, h, b, path)
+		}
+	}
+}
+
+// Rouvrir le même kanban n'écrit rien : les pages ouvertes ne se rafraîchissent pas.
+func TestSameBoardTwiceChangesNothing(t *testing.T) {
+	h, s, _, _ := app(t)
+	a, _ := s.CreateProject("a", "u", "main")
+	s.CreateProject("b", "u", "main")
+	barOf(t, h, projectPath(a), nav)
+	before := doAs(h, "GET", "/version", nil, nil).Body.String()
+	barOf(t, h, projectPath(a), nav)
+	if after := doAs(h, "GET", "/version", nil, nil).Body.String(); after != before {
+		t.Fatal(before, after)
+	}
+}

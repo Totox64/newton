@@ -503,6 +503,7 @@ func (s *server) board(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("poids") == "ok" {
 		note = "Poids enregistrés. Ils s'appliqueront au prochain lancement."
 	}
+	s.consult(r, p.ID)
 	s.renderBoardWith(w, http.StatusOK, p, "", ticketForm{}, nil, note)
 }
 
