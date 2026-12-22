@@ -644,6 +644,9 @@ Une colonne par étape. Une carte montre le type (feature ou bug), le titre et u
 état court : agent en cours, attente de validation, question, pause pour quota
 avec l'heure de reprise, CI en cours.
 
+La colonne « Terminé » ne montre que les 10 derniers tickets fusionnés, le plus
+récent en haut ; son compteur donne le nombre total de tickets terminés.
+
 ### Fiche d'un ticket
 
 - Les six parties sont des onglets. La fiche s'ouvre sur l'étape en cours.
