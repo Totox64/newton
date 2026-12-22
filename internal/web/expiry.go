@@ -89,10 +89,12 @@ func expiryAlerts(subs []store.Subscription, now time.Time) []subAlert {
 func (s *server) dayNumber(now time.Time) int64 { return civil(now).Unix() / 86400 }
 
 // changes est le compteur que les pages interrogent : écritures de la base + jour local + événements de la file
-// des commandes (entrée, passage, fin), qui ne passent pas par la base.
+// des commandes (entrée, passage, fin), qui ne passent pas par la base. L'heure de démarrage s'y ajoute : le compteur
+// de la base repart de zéro à chaque ouverture, et un onglet ne doit pas retrouver après un redémarrage la valeur
+// qu'il connaît.
 func (s *server) changes() (int64, error) {
 	n, err := s.d.Store.Changes()
-	n += s.dayNumber(time.Now()) + s.d.Engine.Sched().Version
+	n += s.dayNumber(time.Now()) + s.d.Engine.Sched().Version + s.started.UnixMilli()
 	if s.d.Updates != nil {
 		n += s.d.Updates.Revision()
 	}

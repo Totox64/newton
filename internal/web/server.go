@@ -96,10 +96,11 @@ var templateFS embed.FS
 var staticFS embed.FS
 
 type server struct {
-	d     Deps
-	log   *slog.Logger
-	jr    *journal.Recorder // nul sans base (tests)
-	pages map[string]*template.Template
+	d       Deps
+	started time.Time // démarrage du serveur, compté dans le compteur de changements
+	log     *slog.Logger
+	jr      *journal.Recorder // nul sans base (tests)
+	pages   map[string]*template.Template
 
 	dockerMu sync.Mutex // cache de l'état du Docker réservé : le sonder coûte jusqu'à 2 s
 	dockerAt time.Time
@@ -130,7 +131,7 @@ func newServer(d Deps) *server {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	s := &server{d: d, log: d.Log, pages: map[string]*template.Template{}}
+	s := &server{d: d, started: time.Now(), log: d.Log, pages: map[string]*template.Template{}}
 	if d.Store != nil {
 		s.jr = journal.New(d.Store, d.Log)
 		s.log = slog.New(journal.Handler(d.Log.Handler(), s.jr))
@@ -141,7 +142,7 @@ func newServer(d Deps) *server {
 // New construit le routeur HTTP.
 func New(d Deps) http.Handler {
 	s := newServer(d)
-	for _, page := range []string{"a-traiter", "projets", "kanban", "ticket", "journal", "reglages", "mesures"} {
+	for _, page := range []string{"a-traiter", "projets", "kanban", "ticket", "journal", "reglages", "mesures", "recharger"} {
 		s.pages[page] = template.Must(template.New("layout.html").Funcs(funcs).
 			ParseFS(templateFS, "templates/layout.html", "templates/actions.html", "templates/"+page+".html"))
 	}
@@ -149,7 +150,7 @@ func New(d Deps) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "ok") })
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.Handle("GET /static/", noStore(http.StripPrefix("/static/", http.FileServerFS(static))))
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc("GET /version", s.version)
 	mux.HandleFunc("GET /controle", s.control)
@@ -198,7 +199,7 @@ func New(d Deps) http.Handler {
 	// Newton lance des agents qui exécutent des commandes : une page web ouverte ailleurs
 	// ne doit pas pouvoir le piloter, ni par une requête intersite, ni par un nom de domaine
 	// qui pointerait vers 127.0.0.1, ni en l'affichant dans un cadre.
-	return localOnly(noFraming(s.record500(http.NewCrossOriginProtection().Handler(s.holdDuringControl(mux)))))
+	return localOnly(noFraming(s.record500(http.NewCrossOriginProtection().Handler(s.holdDuringControl(staleTabs(mux))))))
 }
 
 // localOnly refuse les requêtes dont l'hôte demandé n'est pas la machine locale.
@@ -212,6 +213,15 @@ func localOnly(next http.Handler) http.Handler {
 			http.Error(w, "Newton ne répond qu'en local", http.StatusForbidden)
 			return
 		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// noStore interdit au navigateur de garder la réponse : un script ou des styles d'une version ne doivent jamais
+// servir à la page d'une autre.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -231,7 +241,25 @@ func noFraming(next http.Handler) http.Handler {
 	})
 }
 
+// staleTab marque la réponse à un script d'une version antérieure.
+type staleTab struct{ http.ResponseWriter }
+
+// staleTabs repère les relectures de page faites par un script d'une version antérieure : un onglet resté ouvert
+// pendant une mise à jour. Le script à jour se déclare par X-Newton-Direct ; une navigation n'a pas pour destination
+// « empty » et reçoit toujours la page complète.
+func staleTabs(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.Header.Get("Sec-Fetch-Dest") == "empty" && r.Header.Get("X-Newton-Direct") == "" {
+			w = staleTab{w}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *server) render(w http.ResponseWriter, status int, page string, data any) {
+	if _, stale := w.(staleTab); stale {
+		page = "recharger" // le contenu neuf resterait inerte sous l'ancien script : seule la demande de rechargement part
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	if err := s.pages[page].ExecuteTemplate(w, "layout.html", data); err != nil {
