@@ -59,7 +59,18 @@ async function open() {
     const r = await send("Page.captureScreenshot", { captureBeyondViewport: true });
     writeFileSync(join(shots, name + ".png"), Buffer.from(r.result.data, "base64"));
   };
-  return { js, goto, view, shot, send };
+  // click fait un vrai clic de souris au milieu de l'élément.
+  const click = async selector => {
+    const at = await js(`(() => { const e = document.querySelector('${selector}'); e.scrollIntoView({ block: 'start' });
+      window.scrollBy(0, -200); // sous la barre du haut, même quand l'élément est plus haut que la fenêtre
+      const r = e.getBoundingClientRect(); return { x: r.left + Math.min(r.width / 2, 20), y: r.top + 8 }; })()`);
+    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+  };
+  const press = async (key, code, windowsVirtualKeyCode, text) => {
+    await send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", key, code, windowsVirtualKeyCode, text });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode });
+  };
+  return { js, goto, view, shot, send, click, press };
 }
 
 let failed = 0;
@@ -123,6 +134,71 @@ try {
       check(`${width} px : une commande d'une ligne est entière`, one.length > 0 && one.every(c => !c.cut && c.height < 30), JSON.stringify(one));
       check(`${width} px : une commande de deux lignes est coupée à une`, two.length > 0 && two.every(c => c.cut && c.height < 30), JSON.stringify(two));
     }
+  });
+
+  await scenario("déplier et replier", async () => {
+    await page.view(1280);
+    const texts = await state("3000");
+    await page.goto("/projets");
+    const before = await page.js(COMMANDS);
+    for (const prefix of ["cmd-bloquee-", "cmd-forcee-", "cmd-cours-", "cmd-attente-"]) {
+      const target = before.find(c => c.id.startsWith(prefix));
+      const find = async () => (await page.js(COMMANDS)).find(c => c.id === target.id);
+      await page.click("#" + target.id);
+      let c = await find();
+      const expected = prefix === "cmd-attente-" ? texts.attente[0] : texts.cours[0];
+      check(`${prefix} : un clic montre la commande entière`, c.open && !c.cut && c.height > 30 && c.text === expected,
+        JSON.stringify([c.open, c.cut, c.height, c.text === expected]));
+      const others = (await page.js(COMMANDS)).filter(o => o.id !== target.id);
+      check(`${prefix} : les autres restent repliées`, others.every(o => !o.open && o.height < 30));
+      await page.click("#" + target.id);
+      c = await find();
+      check(`${prefix} : un second clic la replie`, !c.open && c.cut && c.height < 30);
+    }
+  });
+
+  await scenario("au clavier", async () => {
+    await page.view(1280);
+    await state("3000");
+    await page.goto("/projets");
+    for (let i = 0; i < 30 && !(await page.js("document.activeElement.matches('.cmdline')")); i++) await page.press("Tab", "Tab", 9);
+    const focus = await page.js(`(() => { const e = document.activeElement; const s = getComputedStyle(e);
+      return { cmd: e.matches('.cmdline'), visible: e.matches(':focus-visible'), outline: s.outlineStyle + ' ' + s.outlineWidth }; })()`);
+    check("Tab atteint une commande, au focus visible", focus.cmd && focus.visible && focus.outline === "solid 2px", JSON.stringify(focus));
+    const open = () => page.js("document.activeElement.getAttribute('aria-expanded')");
+    for (const [name, args] of [["Entrée", ["Enter", "Enter", 13, "\r"]], ["Espace", [" ", "Space", 32, " "]]]) {
+      await page.press(...args);
+      const first = await open();
+      await page.press(...args);
+      const second = await open();
+      check(`${name} déplie puis replie`, first === "true" && second === "false", first + " puis " + second);
+    }
+  });
+
+  await scenario("mise à jour automatique", async () => {
+    await page.view(1280);
+    await state("3000");
+    await page.goto("/projets");
+    const ids = (await page.js(COMMANDS)).map(c => c.id);
+    const running = ids.find(i => i.startsWith("cmd-cours-"));
+    const queued = ids.find(i => i.startsWith("cmd-attente-"));
+    await page.click("#" + running);
+    await page.click("#" + queued);
+    const opened = async () => (await page.js(COMMANDS)).filter(c => c.open).map(c => c.id);
+    // Chaque changement d'état fait relire la page : le témoin posé sur le contenu disparaît avec lui.
+    const update = async name => {
+      await page.js("document.querySelector('.points').setAttribute('data-temoin', '1')");
+      await state(name);
+      await until("mise à jour " + name, () => page.js("!document.querySelector('.points').hasAttribute('data-temoin')"));
+    };
+    await update("3000");
+    check("après une mise à jour, les commandes dépliées le restent, les autres non",
+      JSON.stringify(await opened()) === JSON.stringify([running, queued]), JSON.stringify(await opened()));
+    await update("passage");
+    const moved = queued.replace("cmd-attente-", "cmd-cours-");
+    const now = (await page.js(COMMANDS)).find(c => c.id.startsWith(moved.split("-").slice(0, 3).join("-") + "-"));
+    check("une commande passée de « En attente » à « En cours » est repliée", !!now && !now.open && now.height < 30, JSON.stringify(now?.open));
+    check("la commande restée en cours est toujours dépliée", JSON.stringify(await opened()) === JSON.stringify([running]), JSON.stringify(await opened()));
   });
 } catch (e) {
   check("déroulement", false, e.message);
