@@ -49,23 +49,25 @@ func TestReplay(t *testing.T) {
 	add(r1.ID, "make lint ./secret-z", 500, 5, -1, "", 0)
 	add(r1.ID, "ls secret", 600, 1, 0, "", 0)           // non pesée
 	add(r1.ID, "go test ./secret-c", 700, 0, 3, "", 0)  // charge inconnue
+	add(r1.ID, "go test ./secret-d", 750, 5, -1, "", 0) // lourde, finie après le passage au hook de la suivante
 	add(r2.ID, "go test ./secret-a", 800, 5, -1, "", 0) // autre projet
-	// Présentée au hook à t=50 puis restée en file : seule la première mesure est alors finie.
+	// Présentée au hook à t=50 puis restée en file : seule la première mesure est alors finie. Comptée depuis son
+	// démarrage à t=900, elle hériterait de la mesure lourde et serait surestimée.
 	add(r1.ID, "go test ./secret-k", 900, 1, -1, "", 850*time.Second)
 
 	got, err := rejeu.Run(s, "/data", 8, 16<<30)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := rejeu.Result{CPU: 50, Mem: 50, NCPU: 8, MemTotal: 16 << 30, Commands: 9,
-		Old:    rejeu.Counts{Learned: 1, Start: 8, Under: 3, UnderHeavy: 3, Over: 3},
-		New:    rejeu.Counts{Learned: 1, Estimated: 3, Start: 5, Under: 3, UnderHeavy: 3, Over: 1},
+	want := rejeu.Result{CPU: 50, Mem: 50, NCPU: 8, MemTotal: 16 << 30, Commands: 10,
+		Old:    rejeu.Counts{Learned: 1, Start: 9, Under: 4, UnderHeavy: 4, Over: 3},
+		New:    rejeu.Counts{Learned: 1, Estimated: 4, Start: 5, Under: 4, UnderHeavy: 4, Over: 1},
 		Threes: rejeu.Threes{Total: 4, Start: 2, Learned: 1, Estimated: 1}}
 	if got != want {
 		t.Errorf("%+v\nattendu %+v", got, want)
 	}
 	text := got.Text()
-	for _, s := range []string{"CPU 50 % de 8 cœurs", "RAM 50 % de 16 Go", "commandes pesées à charge connue : 9", "poids 3 enregistrés : 4 (départ 2, appris 1, estimé 1)"} {
+	for _, s := range []string{"CPU 50 % de 8 cœurs", "RAM 50 % de 16 Go", "commandes pesées à charge connue : 10", "poids 3 enregistrés : 4 (départ 2, appris 1, estimé 1)"} {
 		if !strings.Contains(text, s) {
 			t.Errorf("il manque %q :\n%s", s, text)
 		}
