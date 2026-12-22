@@ -361,7 +361,7 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 
 | Écran | Ce qu'on y fait |
 |---|---|
-| À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés, audit arrêté. La liste à gauche, le détail et la réponse à droite. C'est l'accueil dès qu'il y a quelque chose à traiter. |
+| À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés, audit arrêté. La liste à gauche, le détail et la réponse à droite. Pour une spec, le détail donne la spec, le design (s'il existe) avec ses maquettes et fichiers, et l'architecture, en parties repliables ; pour une recette, le verdict du Testeur, le texte et les captures. C'est l'accueil dès qu'il y a quelque chose à traiter. |
 | Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. C'est l'accueil quand rien ne t'attend. |
 | Kanban d'un projet | Une colonne par étape (dont « Propositions » sur le projet Newton), une carte par ticket avec son état. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. Sur le projet Newton, on y lance un audit et on y lit son état. La marque « sans CI » y apparaît si le projet n'a pas de CI. |
 | Fiche d'un ticket | Les six parties en onglets, ouverte sur l'étape en cours. L'interrupteur « Autonome », le journal, et le menu « ⋯ » (pause, passer en premier, annuler). |
