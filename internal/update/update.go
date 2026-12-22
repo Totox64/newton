@@ -1,5 +1,5 @@
-// Package update signale qu'une version plus récente de Newton est sur main.
-// Il ne fait que lire le dépôt source : ni fetch, ni pull, ni construction.
+// Package update signale qu'une version plus récente de Newton est sur main, et la met en service.
+// Il ne fait que lire le dépôt de l'utilisateur : la construction se fait dans le dossier de données.
 package update
 
 import (

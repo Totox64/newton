@@ -31,6 +31,7 @@ import (
 	"newton/internal/testmode"
 	"newton/internal/update"
 	"newton/internal/usage"
+	"newton/internal/verrou"
 	"newton/internal/web"
 )
 
@@ -239,19 +240,8 @@ func markNewton(ctx context.Context, st *store.Store, isNewton func(context.Cont
 	return nil
 }
 
-// lockDataDir prend le verrou exclusif du dossier de données et renvoie de quoi le rendre.
-// Le verrou tombe tout seul si Newton meurt, et les agents n'en héritent pas.
-func lockDataDir(dir string) (unlock func(), err error) {
-	f, err := os.OpenFile(filepath.Join(dir, "newton.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("verrou du dossier de données : %w", err)
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("Newton tourne déjà sur le dossier de données %s", dir)
-	}
-	return func() { f.Close() }, nil
-}
+// lockDataDir prend le verrou du dossier de données, partagé avec le lanceur.
+var lockDataDir = verrou.DataDir
 
 // cleanTestDirs supprime les dossiers de données newton-test-* qu'aucune instance n'utilise : ceux d'une
 // instance de test tuée (SIGKILL) avant son nettoyage. Un dossier est utilisé quand son verrou est tenu.
