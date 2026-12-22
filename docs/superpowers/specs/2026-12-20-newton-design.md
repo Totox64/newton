@@ -629,7 +629,7 @@ l'utilisateur. Son rattachement au plafond dur arrive avec l'étape 3.
 
 | Onglet | Contenu |
 |---|---|
-| À traiter | Tout ce qui bloque sur l'utilisateur, tous projets confondus : questions, specs à valider, recettes à valider, propositions de l'Auditeur (après les tickets plus avancés). Liste à gauche, détail et réponse à droite. |
+| À traiter | Tout ce qui bloque sur l'utilisateur, tous projets confondus : questions, specs à valider, recettes à valider, propositions de l'Auditeur (après les tickets plus avancés). Liste à gauche, détail et réponse à droite. Le détail montre tout ce que la décision engage : pour une spec, la spec, le design (s'il existe) avec ses maquettes et fichiers, et l'architecture ; pour une recette, le verdict du Testeur, le texte et les captures. |
 | Projets | Vue d'ensemble : une ligne par projet, le nombre de tickets à chaque étape, ce qui tourne en ce moment. Un clic sur une ligne ouvre le Kanban du projet. |
 | Mesures | Métriques et journaux (section 13). |
 

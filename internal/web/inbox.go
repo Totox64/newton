@@ -47,9 +47,54 @@ type inboxData struct {
 	chrome
 	Items    []pendingItem
 	Selected *pendingItem
-	Body     string // partie de fiche à lire avant de décider, en Markdown
+	Read     inboxRead
 	Action   actionView
 	Audit    *inboxAudit // détail d'un audit arrêté
+}
+
+// inboxRead est ce qu'on lit avant de décider. Ticket, Files, Shots, Verdict et VerdictOK portent les mêmes
+// noms que dans ticketData : les blocs partagés avec la fiche acceptent les deux.
+type inboxRead struct {
+	Ticket    store.Ticket
+	Parts     []inboxPart // les replis d'une spec à valider
+	Content   string      // le texte d'une recette à valider, en Markdown
+	Files     []string
+	Shots     []string
+	Verdict   string
+	VerdictOK bool
+}
+
+// inboxPart est une partie de la fiche validée avec la spec.
+type inboxPart struct{ Key, Title, Content string }
+
+// gate1Parts sont les parties que la validation d'une spec engage.
+var gate1Parts = map[string]bool{"spec": true, "design": true, "architecture": true}
+
+// read rassemble ce que le bouton de décision du ticket engage.
+func (s *server) read(t store.Ticket, kind string, sections map[string]string) (inboxRead, error) {
+	v := inboxRead{Ticket: t}
+	switch kind {
+	case "spec":
+		for _, p := range sheetParts {
+			if gate1Parts[p.key] && sections[p.key] != "" {
+				v.Parts = append(v.Parts, inboxPart{Key: p.key, Title: p.title, Content: sections[p.key]})
+			}
+		}
+		if sections["design"] != "" {
+			v.Files, _ = s.pieces(t.ID)
+		}
+	case "recette":
+		v.Content = sections["recette"]
+		_, v.Shots = s.pieces(t.ID)
+		if v.Content != "" {
+			last, err := s.d.Store.LastVerdict(t.ID, "testeur")
+			if err != nil {
+				return v, err
+			}
+			v.Verdict, v.VerdictOK = verdict(last)
+		}
+	}
+	return v, nil
 }
 
 // inboxAudit est le détail d'un audit arrêté.
@@ -98,7 +143,10 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			data.usage(store.ScreenATraiter, "", selected.Ticket.ProjectID, selected.Ticket.ID)
-			data.Body = sections[selected.Kind] // "spec" et "recette" sont aussi des noms de partie
+			if data.Read, err = s.read(selected.Ticket, selected.Kind, sections); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
 			data.Action = s.actionFor(selected.Ticket, sections, "/a-traiter")
 		}
 	}
