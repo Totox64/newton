@@ -1,0 +1,178 @@
+package claudecli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeCLI écrit un faux CLI en shell : --version rend le contenu du fichier « version », update joue body.
+// $d est le dossier du faux CLI.
+func fakeCLI(t *testing.T, body string) (bin, dir string) {
+	t.Helper()
+	dir = t.TempDir()
+	bin = filepath.Join(dir, "claude")
+	script := "#!/bin/sh\nd='" + dir + "'\nif [ \"$1\" = --version ]; then echo v >> \"$d/lectures\"; echo \"$(cat \"$d/version\") (Claude Code)\"; exit 0; fi\n" + body + "\n"
+	write(t, bin, script)
+	write(t, filepath.Join(dir, "version"), "1.0.0")
+	return bin, dir
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func keeper(bin string, tokens ...string) (*Keeper, *bytes.Buffer) {
+	log := &bytes.Buffer{}
+	return &Keeper{Bin: bin, Tokens: func() ([]string, error) { return tokens, nil },
+		Log: slog.New(slog.NewTextHandler(log, nil))}, log
+}
+
+func TestCheckInstallsNewVersion(t *testing.T) {
+	bin, _ := fakeCLI(t, `echo 2.0.0 > "$d/version"`)
+	k, _ := keeper(bin)
+	before := k.Revision()
+	start := time.Now()
+	k.CheckNow(context.Background())
+	s := k.Status()
+	if s.Version != "2.0.0" || s.Err != "" || s.CheckedAt.Before(start) {
+		t.Fatalf("%+v", s)
+	}
+	if k.Revision() == before {
+		t.Fatal("la révision n'a pas changé")
+	}
+}
+
+// La version en place est publiée pendant la première vérification.
+func TestVersionShownDuringFirstCheck(t *testing.T) {
+	bin, _ := fakeCLI(t, "")
+	k, _ := keeper(bin)
+	var during Status
+	k.Exec = func(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+		if args[0] == "update" {
+			during = k.Status()
+		}
+		return run(ctx, name, args...)
+	}
+	k.CheckNow(context.Background())
+	if during.Version != "1.0.0" || !during.CheckedAt.IsZero() {
+		t.Fatalf("%+v", during)
+	}
+}
+
+func TestFailureKeepsVersionThenSuccessClearsError(t *testing.T) {
+	bin, dir := fakeCLI(t, `if [ -f "$d/panne" ]; then echo "réseau injoignable" >&2; exit 1; fi`)
+	write(t, filepath.Join(dir, "panne"), "")
+	k, log := keeper(bin)
+	k.CheckNow(context.Background())
+	s := k.Status()
+	if s.Version != "1.0.0" || s.CheckedAt.IsZero() || s.Err != "claude update : exit status 1\nréseau injoignable" {
+		t.Fatalf("%+v", s)
+	}
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), "réseau injoignable") {
+		t.Fatal("journal :", log)
+	}
+	os.Remove(filepath.Join(dir, "panne"))
+	k.CheckNow(context.Background())
+	if s := k.Status(); s.Err != "" {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestMissingCLI(t *testing.T) {
+	k, _ := keeper(filepath.Join(t.TempDir(), "absent"))
+	k.CheckNow(context.Background())
+	s := k.Status()
+	if s.Version != "" || s.CheckedAt.IsZero() || !strings.HasPrefix(s.Err, "claude update : ") {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestUnreadableVersionAfterUpdateIsAFailure(t *testing.T) {
+	bin, _ := fakeCLI(t, `: > "$d/version"; printf '#!/bin/sh\nexit 0\n' > "$d/claude"`)
+	k, _ := keeper(bin)
+	k.CheckNow(context.Background())
+	if s := k.Status(); s.Version != "" || !strings.HasPrefix(s.Err, "claude --version : ") {
+		t.Fatalf("%+v", s)
+	}
+}
+
+// Un processus laissé par le CLI, qui garde sa sortie ouverte, ne fait pas d'une réussite un échec.
+func TestBackgroundChildIsNotAFailure(t *testing.T) {
+	bin, _ := fakeCLI(t, `sleep 5 &`)
+	k, _ := keeper(bin)
+	k.CheckNow(context.Background())
+	if s := k.Status(); s.Err != "" {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestTokensAreMasked(t *testing.T) {
+	const token = "sk-ant-oat01-SECRETSECRETSECRET"
+	// Le second token est à cheval sur la coupure des 2 000 derniers octets.
+	bin, _ := fakeCLI(t, `echo "`+token+`"; printf '%s' "`+token+`"; printf 'x%.0s' $(seq 1 1990); exit 1`)
+	k, log := keeper(bin, token)
+	k.CheckNow(context.Background())
+	s := k.Status()
+	if len(s.Err) > 2000 {
+		t.Fatal("erreur trop longue :", len(s.Err))
+	}
+	for _, text := range []string{s.Err, log.String()} {
+		if strings.Contains(text, "SECRET") || strings.Contains(text, "CRET") {
+			t.Fatal("token visible :", text)
+		}
+	}
+}
+
+func TestUnreadableTokensHideOutput(t *testing.T) {
+	bin, _ := fakeCLI(t, `echo sortie-sensible; exit 1`)
+	k, log := keeper(bin)
+	k.Tokens = func() ([]string, error) { return nil, errors.New("base illisible") }
+	k.CheckNow(context.Background())
+	s := k.Status()
+	if !strings.HasPrefix(s.Err, "claude update : exit status 1") || strings.Contains(s.Err+log.String(), "sortie-sensible") {
+		t.Fatalf("%+v %s", s, log)
+	}
+}
+
+func TestCancelRecordsNothing(t *testing.T) {
+	bin, _ := fakeCLI(t, `sleep 30`)
+	k, log := keeper(bin)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	k.CheckNow(ctx)
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("annulation trop lente")
+	}
+	if s := k.Status(); !s.CheckedAt.IsZero() || s.Err != "" || log.Len() != 0 {
+		t.Fatalf("%+v %s", s, log)
+	}
+}
+
+func TestEnvironmentCarriesNoToken(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "secret")
+	t.Setenv("ANTHROPIC_API_KEY", "cle")
+	t.Setenv("CLAUDE_CONFIG_DIR", "/sub")
+	bin, dir := fakeCLI(t, `env > "$d/env"`)
+	k, _ := keeper(bin)
+	k.CheckNow(context.Background())
+	env, err := os.ReadFile(filepath.Join(dir, "env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR"} {
+		if strings.Contains(string(env), bad+"=") {
+			t.Fatal("variable transmise :", bad)
+		}
+	}
+}
