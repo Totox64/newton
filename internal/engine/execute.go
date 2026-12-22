@@ -161,6 +161,16 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 				origin = last.SubscriptionID
 			}
 		}
+		// Sur une reprise, le CLI rend le cumul de la session : il faut ce qui en était déjà compté.
+		// Une session neuve (repli compris) ne déduit rien.
+		before := 0.0
+		if spec.Resume != "" {
+			// La reprise désigne la session par son identifiant ou par le chemin de son transcript.
+			if before, err = st.SessionCost(t.ID, strings.TrimSuffix(filepath.Base(spec.Resume), ".jsonl")); err != nil {
+				fail(err.Error())
+				return
+			}
+		}
 		if run, err = st.StartRun(t.ID, sub.ID, agent, model); err != nil {
 			fail(err.Error())
 			return
@@ -200,7 +210,8 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		}
 		e.recordQuota(sub.ID, res)
 		outcome = store.RunOutcome{OOMKills: oomKills,
-			SessionID: res.SessionID, DurationMS: res.DurationMS, CostUSD: res.CostUSD,
+			SessionID: res.SessionID, DurationMS: res.DurationMS,
+			CostUSD: ownCost(res.CostUSD, before), SessionCostUSD: res.CostUSD,
 			InputTokens: res.Usage.Input, OutputTokens: res.Usage.Output,
 			CacheReadTokens: res.Usage.CacheRead, CacheCreationTokens: res.Usage.CacheCreation,
 		}
@@ -264,6 +275,15 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 	default:
 		e.applyOutcome(ctx, p, t, agent, run.ID, res, &outcome, finish, fail, update)
 	}
+}
+
+// ownCost rend le coût propre d'une exécution à partir du cumul rendu par le CLI et de celui déjà compté pour
+// sa session. Un cumul ne peut pas baisser : plus petit, il ne contient pas les exécutions précédentes.
+func ownCost(total, before float64) float64 {
+	if total < before {
+		return total
+	}
+	return total - before
 }
 
 // applyOutcome applique le résultat structuré rendu par l'agent.
