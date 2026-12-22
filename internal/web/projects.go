@@ -90,7 +90,7 @@ func cardState(t store.Ticket, wait waitView) (label, class string) {
 		return "✕ arrêté", "stop"
 	case t.Paused:
 		return "en pause", "muted"
-	case wait.blocked() && wait.Icon == "":
+	case wait.blocked() && wait.Label != "":
 		return wait.Label, wait.Class
 	case t.Step == "integration" && t.State == "ci":
 		return "⏳ CI en cours", "run"
@@ -187,7 +187,7 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 					scarce++
 					scarceW = tw
 				}
-				if tw.Reason == "points" {
+				if tw.Reason == "agents" {
 					held++
 				}
 			}
@@ -205,7 +205,7 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 		case scarce > 0:
 			row.Now, row.NowClass = scarceW.Label, scarceW.Class
 		case held > 0:
-			row.Now, row.NowClass = "en attente de points libres", "points"
+			row.Now, row.NowClass = "en attente d'un agent libre", "points"
 		case n > 0:
 			row.Now, row.NowClass = fmt.Sprintf("%d à traiter", n), "wait"
 		}
@@ -296,7 +296,7 @@ func (s *server) markNewton(p store.Project) {
 type boardCard struct {
 	Ticket       store.Ticket
 	State, Class string
-	Icon, Hint   string // icône ⏳ du coin : une attente de points, et son détail au survol
+	Icon, Hint   string // icône ⏳ du coin : une attente de points ou d'agent, et son détail au survol
 }
 
 type boardColumn struct {

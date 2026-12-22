@@ -105,21 +105,27 @@ func TestCardAndSheetForWaitingCommand(t *testing.T) {
 	}
 }
 
-// Critère 28 : un ticket prêt que seuls les points retiennent porte l'icône ; une raison d'abonnement passe avant.
-func TestReadyTicketHeldByPoints(t *testing.T) {
+// Un ticket prêt que seule la limite d'agents retient le dit ; une raison d'abonnement passe avant.
+func TestReadyTicketHeldByAgentLimit(t *testing.T) {
 	h, s, fe, _, ready := schedScene(t)
-	fe.setSched(engine.SchedState{Capacity: 10, Used: 5, Free: 5, Agents: 5, MaxAgents: 5})
+	fe.setSched(engine.SchedState{Capacity: 10, Used: 0, Free: 10, Agents: 5, MaxAgents: 5})
+	const why = "attend un agent libre : 5 agents en cours, limite 5"
 	raw := do(h, "GET", "/projets/2", nil).Body.String()
-	if !strings.Contains(raw, `class="ic queue"`) || !strings.Contains(raw, "5 agents en cours") {
-		t.Errorf("carte : %s", raw)
+	if !strings.Contains(raw, `class="ic queue"`) || !strings.Contains(raw, `title="`+why+`"`) || !strings.Contains(raw, `aria-label="`+why+`"`) {
+		t.Errorf("icône : %s", raw)
 	}
-	if strings.Contains(page(h, "/projets/2"), "attend des points") {
-		t.Error("la raison de points ne doit pas devenir une ligne d'état")
+	if !strings.Contains(raw, `<span class="s points">`+why+`</span>`) {
+		t.Errorf("ligne d'état de la carte : %s", raw)
 	}
-	if sheet := sheetOf(h, ready); !strings.Contains(sheet, "En attente de points libres") || !strings.Contains(sheet, "5 agents en cours") {
+	sheet := sheetOf(h, ready)
+	if !strings.Contains(sheet, "En attente d'un agent libre") || !strings.Contains(sheet, "5 agents sont en cours pour une limite de 5") ||
+		strings.Contains(sheet, "points libres") {
 		t.Errorf("fiche : %s", sheet)
 	}
-	if !strings.Contains(page(h, "/projets"), "en attente de points libres") {
+	if !strings.Contains(do(h, "GET", "/tickets/"+strconv.FormatInt(ready.ID, 10), nil).Body.String(), `href="/reglages#agents"`) {
+		t.Error("lien vers le réglage absent")
+	}
+	if !strings.Contains(page(h, "/projets"), "en attente d'un agent libre") {
 		t.Error("vue d'ensemble")
 	}
 	// Des points tous pris par des commandes ne retiennent pas un ticket : les agents n'en occupent aucun.
@@ -162,5 +168,30 @@ func TestSettingsHelpNoLongerSaysTwoAgents(t *testing.T) {
 	}
 	if !strings.Contains(body, "10 points") || strings.Contains(body, "5 agents au plus") {
 		t.Errorf("la règle des points manque : %s", body)
+	}
+}
+
+// Critères 15 et 16 : « max N » suit le réglage, une limite dépassée n'alerte pas, la jauge ignore les agents.
+func TestMachineBlockShowsSetAgentLimit(t *testing.T) {
+	h, _, fe, _, _ := schedScene(t)
+	fe.setSched(engine.SchedState{Capacity: 10, Free: 10, Agents: 2, MaxAgents: 8})
+	if body := page(h, "/projets"); !strings.Contains(body, "2 agents (max 8)") {
+		t.Error(body)
+	}
+	fe.setSched(engine.SchedState{Capacity: 10, Free: 10, Agents: 7, MaxAgents: 3})
+	raw := do(h, "GET", "/projets", nil).Body.String()
+	if body := page(h, "/projets"); !strings.Contains(body, "7 agents (max 3)") || strings.Contains(body, "capacité dépassée") {
+		t.Error(body)
+	}
+	if strings.Contains(raw, `class="msg warn over-msg"`) {
+		t.Error("alerte à tort")
+	}
+	fe.setSched(engine.SchedState{Capacity: 10, Free: 10, Agents: 5, MaxAgents: 5})
+	raw = do(h, "GET", "/projets", nil).Body.String()
+	if n := strings.Count(raw, "<i></i>"); n != 10 {
+		t.Errorf("%d cases vides sur 10", n)
+	}
+	if strings.Contains(raw, `class="a"`) || strings.Contains(raw, "1 point chacun") {
+		t.Error("la jauge ou la légende parle encore des agents")
 	}
 }

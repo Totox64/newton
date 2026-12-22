@@ -24,7 +24,7 @@ type pointsCmd struct {
 type pointsView struct {
 	Used, Free, Capacity, Agents, MaxAgents int
 	Over                                    bool
-	Cells                                   []string // une classe par case de la jauge : "a", "c", "over" ou ""
+	Cells                                   []string // une classe par case de la jauge : "c", "over" ou ""
 	Running                                 []pointsCmd
 	Queue                                   []pointsCmd
 	Forced                                  []pointsCmd
@@ -43,8 +43,6 @@ func pointsOf(st engine.SchedState, names map[int64]string, now time.Time) point
 			v.Cells = append(v.Cells, "")
 		case st.Over:
 			v.Cells = append(v.Cells, "over")
-		case i < st.Agents:
-			v.Cells = append(v.Cells, "a")
 		default:
 			v.Cells = append(v.Cells, "c")
 		}
@@ -102,19 +100,21 @@ func ordinal(n int) string {
 	return fmt.Sprintf("%de", n)
 }
 
-// pointsWait dit si les points seuls retiennent un ticket prêt : plus de point libre, ou 5 agents déjà en cours.
-func pointsWait(st engine.SchedState) waitView {
+// agentsWait dit si la limite d'agents seule retient un ticket prêt. Les points ne retiennent que les commandes.
+func agentsWait(st engine.SchedState) waitView {
 	if workflow.AgentSlots(st.Agents, st.MaxAgents) > 0 {
 		return waitView{}
 	}
-	why := fmt.Sprintf("%d points utilisés sur %d", st.Used, st.Capacity)
-	if st.Agents >= st.MaxAgents {
-		why = fmt.Sprintf("%d agents en cours", st.Agents)
+	running := plural(st.Agents, "agent", "agents") + " en cours"
+	verb := " est en cours"
+	if st.Agents > 1 {
+		verb = " sont en cours"
 	}
-	return waitView{Reason: "points", Class: "points", Icon: "queue", Link: "machine",
-		Hint:   "attend des points : " + why,
-		Title:  "En attente de points libres",
-		Detail: "Ce ticket est prêt, mais " + why + " (" + plural(st.Agents, "agent", "agents") + ", " + plural(len(st.Running), "commande pesée", "commandes pesées") + ") : Newton ne démarre un agent que s'il reste au moins 1 point libre, et jamais plus de 5 agents. Il repartira seul."}
+	why := fmt.Sprintf("attend un agent libre : %s, limite %d", running, st.MaxAgents)
+	return waitView{Reason: "agents", Class: "points", Icon: "queue", Link: "agents", Label: why, Hint: why,
+		Title: "En attente d'un agent libre",
+		Detail: fmt.Sprintf("Ce ticket est prêt, mais %s%s pour une limite de %d : il démarrera tout seul dès que le nombre d'agents repassera sous la limite.",
+			plural(st.Agents, "agent", "agents"), verb, st.MaxAgents)}
 }
 
 // commandWait dit qu'une commande du ticket attend dans la file des points.

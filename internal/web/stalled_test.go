@@ -47,7 +47,7 @@ func TestStalledQueueWarning(t *testing.T) {
 
 	st.Running = nil
 	fe.setSched(st)
-	if body := page(h, "/projets"); !strings.Contains(body, "Seuls les agents en cours tiennent des points") {
-		t.Errorf("agents seuls : %s", body)
+	if body := page(h, "/projets"); !strings.Contains(body, "Aucune commande en cours ne tient de points") {
+		t.Errorf("aucune commande en cours : %s", body)
 	}
 }
