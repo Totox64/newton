@@ -26,6 +26,7 @@ type Ticket struct {
 	PRNumber    int    // pull request du ticket, 0 si aucune
 	PRURL       string // adresse de la pull request
 	CISince     int64  // secondes Unix de la dernière ouverture ou mise à jour de la PR
+	MergedAt    int64  // secondes Unix de la fusion, 0 si non fusionné ou inconnue
 	CIFix       bool   // le ticket corrige un échec de CI ou un conflit : revue du correctif seul, puis retour à la CI
 	FixBase     string // commit sur lequel la CI a échoué : la revue du correctif part de lui
 	CIFailures  int    // échecs de CI de suite sur la même erreur
@@ -51,7 +52,8 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 	pr_number, pr_url, ci_since, ci_fix, fix_base, ci_failures, ci_signature, ci_pending, ci_approved, pushed_sha, cleanup_tries, port_base, pr_title,
 	COALESCE((SELECT origin_audit FROM proposals WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT origin_pass FROM proposals WHERE ticket_id = tickets.id), ''),
-	COALESCE((SELECT capture FROM proposals WHERE ticket_id = tickets.id), '')`
+	COALESCE((SELECT capture FROM proposals WHERE ticket_id = tickets.id), ''),
+	COALESCE((SELECT at FROM ticket_merges WHERE ticket_id = tickets.id), 0)`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -60,7 +62,7 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	)
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
-		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture)
+		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -188,6 +190,11 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 		t.PRNumber, t.PRURL, t.CISince, t.CIFix, t.FixBase, t.CIFailures, t.CISignature,
 		t.CIPending, t.CIApproved, t.PushedSHA, t.CleanupTries, t.PortBase, t.PRTitle, id); err != nil {
 		return Ticket{}, err
+	}
+	if t.MergedAt != frozen.MergedAt {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO ticket_merges (ticket_id, at) VALUES (?, ?)`, id, t.MergedAt); err != nil {
+			return Ticket{}, err
+		}
 	}
 	return t, tx.Commit()
 }
