@@ -224,9 +224,9 @@ trouvé, et Newton fonctionne en attendant. Pour y remédier, avec cgroup v2 : m
 ### Mesure des commandes des agents
 
 Chaque commande Bash d'un agent est mesurée : durée, pic de RAM, temps CPU et arrêts forcés par le plafond. Les mesures
-sont enregistrées avec la commande d'origine, l'exécution, le ticket et le projet, et se lisent sur la fiche du ticket
-(« Mesures des commandes », une exécution par bloc). Les agents lisent les mesures par `newton mesures` (voir « Lecture des
-mesures par les agents ») ; l'onglet « Mesures » de l'interface viendra plus tard.
+sont enregistrées avec la commande d'origine, l'exécution, le ticket et le projet. Elles servent au poids des commandes,
+et leur synthèse se lit dans l'onglet « Mesures » de l'interface et par `newton mesures` (voir « Lecture des mesures par
+les agents »).
 
 **Mécanisme.** Les réglages passés aux agents déclarent un hook `PreToolUse` sur l'outil Bash, délai de 900 s
 (`engine.HookTimeout`). Le hook (`newton hook <socket>`) demande un jeton à Newton par un socket Unix de l'instance
@@ -264,7 +264,8 @@ mesurée jusqu'au bout : une seule ligne, avec sa durée totale, son poids et so
 **Voir une mesure sans le vrai CLI** (instance de test, `make essai`) : avec `FAKECLAUDE_SCRIPT_DIR` pointant un
 dossier qui contient `analyste.sh`, le script lit le fichier de réglages dans `/proc/$PPID/cmdline` (`--settings`),
 donne une entrée JSON `{"tool_name":"Bash","tool_input":{"command":"…"}}` à la commande du hook, puis exécute avec
-`sh -c` le champ `hookSpecificOutput.updatedInput.command` de sa réponse. La mesure apparaît sur la fiche du ticket.
+`sh -c` le champ `hookSpecificOutput.updatedInput.command` de sa réponse. La mesure compte dans l'onglet « Mesures » (colonnes
+CPU et RAM max).
 
 ### Poids des commandes et rejeu
 

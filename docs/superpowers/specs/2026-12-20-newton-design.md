@@ -407,8 +407,7 @@ sa tranche, son poids remonte dès la fois suivante.
 3. La ligne est coupée sur `&&`, `||`, `;` et `|` hors guillemets (`2>&1` n'est
    pas coupé).
 4. Les segments non pesés sont retirés ; les autres sont recollés avec ` && `.
-   S'il ne reste rien, la commande ne crée aucune action (elle reste mesurée et
-   affichée sur la fiche du ticket).
+   S'il ne reste rien, la commande ne crée aucune action (elle reste mesurée).
 
 Le reste (arguments, variables en préfixe, redirections) est gardé : deux
 commandes qui diffèrent par un argument sont deux actions, mais elles peuvent
