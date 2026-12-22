@@ -2,7 +2,11 @@ package web_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"html"
 	"net/http"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -162,5 +166,39 @@ func TestSettingsHelpNoLongerSaysTwoAgents(t *testing.T) {
 	}
 	if !strings.Contains(body, "10 points") || !strings.Contains(body, "5 agents") {
 		t.Errorf("la règle des points manque : %s", body)
+	}
+}
+
+var cmdButton = regexp.MustCompile(`(?s)<button type="button" class="cmdline" id="([^"]+)" aria-expanded="false"><code>(.*?)</code></button>`)
+
+// Chaque commande du bloc « Machine » est un bouton qui porte son texte complet, avec un id stable et unique.
+func TestMachineCommandsAreFoldableButtons(t *testing.T) {
+	h, _, fe, running, _ := schedScene(t)
+	long := "  cd /tmp && echo '<a>'\n" + strings.Repeat("x", 3000) + "\nfin"
+	since := time.Now().Add(-time.Minute)
+	st := scheduled(running)
+	st.Stalled = 12 * time.Minute
+	st.Running = []engine.SchedCmd{{TicketID: running.ID, ProjectID: running.ProjectID, Command: long, Weight: 4, Since: since, Forced: true}}
+	st.Queue = []engine.SchedCmd{{TicketID: running.ID, ProjectID: running.ProjectID, Command: long, Weight: 4, Since: since}}
+	fe.setSched(st)
+
+	read := func() (ids []string) {
+		for _, m := range cmdButton.FindAllStringSubmatch(do(h, "GET", "/projets", nil).Body.String(), -1) {
+			if got := html.UnescapeString(m[2]); got != long {
+				t.Errorf("%s : texte incomplet ou modifié : %q", m[1], got)
+			}
+			ids = append(ids, m[1])
+		}
+		return ids
+	}
+	ids := read()
+	suffix := fmt.Sprintf("%d-%d", running.ID, since.UnixNano())
+	// Ordre de la page : file bloquée, passage forcé, en cours, en attente.
+	want := []string{"cmd-bloquee-" + suffix, "cmd-forcee-" + suffix, "cmd-cours-" + suffix, "cmd-attente-" + suffix}
+	if !slices.Equal(ids, want) {
+		t.Fatalf("boutons : %v, attendu %v", ids, want)
+	}
+	if again := read(); !slices.Equal(again, ids) {
+		t.Errorf("id instables : %v puis %v", ids, again)
 	}
 }
