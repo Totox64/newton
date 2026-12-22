@@ -176,6 +176,10 @@ est borné. Le serveur Newton reste hors du groupe : l'interface répond toujour
   « mémoire ×N » dans le journal du ticket, qui survit au redémarrage. Si le CLI de l'agent lui-même est tué,
   l'exécution échoue avec « CLI tué : plafond mémoire atteint (RAM 50 % = 7,8 Go) » ; la règle d'échec habituelle
   s'applique (une relance, puis arrêt du ticket). Une exécution sans arrêt forcé n'affiche rien de plus.
+  Seuls comptent les arrêts dus au plafond de cette instance, qu'ils touchent une commande, le CLI ou un conteneur.
+  Un processus tué par le plafond propre d'une instance imbriquée (les tests de Newton en posent) n'est compté ni sur
+  l'exécution ni au journal. Si les deux plafonds sont atteints dans le même instant (50 ms), un arrêt imbriqué peut
+  être compté en trop.
 - **Machine qui ne le permet pas** : sans systemd utilisateur, ou sans les contrôleurs `cpu` et `memory` délégués à ton
   utilisateur (cas d'une CI), Newton démarre quand même et lance les agents **sans plafond** ; les réglages le disent,
   avec la raison. Le réglage reste modifiable et enregistré. Une erreur de systemd sur une exécution est journalisée et

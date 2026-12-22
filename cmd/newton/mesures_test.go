@@ -58,6 +58,17 @@ func waitFile(t *testing.T, path string) string {
 	return ""
 }
 
+// waitScout attend la fiche de lancement du projet : l'exécution de l'Éclaireur est alors enregistrée. Sans cette
+// attente, l'Analyste peut démarrer avant elle et ne pas la voir dans les mesures.
+func waitScout(t *testing.T, base, project string) {
+	t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); !strings.Contains(get(t, base+"/projets/"+project), "PARTIE"); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("fiche de lancement du projet %s jamais écrite", project)
+		}
+	}
+}
+
 func envValue(env, key string) string {
 	for _, l := range strings.Split(env, "\n") {
 		if v, ok := strings.CutPrefix(l, key+"="); ok {
@@ -83,6 +94,7 @@ func TestMesuresTwoInstancesEndToEnd(t *testing.T) {
 		"newton mesures executions --json > " + outA + "/data.json 2> " + outA + "/err.txt; echo $? > " + outA + "/code.txt\n"
 	_, a := mesuresInstance(t, portMesuresA, scriptA, base)
 	setup(t, a)
+	waitScout(t, a, "1")
 	post(t, a, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Filtre"}, "description": {"d"}})
 	envA := waitFile(t, outA+"/env.txt")
 	waitFile(t, outA+"/code.txt")
@@ -117,6 +129,8 @@ func TestMesuresTwoInstancesEndToEnd(t *testing.T) {
 	post(t, b, "/reglages/abonnements", url.Values{"name": {"perso"}, "token": {"tok"}, "expires": {time.Now().AddDate(1, 0, 0).Format("2006-01-02")}})
 	post(t, b, "/projets", url.Values{"name": {"autre"}, "remote_url": {remote(t)}}) // projet 1 : B n'a pas les mêmes identifiants
 	post(t, b, "/projets", url.Values{"name": {"boutique"}, "remote_url": {remote(t)}})
+	waitScout(t, b, "1")
+	waitScout(t, b, "2")
 	post(t, b, "/projets/2/tickets", url.Values{"kind": {"feature"}, "title": {"Filtre"}, "description": {"d"}})
 	waitFile(t, outB+"/cross.code")
 	if got := waitFile(t, outB+"/code.txt"); got != "0" {
