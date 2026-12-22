@@ -787,16 +787,37 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
 
 ### Mise à jour de Newton par lui-même
 
-- La version en service est un exécutable installé, construit depuis la branche
-  principale. Les worktrees des tickets Newton ne sont jamais l'instance en
-  service.
+- La version en service est un exécutable installé dans le dossier de données
+  (`maj/versions/<commit>/`), désigné par le lien `maj/newton`. Les worktrees
+  des tickets Newton ne sont jamais l'instance en service, et le dépôt de
+  l'utilisateur n'est que lu.
+- Le service lance ce lien en mode **lanceur** (`newton lanceur`), installé une
+  fois par `newton installer`. Sans lanceur, et sur l'instance de test, Newton
+  ne fait que signaler.
 - La recette d'un ticket Newton se fait sur une seconde instance isolée : autre
   port, base de test, sans vrais abonnements.
-- Après fusion d'un ticket Newton, la mise à jour est automatique à un moment
-  calme (aucun agent en cours) : sauvegarde de la base, construction,
-  redémarrage, contrôle de bon fonctionnement.
-- Si la nouvelle version ne démarre pas ou échoue au contrôle : retour à
-  l'ancien exécutable et à l'ancienne base, puis création d'un ticket de bug.
+- **Déclenchement** : `main` du dépôt distant est en avance sur la version en
+  service, vu juste après la fusion d'un ticket Newton ou à la vérification de
+  15 minutes. Interrupteur dans les réglages, coupé au départ ; un bouton
+  demande la mise à jour à la demande.
+- **Moment calme**, attendu et jamais provoqué : aucun agent (Éclaireur et
+  audit compris), aucune commande en attente de points, aucune intégration.
+- **Newton** construit le commit visé dans `maj/source`, puis s'arrête avec un
+  code de sortie réservé. **Le lanceur** sauvegarde la base, démarre la nouvelle
+  version et la contrôle de l'extérieur : une version cassée n'a jamais à se
+  remplacer elle-même.
+- **Contrôle** (2 minutes au plus) : processus en vie, interface qui répond,
+  commit visé, schéma attendu, base intègre, nombres de projets et de tickets
+  égaux à ceux de la sauvegarde. Jusqu'à la confirmation, la nouvelle version ne
+  lance aucun agent et n'accepte aucune action.
+- **Retour arrière** : si elle ne démarre pas ou échoue au contrôle, le lanceur
+  restaure la base et relance l'ancien exécutable. Une bascule interrompue est
+  traitée de même au démarrage suivant.
+- **Échec** (construction, sauvegarde, démarrage, contrôle) : un ticket de bug
+  par version au Backlog du projet Newton ; la version n'est plus retentée
+  seule. Une construction impossible à tenter (dépôt injoignable, outil absent)
+  est reportée, sans ticket.
+- Le lanceur n'est remplacé qu'au redémarrage suivant du service.
 - Tout l'état est dans SQLite : après un redémarrage, Newton retrouve ses
   tickets et relance les exécutions interrompues.
 
@@ -830,7 +851,8 @@ durée, puisque le CLI les fournit gratuitement.
   premier ticket traité par Newton.
 - **Mise à jour manuelle** : jusqu'à l'étape 5, Newton signale qu'une nouvelle
   version est disponible sur la branche principale, et l'utilisateur la
-  construit et redémarre par une commande.
+  construit et redémarre par une commande. Cela reste le cas sans le lanceur
+  (section 14).
 - **Quota** : la pondération et la bascule entre abonnements sont à l'étape 2,
   mais dès l'étape 1, quand l'abonnement atteint sa limite, toutes les
   exécutions se mettent en pause et reprennent seules à l'heure de
