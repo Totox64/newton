@@ -7,20 +7,20 @@ import (
 	"testing"
 )
 
-// Une base en version 19 reçoit la table des dates de fusion sans que ses tickets terminés changent.
-func TestMigration020KeepsDoneTickets(t *testing.T) {
+// Une base en version 20 reçoit la table des dates de fusion sans que ses tickets terminés changent.
+func TestMigration021KeepsDoneTickets(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range migrations[:19] {
+	for _, m := range migrations[:20] {
 		if _, err := db.Exec(m); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, q := range []string{
-		`PRAGMA user_version = 19`,
+		`PRAGMA user_version = 20`,
 		`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`,
 		`INSERT INTO tickets (project_id, kind, title, description, created_at, step, pr_number, pr_url, ci_since)
 			VALUES (1,'bug','t','d','x','termine',7,'https://github.com/a/b/pull/7',1797800000)`,

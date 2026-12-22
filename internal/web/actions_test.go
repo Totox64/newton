@@ -81,9 +81,9 @@ func TestActionsSection(t *testing.T) {
 		}
 	}
 
-	// Critère 4 : la commande non pesée reste sur la fiche du ticket.
-	if fiche := do(h, "GET", "/tickets/1", nil).Body.String(); !strings.Contains(fiche, "git status") || !strings.Contains(fiche, "Mesures des commandes") {
-		t.Error("fiche : mesure non pesée disparue")
+	// Critère 4 : la fiche du ticket ne liste plus les commandes.
+	if fiche := do(h, "GET", "/tickets/1", nil).Body.String(); strings.Contains(fiche, "Mesures des commandes") {
+		t.Error("fiche : la section des mesures ne doit plus apparaître")
 	}
 
 	// Critère 18 : une part de RAM plus petite fait monter le poids, sans nouvelle mesure.
