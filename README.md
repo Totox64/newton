@@ -516,3 +516,4 @@ concurrence et la construction, à chaque push sur `main` et sur chaque pull req
 
 - Design : [docs/superpowers/specs/2026-12-20-newton-design.md](docs/superpowers/specs/2026-12-20-newton-design.md)
 - Plans : [docs/superpowers/plans/](docs/superpowers/plans/)
+- Conventions for agents and contributors: [CLAUDE.md](CLAUDE.md)
