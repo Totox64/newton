@@ -146,7 +146,8 @@ func (d Dir) State() (State, error) {
 
 // SaveState écrit l'état par fichier temporaire puis renommage.
 func (d Dir) SaveState(s State) error {
-	if err := d.Create(); err != nil {
+	// Le dossier seul : une panne des sauvegardes ne doit pas empêcher de noter l'échec.
+	if err := os.MkdirAll(string(d), 0o700); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(s, "", "\t")

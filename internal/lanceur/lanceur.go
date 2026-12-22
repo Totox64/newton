@@ -27,6 +27,8 @@ type Options struct {
 	Addr    string // adresse d'écoute donnée à Newton
 	Stdout  io.Writer
 	Stderr  io.Writer
+	// ControlTimeout borne le contrôle ; 0 : ControlTimeout.
+	ControlTimeout time.Duration
 }
 
 type lanceur struct {
@@ -54,16 +56,33 @@ func Run(ctx context.Context, o Options) (int, error) {
 	if l.d.Current() == "" {
 		return 1, errors.New("aucune version installée : lance d'abord « newton installer » (voir le README)")
 	}
+	if err := l.recoverPending(); err != nil {
+		return 1, err
+	}
 	c, err := l.start(l.d.Current(), false)
 	if err != nil {
 		return 1, err
 	}
-	select {
-	case <-ctx.Done():
-		c.stop()
-	case <-c.done:
+	for {
+		select {
+		case <-ctx.Done():
+			c.stop()
+			return c.code(), nil
+		case <-c.done:
+		}
+		s, err := l.d.State()
+		if err != nil {
+			return 1, err
+		}
+		if c.code() != update.ExitUpdate || s.Pending == nil || ctx.Err() != nil {
+			return c.code(), nil
+		}
+		if c, err = l.switchVersion(ctx, s); err != nil {
+			return 1, err
+		} else if c == nil {
+			return 0, nil
+		}
 	}
-	return c.code(), nil
 }
 
 // child est un Newton lancé par le lanceur.
