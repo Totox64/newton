@@ -28,6 +28,7 @@ type pointsView struct {
 	Running                                 []pointsCmd
 	Queue                                   []pointsCmd
 	Forced                                  []pointsCmd
+	Stalled                                 string // durée depuis laquelle la file n'avance plus, "" si elle avance
 }
 
 // cmdPoints rend les points des commandes pesées en cours.
@@ -41,6 +42,9 @@ func cmdPoints(st engine.SchedState) int {
 
 func pointsOf(st engine.SchedState, names map[int64]string, now time.Time) pointsView {
 	v := pointsView{Used: st.Used, Free: st.Free, Capacity: st.Capacity, Agents: st.Agents, MaxAgents: st.MaxAgents, Over: st.Over}
+	if st.Stalled > 0 {
+		v.Stalled = duration(st.Stalled.Milliseconds())
+	}
 	cells := max(st.Capacity, st.Used)
 	for i := 0; i < cells; i++ {
 		switch {

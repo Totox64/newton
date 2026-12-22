@@ -104,3 +104,17 @@ func (e *Engine) WaitedForTest(mark string) time.Duration { return e.measure.wai
 
 // LogErrForTest appelle logErr, pour vérifier que l'erreur arrive dans le journal technique.
 func (e *Engine) LogErrForTest(what string, err error) { e.logErr(what, err) }
+
+// SetStartGraceForTest règle le délai au bout duquel une commande admise et jamais démarrée rend ses points.
+func (e *Engine) SetStartGraceForTest(d time.Duration) {
+	e.measure.mu.Lock()
+	defer e.measure.mu.Unlock()
+	e.measure.startGrace = d
+}
+
+// SetStallAfterForTest règle la durée sans passage au bout de laquelle la file est dite bloquée.
+func (e *Engine) SetStallAfterForTest(d time.Duration) {
+	e.measure.mu.Lock()
+	defer e.measure.mu.Unlock()
+	e.measure.stallAfter = d
+}

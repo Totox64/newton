@@ -29,7 +29,10 @@ type SchedState struct {
 	Running   []SchedCmd // commandes pesées en cours
 	Queue     []SchedCmd // commandes en attente, dans l'ordre de passage
 	Over      bool       // les points utilisés dépassent la capacité
-	Version   int64      // change à chaque entrée dans la file, passage et fin de commande
+	Version   int64      // change à chaque entrée dans la file, passage et fin de commande, et avec Stalled
+	// Stalled est la durée depuis laquelle la file n'avance plus : aucune commande pesée n'est passée depuis au moins
+	// StallAfter alors que des commandes attendent. 0 si la file n'est pas bloquée.
+	Stalled time.Duration
 }
 
 // Sched rend l'état des points : en cours, file d'attente, dépassement.
@@ -71,3 +74,10 @@ func (e *Engine) agentCount() int {
 
 // forceMargin est l'avance sur le délai du hook à laquelle une commande encore en attente passe de force.
 const forceMargin = 5 * time.Minute
+
+// startGrace est le délai entre l'admission d'une commande et son démarrage au-delà duquel ses points sont rendus :
+// le CLI peut refuser une commande après la réponse du hook, elle ne démarre alors jamais.
+const startGrace = 30 * time.Second
+
+// StallAfter est la durée sans passage au bout de laquelle une file non vide est dite bloquée.
+const StallAfter = 10 * time.Minute

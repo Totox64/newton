@@ -46,6 +46,13 @@ type measurer struct {
 	version    int64
 	quit       chan struct{} // fermé quand le service s'arrête : les hooks en attente sont libérés
 	forceAfter time.Duration // attente au bout de laquelle une commande passe de force
+	startGrace time.Duration // délai laissé à une commande admise pour démarrer avant de rendre ses points
+
+	// movedAt est le dernier mouvement de la file : passage d'une commande pesée, ou file qui cesse d'être vide.
+	// stallStep compte les minutes de blocage déjà signalées par la version (0 : file qui avance).
+	movedAt    time.Time
+	stallStep  int
+	stallAfter time.Duration
 
 	// weigh calcule le poids d'une commande ; remplacé dans les tests.
 	weigh func(info runInfo, command string) int
@@ -82,6 +89,10 @@ type pendingCmd struct {
 	command string
 	weight  int   // poids avec lequel la commande a été comptée (0 : non pesée)
 	waitMS  int64 // temps passé dans la file d'attente
+	// timeout est le délai de l'appel Bash (0 : inconnu).
+	timeout time.Duration
+	// state : les points tenus par la commande, nil si elle n'en tient pas (non pesée, ou run_in_background).
+	state *cmdState
 }
 
 // waiter est une commande pesée qui attend dans le hook.
@@ -96,6 +107,7 @@ type waiter struct {
 	// background : commande lancée avec run_in_background, l'agent n'attend pas sa fin : elle fait la queue
 	// comme les autres mais ne tient pas de points une fois passée.
 	background bool
+	timeout    time.Duration // délai de l'appel Bash
 }
 
 // cmdState est une commande pesée attendue par l'agent qui a passé : ses points sont comptés jusqu'à release (fin
@@ -111,7 +123,7 @@ type cmdState struct {
 
 func newMeasurer(e *Engine) *measurer {
 	return &measurer{e: e, sock: filepath.Join(e.d.RunDir, "hook.sock"), runs: map[string]measuredRun{}, pending: map[string]pendingCmd{},
-		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin}
+		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin, startGrace: startGrace, stallAfter: StallAfter}
 }
 
 // ensureMeasure ouvre le socket de l'instance s'il ne l'est pas.
@@ -337,14 +349,18 @@ func (m *measurer) admitLocked(agents int) {
 // pass laisse passer une commande en attente : jeton rendu, points comptés. Sous m.mu.
 func (m *measurer) pass(w *waiter, forced bool) {
 	tok := newToken()
-	m.pending[tok] = pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds()}
+	p := pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds(), timeout: w.timeout}
 	if !w.background {
-		m.counted[tok] = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
+		p.state = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
+		m.counted[tok] = p.state
+		time.AfterFunc(m.startGrace, func() { m.expire(tok) })
 	}
+	m.pending[tok] = p
 	if !forced {
 		m.stamp++
 		m.served[w.cmd.ProjectID] = m.stamp
 	}
+	m.movedAt, m.stallStep = time.Now(), 0
 	m.endWait(w.run)
 	w.token, w.forced = tok, forced
 	m.version++
@@ -372,6 +388,24 @@ func (m *measurer) release(tok string) {
 	}
 }
 
+// expire rend les points d'une commande admise qui n'a pas démarré à temps (refusée par le CLI, par exemple). Son
+// jeton reste : si elle démarre plus tard, Start la recompte et la mesure.
+func (m *measurer) expire(tok string) {
+	m.mu.Lock()
+	// Vérification et retrait sous le même verrou : un Start simultané ne doit pas perdre ses points.
+	_, pending := m.pending[tok]
+	_, counted := m.counted[tok]
+	if !pending || !counted {
+		m.mu.Unlock()
+		return
+	}
+	delete(m.counted, tok)
+	m.version++
+	m.mu.Unlock()
+	m.e.Wake()
+	m.admit()
+}
+
 // defaultWeigh est le poids appris de l'action de la commande dans son projet, 3 sans mesure, 0 si non pesée.
 func (m *measurer) defaultWeigh(info runInfo, command string) int {
 	if _, ok := actweight.Normalize(command, info.Workdir); !ok {
@@ -389,6 +423,12 @@ func (m *measurer) defaultWeigh(info runInfo, command string) int {
 // l'exécution la plus intérieure. Rend "" pour une exécution inconnue : la commande n'est pas mesurée.
 // Une commande pesée qui ne rentre pas dans les points libres attend ici : le hook de l'agent reste ouvert.
 func (m *measurer) Hook(ctx context.Context, marker, command string, background bool) string {
+	return m.HookRequest(ctx, measure.Request{Marker: marker, Command: command, Background: background})
+}
+
+// HookRequest est Hook avec la requête entière : le délai de l'appel Bash en plus.
+func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string {
+	marker, command, background := req.Marker, req.Command, req.Background
 	m.mu.Lock()
 	var run measuredRun
 	found := false
@@ -426,6 +466,10 @@ func (m *measurer) Hook(ctx context.Context, marker, command string, background 
 		cmd: workflow.Cmd{Seq: m.seq, Weight: weight, Scout: run.info.TicketID == 0, Step: run.info.Step, Kind: run.info.Kind,
 			ProjectID: run.info.ProjectID, Position: run.info.Position, TicketID: run.info.TicketID},
 		run: run, command: command, since: time.Now(), ready: make(chan struct{}), background: background,
+		timeout: time.Duration(req.TimeoutMS) * time.Millisecond,
+	}
+	if len(m.queue) == 0 {
+		m.movedAt, m.stallStep = w.since, 0
 	}
 	m.queue = append(m.queue, w)
 	if run.wait.waiting == 0 {
@@ -503,6 +547,13 @@ func (m *measurer) Start(token string, pid int) {
 	ctx := m.ctx
 	if ok {
 		m.watches.Add(1)
+		// Démarrage après la restitution des points : la commande tourne, elle est recomptée même si la capacité
+		// est dépassée.
+		if p.state != nil && m.counted[token] == nil {
+			p.state.since = time.Now()
+			m.counted[token] = p.state
+			m.version++
+		}
 	}
 	m.mu.Unlock()
 	if !ok || pid <= 0 {
@@ -513,6 +564,12 @@ func (m *measurer) Start(token string, pid int) {
 		return
 	}
 	began := time.Now()
+	// Au délai de l'appel Bash, le CLI passe la commande en arrière-plan et rend la main à l'agent : elle continue,
+	// mais ne tient plus de points (comme une commande run_in_background). Newton ne lui envoie aucun signal.
+	var expiry *time.Timer
+	if p.timeout > 0 && p.state != nil {
+		expiry = time.AfterFunc(p.timeout, func() { m.release(token) })
+	}
 	var g *quota.Group
 	if g = m.e.d.Quota.CommandGroup(p.run.slice, "cmd-"+token); g != nil {
 		if err := g.Join(pid); err != nil {
@@ -533,7 +590,10 @@ func (m *measurer) Start(token string, pid int) {
 	}
 	go func() {
 		defer m.watches.Done()
-		defer m.release(token) // fin normale, signal, délai de l'outil Bash, plafond mémoire, mesure abandonnée
+		defer m.release(token) // fin normale, signal, arrêt au délai, plafond mémoire, mesure abandonnée
+		if expiry != nil {
+			defer expiry.Stop()
+		}
 		wait, weight := p.waitMS, p.weight
 		meas := store.CommandMeasure{RunID: p.run.id, Command: p.command, StartedAt: began, WaitMS: &wait, Weight: &weight}
 		if g != nil {
@@ -558,7 +618,9 @@ func (m *measurer) snapshot() SchedState {
 	defer m.mu.Unlock()
 	cmdPoints := m.pointsLocked()
 	st := SchedState{Capacity: actweight.Capacity, Used: workflow.Used(agents, cmdPoints), Free: workflow.Free(agents, cmdPoints),
-		Agents: agents, MaxAgents: workflow.MaxAgents, Version: m.version}
+		Agents: agents, MaxAgents: workflow.MaxAgents}
+	st.Stalled = m.stalledLocked()
+	st.Version = m.version
 	st.Over = st.Used > st.Capacity
 	for _, c := range m.counted {
 		st.Running = append(st.Running, SchedCmd{TicketID: c.info.TicketID, ProjectID: c.info.ProjectID, Scout: c.info.TicketID == 0,
@@ -574,6 +636,24 @@ func (m *measurer) snapshot() SchedState {
 		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Agent: w.run.info.Agent, Command: w.command, Weight: c.Weight, Since: w.since})
 	}
 	return st
+}
+
+// stalledLocked rend la durée du blocage de la file, 0 si elle avance. Le blocage apparaît sans événement : la
+// version augmente au franchissement du seuil puis à chaque minute entière, pour que les pages ouvertes se mettent à
+// jour (elles lisent l'état toutes les 2 s, aucun minuteur n'est nécessaire). Sous m.mu.
+func (m *measurer) stalledLocked() time.Duration {
+	var since time.Duration
+	step := 0
+	if len(m.queue) > 0 {
+		if d := time.Since(m.movedAt); d >= m.stallAfter {
+			since, step = d, 1+int((d-m.stallAfter)/time.Minute)
+		}
+	}
+	if step != m.stallStep {
+		m.stallStep = step
+		m.version++
+	}
+	return since
 }
 
 // agentPath rend la variable PATH des agents : le dossier du lanceur « newton » d'abord. Dans os/exec, la dernière
