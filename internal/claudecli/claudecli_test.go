@@ -176,3 +176,33 @@ func TestEnvironmentCarriesNoToken(t *testing.T) {
 		}
 	}
 }
+
+func TestRunRepeatsEveryTwoHours(t *testing.T) {
+	if Interval != 2*time.Hour || (&Keeper{}).every() != Interval {
+		t.Fatal("intervalle :", Interval)
+	}
+	// Le premier passage échoue : les suivants ont lieu quand même.
+	bin, dir := fakeCLI(t, `echo u >> "$d/appels"; [ $(wc -l < "$d/appels") -gt 1 ]`)
+	k, _ := keeper(bin)
+	k.interval = 20 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { k.Run(ctx); close(done) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		b, _ := os.ReadFile(filepath.Join(dir, "appels"))
+		if strings.Count(string(b), "u") >= 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("passages :", string(b))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run ne rend pas la main")
+	}
+}

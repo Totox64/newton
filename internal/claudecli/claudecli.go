@@ -18,6 +18,9 @@ import (
 	"newton/internal/store"
 )
 
+// Interval sépare deux vérifications de mise à jour.
+const Interval = 2 * time.Hour
+
 const (
 	updateTimeout  = 15 * time.Minute
 	versionTimeout = 10 * time.Second
@@ -39,6 +42,8 @@ type Keeper struct {
 	Exec func(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
 	Log  *slog.Logger
 
+	interval time.Duration // zéro : Interval ; réduit dans les tests
+
 	mu       sync.Mutex // jamais tenu pendant une commande
 	status   Status
 	revision int64
@@ -56,6 +61,28 @@ func (k *Keeper) Revision() int64 {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return k.revision
+}
+
+// Run vérifie tout de suite, puis à chaque intervalle, jusqu'à l'annulation de ctx.
+func (k *Keeper) Run(ctx context.Context) {
+	k.CheckNow(ctx)
+	ticker := time.NewTicker(k.every())
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			k.CheckNow(ctx)
+		}
+	}
+}
+
+func (k *Keeper) every() time.Duration {
+	if k.interval > 0 {
+		return k.interval
+	}
+	return Interval
 }
 
 // CheckNow installe la dernière version publiée et relit la version en service. Un arrêt (ctx annulé)
