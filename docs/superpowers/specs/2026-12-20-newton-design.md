@@ -555,6 +555,12 @@ l'utilisateur. Son rattachement au plafond dur arrive avec l'étape 3.
   état par abonnement, dans la barre du haut.
 - Pages HTML produites par le serveur Go, mises à jour en direct par un peu de
   JavaScript.
+- Un onglet n'affiche jamais un contenu d'une autre version que son script : à un
+  changement de version, il recharge la page entière, une fois la saisie en cours
+  finie ou abandonnée. Le script déclare ses relectures par l'en-tête
+  `X-Newton-Direct` ; une relecture par script sans lui vient d'une version
+  antérieure, et le serveur n'y met dans `<main>` qu'une demande de rechargement.
+  Le script et les styles ne sont pas gardés en cache.
 
 ### Trois onglets
 
