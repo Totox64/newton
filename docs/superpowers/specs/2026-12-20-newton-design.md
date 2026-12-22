@@ -648,6 +648,9 @@ avec l'heure de reprise, CI en cours.
 Le tableau prend toute la largeur de la fenêtre. Les colonnes sont égales et ne descendent pas sous 220 px : au-delà,
 le tableau défile horizontalement.
 
+La colonne « Terminé » ne montre que les 10 derniers tickets fusionnés, le plus
+récent en haut ; son compteur donne le nombre total de tickets terminés.
+
 ### Fiche d'un ticket
 
 - Les six parties sont des onglets. La fiche s'ouvre sur l'étape en cours.

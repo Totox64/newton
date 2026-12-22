@@ -452,6 +452,9 @@ func (e *Engine) finish(ctx context.Context, p store.Project, t store.Ticket) {
 		branch := x.Branch
 		x = workflow.Merged(x)
 		x.Branch = branch
+		if x.MergedAt == 0 {
+			x.MergedAt = e.d.Now().Unix()
+		}
 		return x, true
 	})
 	t.Step = "termine"
