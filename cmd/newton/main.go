@@ -76,14 +76,37 @@ func main() {
 			os.Exit(0)
 		}
 	}
-	if len(os.Args) < 2 || os.Args[1] != "serve" {
-		fmt.Fprintln(os.Stderr, "usage : newton serve [--data dossier] [--addr 127.0.0.1:7777] [--test]")
+	command := ""
+	if len(os.Args) >= 2 {
+		command = os.Args[1]
+	}
+	switch command {
+	case "version":
+		fmt.Println(commit)
+		return
+	case "serve", "lanceur", "installer":
+	default:
+		fmt.Fprintln(os.Stderr, "usage : newton serve|lanceur|installer|version [--data dossier] [--addr 127.0.0.1:7777] [--test]")
 		os.Exit(2)
 	}
 	cfg, err := config.Load(os.Args[2:], os.Getenv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "newton :", err)
 		os.Exit(2)
+	}
+	switch command {
+	case "installer":
+		if err := install(cfg, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "newton :", err)
+			os.Exit(1)
+		}
+		return
+	case "lanceur":
+		code, err := launch(os.Args[2:], cfg)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "newton :", err)
+		}
+		os.Exit(code)
 	}
 	// SIGHUP compris : fermer le terminal doit arrêter les agents, pas les laisser tourner seuls.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
