@@ -1,11 +1,15 @@
 package engine_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"os/exec"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"newton/internal/measure"
 	"newton/internal/runner"
 )
 
@@ -144,5 +148,162 @@ func TestStartedCommandKeepsPoints(t *testing.T) {
 	b.drain()
 	if !played.Load() {
 		t.Fatal("scénario non joué")
+	}
+}
+
+// hookTimeout est hook pour un appel Bash avec un « timeout ».
+func (h hooker) hookTimeout(command string, timeout time.Duration) string {
+	in, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash",
+		"tool_input": map[string]any{"command": command, "timeout": timeout.Milliseconds()}})
+	var out bytes.Buffer
+	measure.Hook(bytes.NewReader(in), &out, h.sock, []string{"NEWTON_RUN=" + h.mark}, h.self)
+	return updatedCommand(h.t, out.Bytes())
+}
+
+// launch démarre la commande réécrite ; done est fermé à la fin de son shell.
+func launch(t *testing.T, upd string) (c *exec.Cmd, done chan struct{}) {
+	t.Helper()
+	c, done = exec.Command("sh", "-c", upd), make(chan struct{})
+	if err := c.Start(); err != nil {
+		t.Error(err)
+	}
+	go func() { c.Wait(); close(done) }()
+	t.Cleanup(func() { c.Process.Kill() })
+	return c, done
+}
+
+func ended(done chan struct{}) bool {
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
+}
+
+// Critères 6, 7, 8, 10 : à la fin du délai de l'appel, la commande rend ses points sans être arrêtée, la file avance,
+// et la mesure reste complète et unique.
+func TestBashTimeoutReturnsPoints(t *testing.T) {
+	var played atomic.Bool
+	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
+		upd := h.hookTimeout("sleep 1.5 #w7", 400*time.Millisecond)
+		if upd == "" {
+			return
+		}
+		began := time.Now()
+		_, done := launch(t, upd)
+		next := h.hook("true #w5") // 1 + 7 + 5 = 13 : attend
+		if next == "" {
+			return
+		}
+		if d := time.Since(began); d < 350*time.Millisecond || d > 1400*time.Millisecond || ended(done) {
+			t.Errorf("passée après %s, commande lente finie : %v", d, ended(done))
+		}
+		s := b.e.SchedForTest()
+		if s.Used != 6 || len(s.Running) != 1 || s.Running[0].Weight != 5 {
+			t.Errorf("état : %+v", s)
+		}
+		runShell(t, next)
+		<-done
+		waitFor(t, "points rendus", func() bool { return b.e.SchedForTest().Used == 1 })
+		played.Store(true)
+	})
+	b.ticket(t, "feature", "A")
+	b.drain()
+	if !played.Load() {
+		t.Fatal("scénario non joué")
+	}
+	runs, _ := b.s.RunsByTicket(1)
+	ms := waitMeasures(t, b.s, runs[0].ID, 2)
+	time.Sleep(200 * time.Millisecond)
+	if ms, _ = b.s.MeasuresByRun(runs[0].ID); len(ms) != 2 {
+		t.Fatalf("mesures : %+v", ms)
+	}
+	for _, m := range ms {
+		if *m.Weight == 7 && (m.DurationMS < 1400 || m.WaitMS == nil) {
+			t.Errorf("mesure de la commande passée en arrière-plan : %+v", m)
+		}
+	}
+}
+
+// Critères 6, 9 : le délai est compté depuis le démarrage (l'attente dans la file n'en fait pas partie), et une
+// commande au délai plus long garde ses points quand une autre les a rendus.
+func TestBashTimeoutCountsFromStart(t *testing.T) {
+	var played atomic.Bool
+	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
+		first := h.run("sleep 1 #w9")
+		if first == nil {
+			return
+		}
+		queued := h.hookTimeout("sleep 3 #w4", 600*time.Millisecond) // attend la fin de la première, environ 1 s
+		first.Wait()
+		if queued == "" {
+			return
+		}
+		long := h.hookTimeout("sleep 3 #w3", 600*time.Second)
+		if long == "" {
+			return
+		}
+		_, d1 := launch(t, queued)
+		_, d2 := launch(t, long)
+		time.Sleep(250 * time.Millisecond)
+		if s := b.e.SchedForTest(); len(s.Running) != 2 || s.Used != 8 {
+			t.Errorf("délai pas encore écoulé : %+v", s)
+		}
+		time.Sleep(900 * time.Millisecond)
+		if s := b.e.SchedForTest(); len(s.Running) != 1 || s.Running[0].Weight != 3 || s.Used != 4 || ended(d1) {
+			t.Errorf("après le délai court : %+v", s)
+		}
+		<-d1
+		<-d2
+		played.Store(true)
+	})
+	b.ticket(t, "feature", "A")
+	b.drain()
+	if !played.Load() {
+		t.Fatal("scénario non joué")
+	}
+}
+
+// Critère 8 avec le plafond : la mesure attend le groupe vide et porte le pic de RAM et le CPU.
+func TestQuotaBashTimeoutMeasure(t *testing.T) {
+	var q *qbench
+	var once, played atomic.Bool
+	q = scriptedQuota(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if once.Swap(true) {
+			return
+		}
+		upd := h.hookTimeout("sleep 1.2 #w7", 300*time.Millisecond)
+		if upd == "" {
+			return
+		}
+		tok := tokenOf(t, upd)
+		q.holdGroup(sliceOf(sp), tok, true, map[string]string{"memory.peak": "123456\n", "cpu.stat": "usage_usec 2500000\n"})
+		_, done := launch(t, upd)
+		waitFor(t, "points rendus au délai", func() bool { return q.e.SchedForTest().Used == 1 })
+		if ended(done) {
+			t.Error("la commande est déjà finie")
+		}
+		<-done
+		runs, _ := q.s.RunsByTicket(1)
+		if ms, _ := q.s.MeasuresByRun(runs[0].ID); len(ms) != 0 {
+			t.Errorf("mesure écrite avant le groupe vide : %+v", ms)
+		}
+		q.holdGroup(sliceOf(sp), tok, false, nil)
+		waitMeasures(t, q.s, runs[0].ID, 1)
+		if s := q.e.SchedForTest(); s.Used != 1 || len(s.Running) != 0 {
+			t.Errorf("total après la fin : %+v", s)
+		}
+		played.Store(true)
+	})
+	q.ticket(t, "feature", "A")
+	q.drain()
+	if !played.Load() {
+		t.Fatal("scénario non joué")
+	}
+	runs, _ := q.s.RunsByTicket(1)
+	m := waitMeasures(t, q.s, runs[0].ID, 1)[0]
+	if m.PeakBytes == nil || *m.PeakBytes != 123456 || m.CPUMS == nil || *m.CPUMS != 2500 || *m.Weight != 7 || m.WaitMS == nil || m.DurationMS < 1100 {
+		t.Errorf("mesure : %+v", m)
 	}
 }

@@ -554,6 +554,12 @@ func (m *measurer) Start(token string, pid int) {
 		return
 	}
 	began := time.Now()
+	// Au délai de l'appel Bash, le CLI passe la commande en arrière-plan et rend la main à l'agent : elle continue,
+	// mais ne tient plus de points (comme une commande run_in_background). Newton ne lui envoie aucun signal.
+	var expiry *time.Timer
+	if p.timeout > 0 && p.state != nil {
+		expiry = time.AfterFunc(p.timeout, func() { m.release(token) })
+	}
 	var g *quota.Group
 	if g = m.e.d.Quota.CommandGroup(p.run.slice, "cmd-"+token); g != nil {
 		if err := g.Join(pid); err != nil {
@@ -574,7 +580,10 @@ func (m *measurer) Start(token string, pid int) {
 	}
 	go func() {
 		defer m.watches.Done()
-		defer m.release(token) // fin normale, signal, délai de l'outil Bash, plafond mémoire, mesure abandonnée
+		defer m.release(token) // fin normale, signal, arrêt au délai, plafond mémoire, mesure abandonnée
+		if expiry != nil {
+			defer expiry.Stop()
+		}
 		wait, weight := p.waitMS, p.weight
 		meas := store.CommandMeasure{RunID: p.run.id, Command: p.command, StartedAt: began, WaitMS: &wait, Weight: &weight}
 		if g != nil {
