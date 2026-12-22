@@ -66,6 +66,18 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   est de 24 heures et une commande qui attendrait jusque-là passe de force. Les points sont rendus à la fin du shell de
   la commande, même s'il reste des processus d'arrière-plan ; une commande `run_in_background` attend son tour puis ne
   tient plus de points (la mesure, elle, attend le groupe vide, et le plafond dur s'applique à l'arrière-plan). La page Projets montre les points et la file.
+  Trois règles évitent qu'elle reste bloquée :
+  - une commande admise qui n'a pas démarré au bout de 30 s (refusée par le CLI, par exemple) rend ses points ; si
+    elle démarre plus tard, elle est recomptée ;
+  - une commande encore en cours à la fin du délai de l'outil Bash (`timeout` demandé, sinon 120 s) passe en
+    arrière-plan côté CLI : Newton ne l'arrête pas, mais elle rend ses points. La machine peut alors faire plus de
+    travail que les 10 points ne l'indiquent ; le plafond dur (RAM, CPU) s'applique toujours ;
+  - une commande qui ne fait qu'arrêter des processus (`kill`, `pkill`, `killall`, avec au plus des commandes déjà
+    sans poids comme `echo` ou `ls`) passe aussitôt, même file pleine. Une commande mixte, comme
+    « `pkill … ; timeout 50 python3 …` », garde un poids et attend son tour.
+
+  Si des commandes attendent et qu'aucune n'est passée depuis 10 minutes, la page Projets affiche un avertissement avec
+  les commandes qui tiennent des points. Rien n'est ajouté dans « À traiter ».
 - **Échec** : une exécution qui échoue est relancée une fois. Au second échec, le ticket s'arrête et attend que tu le relances.
 - **Quota atteint** : plus rien ne démarre jusqu'à la réinitialisation, puis tout reprend seul.
 - **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
@@ -229,6 +241,9 @@ enregistrée avec sa durée seule ; pic de RAM, temps CPU et arrêts forcés son
 **Newton injoignable** (redémarrage pendant une exécution) : le hook rend la main au bout de 3 s au plus
 (`measure.ReachTimeout`) sans rien écrire, la commande d'origine s'exécute, sans mesure. Une mesure n'est jamais
 partielle : si Newton s'arrête ou si le groupe disparaît avant la fin de la commande, elle est abandonnée.
+
+**Points et mesure.** Une commande qui a rendu ses points parce qu'elle a dépassé le délai de l'outil Bash reste
+mesurée jusqu'au bout : une seule ligne, avec sa durée totale, son poids et son attente.
 
 **Limites.**
 - Un agent peut contourner la mesure (sortir du groupe, ou envoyer lui-même un faux `start-cmd`) : voir la limite du
