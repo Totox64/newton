@@ -378,7 +378,7 @@ func (s *server) renderBoard(w http.ResponseWriter, status int, p store.Project,
 
 // renderBoardWith affiche le Kanban avec, en plus, les poids saisis puis refusés (typed) ou un message de succès.
 func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Project, errMsg string, form ticketForm, typed map[int64]string, note string) {
-	frame, _, err := s.frame(p.Name, "projets", errMsg)
+	frame, err := s.projectFrame(p.Name, p, errMsg)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return

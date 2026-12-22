@@ -114,7 +114,12 @@ func (s *server) pieces(ticketID int64) (files, shots []string) {
 
 func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket, part, errMsg string) {
 	st := s.d.Store
-	frame, _, err := s.frame(t.Title, "projets", errMsg)
+	project, err := st.Project(t.ProjectID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	frame, err := s.projectFrame(t.Title, project, errMsg)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -130,7 +135,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		return
 	}
 	data := ticketData{chrome: frame, Ticket: t, Mode: "projet", Action: s.actionFor(t, sections, "")}
-	data.Project, _ = st.Project(t.ProjectID)
+	data.Project = project
 	data.Autonomous = workflow.Autonomous(t, data.Project)
 	if t.Autonomous != nil {
 		data.Mode = "non"
@@ -382,7 +387,12 @@ func (s *server) journal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := s.d.Store
-	frame, _, err := s.frame("Journal · "+t.Title, "projets", "")
+	project, err := st.Project(t.ProjectID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	frame, err := s.projectFrame("Journal · "+t.Title, project, "")
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -397,10 +407,9 @@ func (s *server) journal(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	data := journalData{chrome: frame, Ticket: t}
+	data := journalData{chrome: frame, Ticket: t, Project: project}
 	data.Path = ticketPath(t.ID) + "/journal"
 	data.usage(store.ScreenJournal, "", t.ProjectID, t.ID)
-	data.Project, _ = st.Project(t.ProjectID)
 	data.RunTable = runRows(runs, names)
 	agentOf := map[int64]string{}
 	for _, run := range runs {
