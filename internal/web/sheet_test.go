@@ -265,3 +265,21 @@ func TestJournal(t *testing.T) {
 		}
 	}
 }
+
+// Un nom de pièce qui contient « # » reste entier dans le lien, et le lien sert la pièce.
+func TestSheetPieceLinkKeepsSpecialCharacters(t *testing.T) {
+	h, s, fe, _ := app(t)
+	tk := sheet(t, s)
+	s.PutSection(tk.ID, "design", "## Design")
+	dir := fe.PiecesDir(tk.ID)
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "a#b.html"), []byte("<p>x</p>"), 0o644)
+	b := main(t, do(h, "GET", "/tickets/1?partie=design", nil).Body.String())
+	link := "/tickets/1/pieces/a%23b.html"
+	if !strings.Contains(b, `href="`+link+`"`) {
+		t.Fatal(b)
+	}
+	if rec := do(h, "GET", link, nil); rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+}
