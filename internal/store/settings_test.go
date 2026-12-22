@@ -95,3 +95,70 @@ func TestMaxAgentsPersists(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+
+// Sans consultation, le projet de la barre est le seul projet existant ; avec zéro ou plusieurs, aucun.
+func TestLastProjectWithoutConsultation(t *testing.T) {
+	s := open(t)
+	if p, ok, err := s.LastProject(); err != nil || ok {
+		t.Fatal(p, ok, err)
+	}
+	a, _ := s.CreateProject("a", "u", "main")
+	if p, ok, err := s.LastProject(); err != nil || !ok || p.ID != a.ID || p.Name != "a" {
+		t.Fatal(p, ok, err)
+	}
+	s.CreateProject("b", "u", "main")
+	if p, ok, err := s.LastProject(); err != nil || ok {
+		t.Fatal(p, ok, err)
+	}
+}
+
+// Le dernier projet noté est rendu, et il survit à la fermeture de la base.
+func TestLastProjectPersists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	s, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := s.CreateProject("a", "u", "main")
+	b, _ := s.CreateProject("b", "u", "main")
+	for _, id := range []int64{a.ID, b.ID, a.ID} {
+		if err := s.SetLastProject(id); err != nil {
+			t.Fatal(err)
+		}
+		if p, ok, err := s.LastProject(); err != nil || !ok || p.ID != id {
+			t.Fatal(id, p, ok, err)
+		}
+	}
+	s.Close()
+	s, err = store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if p, ok, err := s.LastProject(); err != nil || !ok || p.ID != a.ID {
+		t.Fatal(p, ok, err)
+	}
+}
+
+// Renoter le même projet, ou un projet inexistant, n'écrit rien : les pages ouvertes ne se rafraîchissent pas.
+func TestSetLastProjectWritesOnlyOnChange(t *testing.T) {
+	s := open(t)
+	a, _ := s.CreateProject("a", "u", "main")
+	s.CreateProject("b", "u", "main")
+	if err := s.SetLastProject(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.Changes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{a.ID, 999, 0} {
+		if err := s.SetLastProject(id); err != nil {
+			t.Fatal(id, err)
+		}
+	}
+	after, _ := s.Changes()
+	if p, ok, err := s.LastProject(); err != nil || !ok || p.ID != a.ID || after != before {
+		t.Fatal(p, ok, err, before, after)
+	}
+}

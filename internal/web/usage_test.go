@@ -420,3 +420,66 @@ func TestBeaconMesures(t *testing.T) {
 		t.Fatalf("%+v", rows)
 	}
 }
+
+// La balise d'ouverture d'un kanban, d'une fiche ou d'un journal note le projet, même sans GET (retour arrière).
+func TestBeaconNotesLastProject(t *testing.T) {
+	sink := &memSink{}
+	h, s, _ := usageApp(t, sink)
+	a, _ := s.CreateProject("a", "u", "main")
+	b, _ := s.CreateProject("b", "u", "main")
+	send := func(action, screen string, hdr map[string]string) {
+		t.Helper()
+		form := url.Values{"a": {action}, "u": {"0123456789abcdef.1.1." + screen}, "project": {fmt.Sprint(a.ID)}}
+		// Un autre site est refusé (403) avant même la route.
+		if rec := beacon(h, form, hdr); rec.Code != 204 && hdr["Sec-Fetch-Site"] != "cross-site" {
+			t.Fatal(rec.Code)
+		}
+	}
+	last := func() int64 {
+		t.Helper()
+		p, ok, err := s.LastProject()
+		if err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		return p.ID
+	}
+	for _, screen := range []string{"kanban", "fiche", "journal"} {
+		if err := s.SetLastProject(b.ID); err != nil {
+			t.Fatal(err)
+		}
+		n := len(sink.all())
+		send("ouvrir_ecran", screen, same)
+		if last() != a.ID || len(sink.all()) != n+1 {
+			t.Fatal(screen, last(), len(sink.all())-n)
+		}
+	}
+	if err := s.SetLastProject(b.ID); err != nil {
+		t.Fatal(err)
+	}
+	send("ouvrir_ecran", "a_traiter", same)
+	send("ouvrir_piece", "fiche", same)
+	send("ouvrir_ecran", "kanban", map[string]string{"Sec-Fetch-Site": "cross-site"})
+	send("ouvrir_ecran", "kanban", nil)
+	if last() != b.ID {
+		t.Fatal("projet changé", last())
+	}
+}
+
+// Dans « À traiter », les pièces sont marquées, et la page dit l'écran, le projet et le ticket de l'ouverture.
+func TestInboxPieceLinksAreMarked(t *testing.T) {
+	h, s, fe := usageApp(t, &memSink{})
+	p, tk, _ := seed(t, s)
+	writePieces(t, fe, tk.ID, "maquette.html", "capture.png")
+	s.PutSection(tk.ID, "design", "## Design")
+	s.PutSection(tk.ID, "recette", "## Recette")
+	for step, name := range map[string]string{"specification": "maquette.html", "recette": "capture.png"} {
+		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = step, "validation", "" })
+		body := bodyOf(h, fmt.Sprintf("/a-traiter?ticket=%d", tk.ID))
+		link := fmt.Sprintf(`<a href="/tickets/%d/pieces/%s" target="_blank" rel="noopener" data-usage="ouvrir_piece">`, tk.ID, name)
+		for _, want := range []string{link, `data-ecran="a_traiter"`, fmt.Sprintf(`data-projet="%d"`, p.ID), fmt.Sprintf(`data-ticket="%d"`, tk.ID)} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s : %q absent", step, want)
+			}
+		}
+	}
+}

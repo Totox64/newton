@@ -179,14 +179,6 @@ func launchStatus(p store.Project) string {
 // decimal écrit un nombre à la française, avec une décimale : 18.4 → "18,4".
 func decimal(v float64) string { return strings.Replace(fmt.Sprintf("%.1f", v), ".", ",", 1) }
 
-// shortDuration affiche la durée d'une commande : 18400 → "18,4 s", 72000 → "1 min 12 s".
-func shortDuration(ms int64) string {
-	if ms < 59950 {
-		return decimal(float64(ms)/1000) + " s"
-	}
-	return duration(ms)
-}
-
 // megabytes affiche une mémoire en Mo, milliers séparés : 2147483648 → "2 048 Mo". Sous 1 Mo : "< 1 Mo".
 func megabytes(b int64) string {
 	mb := int64(math.Round(float64(b) / (1 << 20)))

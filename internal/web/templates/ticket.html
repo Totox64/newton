@@ -73,56 +73,17 @@
 
   {{if .Part}}
   <section class="part">
-    {{if .Verdict}}<p class="verdict{{if .VerdictOK}} ok{{else}} back{{end}}">{{.Verdict}}</p>{{end}}
+    {{template "verdict" .}}
     {{if .Content}}<div class="prose">{{markdown .Content}}</div>
     {{else if .Working}}<p class="muted">{{articleLe .Working}} y travaille. La page se mettra à jour toute seule.</p>
     {{else}}<p class="muted">Pas encore écrite.</p>{{end}}
-    {{if .Files}}
-    <h2>Maquettes et fichiers</h2>
-    <ul class="files">
-      {{range .Files}}<li><a href="/tickets/{{$.Ticket.ID}}/pieces/{{.}}" target="_blank" rel="noopener" data-usage="ouvrir_piece">{{.}}</a></li>{{end}}
-    </ul>
-    {{end}}
-    {{if .Shots}}
-    <h2>Captures d'écran</h2>
-    <div class="shots">
-      {{range .Shots}}<figure><a href="/tickets/{{$.Ticket.ID}}/pieces/{{.}}" target="_blank" rel="noopener" data-usage="ouvrir_piece"><img src="/tickets/{{$.Ticket.ID}}/pieces/{{.}}" alt="Capture {{.}}" loading="lazy"></a><figcaption>{{.}}</figcaption></figure>{{end}}
-    </div>
-    {{end}}
+    {{template "fichiers" .}}
+    {{template "captures" .}}
   </section>
   {{else if eq .Ticket.Step "backlog"}}
   <p class="muted">Ce ticket attend son tour au Backlog. Il partira tout seul.</p>
   {{end}}
 
-  {{if .Measures}}
-  <section class="meas" id="mesures">
-    <h2>Mesures des commandes</h2>
-    <p class="note">Commandes Bash des agents, une exécution après l'autre. Durée : du lancement à la fin de la commande.</p>
-    {{range .Measures}}
-    <details class="run-meas"{{if .Open}} open{{end}}>
-      <summary><b>{{.Agent}}</b><span class="muted">{{.Started}} · abonnement {{.Sub}}</span>
-        {{if .Rows}}<span class="badge ok">{{len .Rows}} commande{{if gt (len .Rows) 1}}s{{end}}</span>{{else}}<span class="badge">aucune commande</span>{{end}}
-        {{if .Stops}}<span class="badge stopf" title="{{.Stops}} arrêt(s) par le plafond mémoire">arrêt forcé ×{{.Stops}}</span>{{end}}
-        {{if .DurationOnly}}<span class="badge warn" title="Pas de plafond sur cette machine">durée seule</span>{{end}}</summary>
-      {{if .Rows}}
-      {{if .DurationOnly}}<p class="note">Plafond non posable sur cette machine : seule la durée est connue.</p>{{end}}
-      <div class="scroll"><table>
-        <thead><tr><th>Début</th><th>Commande</th><th class="n">Durée</th><th class="n">Pic de RAM</th><th class="n">Temps CPU</th><th class="n">Arrêts forcés</th></tr></thead>
-        <tbody>
-          {{range .Rows}}
-          <tr{{if .KilledN}} class="killed"{{end}}><td>{{.Start}}</td><td class="cmdcell"><pre class="cmd">{{.Command}}</pre></td><td class="n">{{.Duration}}</td>
-            {{template "measurecell" .Peak}}{{template "measurecell" .CPU}}
-            {{if .Kills.Unknown}}{{template "measurecell" .Kills}}{{else if .KilledN}}<td class="n"><span class="badge stopf">arrêté ×{{.KilledN}}</span></td>{{else}}<td class="n">0</td>{{end}}</tr>
-          {{end}}
-        </tbody></table></div>
-      {{else}}<p class="muted">Aucune commande mesurée pendant cette exécution.</p>{{end}}
-    </details>
-    {{end}}
-  </section>
-  {{end}}
-
   {{template "action" .Action}}
 </article>
 {{end}}
-
-{{define "measurecell"}}{{if .Unknown}}<td class="n unk" title="Non mesuré : pas de plafond sur cette machine">inconnu</td>{{else}}<td class="n">{{.Text}}</td>{{end}}{{end}}

@@ -120,6 +120,9 @@ func (s *server) recordUsage(u store.Usage) {
 // openings sont les actions que la page signale elle-même : une ouverture ne change rien côté serveur.
 var openings = map[string]bool{store.ActOuvrirEcran: true, store.ActOuvrirPiece: true, store.ActOuvrirPR: true}
 
+// projectScreens sont les écrans d'un projet : les ouvrir, c'est le consulter.
+var projectScreens = map[string]bool{store.ScreenKanban: true, store.ScreenFiche: true, store.ScreenJournal: true}
+
 var idRe = regexp.MustCompile(`^[0-9]{1,15}$`)
 
 // maxBeacon est la taille maximale du corps d'une balise : quelques champs courts.
@@ -152,6 +155,10 @@ func (s *server) usageBeacon(w http.ResponseWriter, r *http.Request) {
 			}
 			*dst, _ = strconv.ParseInt(v, 10, 64)
 		}
+	}
+	// Le retour arrière du navigateur peut réafficher un écran sans aucun GET : la balise le signale aussi.
+	if action == store.ActOuvrirEcran && projectScreens[c.screen] && u.ProjectID != 0 {
+		s.noteProject(u.ProjectID)
 	}
 	s.recordUsage(u)
 }

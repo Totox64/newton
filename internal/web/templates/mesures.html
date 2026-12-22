@@ -18,7 +18,7 @@
 {{else if eq .Empty "period"}}
 <div class="empty" style="padding:2.5rem 1rem"><p>Aucune exécution sur cette période ({{.PeriodLabel}}). Choisis une autre période ci-dessus{{range .PeriodLinks}}{{if or (eq .Label "7 jours") (eq .Label "Tout")}}{{if not .On}} · <a href="{{.URL}}">{{.Label}}</a>{{end}}{{end}}{{end}}.</p></div>
 {{else if .Detail}}
-<p class="note">{{.PeriodNote}} Du plus récent au plus ancien. Le détail (texte des commandes, erreurs, réponses) se lit sur le ticket.</p>
+<p class="note">{{.PeriodNote}} Du plus récent au plus ancien. Le détail (erreurs, réponses) se lit sur le ticket.</p>
 <div class="scroll"><table class="journal"><thead><tr><th>Début</th><th>Projet</th><th>Ticket</th><th>Agent</th><th>Abonnement</th><th>Modèle</th><th>État</th><th class="n">Durée</th><th class="n">Entrée</th><th class="n">Sortie</th><th class="n">Coût</th></tr></thead><tbody>
 {{range .Lines}}<tr><td>{{.When}}</td><td>{{if .Project.URL}}<a href="{{.Project.URL}}">{{.Project.Name}}</a>{{end}}</td>
 <td>{{if .Ticket.Canceled}}{{.Ticket.Text}} <span class="badge">annulé</span>{{else if .Ticket.URL}}<a href="{{.Ticket.URL}}">{{.Ticket.Text}}</a>{{end}}</td>
