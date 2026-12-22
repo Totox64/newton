@@ -198,3 +198,68 @@ func TestRunTimeoutAndCancelAreNotKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// La durée est celle que Newton mesure, du lancement du CLI à sa fin : le duration_ms annoncé, qui ne porte que sur
+// le dernier tour, ne compte pas.
+func TestRunMeasuresDuration(t *testing.T) {
+	short := filepath.Join(t.TempDir(), "short.jsonl")
+	os.WriteFile(short, []byte(`{"type":"result","is_error":false,"result":"ok","session_id":"s","duration_ms":10}`+"\n"), 0o644)
+	ok, _ := filepath.Abs("testdata/ok.jsonl") // annonce 5672 ms
+	t.Setenv("FAKECLAUDE_SLEEP_MS", "700")
+	bin := buildFake(t)
+	for _, script := range []string{short, ok} {
+		t.Setenv("FAKECLAUDE_SCRIPT", script)
+		s := spec
+		s.Binary, s.WorkDir = bin, t.TempDir()
+		start := time.Now()
+		r, err := runner.Run(context.Background(), s)
+		elapsed := time.Since(start).Milliseconds()
+		if err != nil || r.DurationMS < 700 || r.DurationMS > elapsed {
+			t.Fatalf("%s : durée %d, temps écoulé %d, %v", filepath.Base(script), r.DurationMS, elapsed, err)
+		}
+	}
+}
+
+// Une exécution coupée ou sans résultat garde sa durée réelle. Pour la durée maximale et l'annulation, l'échéance
+// court depuis juste avant le lancement du CLI : les seuils laissent 100 ms pour ce lancement.
+func TestRunMeasuresDurationWhenCut(t *testing.T) {
+	bin := buildFake(t)
+	newSpec := func(t *testing.T) runner.Spec {
+		s := spec
+		s.Binary, s.WorkDir = bin, t.TempDir()
+		return s
+	}
+	check := func(t *testing.T, r runner.Result, err, want error, atLeast int64) {
+		t.Helper()
+		if !errors.Is(err, want) || r.DurationMS < atLeast {
+			t.Fatalf("durée %d (au moins %d attendu), %v", r.DurationMS, atLeast, err)
+		}
+	}
+	t.Run("durée maximale, attente dans la file comprise", func(t *testing.T) {
+		t.Setenv("FAKECLAUDE_SLEEP_MS", "5000")
+		s := newSpec(t)
+		s.Timeout = 300 * time.Millisecond
+		s.Waited = func() time.Duration { return 400 * time.Millisecond }
+		r, err := runner.Run(context.Background(), s)
+		check(t, r, err, runner.ErrTimeout, 600) // plus que la durée maximale seule : l'attente compte
+	})
+	t.Run("arrêt de Newton", func(t *testing.T) {
+		t.Setenv("FAKECLAUDE_SLEEP_MS", "5000")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		time.AfterFunc(500*time.Millisecond, cancel)
+		r, err := runner.Run(ctx, newSpec(t))
+		check(t, r, err, runner.ErrCanceled, 400)
+	})
+	t.Run("sans résultat", func(t *testing.T) {
+		t.Setenv("FAKECLAUDE_SLEEP_MS", "500")
+		t.Setenv("FAKECLAUDE_EXIT", "3")
+		r, err := runner.Run(context.Background(), newSpec(t))
+		check(t, r, err, runner.ErrNoResult, 500)
+	})
+	t.Run("CLI tué", func(t *testing.T) {
+		t.Setenv("FAKECLAUDE_SELFKILL", "1")
+		r, err := runner.Run(context.Background(), newSpec(t))
+		check(t, r, err, runner.ErrKilled, 1)
+	})
+}

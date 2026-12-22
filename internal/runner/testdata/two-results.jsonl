@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","session_id":"22222222-2222-4222-8222-222222222222","model":"claude-sonnet-5-6","tools":["Bash","Read"]}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Je lance la commande en arrière-plan."}]},"session_id":"22222222-2222-4222-8222-222222222222"}
+{"type":"result","subtype":"success","is_error":true,"result":"premier tour","structured_output":{"status":"question","question":"premier"},"session_id":"22222222-2222-4222-8222-222222222222","duration_ms":1170000,"total_cost_usd":0.35,"usage":{"input_tokens":32,"cache_creation_input_tokens":58363,"cache_read_input_tokens":794971,"output_tokens":9151}}
+{"type":"system","subtype":"init","session_id":"22222222-2222-4222-8222-222222222222","model":"claude-sonnet-5-6","tools":["Bash","Read"]}
+{"type":"assistant","message":{"content":[{"type":"text","text":"La commande est terminée."}]},"session_id":"22222222-2222-4222-8222-222222222222"}
+{"type":"result","subtype":"success","is_error":false,"result":"second tour","structured_output":{"status":"question","question":"second"},"session_id":"22222222-2222-4222-8222-222222222222","duration_ms":14199,"total_cost_usd":0.4698516,"usage":{"input_tokens":12,"cache_creation_input_tokens":4767,"cache_read_input_tokens":277565,"output_tokens":1848}}

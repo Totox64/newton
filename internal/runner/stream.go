@@ -27,7 +27,7 @@ type Quota struct {
 	FiveHour, SevenDay Window
 }
 
-// Usage compte les tokens d'une exécution.
+// Usage compte les tokens d'une exécution, tous tours confondus.
 type Usage struct{ Input, Output, CacheRead, CacheCreation int64 }
 
 // Result est ce qu'une exécution du CLI a rendu.
@@ -36,8 +36,8 @@ type Result struct {
 	IsError    bool
 	Text       string
 	Structured json.RawMessage // vide si le CLI n'a pas rendu de partie structurée
-	DurationMS int64
-	CostUSD    float64
+	DurationMS int64           // lue par ParseStream sur le dernier tour ; Run la remplace par la durée qu'il mesure
+	CostUSD    float64         // déjà cumulé par le CLI sur tous les tours
 	Usage      Usage
 	Quota      *Quota // nil si aucun événement de quota
 }
@@ -77,7 +77,8 @@ type event struct {
 }
 
 // ParseStream lit le flux stream-json du CLI jusqu'au bout. Le dernier événement de résultat
-// et le dernier événement de quota font foi. Les lignes illisibles ou inconnues sont ignorées.
+// et le dernier événement de quota font foi. Seuls les tokens s'additionnent d'un événement de résultat à l'autre :
+// chacun ne compte que son tour. Les lignes illisibles ou inconnues sont ignorées.
 func ParseStream(r io.Reader) (Result, error) {
 	var (
 		res   Result
@@ -109,8 +110,10 @@ func ParseStream(r io.Reader) (Result, error) {
 					}
 					res.DurationMS = ev.DurationMS
 					res.CostUSD = ev.CostUSD
-					res.Usage = Usage{Input: ev.Usage.Input, Output: ev.Usage.Output,
-						CacheRead: ev.Usage.CacheRead, CacheCreation: ev.Usage.CacheCreation}
+					res.Usage.Input += ev.Usage.Input
+					res.Usage.Output += ev.Usage.Output
+					res.Usage.CacheRead += ev.Usage.CacheRead
+					res.Usage.CacheCreation += ev.Usage.CacheCreation
 				}
 				if ev.SessionID != "" {
 					res.SessionID = ev.SessionID
