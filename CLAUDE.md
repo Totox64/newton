@@ -27,3 +27,21 @@ browser tests among them.
 - `internal/runner`: calls the Claude CLI and reads its output.
 - `internal/agents/defs`: agent instructions, embedded in the executable.
 - `docs/superpowers/`: design and plans.
+
+## Language
+
+- Everything new or modified is in English: identifiers, file names, comments (including `// Package …`) and
+  documentation (`CLAUDE.md`, `README.md`, `docs/`).
+- Existing content (`README.md`, `docs/`, comments, migration names) is in French. This is expected: translate
+  only what your ticket modifies, never a whole file in passing.
+- Stay in French: user interface text, error and log messages, commit and PR descriptions.
+- This rule covers repository files only. It does not change the language an agent uses for its ticket sheet
+  and answers (French, as its instructions say).
+
+## Code
+
+- Every package in `internal/` has a `// Package …` comment; each executable in `cmd/` has a comment describing
+  the command.
+- Code is formatted with `gofmt`.
+- Add no dependency unless necessary. There are two direct ones: `goldmark` and `modernc.org/sqlite`.
+- The interface is plain HTML, CSS and JS embedded in the executable: no Node, no build step.
