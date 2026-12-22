@@ -177,6 +177,7 @@ type settingsData struct {
 	DockerSock    string       // son socket
 	Version       string       // commit de l'exécutable
 	Maj           majView      // mise à jour de Newton
+	CLI           cliView      // version et mise à jour du CLI Claude
 	DefaultDate   string       // date proposée : un an après aujourd'hui
 	AddName       string       // saisie gardée après un ajout refusé
 	AddDate       string       // date saisie gardée après un ajout refusé, sinon DefaultDate
@@ -230,6 +231,7 @@ func (s *server) renderSettingsWith(w http.ResponseWriter, status int, errMsg, n
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	form.CLI = s.cliView()
 	if form.Machine == nil {
 		m, err := s.machine("", "")
 		if err != nil {
