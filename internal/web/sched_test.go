@@ -3,6 +3,7 @@ package web_test
 import (
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -193,5 +194,29 @@ func TestMachineBlockShowsSetAgentLimit(t *testing.T) {
 	}
 	if strings.Contains(raw, `class="a"`) || strings.Contains(raw, "1 point chacun") {
 		t.Error("la jauge ou la légende parle encore des agents")
+	}
+}
+
+// Critère 17 : la classe « points » colore aussi un motif d'attente ; le cadre reste celui du bloc « Machine ».
+func TestPointsFrameOnlyOnMachineBlock(t *testing.T) {
+	h, _, _, _ := app(t)
+	css := do(h, "GET", "/static/newton.css", nil).Body.String()
+	rules := regexp.MustCompile(`(?m)^([^{}\n]+)\{([^}]*)\}`).FindAllStringSubmatch(css, -1)
+	framed := false
+	for _, r := range rules {
+		if !regexp.MustCompile(`(^|[;\s])(border|padding|margin|background)\s*:`).MatchString(r[2]) {
+			continue
+		}
+		for _, sel := range strings.Split(r[1], ",") {
+			switch strings.TrimSpace(sel) {
+			case ".points", ".s.points", "td.points", "span.points":
+				t.Errorf("le motif d'attente est encadré par %q", strings.TrimSpace(sel))
+			case "section.points":
+				framed = true
+			}
+		}
+	}
+	if !framed {
+		t.Error("le bloc « Machine » a perdu son cadre")
 	}
 }
