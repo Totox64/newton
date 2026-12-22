@@ -105,5 +105,8 @@ const forceMargin = 5 * time.Minute
 // le CLI peut refuser une commande après la réponse du hook, elle ne démarre alors jamais.
 const startGrace = 30 * time.Second
 
+// ProtectAfter est l'attente au bout de laquelle une commande n'est plus doublée.
+const ProtectAfter = 5 * time.Minute
+
 // StallAfter est la durée sans passage au bout de laquelle une file non vide est dite bloquée.
 const StallAfter = 10 * time.Minute
