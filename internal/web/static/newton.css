@@ -288,14 +288,23 @@ tr.unlearned td:first-child code { color: var(--muted); }
 .legend span::before { content: ""; display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; margin-right: .35rem; vertical-align: -.05rem; background: var(--sunk); border: 1px solid var(--line); }
 .legend .a::before { background: var(--accent); border-color: var(--accent); }
 .legend .c::before { background: var(--ok); border-color: var(--ok); }
-.pts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1rem 1.5rem; margin-top: .6rem; }
+.pts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 1rem 1.5rem; margin-top: .6rem; }
+.pts-grid > * { min-width: 0; }
 .points h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: .4rem 0 0; font-weight: 600; }
 .points table { border: 0; border-radius: 0; background: none; }
 .points td, .points th { padding: .35rem .5rem; }
+/* Colonnes fixes : la hauteur d'une ligne ne dépend pas de la longueur de la commande. */
+.points table { table-layout: fixed; }
+.points th:first-child { width: 8.5rem; }
+.points th.n { width: 4.5rem; }
+.points td:first-child { overflow-wrap: anywhere; }
 .points tbody tr:last-child td { border-bottom: 0; }
 .queue ol { margin: 0; padding: 0; list-style: none; counter-reset: q; }
-.queue li { display: grid; grid-template-columns: 1.6rem 1fr auto; gap: .5rem; padding: .4rem 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.queue li { display: grid; grid-template-columns: 1.6rem minmax(0, 1fr) auto; gap: .5rem; padding: .4rem 0; border-bottom: 1px solid var(--line); align-items: baseline; }
 .queue li:last-child { border-bottom: 0; }
+/* La commande reste à côté du ticket s'il y a la place, sinon elle passe dessous. */
+.queue .what { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .4rem; min-width: 0; }
+.queue .what .cmdline { flex: 1 1 8rem; min-width: 0; }
 .queue li::before { counter-increment: q; content: counter(q); color: var(--muted); font-variant-numeric: tabular-nums; }
 .queue .since { color: var(--warn); font-size: .85rem; white-space: nowrap; }
 .queue .next { font-size: .72rem; }
@@ -307,6 +316,12 @@ td.points { color: var(--warn); }
 .card .ic { position: absolute; top: .4rem; right: .5rem; font-size: .95rem; line-height: 1; cursor: help; }
 .card .ic.queue { color: var(--warn); }
 .points .over-msg { margin: .6rem 0 0; }
+/* Commande du bloc « Machine » : une ligne coupée par « … », un clic la déplie. */
+.cmdline { display: inline-block; max-width: 100%; vertical-align: top; padding: 0; font-weight: 400; text-align: left; color: inherit; background: none; border: 0; border-radius: 4px; }
+.cmdline:hover { filter: none; }
+.cmdline code { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; width: fit-content; max-width: 100%; overflow: hidden; white-space: pre-wrap; word-break: break-all; }
+.cmdline:hover code { outline: 1px solid var(--line); }
+.cmdline[aria-expanded=true] code { -webkit-line-clamp: none; }
 
 /* Onglet Mesures (ticket #18) */
 .fam{display:flex;gap:.15rem;margin:0 0 1rem;border-bottom:1px solid var(--line)}
