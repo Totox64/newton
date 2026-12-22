@@ -21,7 +21,8 @@ type Run struct {
 type RunOutcome struct {
 	SessionID, Error, Verdict                                                   string
 	DurationMS, InputTokens, OutputTokens, CacheReadTokens, CacheCreationTokens int64
-	CostUSD                                                                     float64
+	CostUSD                                                                     float64 // coût propre de l'exécution
+	SessionCostUSD                                                              float64 // cumul de la session rendu par le CLI, 0 si inconnu
 	OOMKills                                                                    int
 }
 
@@ -64,11 +65,36 @@ func (s *Store) StartProjectRun(projectID, subscriptionID int64, agent, model st
 
 // FinishRun clôt une exécution avec son état final et ce qu'elle rapporte.
 func (s *Store) FinishRun(id int64, status string, o RunOutcome) error {
-	_, err := s.db.Exec(`UPDATE runs SET status = ?, session_id = ?, error = ?, duration_ms = ?, input_tokens = ?,
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE runs SET status = ?, session_id = ?, error = ?, duration_ms = ?, input_tokens = ?,
 		output_tokens = ?, cache_read_tokens = ?, cache_creation_tokens = ?, cost_usd = ?, ended_at = ?, verdict = ?, oom_kills = ? WHERE id = ?`,
 		status, o.SessionID, o.Error, o.DurationMS, o.InputTokens, o.OutputTokens, o.CacheReadTokens,
-		o.CacheCreationTokens, o.CostUSD, now(), o.Verdict, o.OOMKills, id)
-	return err
+		o.CacheCreationTokens, o.CostUSD, now(), o.Verdict, o.OOMKills, id); err != nil {
+		return err
+	}
+	if o.SessionCostUSD > 0 {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO session_costs (run_id, usd) VALUES (?, ?)`, id, o.SessionCostUSD); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// SessionCost renvoie le dernier cumul non nul d'une session sur un ticket, ou 0. Une exécution sans cumul gardé
+// (antérieure à session_costs) a noté ce cumul comme coût.
+func (s *Store) SessionCost(ticketID int64, session string) (float64, error) {
+	var usd float64
+	err := s.db.QueryRow(`SELECT COALESCE(c.usd, r.cost_usd) FROM runs r LEFT JOIN session_costs c ON c.run_id = r.id
+		WHERE r.ticket_id = ? AND r.session_id = ? AND COALESCE(c.usd, r.cost_usd) > 0
+		ORDER BY r.id DESC LIMIT 1`, ticketID, session).Scan(&usd)
+	if errors.Is(mapErr(err), ErrNotFound) {
+		return 0, nil
+	}
+	return usd, err
 }
 
 // Run renvoie une exécution.

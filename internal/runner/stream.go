@@ -37,7 +37,7 @@ type Result struct {
 	Text       string
 	Structured json.RawMessage // vide si le CLI n'a pas rendu de partie structurée
 	DurationMS int64           // lue par ParseStream sur le dernier tour ; Run la remplace par la durée qu'il mesure
-	CostUSD    float64         // déjà cumulé par le CLI sur tous les tours
+	CostUSD    float64         // cumulé par le CLI sur tous les tours et, sur une reprise, sur toute la session ; Usage ne couvre que cette exécution
 	Usage      Usage
 	Quota      *Quota // nil si aucun événement de quota
 }
