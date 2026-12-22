@@ -134,15 +134,7 @@ func parseMemInfo(s string) (uint64, error) {
 	return 0, errors.New("MemTotal introuvable dans /proc/meminfo")
 }
 
-func parseOOMKills(events string) int {
-	for _, line := range strings.Split(events, "\n") {
-		if rest, ok := strings.CutPrefix(line, "oom_kill "); ok {
-			n, _ := strconv.Atoi(strings.TrimSpace(rest))
-			return n
-		}
-	}
-	return 0
-}
+func parseOOMKills(events string) int { return eventField(events, "oom_kill") }
 
 // Exec lance une commande et rend sa sortie. Remplaçable dans les tests.
 type Exec func(ctx context.Context, name string, args ...string) ([]byte, error)
