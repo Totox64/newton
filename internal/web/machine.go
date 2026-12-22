@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"newton/internal/quota"
+	"newton/internal/workflow"
 )
 
 // machineView est la section « Part de machine » des réglages.
@@ -124,4 +125,45 @@ func (s *server) setMachineShare(w http.ResponseWriter, r *http.Request) {
 		notice += " Le plafond n'est pas appliqué sur cette machine (" + st.Reason + ") : le réglage s'appliquera dès qu'elle le permettra."
 	}
 	s.renderSettings(w, http.StatusOK, "", notice)
+}
+
+// agentsView est la section « Agents en même temps » des réglages.
+type agentsView struct {
+	Value    string // valeur du champ : le réglage enregistré, ou la saisie refusée
+	Err      string // refus de la saisie
+	Previous int    // réglage enregistré, rappelé après un refus
+	Min, Max int
+}
+
+func (s *server) agents() (agentsView, error) {
+	n, err := s.d.Store.MaxAgents()
+	if err != nil {
+		return agentsView{}, err
+	}
+	return agentsView{Value: strconv.Itoa(n), Previous: n, Min: workflow.MinAgentLimit, Max: workflow.MaxAgentLimit}, nil
+}
+
+// setMaxAgents enregistre le nombre d'agents en même temps.
+func (s *server) setMaxAgents(w http.ResponseWriter, r *http.Request) {
+	a, err := s.agents()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	raw := strings.TrimSpace(r.FormValue("agents"))
+	refuse := func(msg string) {
+		a.Value = raw
+		s.renderSettingsWith(w, http.StatusUnprocessableEntity, fmt.Sprintf("%s Le réglage précédent (%d) reste en place.", msg, a.Previous), "", settingsData{Agents: &a})
+	}
+	n, err := workflow.ValidAgentLimit(raw)
+	if err != nil {
+		a.Err = err.Error()
+		refuse("Nombre d'agents refusé : " + a.Err + ".")
+		return
+	}
+	if err := s.d.Engine.SetMaxAgents(n); err != nil {
+		refuse("Enregistrement impossible : " + err.Error() + ".")
+		return
+	}
+	s.renderSettings(w, http.StatusOK, "", "Enregistré : "+plural(n, "agent", "agents")+" en même temps. Appliqué tout de suite.")
 }

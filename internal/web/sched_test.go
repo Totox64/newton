@@ -160,7 +160,7 @@ func TestSettingsHelpNoLongerSaysTwoAgents(t *testing.T) {
 	if strings.Contains(body, "deux agents") {
 		t.Error("« deux agents » est resté")
 	}
-	if !strings.Contains(body, "10 points") || !strings.Contains(body, "5 agents") {
+	if !strings.Contains(body, "10 points") || strings.Contains(body, "5 agents au plus") {
 		t.Errorf("la règle des points manque : %s", body)
 	}
 }

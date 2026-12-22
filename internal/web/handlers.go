@@ -184,6 +184,7 @@ type settingsData struct {
 	ReplaceID     int64        // abonnement dont le formulaire de remplacement reste ouvert après un refus
 	ReplaceDate   string       // date saisie dans ce formulaire
 	Machine       *machineView // section « Part de machine » ; renseignée par un refus, sinon préparée au rendu
+	Agents        *agentsView  // section « Agents en même temps » ; même règle que Machine
 }
 
 func (s *server) renderSettings(w http.ResponseWriter, status int, errMsg, notice string) {
@@ -237,6 +238,14 @@ func (s *server) renderSettingsWith(w http.ResponseWriter, status int, errMsg, n
 			return
 		}
 		form.Machine = &m
+	}
+	if form.Agents == nil {
+		a, err := s.agents()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		form.Agents = &a
 	}
 	form.DefaultDate = defaultExpiry(now)
 	if form.AddDate == "" {
