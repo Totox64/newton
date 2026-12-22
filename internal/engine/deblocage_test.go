@@ -81,3 +81,68 @@ func TestOnlyNeverStartedParallelCommandReturnsPoints(t *testing.T) {
 		t.Fatal("scénario non joué")
 	}
 }
+
+// Critères 3, 5 : une commande démarrée après la restitution de ses points est de nouveau comptée, même au-delà de la
+// capacité, et mesurée.
+func TestLateStartIsCountedAgain(t *testing.T) {
+	var played atomic.Bool
+	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
+		late := h.hook("sleep 0.5 #w9")
+		if late == "" {
+			return
+		}
+		waitFor(t, "points rendus", func() bool { return len(b.e.SchedForTest().Running) == 0 })
+		other := h.run("sleep 1.5 #w8") // 1 + 8
+		if other == nil {
+			return
+		}
+		done := make(chan struct{})
+		go func() { defer close(done); runShell(t, late) }()
+		defer func() { <-done; other.Wait() }()
+		waitFor(t, "commande tardive recomptée", func() bool {
+			s := b.e.SchedForTest()
+			return len(s.Running) == 2 && s.Used == 18 && s.Over
+		})
+		// Démarrée : elle garde ses points au-delà du délai.
+		time.Sleep(300 * time.Millisecond)
+		if s := b.e.SchedForTest(); len(s.Running) != 2 {
+			t.Errorf("état : %+v", s)
+		}
+		played.Store(true)
+	})
+	b.e.SetStartGraceForTest(200 * time.Millisecond)
+	b.ticket(t, "feature", "A")
+	b.drain()
+	if !played.Load() {
+		t.Fatal("scénario non joué")
+	}
+	runs, _ := b.s.RunsByTicket(1)
+	for _, m := range waitMeasures(t, b.s, runs[0].ID, 2) {
+		if m.Weight == nil || (*m.Weight != 9 && *m.Weight != 8) {
+			t.Errorf("mesure : %+v", m)
+		}
+	}
+}
+
+// Critère 3 : une commande démarrée normalement garde ses points au-delà du délai de démarrage.
+func TestStartedCommandKeepsPoints(t *testing.T) {
+	var played atomic.Bool
+	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
+		c := h.run("sleep 1 #w3")
+		if c == nil {
+			return
+		}
+		defer c.Wait()
+		time.Sleep(600 * time.Millisecond)
+		if s := b.e.SchedForTest(); len(s.Running) != 1 || s.Used != 4 {
+			t.Errorf("état : %+v", s)
+		}
+		played.Store(true)
+	})
+	b.e.SetStartGraceForTest(200 * time.Millisecond)
+	b.ticket(t, "feature", "A")
+	b.drain()
+	if !played.Load() {
+		t.Fatal("scénario non joué")
+	}
+}

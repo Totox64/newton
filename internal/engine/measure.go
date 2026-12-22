@@ -527,6 +527,13 @@ func (m *measurer) Start(token string, pid int) {
 	ctx := m.ctx
 	if ok {
 		m.watches.Add(1)
+		// Démarrage après la restitution des points : la commande tourne, elle est recomptée même si la capacité
+		// est dépassée.
+		if p.state != nil && m.counted[token] == nil {
+			p.state.since = time.Now()
+			m.counted[token] = p.state
+			m.version++
+		}
 	}
 	m.mu.Unlock()
 	if !ok || pid <= 0 {
