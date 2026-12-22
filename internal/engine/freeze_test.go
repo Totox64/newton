@@ -57,7 +57,7 @@ func TestFreezeWaitsForQueuedCommand(t *testing.T) {
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		switch ticketOfSpec(sp) {
 		case 1:
-			a := h.run("sleep 1 #w5")
+			a := h.run("sleep 1 #w6")
 			waitFor(t, "ticket 2 en file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
 			seen, ok = b.e.Freeze()
 			a.Wait()

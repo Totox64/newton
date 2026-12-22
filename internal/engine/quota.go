@@ -59,6 +59,15 @@ func (e *Engine) SetShare(cpu, mem int) error {
 	return nil
 }
 
+// SetMaxAgents enregistre le nombre d'agents en même temps et réveille le moteur. Une baisse n'arrête personne.
+func (e *Engine) SetMaxAgents(n int) error {
+	if err := e.d.Store.SetMaxAgents(n); err != nil {
+		return err
+	}
+	e.Wake()
+	return nil
+}
+
 // applyShare applique la part enregistrée.
 func (e *Engine) applyShare() {
 	cpu, mem, err := e.d.Store.MachineShare()

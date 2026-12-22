@@ -34,7 +34,7 @@ func TestPickOrder(t *testing.T) {
 	}
 	// À étape et type égaux, la position choisie par l'utilisateur décide.
 	two := []store.Ticket{cand(1, 1, "feature", "backlog", 5), cand(2, 1, "feature", "backlog", -1)}
-	if got := ids(workflow.Pick(two, nil, workflow.MaxAgents-1)); !slices.Equal(got, []int64{2}) {
+	if got := ids(workflow.Pick(two, nil, store.DefaultMaxAgents-1)); !slices.Equal(got, []int64{2}) {
 		t.Fatal(got)
 	}
 }
@@ -63,19 +63,19 @@ func TestPickLimits(t *testing.T) {
 	if got := workflow.Pick(all, nil, 0); len(got) != workflow.MaxWIP {
 		t.Fatal("limite de tickets en cours :", ids(got))
 	}
-	if got := workflow.Pick(all, nil, workflow.MaxAgents-1); len(got) != 1 {
+	if got := workflow.Pick(all, nil, store.DefaultMaxAgents-1); len(got) != 1 {
 		t.Fatal(ids(got))
 	}
-	if got := workflow.Pick(all, nil, workflow.MaxAgents); len(got) != 0 {
+	if got := workflow.Pick(all, nil, store.DefaultMaxAgents); len(got) != 0 {
 		t.Fatal(ids(got))
 	}
-	// Autant de projets que de places : jamais plus de MaxAgents agents.
+	// Autant de projets que de places : jamais plus d'agents que la limite.
 	var spread []store.Ticket
 	for i := int64(1); i <= 8; i++ {
 		spread = append(spread, cand(i, i, "feature", "backlog", 1))
 	}
-	if got := workflow.Pick(spread, nil, 0); len(got) != workflow.MaxAgents {
-		t.Fatal("au plus MaxAgents agents :", ids(got))
+	if got := workflow.Pick(spread, nil, 0); len(got) != store.DefaultMaxAgents {
+		t.Fatal("au plus DefaultMaxAgents agents :", ids(got))
 	}
 	// 2 tickets déjà en cours dans le projet (dont un en attente de validation) : un seul Backlog peut entrer.
 	busy := cand(7, 1, "feature", "developpement", 0)
@@ -107,11 +107,11 @@ func TestPickLimits(t *testing.T) {
 func TestPickRoundRobin(t *testing.T) {
 	all := []store.Ticket{cand(1, 1, "feature", "backlog", 1), cand(2, 1, "feature", "backlog", 2), cand(3, 2, "feature", "backlog", 1)}
 	// Le projet 1 vient d'être servi : le projet 2 passe devant, à priorité égale.
-	if got := ids(workflow.Pick(all, map[int64]int64{1: 100, 2: 50}, workflow.MaxAgents-1)); !slices.Equal(got, []int64{3}) {
+	if got := ids(workflow.Pick(all, map[int64]int64{1: 100, 2: 50}, store.DefaultMaxAgents-1)); !slices.Equal(got, []int64{3}) {
 		t.Fatal(got)
 	}
 	// Sur un même passage, on alterne.
-	if got := ids(workflow.Pick(all, map[int64]int64{1: 50, 2: 50}, workflow.MaxAgents-2)); !slices.Equal(got, []int64{1, 3}) {
+	if got := ids(workflow.Pick(all, map[int64]int64{1: 50, 2: 50}, store.DefaultMaxAgents-2)); !slices.Equal(got, []int64{1, 3}) {
 		t.Fatal(got)
 	}
 }
@@ -141,11 +141,11 @@ func TestPickCountsTicketBeingPrepared(t *testing.T) {
 func TestPickWhereSkipsRefused(t *testing.T) {
 	all := []store.Ticket{cand(1, 1, "bug", "recette", 1), cand(2, 1, "bug", "revue", 1), cand(3, 2, "feature", "specification", 1)}
 	refuse1 := func(t store.Ticket) bool { return t.ProjectID != 1 }
-	if got := ids(workflow.PickWhere(all, nil, workflow.MaxAgents, refuse1)); !slices.Equal(got, []int64{3}) {
+	if got := ids(workflow.PickWhere(all, nil, store.DefaultMaxAgents, refuse1)); !slices.Equal(got, []int64{3}) {
 		t.Fatal(got)
 	}
 	// Sans filtre : même résultat que Pick.
-	if got := ids(workflow.PickWhere(all, nil, workflow.MaxAgents, nil)); !slices.Equal(got, ids(workflow.Pick(all, nil, 0))) {
+	if got := ids(workflow.PickWhere(all, nil, store.DefaultMaxAgents, nil)); !slices.Equal(got, ids(workflow.Pick(all, nil, 0))) {
 		t.Fatal(got)
 	}
 }

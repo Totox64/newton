@@ -168,7 +168,7 @@ func TestCommandWaitsThenPasses(t *testing.T) {
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		switch ticketOfSpec(sp) {
 		case 1:
-			a := h.run("sleep 1.2 #w5") // 2 agents + 5 : 3 points libres
+			a := h.run("sleep 1.2 #w6") // 4 points libres
 			waitFor(t, "ticket 2 en file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
 			q := b.e.SchedForTest().Queue[0]
 			if q.TicketID != 2 || q.Weight != 5 || q.Command != "sleep 0.4 #w5" || q.Since.IsZero() {
@@ -202,7 +202,7 @@ func TestCommandWaitsThenPasses(t *testing.T) {
 	waitFor(t, "points rendus", func() bool { s := b.e.SchedForTest(); return s.Used == 0 && len(s.Running) == 0 })
 }
 
-// Critères 18, 34 : 5 agents qui demandent chacun une commande de poids 5 les voient toutes passer, une à la fois.
+// Critères 18, 34 : 5 agents qui demandent chacun une commande de poids 5 les voient toutes passer, deux à la fois au plus.
 func TestNoDeadlockFiveAgentsWeightFive(t *testing.T) {
 	var barrier sync.WaitGroup
 	barrier.Add(5)
@@ -212,7 +212,7 @@ func TestNoDeadlockFiveAgentsWeightFive(t *testing.T) {
 		barrier.Done()
 		barrier.Wait() // les 5 agents sont en cours avant la première commande
 		if c := h.run("sleep 0.2 #w5"); c != nil {
-			if n := len(b.e.SchedForTest().Running); n != 1 {
+			if n := len(b.e.SchedForTest().Running); n < 1 || n > 2 {
 				overlap.Add(1)
 			}
 			passed.Add(1)
@@ -248,7 +248,7 @@ func TestUnweighedPassesWhileOthersWait(t *testing.T) {
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		switch ticketOfSpec(sp) {
 		case 1:
-			a := h.run("sleep 1 #w5")
+			a := h.run("sleep 1 #w6")
 			waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
 			start := time.Now()
 			if c := h.run("ls"); c != nil {
@@ -278,7 +278,7 @@ func TestPointsReturnedAfterKill(t *testing.T) {
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		if c := h.run("kill -TERM $$ #w4"); c != nil {
 			c.Wait()
-			waitFor(t, "points rendus", func() bool { return b.e.SchedForTest().Used == 1 })
+			waitFor(t, "points rendus", func() bool { return b.e.SchedForTest().Used == 0 })
 			used.Store(1)
 		}
 	})
@@ -302,7 +302,7 @@ func TestPointsReturnedWhenTicketCanceled(t *testing.T) {
 	tk := b.ticket(t, "feature", "A")
 	b.e.Tick(context.Background())
 	<-started
-	if s := b.e.SchedForTest(); s.Used != 6 || len(s.Running) != 1 {
+	if s := b.e.SchedForTest(); s.Used != 5 || len(s.Running) != 1 {
 		t.Fatalf("%+v", s)
 	}
 	if err := b.e.Cancel(context.Background(), tk.ID); err != nil {
@@ -323,7 +323,7 @@ func TestTokenNeverStartedReleased(t *testing.T) {
 	})
 	b.ticket(t, "feature", "A")
 	b.drain()
-	if during.Load() != 6 {
+	if during.Load() != 5 {
 		t.Fatalf("points pendant l'exécution : %d", during.Load())
 	}
 	if s := b.e.SchedForTest(); s.Used != 0 || len(s.Running) != 0 {
@@ -339,7 +339,7 @@ func TestQueuedCommandOfCanceledTicketLeavesQueue(t *testing.T) {
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		switch ticketOfSpec(sp) {
 		case 1:
-			a := h.run("sleep 1.5 #w5")
+			a := h.run("sleep 1.5 #w6")
 			waitFor(t, "deux en file", func() bool { return len(b.e.SchedForTest().Queue) == 2 })
 			if err := b.e.Cancel(context.Background(), 2); err != nil {
 				t.Error(err)
@@ -380,7 +380,7 @@ func TestForcedPassOverCapacity(t *testing.T) {
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		switch ticketOfSpec(sp) {
 		case 1:
-			a := h.run("sleep 4 #w5")
+			a := h.run("sleep 4 #w6")
 			waitFor(t, "passage forcé", func() bool { return b.e.SchedForTest().Over })
 			s := b.e.SchedForTest()
 			over.Store(s.Used > 10 && s.Free == 0)
@@ -416,7 +416,7 @@ func TestCloseReleasesWaitingHook(t *testing.T) {
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		switch ticketOfSpec(sp) {
 		case 1:
-			h.run("sleep 5 #w5")
+			h.run("sleep 5 #w6")
 			<-ctx.Done()
 		case 2:
 			afterRunning(t, b, 1)
@@ -459,7 +459,7 @@ func TestWaitedIsUnionOfIntervals(t *testing.T) {
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		switch ticketOfSpec(sp) {
 		case 1:
-			a := h.run("sleep 1 #w5")
+			a := h.run("sleep 1 #w7")
 			a.Wait()
 		case 2:
 			afterRunning(t, b, 1)
@@ -493,14 +493,14 @@ func TestSchedStateAndVersion(t *testing.T) {
 		switch ticketOfSpec(sp) {
 		case 1:
 			v0 := b.e.SchedForTest().Version
-			a := h.run("sleep 0.8 #w5")
+			a := h.run("sleep 0.8 #w7")
 			s1 := b.e.SchedForTest()
 			if len(s1.Running) != 1 {
 				t.Errorf("en cours : %+v", s1.Running)
 			}
 			waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
 			s2 := b.e.SchedForTest()
-			if len(s1.Running) != 1 || s1.Running[0].TicketID != 1 || s1.Running[0].Weight != 5 || s1.Running[0].Command != "sleep 0.8 #w5" {
+			if len(s1.Running) != 1 || s1.Running[0].TicketID != 1 || s1.Running[0].Weight != 7 || s1.Running[0].Command != "sleep 0.8 #w7" {
 				t.Errorf("en cours : %+v", s1.Running)
 			}
 			q := s2.Queue[0]
@@ -561,7 +561,7 @@ func TestForcedCommandWaitAndEvent(t *testing.T) {
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		switch ticketOfSpec(sp) {
 		case 1:
-			a := h.run("sleep 2 #w5")
+			a := h.run("sleep 2 #w6")
 			a.Wait()
 		case 2:
 			afterRunning(t, b, 1)
@@ -602,7 +602,7 @@ func TestAbandonedWaitWritesNoMeasure(t *testing.T) {
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		switch ticketOfSpec(sp) {
 		case 1:
-			h.run("sleep 5 #w5")
+			h.run("sleep 5 #w6")
 			<-ctx.Done()
 		case 2:
 			afterRunning(t, b, 1)

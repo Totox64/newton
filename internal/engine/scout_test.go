@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"newton/internal/runner"
-	"newton/internal/workflow"
+	"newton/internal/store"
 )
 
 // sheetless remet le projet du banc sans fiche de lancement (le banc en donne une par défaut).
@@ -84,8 +84,8 @@ func TestScoutFailureRetriesOnceThenFails(t *testing.T) {
 	}
 }
 
-// L'Éclaireur compte dans la limite des agents (workflow.MaxAgents) : avec un Éclaireur et plus de tickets
-// candidats que de places, un seul tour lance exactement MaxAgents agents, dont l'Éclaireur.
+// L'Éclaireur compte dans la limite des agents (store.DefaultMaxAgents) : avec un Éclaireur et plus de tickets
+// candidats que de places, un seul tour lance exactement DefaultMaxAgents agents, dont l'Éclaireur.
 func TestScoutCountsInAgentLimit(t *testing.T) {
 	b := newBench(t)
 	b.sheetless()
@@ -101,11 +101,11 @@ func TestScoutCountsInAgentLimit(t *testing.T) {
 	}
 	b.ticketOf(t, 2, "d")
 	b.ticketOf(t, 2, "e")
-	if n := b.e.Tick(t.Context()); n != workflow.MaxAgents {
-		t.Fatalf("%d agents lancés, limite %d", n, workflow.MaxAgents)
+	if n := b.e.Tick(t.Context()); n != store.DefaultMaxAgents {
+		t.Fatalf("%d agents lancés, limite %d", n, store.DefaultMaxAgents)
 	}
-	waitCalls(t, b.f, workflow.MaxAgents)
-	if n := len(b.f.callsOf("analyste")); n != workflow.MaxAgents-1 || len(b.f.callsOf("eclaireur")) != 1 {
+	waitCalls(t, b.f, store.DefaultMaxAgents)
+	if n := len(b.f.callsOf("analyste")); n != store.DefaultMaxAgents-1 || len(b.f.callsOf("eclaireur")) != 1 {
 		t.Fatalf("%d analystes, %d éclaireurs", n, len(b.f.callsOf("eclaireur")))
 	}
 }

@@ -15,8 +15,6 @@ const (
 	Capacity = 10
 	// StartWeight est le poids d'une action sans mesure exploitable.
 	StartWeight = 3
-	// AgentWeight est le poids fixe d'un agent en cours d'exécution.
-	AgentWeight = 1
 	// History est le nombre de mesures exploitables gardées pour apprendre le poids d'une action.
 	History = 10
 	// HeavyLoad est la charge (fraction de la part de machine) au-dessus de laquelle une action est « trop lourde ».

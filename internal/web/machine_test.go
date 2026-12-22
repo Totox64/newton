@@ -20,7 +20,11 @@ func (f *fakeEngine) QuotaStatus() engine.QuotaState {
 func (f *fakeEngine) Sched() engine.SchedState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.sched
+	st := f.sched
+	if st.MaxAgents == 0 { // un état vide vaut le réglage par défaut, sinon tout ticket prêt paraîtrait retenu
+		st.MaxAgents = store.DefaultMaxAgents
+	}
+	return st
 }
 
 // capped : une machine de 8 cœurs et 16 Go où le plafond est posable.

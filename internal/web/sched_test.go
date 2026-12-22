@@ -122,10 +122,10 @@ func TestReadyTicketHeldByPoints(t *testing.T) {
 	if !strings.Contains(page(h, "/projets"), "en attente de points libres") {
 		t.Error("vue d'ensemble")
 	}
-	// Plus de point libre avant les 5 agents.
+	// Des points tous pris par des commandes ne retiennent pas un ticket : les agents n'en occupent aucun.
 	fe.setSched(engine.SchedState{Capacity: 10, Used: 10, Free: 0, Agents: 2, MaxAgents: 5,
 		Running: []engine.SchedCmd{{TicketID: 99, Command: "x", Weight: 4}, {TicketID: 98, Command: "y", Weight: 4}}})
-	if raw := do(h, "GET", "/projets/2", nil).Body.String(); !strings.Contains(raw, "10 points utilisés sur 10") {
+	if raw := do(h, "GET", "/projets/2", nil).Body.String(); strings.Contains(raw, `class="ic queue"`) {
 		t.Errorf("carte : %s", raw)
 	}
 	// Une raison d'abonnement (poids 0) est affichée à la place.

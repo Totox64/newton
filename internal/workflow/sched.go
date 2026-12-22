@@ -18,17 +18,14 @@ type Cmd struct {
 	TicketID  int64
 }
 
-// Used rend les points utilisés : 1 par agent en cours plus les points des commandes en cours.
-func Used(agents, cmdPoints int) int { return agents*actweight.AgentWeight + cmdPoints }
-
-// Free rend les points libres, jamais en dessous de 0.
-func Free(agents, cmdPoints int) int {
-	return max(0, actweight.Capacity-Used(agents, cmdPoints))
+// Free rend les points libres, jamais en dessous de 0. Seules les commandes en cours tiennent des points.
+func Free(cmdPoints int) int {
+	return max(0, actweight.Capacity-cmdPoints)
 }
 
-// AgentSlots rend le nombre d'agents qui peuvent démarrer : au plus MaxAgents en tout, et un point libre chacun.
-func AgentSlots(agents, cmdPoints int) int {
-	return max(0, min(MaxAgents-agents, Free(agents, cmdPoints)/actweight.AgentWeight))
+// AgentSlots rend le nombre d'agents qui peuvent démarrer sous la limite réglée, 0 si elle est déjà dépassée.
+func AgentSlots(agents, limit int) int {
+	return max(0, limit-agents)
 }
 
 // Order rend la file dans l'ordre de passage : Éclaireurs d'abord, puis l'étape la plus proche de la fin, les bugs
@@ -66,7 +63,7 @@ func Order(q []Cmd, served map[int64]int64) []Cmd {
 // Admit rend les commandes de la file qui passent maintenant, dans l'ordre. Une commande non pesée passe toujours.
 // L'ordre est strict : on s'arrête à la première commande pesée qui ne rentre pas dans les points libres.
 // Les projets passent à tour de rôle, y compris dans un même lot.
-func Admit(q []Cmd, agents, cmdPoints int, served map[int64]int64) []Cmd {
+func Admit(q []Cmd, cmdPoints int, served map[int64]int64) []Cmd {
 	sv := map[int64]int64{}
 	var latest int64
 	for id, at := range served {
@@ -79,7 +76,7 @@ func Admit(q []Cmd, agents, cmdPoints int, served map[int64]int64) []Cmd {
 		rest = Order(rest, sv)
 		c := rest[0]
 		if c.Weight > 0 {
-			if c.Weight > Free(agents, cmdPoints) {
+			if c.Weight > Free(cmdPoints) {
 				break
 			}
 			cmdPoints += c.Weight

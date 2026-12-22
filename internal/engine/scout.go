@@ -41,7 +41,6 @@ func (e *Engine) scoutJobs(ctx context.Context, projects []store.Project, choose
 				e.mu.Lock()
 				delete(e.scouting, p.ID)
 				e.mu.Unlock()
-				e.measure.admit()
 			}()
 			e.scout(ctx, p, sub)
 		}()

@@ -31,15 +31,6 @@ type pointsView struct {
 	Stalled                                 string // durée depuis laquelle la file n'avance plus, "" si elle avance
 }
 
-// cmdPoints rend les points des commandes pesées en cours.
-func cmdPoints(st engine.SchedState) int {
-	n := 0
-	for _, c := range st.Running {
-		n += c.Weight
-	}
-	return n
-}
-
 func pointsOf(st engine.SchedState, names map[int64]string, now time.Time) pointsView {
 	v := pointsView{Used: st.Used, Free: st.Free, Capacity: st.Capacity, Agents: st.Agents, MaxAgents: st.MaxAgents, Over: st.Over}
 	if st.Stalled > 0 {
@@ -113,11 +104,11 @@ func ordinal(n int) string {
 
 // pointsWait dit si les points seuls retiennent un ticket prêt : plus de point libre, ou 5 agents déjà en cours.
 func pointsWait(st engine.SchedState) waitView {
-	if workflow.AgentSlots(st.Agents, cmdPoints(st)) > 0 {
+	if workflow.AgentSlots(st.Agents, st.MaxAgents) > 0 {
 		return waitView{}
 	}
 	why := fmt.Sprintf("%d points utilisés sur %d", st.Used, st.Capacity)
-	if st.Agents >= workflow.MaxAgents {
+	if st.Agents >= st.MaxAgents {
 		why = fmt.Sprintf("%d agents en cours", st.Agents)
 	}
 	return waitView{Reason: "points", Class: "points", Icon: "queue", Link: "machine",

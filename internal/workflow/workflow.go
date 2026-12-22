@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"newton/internal/actweight"
 	"newton/internal/store"
 )
 
@@ -22,10 +21,6 @@ const (
 	// MinAgentLimit et MaxAgentLimit bornent le réglage du nombre d'agents en même temps.
 	MinAgentLimit = 1
 	MaxAgentLimit = 20
-	// MaxAgents : agents en même temps, tous projets confondus (Éclaireurs compris). Il laisse toujours assez de
-	// points libres pour qu'une action du poids le plus haut puisse passer : sinon des agents pourraient tous
-	// attendre une commande qu'aucun ne peut lancer.
-	MaxAgents = (actweight.Capacity - actweight.MaxWeight) / actweight.AgentWeight
 )
 
 var (

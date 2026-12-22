@@ -114,10 +114,10 @@ func TestQuotaShellEndReleasesPoints(t *testing.T) {
 		runShell(t, upd)
 		waitFor(t, "points rendus à la fin du shell", func() bool {
 			s := q.e.SchedForTest()
-			return s.Used == 1 && len(s.Running) == 0
+			return s.Used == 0 && len(s.Running) == 0
 		})
 		ok.Store(true)
-		if h.hook("true #w7") != "" {
+		if h.hook("true #w8") != "" {
 			nextPassed.Store(true)
 		}
 		q.holdGroup(sliceOf(sp), tok, false, nil)
@@ -178,7 +178,7 @@ func TestBackgroundWaitsItsTurn(t *testing.T) {
 			return
 		}
 		began := time.Now()
-		a := h.run("sleep 1 #w7") // 1 agent + 7
+		a := h.run("sleep 1 #w8")
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
@@ -223,8 +223,8 @@ func TestBackgroundHoldsNoPoints(t *testing.T) {
 		waitFor(t, "arrière-plan lancée", func() bool { return len(b.e.SchedForTest().Queue) == 0 })
 		time.Sleep(200 * time.Millisecond)
 		s := b.e.SchedForTest()
-		ok.Store(s.Used == 1 && len(s.Running) == 0)
-		if h.hook("true #w9") != "" { // 1 + 9 : ne passerait pas si la précédente comptait
+		ok.Store(s.Used == 0 && len(s.Running) == 0)
+		if h.hook("true #w9") != "" { // 3 + 9 > 10 : ne passerait pas si la précédente comptait
 			nextOK.Store(!ended.Load())
 		}
 	})
@@ -244,7 +244,7 @@ func TestBackgroundDoesNotBlockSameBatch(t *testing.T) {
 		if once.Swap(true) {
 			return
 		}
-		a := h.run("sleep 1 #w9") // 1 + 9 = 10 : plein
+		a := h.run("sleep 1 #w9") // 1 point libre
 		var got atomic.Int32
 		go func() {
 			if h.hookBg("true #w3") != "" {
@@ -308,10 +308,10 @@ func TestBackgroundMeasuredWithQuota(t *testing.T) {
 		runShell(t, upd)
 		waitFor(t, "aucun point tenu par la commande en arrière-plan", func() bool {
 			s := q.e.SchedForTest()
-			return s.Used == 1 && len(s.Running) == 0
+			return s.Used == 0 && len(s.Running) == 0
 		})
 		time.Sleep(400 * time.Millisecond)
-		if s := q.e.SchedForTest(); s.Used != 1 || len(s.Running) != 0 {
+		if s := q.e.SchedForTest(); s.Used != 0 || len(s.Running) != 0 {
 			t.Errorf("points tenus pendant que le groupe est peuplé : %+v", s)
 		}
 		runs, _ := q.s.RunsByTicket(1)
@@ -356,6 +356,8 @@ func TestQuotaTwoServersDoNotBlock(t *testing.T) {
 				q.holdGroup(slice, tok, true, nil)
 				runShell(t, upd)
 				toks = append(toks, tok)
+				// Les points du serveur sont rendus à la fin de son shell, un instant après.
+				waitFor(t, "points du serveur rendus", func() bool { return len(q.e.SchedForTest().Running) == 0 })
 			}
 			defer func() {
 				<-release
@@ -391,7 +393,7 @@ func TestQuotaTwoServersDoNotBlock(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("blocage")
 	}
-	if passed.Load() != 2 || maxUsed.Load() > 8 {
+	if passed.Load() != 2 || maxUsed.Load() > 6 {
 		t.Fatalf("passées %d, points max %d", passed.Load(), maxUsed.Load())
 	}
 }
