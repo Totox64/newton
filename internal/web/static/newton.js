@@ -88,16 +88,46 @@
       .then(function () { busy = false; });
   }
 
+  // Mise à jour de Newton : pendant le redémarrage la page le dit, puis se remet à jour seule.
+  var commit = document.body.getAttribute("data-commit"); // version qui a servi la page
+  var updating = document.body.hasAttribute("data-maj") || !!document.querySelector("#maj-bandeau .maint");
+  var down = false; // Newton ne répond plus, pendant une mise à jour annoncée
+
+  function banner(text) {
+    var box = document.getElementById("maj-bandeau");
+    if (!box || box.textContent.trim() === text) return;
+    box.textContent = "";
+    if (!text) return;
+    var p = document.createElement("p");
+    p.className = "maint"; p.setAttribute("role", "status"); p.textContent = text;
+    box.appendChild(p);
+  }
+
   function check() {
     if (document.hidden || busy) return;
     fetch("/version", { cache: "no-store" })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (data) {
         if (!data) return;
+        updating = data.maj || data.controle;
+        banner(data.controle ? "Contrôle en cours : actions suspendues." : "");
+        // Une autre version répond : la page entière est à relire, script et styles compris. Une saisie en cours
+        // la retient ; le prochain passage réessaie.
+        if (data.commit !== commit && !typing() && !document.querySelector("dialog[open]")) {
+          usageAuto();
+          location.reload();
+          return;
+        }
+        // De retour après une coupure (retour arrière compris) : le compteur a pu retomber sur la même valeur.
+        if (down) { down = false; staleBar = true; staleMain = true; }
         if (data.v !== seen) { seen = data.v; staleBar = true; staleMain = true; }
         if (staleBar || (staleMain && !blocked())) refresh();
       })
-      .catch(function () {});
+      .catch(function () {
+        if (!updating) return;
+        down = true;
+        banner("Newton redémarre…");
+      });
   }
 
   // Part de machine : la valeur concrète (cœurs, Go) se recalcule à la frappe. Délégué au document : le contenu
