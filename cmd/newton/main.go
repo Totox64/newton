@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -31,6 +33,7 @@ import (
 	"newton/internal/testmode"
 	"newton/internal/update"
 	"newton/internal/usage"
+	"newton/internal/verrou"
 	"newton/internal/web"
 )
 
@@ -73,14 +76,37 @@ func main() {
 			os.Exit(0)
 		}
 	}
-	if len(os.Args) < 2 || os.Args[1] != "serve" {
-		fmt.Fprintln(os.Stderr, "usage : newton serve [--data dossier] [--addr 127.0.0.1:7777] [--test]")
+	command := ""
+	if len(os.Args) >= 2 {
+		command = os.Args[1]
+	}
+	switch command {
+	case "version":
+		fmt.Println(commit)
+		return
+	case "serve", "lanceur", "installer":
+	default:
+		fmt.Fprintln(os.Stderr, "usage : newton serve|lanceur|installer|version [--data dossier] [--addr 127.0.0.1:7777] [--test]")
 		os.Exit(2)
 	}
 	cfg, err := config.Load(os.Args[2:], os.Getenv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "newton :", err)
 		os.Exit(2)
+	}
+	switch command {
+	case "installer":
+		if err := install(cfg, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "newton :", err)
+			os.Exit(1)
+		}
+		return
+	case "lanceur":
+		code, err := launch(os.Args[2:], cfg)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "newton :", err)
+		}
+		os.Exit(code)
 	}
 	// SIGHUP compris : fermer le terminal doit arrêter les agents, pas les laisser tourner seuls.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
@@ -92,15 +118,71 @@ func main() {
 		}
 	}()
 	cfg.Commit, cfg.SourceDir = commit, sourceDir
-	if err := run(ctx, cfg, ready); err != nil {
+	sup := supervisionFromEnv()
+	if sup != nil {
+		// Si le lanceur meurt, sa sortie se ferme : sans cet abonnement, le premier message écrit tuerait Newton
+		// avant son arrêt propre. Les processus lancés retrouvent le comportement par défaut.
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	}
+	err = runSupervised(ctx, cfg, ready, sup)
+	switch {
+	case errors.Is(err, errUpdate):
+		stop()
+		os.Exit(update.ExitUpdate)
+	case err != nil:
 		fmt.Fprintln(os.Stderr, "newton :", err)
 		os.Exit(1)
 	}
 }
 
+// errUpdate : Newton s'arrête pour que le lanceur mette la nouvelle version en service.
+var errUpdate = errors.New("redémarrage pour mise à jour")
+
+// unavailable dit pourquoi Newton ne fait que signaler les nouvelles versions, "" s'il peut se mettre à jour.
+func unavailable(cfg config.Config, sup *supervision) string {
+	switch {
+	case cfg.Test:
+		return "Instance de test."
+	case cfg.Commit == "" || cfg.SourceDir == "":
+		return "Construit sans « make build » : voir le README."
+	case sup == nil:
+		return "Démarré sans le lanceur : voir le README."
+	}
+	return ""
+}
+
 // run démarre Newton, envoie l'adresse d'écoute réelle sur ready, puis sert jusqu'à l'annulation de ctx.
 func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
+	return runSupervised(ctx, cfg, ready, nil)
+}
+
+// runSupervised est run sous un lanceur quand sup n'est pas nil.
+func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, sup *supervision) (err error) {
 	defer close(ready)
+	ctx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	// Enregistré avant tout le reste : joué quand la base est fermée, les agents arrêtés et le verrou rendu.
+	var restart atomic.Bool
+	defer func() {
+		if err == nil && restart.Load() {
+			err = errUpdate
+		}
+	}()
+	var controlling atomic.Bool
+	var confirmed chan struct{} // nil hors du contrôle : sa branche du select ne s'ouvre jamais
+	if sup != nil {
+		controlling.Store(sup.control)
+		if sup.control {
+			confirmed = make(chan struct{})
+		}
+		ch := confirmed
+		confirm := sync.OnceFunc(func() {
+			if ch != nil {
+				close(ch)
+			}
+		})
+		go sup.watch(confirm, cancelRun)
+	}
 	cleanTestDirs(os.TempDir())
 	if cfg.TempData {
 		dir, err := os.MkdirTemp("", "newton-test-")
@@ -155,6 +237,12 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		}
 	}
 
+	pilot := &update.Pilot{Store: st, Dir: update.DirOf(cfg.DataDir), Commit: cfg.Commit, Unavailable: unavailable(cfg, sup),
+		Check:   update.Checker{SourceDir: cfg.SourceDir, Commit: cfg.Commit}.Check,
+		Build:   update.Builder{Dir: update.DirOf(cfg.DataDir), SourceDir: cfg.SourceDir}.Build,
+		Restart: func() { restart.Store(true); cancelRun() },
+	}
+
 	// Le groupe est créé par Recover : toute sortie en erreur d'ici là doit le retirer (Stop est idempotent).
 	q := quota.Detect(cfg.DataDir)
 	defer q.Stop()
@@ -167,6 +255,7 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 			return forge.For(remoteURL, cfg.GhBin)
 		},
 		DockerSock: cfg.DockerSock,
+		Merged:     pilot.Notify,
 		// Sans systemd utilisateur ou sans contrôleurs délégués, le gestionnaire est « sans plafond » :
 		// Newton démarre quand même, et les réglages le disent.
 		Quota: q,
@@ -174,46 +263,78 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		NoAutoAudit: cfg.Test,
 		ChromeBin:   cfg.ChromeBin,
 		OpenCopy:    func(dir, addr string) (func(), error) { return copie.Open(st, cfg.DataDir, dir, addr) }})
-	// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
-	// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
-	if err := eng.Recover(); err != nil {
-		return fmt.Errorf("reprise au démarrage : %w", err)
+	pilot.Engine = eng
+	// La boucle du moteur fait avancer les tickets. À l'arrêt, les agents en cours sont arrêtés
+	// et la base n'est fermée qu'après leur dernier enregistrement.
+	engineCtx, stopEngine := context.WithCancel(context.Background())
+	engineDone := make(chan struct{})
+	started := false
+	defer func() {
+		stopEngine()
+		if started {
+			<-engineDone
+		}
+	}()
+	pilotDone := make(chan struct{})
+	close(pilotDone)
+	defer func() {
+		cancelRun()
+		<-pilotDone
+	}()
+	// startWork lance tout ce qui agit. En contrôle, il attend la confirmation.
+	startWork := func() error {
+		// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
+		// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
+		if err := eng.Recover(); err != nil {
+			return fmt.Errorf("reprise au démarrage : %w", err)
+		}
+		started = true
+		go func() {
+			eng.Run(engineCtx)
+			close(engineDone)
+		}()
+		// Le résultat d'une mise à jour laissé par le lanceur, puis la veille de main.
+		pilot.Record()
+		pilotDone = make(chan struct{})
+		go func(done chan struct{}) {
+			defer close(done)
+			pilot.Run(ctx)
+		}(pilotDone)
+		return nil
+	}
+	if confirmed == nil {
+		if err := startWork(); err != nil {
+			return err
+		}
 	}
 
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("écoute sur %s : %w", cfg.Addr, err)
 	}
-	var notice update.Notice
 	srv := &http.Server{
 		Handler: web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, Mirror: gitops.Mirror, DockerSock: cfg.DockerSock,
-			Test: cfg.Test, TempData: cfg.TempData, Version: cfg.Commit, Update: notice.Get, Usage: usageRec, IsNewton: isNewton}),
+			Test: cfg.Test, TempData: cfg.TempData, Control: controlling.Load, Version: cfg.Commit, Update: pilot.Newer, Updates: pilot, Usage: usageRec, IsNewton: isNewton}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-
-	// La boucle du moteur fait avancer les tickets. À l'arrêt, les agents en cours sont arrêtés
-	// et la base n'est fermée qu'après leur dernier enregistrement.
-	engineCtx, stopEngine := context.WithCancel(context.Background())
-	engineDone := make(chan struct{})
-	go func() {
-		eng.Run(engineCtx)
-		close(engineDone)
-	}()
-	defer func() {
-		stopEngine()
-		<-engineDone
-	}()
-
-	go watchUpdates(engineCtx, update.Checker{SourceDir: cfg.SourceDir, Commit: cfg.Commit}, &notice)
 
 	ready <- ln.Addr().String()
 
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
-	select {
-	case err := <-served:
-		return err
-	case <-ctx.Done():
+	for waiting := true; waiting; {
+		select {
+		case err := <-served:
+			return err
+		case <-confirmed:
+			confirmed = nil
+			if err := startWork(); err != nil {
+				return err
+			}
+			controlling.Store(false)
+		case <-ctx.Done():
+			waiting = false
+		}
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -239,19 +360,8 @@ func markNewton(ctx context.Context, st *store.Store, isNewton func(context.Cont
 	return nil
 }
 
-// lockDataDir prend le verrou exclusif du dossier de données et renvoie de quoi le rendre.
-// Le verrou tombe tout seul si Newton meurt, et les agents n'en héritent pas.
-func lockDataDir(dir string) (unlock func(), err error) {
-	f, err := os.OpenFile(filepath.Join(dir, "newton.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("verrou du dossier de données : %w", err)
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("Newton tourne déjà sur le dossier de données %s", dir)
-	}
-	return func() { f.Close() }, nil
-}
+// lockDataDir prend le verrou du dossier de données, partagé avec le lanceur.
+var lockDataDir = verrou.DataDir
 
 // cleanTestDirs supprime les dossiers de données newton-test-* qu'aucune instance n'utilise : ceux d'une
 // instance de test tuée (SIGKILL) avant son nettoyage. Un dossier est utilisé quand son verrou est tenu.
@@ -324,26 +434,4 @@ func prepareTest(cfg config.Config, st *store.Store) error {
 		fmt.Fprintf(os.Stderr, "Instance de test : données dans %s, faux CLI %s\n", cfg.DataDir, cfg.ClaudeBin)
 	}
 	return err
-}
-
-// watchUpdates regarde main au démarrage puis toutes les 15 minutes. Une erreur (pas de réseau) est journalisée
-// et laisse l'avis tel quel.
-func watchUpdates(ctx context.Context, c update.Checker, n *update.Notice) {
-	if c.Commit == "" || c.SourceDir == "" {
-		return
-	}
-	for {
-		if newer, err := c.Check(ctx); err != nil {
-			if ctx.Err() == nil {
-				fmt.Fprintln(os.Stderr, "newton : vérification de la version :", err)
-			}
-		} else {
-			n.Set(newer)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(update.Interval):
-		}
-	}
 }

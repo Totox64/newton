@@ -41,11 +41,19 @@ func (s *server) version(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	st, err := s.updateStatus()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(struct {
-		V int64 `json:"v"`
-	}{v})
+		V       int64  `json:"v"`
+		Commit  string `json:"commit"`
+		Maj     bool   `json:"maj"`
+		Control bool   `json:"controle"`
+	}{v, s.d.Version, updating(st), s.controlling()})
 }
 
 func pathID(r *http.Request) (int64, bool) {

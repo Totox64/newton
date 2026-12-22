@@ -455,6 +455,9 @@ func (e *Engine) finish(ctx context.Context, p store.Project, t store.Ticket) {
 		return x, true
 	})
 	t.Step = "termine"
+	if p.IsNewton && e.d.Merged != nil {
+		e.d.Merged()
+	}
 	e.logErr("nettoyage après fusion", e.cleanup(ctx, p, t))
 }
 

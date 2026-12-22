@@ -74,6 +74,10 @@ type Deps struct {
 	// Version : commit de l'exécutable ("" si inconnu). Update rend le commit plus récent sur main, "" sinon.
 	Version string
 	Update  func() string
+	// Updates pilote la mise à jour de Newton (nul : indisponible, comme sur la copie de l'audit).
+	Updates Updates
+	// Control dit si Newton est en contrôle après une mise à jour : toute action est alors refusée (nul : jamais).
+	Control func() bool
 	// IsNewton dit si le dépôt donné à l'ajout d'un projet est celui de Newton (nul : jamais).
 	IsNewton func(ctx context.Context, address string) bool
 	// Usage reçoit les actions de l'utilisateur dans l'interface (nul : aucune collecte).
@@ -148,6 +152,7 @@ func New(d Deps) http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.HandleFunc("GET /version", s.version)
+	mux.HandleFunc("GET /controle", s.control)
 	mux.HandleFunc("GET /a-traiter", s.inbox)
 	mux.HandleFunc("GET /projets", s.overview)
 	mux.HandleFunc("GET /projets/{id}", s.board)
@@ -183,6 +188,8 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /mesures/usage", s.measuresUsage)
 	mux.HandleFunc("POST /usage", s.usageBeacon)
 	mux.HandleFunc("GET /reglages", s.settings)
+	mux.HandleFunc("POST /reglages/maj", s.track(fixedAction(store.ActReglerMajAuto), store.ScreenReglages, s.setAutoUpdate))
+	mux.HandleFunc("POST /reglages/maj/lancer", s.track(fixedAction(store.ActLancerMaj), store.ScreenReglages, s.requestUpdate))
 	mux.HandleFunc("POST /reglages/part-machine", s.track(fixedAction(store.ActReglerPartMachine), store.ScreenReglages, s.setMachineShare))
 	mux.HandleFunc("POST /reglages/abonnements", s.track(fixedAction(store.ActAjouterAbonnement), store.ScreenReglages, s.addSubscription))
 	mux.HandleFunc("POST /reglages/abonnements/{id}/tester", s.track(fixedAction(store.ActTesterAbonnement), store.ScreenReglages, s.testSubscription))
@@ -191,7 +198,7 @@ func New(d Deps) http.Handler {
 	// Newton lance des agents qui exécutent des commandes : une page web ouverte ailleurs
 	// ne doit pas pouvoir le piloter, ni par une requête intersite, ni par un nom de domaine
 	// qui pointerait vers 127.0.0.1, ni en l'affichant dans un cadre.
-	return localOnly(noFraming(s.record500(http.NewCrossOriginProtection().Handler(mux))))
+	return localOnly(noFraming(s.record500(http.NewCrossOriginProtection().Handler(s.holdDuringControl(mux)))))
 }
 
 // localOnly refuse les requêtes dont l'hôte demandé n'est pas la machine locale.

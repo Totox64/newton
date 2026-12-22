@@ -48,6 +48,8 @@ const (
 	ActLancerAudit           = "lancer_audit"
 	ActRelancerAudit         = "relancer_audit"
 	ActAbandonnerAudit       = "abandonner_audit"
+	ActReglerMajAuto         = "regler_maj_auto"
+	ActLancerMaj             = "lancer_maj"
 )
 
 // Résultats d'une action.

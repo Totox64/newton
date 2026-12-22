@@ -6,14 +6,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"sort"
 	"strings"
 
 	"newton/internal/store"
 )
 
 // Masque remplace un token d'abonnement dans un texte.
-const Masque = "[token masqué]"
+const Masque = store.Masque
 
 // Recorder écrit les événements dans la base. Un échec d'écriture est signalé une fois sur le logger d'origine,
 // qui ne recopie rien dans le journal : pas de boucle.
@@ -44,19 +43,7 @@ func (r *Recorder) ServerError(msg string) {
 }
 
 // Mask remplace la valeur exacte de chaque token non vide, les plus longs d'abord.
-func Mask(text string, tokens []string) string {
-	sorted := make([]string, 0, len(tokens))
-	for _, t := range tokens {
-		if t != "" {
-			sorted = append(sorted, t)
-		}
-	}
-	sort.Slice(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
-	for _, t := range sorted {
-		text = strings.ReplaceAll(text, t, Masque)
-	}
-	return text
-}
+func Mask(text string, tokens []string) string { return store.MaskTokens(text, tokens) }
 
 type handler struct {
 	next slog.Handler

@@ -92,5 +92,12 @@ func (s *server) dayNumber(now time.Time) int64 { return civil(now).Unix() / 864
 // des commandes (entrée, passage, fin), qui ne passent pas par la base.
 func (s *server) changes() (int64, error) {
 	n, err := s.d.Store.Changes()
-	return n + s.dayNumber(time.Now()) + s.d.Engine.Sched().Version, err
+	n += s.dayNumber(time.Now()) + s.d.Engine.Sched().Version
+	if s.d.Updates != nil {
+		n += s.d.Updates.Revision()
+	}
+	if s.controlling() {
+		n++ // la fin du contrôle change les pages sans rien écrire
+	}
+	return n, err
 }

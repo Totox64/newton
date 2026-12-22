@@ -52,6 +52,8 @@ type Deps struct {
 	// OpenCopy fabrique dans dir la copie isolée de l'instance et la sert sur addr, pour la passe ergonomie ;
 	// stop l'arrête. nil : la passe échoue.
 	OpenCopy func(dir, addr string) (stop func(), err error)
+	// Merged est appelé après la fusion d'un ticket du projet Newton : une nouvelle version est sur main.
+	Merged func()
 	// ChromeBin est l'exécutable de Chrome de la passe ergonomie ; "" : cherché sur le PATH.
 	ChromeBin string
 }
@@ -69,7 +71,8 @@ type Engine struct {
 	wake chan struct{}
 	wg   sync.WaitGroup // exécutions en cours
 
-	tick sync.Mutex // un seul passage d'ordonnancement à la fois
+	tick   sync.Mutex // un seul passage d'ordonnancement à la fois
+	frozen bool       // plus aucun lancement : Newton va redémarrer (sous tick)
 
 	mu    sync.Mutex
 	runs  map[int64]running // exécution ou travail d'intégration en cours, par ticket
@@ -252,6 +255,9 @@ func (e *Engine) Wait() { e.wg.Wait() }
 func (e *Engine) Tick(ctx context.Context) int {
 	e.tick.Lock()
 	defer e.tick.Unlock()
+	if e.frozen {
+		return 0
+	}
 	st := e.d.Store
 
 	tickets, err := st.ActiveTickets()

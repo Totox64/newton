@@ -6,7 +6,7 @@
 <title>{{.Title}} · Newton</title>
 <link rel="stylesheet" href="/static/newton.css">
 </head>
-<body data-version="{{.Version}}" data-path="{{.Path}}"{{if .UScreen}} data-ecran="{{.UScreen}}"{{end}}{{if .UPart}} data-partie="{{.UPart}}"{{end}}{{if .UProject}} data-projet="{{.UProject}}"{{end}}{{if .UTicket}} data-ticket="{{.UTicket}}"{{end}}>
+<body data-version="{{.Version}}" data-commit="{{.Commit}}"{{if .Updating}} data-maj{{end}} data-path="{{.Path}}"{{if .UScreen}} data-ecran="{{.UScreen}}"{{end}}{{if .UPart}} data-partie="{{.UPart}}"{{end}}{{if .UProject}} data-projet="{{.UProject}}"{{end}}{{if .UTicket}} data-ticket="{{.UTicket}}"{{end}}>
 {{if .Test}}<p class="test-banner" role="note">Instance de test — aucun vrai abonnement, aucun dépôt GitHub, {{if .TempData}}données effacées à l'arrêt.{{else}}données conservées dans le dossier donné.{{end}}</p>{{end}}
 {{if .Copy}}<p class="test-banner" role="note">Copie isolée pour l'audit — rien ici ne touche l'instance en service.</p>{{end}}
 <header class="bar">
@@ -21,6 +21,7 @@
   <a class="sub {{.Sub.Class}}" href="/reglages" title="{{.Sub.Title}}"><span class="dot" aria-hidden="true"></span>{{.Sub.Label}}</a>
   <a class="gear{{if eq .Active "reglages"}} on{{end}}" href="/reglages" title="Réglages" aria-label="Réglages">⚙</a>
 </header>
+<div id="maj-bandeau">{{if .Control}}<p class="maint" role="status">Contrôle en cours : actions suspendues.</p>{{end}}</div>
 <main{{if .Keep}} data-keep{{end}}>
 {{if .Error}}<p class="msg error" role="alert">{{.Error}}</p>{{end}}
 {{template "content" .}}

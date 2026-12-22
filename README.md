@@ -337,7 +337,7 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | Kanban d'un projet | Une colonne par étape (dont « Propositions » sur le projet Newton), une carte par ticket avec son état. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. Sur le projet Newton, on y lance un audit et on y lit son état. La marque « sans CI » y apparaît si le projet n'a pas de CI. |
 | Fiche d'un ticket | Les six parties en onglets, ouverte sur l'étape en cours. L'interrupteur « Autonome », le journal, et le menu « ⋯ » (pause, passer en premier, annuler). |
 | Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
-| Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), l'état du Docker réservé, la version en service. |
+| Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), l'état du Docker réservé, la version en service et la mise à jour. |
 
 Les pages se mettent à jour seules, environ toutes les 2 secondes, sans jamais écraser un texte en cours de saisie.
 Les parties écrites par les agents sont du Markdown : Newton l'affiche sans exécuter de HTML ni charger d'image extérieure.
@@ -355,15 +355,75 @@ Tout est dans le dossier de données, lisible par toi seul :
 | `pieces/<ticket>/` | Maquettes et captures d'écran du ticket |
 | `agent-settings.json` | Règles d'accès passées aux agents |
 | `docker-config/` | Configuration Docker vide donnée aux agents |
+| `maj/` | Mise à jour de Newton : voir plus bas |
 
 Newton écrit son journal (erreurs du moteur, échecs de `gh` ou de git) sur la sortie d'erreur.
 
 ## Mise à jour
 
-`make build` inscrit dans l'exécutable son commit et le dossier du dépôt. Toutes les 15 minutes, Newton compare avec
-`main` du dépôt distant (`git ls-remote`, sans rien modifier). Si `main` contient des commits absents de l'exécutable,
-la barre affiche « ⬆ nouvelle version », et les réglages donnent la commande : `git pull && make build`, puis
-redémarrer Newton.
+Toutes les 15 minutes, et juste après avoir fusionné un ticket du projet Newton, Newton compare sa version avec
+`main` du dépôt distant. Si `main` est en avance, la barre affiche « ⬆ nouvelle version ».
+
+Lancé à la main (`newton serve`, `make essai`), Newton ne fait que le signaler : `git pull && make build`, puis
+redémarrer. Pour qu'il se mette à jour seul, il faut le faire lancer par son lanceur.
+
+### Installer le lanceur, une seule fois
+
+Trois gestes, avec Newton lancé par un service systemd utilisateur (ici `newton.service`) :
+
+1. Construire puis installer, service arrêté ou non :
+
+   ```bash
+   make build
+   ./bin/newton installer                 # --data et --addr si le service ne prend pas les défauts
+   ```
+
+2. Dans le service (`systemctl --user edit --full newton`), remplacer la ligne `ExecStart` par celle que la commande
+   affiche, de la forme :
+
+   ```ini
+   ExecStart=/home/moi/.local/share/newton/maj/newton lanceur --data /home/moi/.local/share/newton --addr 127.0.0.1:7777
+   ```
+
+3. Recharger et redémarrer :
+
+   ```bash
+   systemctl --user daemon-reload
+   systemctl --user restart newton
+   ```
+
+Le service doit trouver `git`, `go` et `make` : le `PATH` d'un service utilisateur ne contient souvent pas celui de
+Go (`Environment=PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin`, avec aussi les dossiers de `claude` et `gh`).
+Sinon les réglages affichent « reportée » avec l'outil introuvable. Garder `Restart=on-failure`.
+
+L'interrupteur « Mise à jour automatique » des réglages est coupé au départ : lancer la première mise à jour par le
+bouton, la surveiller, puis l'activer.
+
+### Ce que fait une mise à jour
+
+Elle attend un moment calme (aucun agent, aucune commande en attente, aucune intégration), sans rien interrompre.
+Newton construit `main` dans `<données>/maj/source` et s'arrête ; le lanceur sauvegarde la base, démarre la nouvelle
+version et la contrôle (2 minutes au plus). Si elle ne démarre pas ou échoue au contrôle, il restaure la base et
+relance l'ancienne. Un échec crée un ticket de bug dans le projet Newton, et la version n'est plus retentée seule.
+Le dépôt où tu développes n'est que lu.
+
+| Chemin, sous `<données>/maj/` | Contenu |
+|---|---|
+| `newton` | Lien vers la version en service : la cible de `ExecStart` |
+| `versions/<commit>/` | Exécutables installés (5 gardés) |
+| `sauvegardes/` | Bases sauvegardées, tokens compris (5 gardées) |
+| `source/` | Clone où Newton construit |
+| `etat.json` | Bascule en cours et dernier résultat |
+
+### Mettre à jour le lanceur, et limites
+
+- Le lanceur reste celui de la version présente au dernier démarrage du service : `systemctl --user restart newton`
+  après une mise à jour le remplace.
+- Après la confirmation, pas de retour arrière : une version qui plante plus tard est redémarrée telle quelle.
+- Seule la base est sauvegardée et restaurée.
+- Pour revenir à la main : arrêter le service, `make build` de la version voulue puis `./bin/newton installer`. Une
+  base migrée par une version plus récente est refusée : remettre d'abord une copie de `maj/sauvegardes/` à la place
+  de `newton.db`, en supprimant `newton.db-wal` et `newton.db-shm`.
 
 ## Développement
 
