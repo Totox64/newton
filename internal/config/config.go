@@ -18,6 +18,7 @@ type Config struct {
 	ClaudeBin  string // exécutable du CLI Claude
 	GhBin      string // exécutable du CLI GitHub
 	DockerSock string // socket du Docker réservé aux agents
+	ChromeBin  string // exécutable de Chrome de l'Auditeur ; vide : cherché sur le PATH
 
 	Test     bool // instance de test : faux CLI, abonnement d'essai, dépôts locaux seulement
 	TempData bool // instance de test sans dossier donné : dossier temporaire supprimé à l'arrêt
@@ -39,6 +40,7 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 		ClaudeBin:  getenv("NEWTON_CLAUDE_BIN"),
 		GhBin:      getenv("NEWTON_GH_BIN"),
 		DockerSock: getenv("NEWTON_DOCKER_SOCK"),
+		ChromeBin:  getenv("NEWTON_CHROME_BIN"),
 	}
 	fs := flag.NewFlagSet("newton serve", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)

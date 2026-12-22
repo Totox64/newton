@@ -99,6 +99,9 @@ const Schema = `{"type":"object","properties":{"status":{"type":"string","enum":
 // AuditSchema est le schéma du résultat de l'Auditeur : des propositions de tickets à la place d'une partie de fiche.
 const AuditSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"proposals":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["feature","bug"]},"title":{"type":"string"},"description":{"type":"string"}},"required":["type","title","description"]}}},"required":["status","proposals"]}`
 
+// AuditErgonomieSchema est celui de la passe ergonomie : chaque proposition porte en plus le nom de sa capture.
+const AuditErgonomieSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"proposals":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["feature","bug"]},"title":{"type":"string"},"description":{"type":"string"},"capture":{"type":"string"}},"required":["type","title","description","capture"]}}},"required":["status","proposals"]}`
+
 // Names liste les agents du workflow, dans l'ordre où ils interviennent.
 func Names() []string {
 	return []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"}

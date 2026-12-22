@@ -40,6 +40,7 @@
     {{if eq .Kind "proposition"}}
     {{template "origine" .Ticket.Origin}}
     {{if .Ticket.Description}}<div class="prose">{{markdown .Ticket.Description}}</div>{{else}}<p class="muted">Aucune description.</p>{{end}}
+    {{template "proof" .Ticket}}
     {{end}}
     {{end}}
     {{if .Body}}<div class="prose">{{markdown .Body}}</div>{{end}}

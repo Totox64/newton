@@ -82,7 +82,7 @@ func TestSixAgents(t *testing.T) {
 		"architecte":  {"architecture", []string{"Read", "Glob", "Grep", "Bash"}, []string{"la plus simple", "Étapes", "Fichiers"}},
 		"developpeur": {"developpement", []string{"Read", "Glob", "Grep", "Bash", "Write", "Edit"}, []string{"TDD", "Un commit par étape", "test qui le reproduit", "lint"}},
 		"relecteur":   {"revue", []string{"Read", "Glob", "Grep", "Bash"}, []string{"bloquante", "verdict", "testent vraiment"}},
-		"testeur":     {"recette", []string{"Read", "Glob", "Grep", "Bash", "Write"}, []string{"Playwright", "capture", "Ne corrige jamais", "verdict"}},
+		"testeur":     {"recette", []string{"Read", "Glob", "Grep", "Bash", "Write"}, []string{"google-chrome --headless=new --screenshot=", "capture", "Ne corrige jamais", "verdict"}},
 	}
 	if !slices.Equal(agents.Names(), []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"}) {
 		t.Fatal(agents.Names())
@@ -201,5 +201,53 @@ func TestAuditSchema(t *testing.T) {
 	}
 	if !slices.Equal(s.Required, []string{"status", "proposals"}) {
 		t.Fatal(s.Required)
+	}
+}
+
+func TestTesteurNeedsNoPlaywright(t *testing.T) {
+	d, err := agents.Get("testeur")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"npx", "Playwright", "playwright"} {
+		if strings.Contains(d.Prompt, gone) {
+			t.Errorf("%q encore cité", gone)
+		}
+	}
+	for _, want := range []string{"--window-size=", "critere-3.png", "dossier des pièces"} {
+		if !strings.Contains(d.Prompt, want) {
+			t.Errorf("%q absent", want)
+		}
+	}
+}
+
+func TestAuditeurErgonomie(t *testing.T) {
+	d, err := agents.Get("auditeur")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"ergonomie", "newton navigateur --aide", "`capture`", "exactement une capture", "action principale", "trop de clics",
+		"libellé obscur", "écran surchargé", "accessibilité", "aucune autre adresse", "bandeau", "Texte retiré de la copie", "sans token"} {
+		if !strings.Contains(d.Prompt, want) {
+			t.Errorf("%q absent des consignes", want)
+		}
+	}
+}
+
+func TestAuditErgonomieSchema(t *testing.T) {
+	var s struct {
+		Properties struct {
+			Proposals struct {
+				Items struct {
+					Required []string `json:"required"`
+				} `json:"items"`
+			} `json:"proposals"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(agents.AuditErgonomieSchema), &s); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(s.Properties.Proposals.Items.Required, "capture") || strings.Contains(agents.AuditSchema, "capture") {
+		t.Fatal(s.Properties.Proposals.Items.Required)
 	}
 }

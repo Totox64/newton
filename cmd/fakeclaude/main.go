@@ -8,7 +8,8 @@
 //	FAKECLAUDE_SCRIPT_DIR  dossier de scripts par agent : <NEWTON_AGENT>.<n>.jsonl pour le n-ième appel
 //	                       de cet agent s'il existe, sinon <NEWTON_AGENT>.jsonl ; <agent>.<n>.sh ou <agent>.sh,
 //	                       s'il existe, est lancé par sh dans le dossier courant avant d'écrire la sortie
-//	                       Avec NEWTON_PASSE (passe d'audit), <agent>.<passe>.jsonl passe avant <agent>.jsonl.
+//	                       Avec NEWTON_PASSE (passe d'audit), <agent>.<passe>.jsonl passe avant <agent>.jsonl,
+//	                       et <agent>.<passe>.sh avant <agent>.sh.
 //	                       Deux témoins de l'Auditeur, valables tant que le fichier existe :
 //	                       audit-vide   la passe ne propose rien
 //	                       audit-echec  la passe échoue : toutes les passes, ou la seule écrite dans le fichier
@@ -53,7 +54,7 @@ func main() {
 
 	cwd, _ := os.Getwd()
 	env := map[string]string{}
-	for _, k := range []string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "NEWTON_AGENT", "NEWTON_TICKET", "NEWTON_PASSE"} {
+	for _, k := range []string{"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "NEWTON_AGENT", "NEWTON_TICKET", "NEWTON_PASSE", "NEWTON_COPIE"} {
 		if v, ok := os.LookupEnv(k); ok {
 			env[k] = v
 		}
@@ -181,7 +182,11 @@ func shellPath(agent string, call int) string {
 	if dir == "" || agent == "" {
 		return ""
 	}
-	for _, name := range []string{fmt.Sprintf("%s.%d.sh", agent, call), agent + ".sh"} {
+	names := []string{fmt.Sprintf("%s.%d.sh", agent, call)}
+	if pass := os.Getenv("NEWTON_PASSE"); pass != "" {
+		names = append(names, agent+"."+pass+".sh")
+	}
+	for _, name := range append(names, agent+".sh") {
 		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 			return filepath.Join(dir, name)
 		}

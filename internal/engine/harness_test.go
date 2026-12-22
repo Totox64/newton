@@ -148,6 +148,7 @@ type bench struct {
 	quota  *quota.Manager // nil : sans plafond
 	mu     sync.Mutex
 	now    time.Time
+	copies copies // copies isolées ouvertes par la passe ergonomie
 }
 
 func (b *bench) clock() time.Time {
@@ -185,7 +186,9 @@ func newBench(t *testing.T) *bench {
 // deps rend les dépendances du moteur du banc : en construire un second simule un redémarrage de Newton.
 func (b *bench) deps() engine.Deps {
 	return engine.Deps{Store: b.s, DataDir: b.data, RunDir: b.runDir, ClaudeBin: "claude", Run: b.f.run, Now: b.clock, Quota: b.quota,
-		Forge: func(string) forge.Forge { return b.ff }}
+		Forge: func(string) forge.Forge { return b.ff },
+		// Le binaire de test tient lieu de Chrome : la passe vérifie seulement qu'un exécutable est là.
+		ChromeBin: os.Args[0], OpenCopy: b.copies.open}
 }
 
 func (b *bench) ticket(t *testing.T, kind, title string) store.Ticket {

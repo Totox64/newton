@@ -13,10 +13,11 @@ const (
 	PassFiabilite = "fiabilite"
 	PassUsage     = "usage"
 	PassTokens    = "tokens"
+	PassErgonomie = "ergonomie"
 )
 
 // AuditPasses liste les passes dans l'ordre.
-var AuditPasses = []string{PassFiabilite, PassUsage, PassTokens}
+var AuditPasses = []string{PassFiabilite, PassUsage, PassTokens, PassErgonomie}
 
 // PassName rend le nom affiché d'une passe.
 func PassName(pass string) string {
@@ -51,7 +52,12 @@ func (a Audit) Open() bool {
 }
 
 // NewProposal est une proposition à créer à la fin d'une passe.
-type NewProposal struct{ Kind, Title, Description string }
+type NewProposal struct {
+	Kind, Title, Description string
+	// Attach, s'il est là, range la capture de la proposition créée sous son numéro. Il est appelé dans la
+	// transaction : son erreur annule toute la passe.
+	Attach func(ticketID int64) error
+}
 
 // AuditRun dit de quel audit et de quelle passe vient une exécution.
 type AuditRun struct {
@@ -133,8 +139,18 @@ func (s *Store) FinishPass(id int64, proposals []NewProposal, discarded int, cap
 		}
 		origin := Origin{Audit: strconv.FormatInt(a.ID, 10), Pass: PassName(a.Pass)}
 		for _, p := range proposals {
-			if _, err := insertProposal(tx, a.ProjectID, p.Kind, p.Title, p.Description, origin); err != nil {
+			ticket, err := insertProposal(tx, a.ProjectID, p.Kind, p.Title, p.Description, origin)
+			if err != nil {
 				return err
+			}
+			if p.Attach == nil {
+				continue
+			}
+			if _, err := tx.Exec(`UPDATE proposals SET capture = ? WHERE ticket_id = ?`, CaptureName, ticket); err != nil {
+				return err
+			}
+			if err := p.Attach(ticket); err != nil {
+				return fmt.Errorf("capture de la proposition « %s » : %w", p.Title, err)
 			}
 		}
 		state, pass, ended := AuditDone, a.Pass, at.UnixNano()

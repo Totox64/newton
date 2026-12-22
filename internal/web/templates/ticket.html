@@ -57,6 +57,7 @@
   <details id="demande-{{.Ticket.ID}}" class="request"{{if not .Part}} open{{end}}>
     <summary>Demande d'origine</summary>
     {{if .Ticket.Description}}<div class="prose">{{markdown .Ticket.Description}}</div>{{else}}<p class="muted">Aucune description.</p>{{end}}
+    {{template "proof" .Ticket}}
     {{if .UserFiles}}<div class="pj"><b>Pièces jointes par l'utilisateur</b><br>{{range .UserFiles}}<a href="/tickets/{{$.Ticket.ID}}/jointes/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece">{{.}}</a>{{end}}</div>{{end}}
   </details>
 

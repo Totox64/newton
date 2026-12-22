@@ -39,6 +39,7 @@ func agentSettings(dataDir, home string) ([]byte, error) {
 	paths := []string{
 		filepath.Join(dataDir, "agent-settings.json"), filepath.Join(dataDir, "newton.db"), filepath.Join(dataDir, "newton.db-wal"), filepath.Join(dataDir, "newton.db-shm"),
 		filepath.Join(dataDir, "subs") + "/**", filepath.Join(dataDir, "docker-config") + "/**",
+		filepath.Join(dataDir, "audit", "donnees") + "/**", // copie parcourue par l'Auditeur : par le navigateur seul
 		filepath.Join(home, ".config", "newton-essai") + "/**",
 	}
 	if real := filepath.Join(home, ".local", "share", "newton"); filepath.Clean(dataDir) != real {

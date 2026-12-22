@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -81,6 +82,10 @@ func BuildPrompt(b Brief) string {
 		for _, n := range b.UserPieces {
 			fmt.Fprintf(&s, "- %s\n", n)
 		}
+	}
+	if t.Capture != "" {
+		fmt.Fprintf(&s, "\n# Capture jointe à la demande\n\nCapture d'écran du défaut constaté par l'Auditeur ; lis-la : %s\n",
+			filepath.Join(b.PiecesDir, store.CaptureSub, store.CaptureName))
 	}
 	if len(b.QA) > 0 {
 		s.WriteString("\n# Questions déjà posées à l'utilisateur, avec ses réponses\n\n")

@@ -277,6 +277,17 @@ func (s *server) userPiece(w http.ResponseWriter, r *http.Request) {
 	servePiece(w, r, s.userPiecesDir(t.ID))
 }
 
+// capture sert la capture jointe à la proposition d'où vient le ticket. La base fait foi : un fichier laissé par un
+// arrêt brutal n'est pas servi.
+func (s *server) capture(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.loadTicket(r)
+	if !ok || t.Capture == "" || r.PathValue("fichier") != t.Capture {
+		http.NotFound(w, r)
+		return
+	}
+	servePiece(w, r, filepath.Join(s.d.Engine.PiecesDir(t.ID), store.CaptureSub))
+}
+
 // servePiece sert un fichier de dir dans un bac à sable, sans pouvoir exécuter de script ni agir sur Newton.
 func servePiece(w http.ResponseWriter, r *http.Request, dir string) {
 	name := r.PathValue("fichier")

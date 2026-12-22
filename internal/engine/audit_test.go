@@ -207,7 +207,7 @@ func (b *bench) step(ctx context.Context) int {
 	return n
 }
 
-func TestAuditRunsThreePassesInOrder(t *testing.T) {
+func TestAuditRunsFourPassesInOrder(t *testing.T) {
 	b := auditBench(t)
 	b.f.set("auditeur", audited())
 	before := b.refs(t)
@@ -221,7 +221,7 @@ func TestAuditRunsThreePassesInOrder(t *testing.T) {
 	b.e.Wait()
 	b.drain()
 	c := b.f.callsOf("auditeur")
-	if got := passes(c); got != "fiabilite,usage,tokens" || b.f.peak != 1 {
+	if got := passes(c); got != "fiabilite,usage,tokens,ergonomie" || b.f.peak != 1 {
 		t.Fatal(got, b.f.peak)
 	}
 	a := b.lastAudit(t)
@@ -301,7 +301,7 @@ func TestAuditQuotaIsNotAFailure(t *testing.T) {
 	}
 	b.advance(11 * time.Minute)
 	b.drain()
-	if got := passes(b.f.callsOf("auditeur")); got != "fiabilite,fiabilite,usage,tokens" || b.lastAudit(t).State != store.AuditDone {
+	if got := passes(b.f.callsOf("auditeur")); got != "fiabilite,fiabilite,usage,tokens,ergonomie" || b.lastAudit(t).State != store.AuditDone {
 		t.Fatal(got)
 	}
 }
@@ -332,7 +332,7 @@ func TestAuditSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.drain()
-	if got := passes(b.f.callsOf("auditeur")); got != "fiabilite,fiabilite,usage,tokens" {
+	if got := passes(b.f.callsOf("auditeur")); got != "fiabilite,fiabilite,usage,tokens,ergonomie" {
 		t.Fatal(got)
 	}
 }

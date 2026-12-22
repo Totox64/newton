@@ -8,6 +8,7 @@
 </head>
 <body data-version="{{.Version}}" data-path="{{.Path}}"{{if .UScreen}} data-ecran="{{.UScreen}}"{{end}}{{if .UPart}} data-partie="{{.UPart}}"{{end}}{{if .UProject}} data-projet="{{.UProject}}"{{end}}{{if .UTicket}} data-ticket="{{.UTicket}}"{{end}}>
 {{if .Test}}<p class="test-banner" role="note">Instance de test — aucun vrai abonnement, aucun dépôt GitHub, {{if .TempData}}données effacées à l'arrêt.{{else}}données conservées dans le dossier donné.{{end}}</p>{{end}}
+{{if .Copy}}<p class="test-banner" role="note">Copie isolée pour l'audit — rien ici ne touche l'instance en service.</p>{{end}}
 <header class="bar">
   <a class="brand" href="/">Newton</a>
   <nav aria-label="Navigation principale">

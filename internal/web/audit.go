@@ -17,7 +17,7 @@ import (
 // passChip est une passe affichée en pastille.
 type passChip struct{ Name, Class, State string }
 
-// passChips rend les trois passes d'un audit : faites, courante, à venir ou non lancées.
+// passChips rend les passes d'un audit : faites, courante, à venir ou non lancées.
 func passChips(a store.Audit) []passChip {
 	current := slices.Index(store.AuditPasses, a.Pass)
 	out := make([]passChip, len(store.AuditPasses))

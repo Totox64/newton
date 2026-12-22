@@ -17,11 +17,13 @@ import (
 	"time"
 
 	"newton/internal/config"
+	"newton/internal/copie"
 	"newton/internal/engine"
 	"newton/internal/forge"
 	"newton/internal/gitops"
 	"newton/internal/measure"
 	"newton/internal/mesures"
+	"newton/internal/navigateur"
 	"newton/internal/quota"
 	"newton/internal/runner"
 	"newton/internal/self"
@@ -61,6 +63,9 @@ func main() {
 				sock, rest = rest[0], rest[1:]
 			}
 			os.Exit(mesures.Client(sock, rest, os.Environ(), os.Stdout, os.Stderr))
+		case "navigateur":
+			// Le navigateur de l'Auditeur, sur la copie isolée de la passe ergonomie.
+			os.Exit(navigateur.Command(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, os.Getenv))
 		case "start-cmd":
 			if len(os.Args) >= 4 {
 				measure.StartCmd(os.Args[2], os.Args[3])
@@ -166,7 +171,9 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		// Newton démarre quand même, et les réglages le disent.
 		Quota: q,
 		// L'instance de test ne lance un audit qu'à la demande : sinon il partirait dès l'ajout du projet Newton.
-		NoAutoAudit: cfg.Test})
+		NoAutoAudit: cfg.Test,
+		ChromeBin:   cfg.ChromeBin,
+		OpenCopy:    func(dir, addr string) (func(), error) { return copie.Open(st, cfg.DataDir, dir, addr) }})
 	// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
 	// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
 	if err := eng.Recover(); err != nil {
