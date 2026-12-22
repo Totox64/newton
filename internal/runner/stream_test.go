@@ -121,3 +121,22 @@ func TestParseQuotaExhausted(t *testing.T) {
 		t.Fatal("réponse réussie prise pour un quota atteint")
 	}
 }
+
+// Une commande d'arrière-plan qui se termine après un premier résultat ouvre un second tour : les tokens de chaque
+// tour s'additionnent, le dernier résultat fait foi pour le reste, et le coût, déjà cumulé par le CLI, n'est pas additionné.
+func TestParseSeveralResults(t *testing.T) {
+	r, err := parse(t, "two-results.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Usage != (runner.Usage{Input: 44, Output: 10999, CacheRead: 1072536, CacheCreation: 63130}) {
+		t.Fatalf("%+v", r.Usage)
+	}
+	if r.CostUSD != 0.4698516 || r.Text != "second tour" || r.IsError {
+		t.Fatalf("%+v", r)
+	}
+	var s struct{ Question string }
+	if json.Unmarshal(r.Structured, &s) != nil || s.Question != "second" {
+		t.Fatalf("%s", r.Structured)
+	}
+}
