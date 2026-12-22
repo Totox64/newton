@@ -124,10 +124,31 @@ func main() {
 		// avant son arrêt propre. Les processus lancés retrouvent le comportement par défaut.
 		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	}
-	if err := runSupervised(ctx, cfg, ready, sup); err != nil {
+	err = runSupervised(ctx, cfg, ready, sup)
+	switch {
+	case errors.Is(err, errUpdate):
+		stop()
+		os.Exit(update.ExitUpdate)
+	case err != nil:
 		fmt.Fprintln(os.Stderr, "newton :", err)
 		os.Exit(1)
 	}
+}
+
+// errUpdate : Newton s'arrête pour que le lanceur mette la nouvelle version en service.
+var errUpdate = errors.New("redémarrage pour mise à jour")
+
+// unavailable dit pourquoi Newton ne fait que signaler les nouvelles versions, "" s'il peut se mettre à jour.
+func unavailable(cfg config.Config, sup *supervision) string {
+	switch {
+	case cfg.Test:
+		return "Instance de test."
+	case cfg.Commit == "" || cfg.SourceDir == "":
+		return "Construit sans « make build » : voir le README."
+	case sup == nil:
+		return "Démarré sans le lanceur : voir le README."
+	}
+	return ""
 }
 
 // run démarre Newton, envoie l'adresse d'écoute réelle sur ready, puis sert jusqu'à l'annulation de ctx.
@@ -136,10 +157,17 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 }
 
 // runSupervised est run sous un lanceur quand sup n'est pas nil.
-func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, sup *supervision) error {
+func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, sup *supervision) (err error) {
 	defer close(ready)
 	ctx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
+	// Enregistré avant tout le reste : joué quand la base est fermée, les agents arrêtés et le verrou rendu.
+	var restart atomic.Bool
+	defer func() {
+		if err == nil && restart.Load() {
+			err = errUpdate
+		}
+	}()
 	var controlling atomic.Bool
 	var confirmed chan struct{} // nil hors du contrôle : sa branche du select ne s'ouvre jamais
 	if sup != nil {
@@ -209,6 +237,12 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 		}
 	}
 
+	pilot := &update.Pilot{Store: st, Dir: update.DirOf(cfg.DataDir), Commit: cfg.Commit, Unavailable: unavailable(cfg, sup),
+		Check:   update.Checker{SourceDir: cfg.SourceDir, Commit: cfg.Commit}.Check,
+		Build:   update.Builder{Dir: update.DirOf(cfg.DataDir), SourceDir: cfg.SourceDir}.Build,
+		Restart: func() { restart.Store(true); cancelRun() },
+	}
+
 	// Le groupe est créé par Recover : toute sortie en erreur d'ici là doit le retirer (Stop est idempotent).
 	q := quota.Detect(cfg.DataDir)
 	defer q.Stop()
@@ -221,6 +255,7 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 			return forge.For(remoteURL, cfg.GhBin)
 		},
 		DockerSock: cfg.DockerSock,
+		Merged:     pilot.Notify,
 		// Sans systemd utilisateur ou sans contrôleurs délégués, le gestionnaire est « sans plafond » :
 		// Newton démarre quand même, et les réglages le disent.
 		Quota: q,
@@ -228,6 +263,7 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 		NoAutoAudit: cfg.Test,
 		ChromeBin:   cfg.ChromeBin,
 		OpenCopy:    func(dir, addr string) (func(), error) { return copie.Open(st, cfg.DataDir, dir, addr) }})
+	pilot.Engine = eng
 	// La boucle du moteur fait avancer les tickets. À l'arrêt, les agents en cours sont arrêtés
 	// et la base n'est fermée qu'après leur dernier enregistrement.
 	engineCtx, stopEngine := context.WithCancel(context.Background())
@@ -239,7 +275,12 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 			<-engineDone
 		}
 	}()
-	var notice update.Notice
+	pilotDone := make(chan struct{})
+	close(pilotDone)
+	defer func() {
+		cancelRun()
+		<-pilotDone
+	}()
 	// startWork lance tout ce qui agit. En contrôle, il attend la confirmation.
 	startWork := func() error {
 		// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
@@ -252,7 +293,13 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 			eng.Run(engineCtx)
 			close(engineDone)
 		}()
-		go watchUpdates(engineCtx, update.Checker{SourceDir: cfg.SourceDir, Commit: cfg.Commit}, &notice)
+		// Le résultat d'une mise à jour laissé par le lanceur, puis la veille de main.
+		pilot.Record()
+		pilotDone = make(chan struct{})
+		go func(done chan struct{}) {
+			defer close(done)
+			pilot.Run(ctx)
+		}(pilotDone)
 		return nil
 	}
 	if confirmed == nil {
@@ -267,7 +314,7 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 	}
 	srv := &http.Server{
 		Handler: web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, Mirror: gitops.Mirror, DockerSock: cfg.DockerSock,
-			Test: cfg.Test, TempData: cfg.TempData, Control: controlling.Load, Version: cfg.Commit, Update: notice.Get, Usage: usageRec, IsNewton: isNewton}),
+			Test: cfg.Test, TempData: cfg.TempData, Control: controlling.Load, Version: cfg.Commit, Update: pilot.Newer, Usage: usageRec, IsNewton: isNewton}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -387,26 +434,4 @@ func prepareTest(cfg config.Config, st *store.Store) error {
 		fmt.Fprintf(os.Stderr, "Instance de test : données dans %s, faux CLI %s\n", cfg.DataDir, cfg.ClaudeBin)
 	}
 	return err
-}
-
-// watchUpdates regarde main au démarrage puis toutes les 15 minutes. Une erreur (pas de réseau) est journalisée
-// et laisse l'avis tel quel.
-func watchUpdates(ctx context.Context, c update.Checker, n *update.Notice) {
-	if c.Commit == "" || c.SourceDir == "" {
-		return
-	}
-	for {
-		if newer, err := c.Check(ctx); err != nil {
-			if ctx.Err() == nil {
-				fmt.Fprintln(os.Stderr, "newton : vérification de la version :", err)
-			}
-		} else {
-			n.Set(newer)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(update.Interval):
-		}
-	}
 }
