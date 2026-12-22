@@ -267,6 +267,7 @@ func TestSingleProjectFillsAgentLimit(t *testing.T) {
 		t.Fatal("sixième agent lancé")
 	}
 	release()
+	b.e.Wait()
 	b.drain()
 	if b.f.peak > 5 {
 		t.Fatal("agents simultanés :", b.f.peak)
