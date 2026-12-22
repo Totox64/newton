@@ -31,11 +31,12 @@ func TestLiveUpdateInBrowser(t *testing.T) {
 		t.Skip("Chrome absent")
 	}
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
-	base := serve(t, config.Config{DataDir: t.TempDir(), Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
+	data := t.TempDir()
+	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/navigateur.mjs", base, remote(t), chrome).CombinedOutput()
+	out, err := exec.CommandContext(ctx, node, "testdata/navigateur.mjs", base, remote(t), chrome, data).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 77 {

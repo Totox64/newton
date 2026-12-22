@@ -204,6 +204,17 @@ try {
   check("cliquer sur une capture : une ligne ouvrir_piece", show(r.at(-1)).startsWith("ouvrir_piece/fiche/recette p1 t1"), show(r.at(-1)));
   for (const t of await (await fetch(devtools("/json/list"))).json()) if (t.type === "page" && t.url.includes("/pieces/")) await fetch(devtools("/json/close/" + t.id));
 
+  // La même capture ouverte depuis « À traiter », à la recette : comptée sur cet écran.
+  await post("/tickets/1/valider");
+  await state(1, '"step":"recette","state":"validation"');
+  before = rows().length;
+  await six.goto("/a-traiter?ticket=1");
+  await lines(before + 1);
+  await six.click(".shots a");
+  r = await lines(before + 2);
+  check("cliquer sur une capture dans « À traiter » : une ligne ouvrir_piece", show(r.at(-1)).startsWith("ouvrir_piece/a_traiter p1 t1"), show(r.at(-1)));
+  for (const t of await (await fetch(devtools("/json/list"))).json()) if (t.type === "page" && t.url.includes("/pieces/")) await fetch(devtools("/json/close/" + t.id));
+
   // Page laissée ouverte pendant que des tickets avancent : la mise à jour en direct ne laisse rien.
   await six.goto("/projets/1");
   await lines(rows().length);

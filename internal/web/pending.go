@@ -3,6 +3,7 @@ package web
 import (
 	"cmp"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,7 +18,7 @@ import (
 // chrome porte ce que toutes les pages affichent : le titre, une erreur éventuelle et la barre du haut.
 type chrome struct {
 	Title, Error string
-	Active       string // onglet actif : "a-traiter", "projets", "mesures", "reglages" ou rien
+	Active       string // onglet actif : "a-traiter", "projets", "mesures", "reglages", "projet" (le lien du projet) ou rien
 	Pending      int    // nombre de tickets qui attendent l'utilisateur
 	Version      int64  // compteur de changements de la base au moment du rendu
 	Path         string // adresse à relire pour mettre la page à jour
@@ -31,6 +32,9 @@ type chrome struct {
 	Commit       string     // commit en service : le script recharge la page quand il change
 	Updating     bool       // une mise à jour est en cours : une coupure est alors un redémarrage
 	Control      bool       // nouvelle version en contrôle : actions suspendues
+
+	// Projet du lien de la barre, nil sans lien. Pas « Project » : les données des pages ont déjà un champ de ce nom.
+	BarProject *store.Project
 
 	// Ce que la page dit d'elle-même aux données d'usage (attributs de <body>, voir usage.go).
 	UScreen, UPart    string // écran, et partie de la fiche affichée
@@ -172,10 +176,40 @@ func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, err
 	if err != nil {
 		return c, nil, err
 	}
+	last, ok, err := s.d.Store.LastProject()
+	if err != nil {
+		return c, nil, err
+	}
+	if ok {
+		c.BarProject = &last
+	}
 	c.Pending = len(items)
 	c.Sub = subscriptionView(subs, time.Now())
 	c.Alerts = expiryAlerts(subs, time.Now())
 	return c, items, nil
+}
+
+// projectFrame prépare la barre d'une page d'un projet (kanban, fiche, journal) : le lien désigne ce projet,
+// quel que soit le dernier consulté, et il est l'onglet actif.
+func (s *server) projectFrame(title string, p store.Project, errMsg string) (chrome, error) {
+	c, _, err := s.frame(title, "projet", errMsg)
+	c.BarProject = &p
+	return c, err
+}
+
+// consult note le projet de la page comme dernier consulté. Seule une navigation compte : la mise à jour en
+// direct relit la page toute seule, et curl ou un agent ne consultent rien. À appeler avant frame : l'écriture
+// entre alors dans la version de la page. Un échec va au journal et ne bloque pas la page.
+func (s *server) consult(r *http.Request, projectID int64) {
+	if r.Header.Get("Sec-Fetch-Mode") == "navigate" {
+		s.noteProject(projectID)
+	}
+}
+
+func (s *server) noteProject(projectID int64) {
+	if err := s.d.Store.SetLastProject(projectID); err != nil {
+		s.log.Warn("dernier projet consulté non enregistré", "projet", projectID, "erreur", err)
+	}
 }
 
 // waitView est la raison pour laquelle un projet ou un ticket n'a pas d'agent.

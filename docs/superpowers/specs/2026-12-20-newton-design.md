@@ -407,8 +407,7 @@ sa tranche, son poids remonte dès la fois suivante.
 3. La ligne est coupée sur `&&`, `||`, `;` et `|` hors guillemets (`2>&1` n'est
    pas coupé).
 4. Les segments non pesés sont retirés ; les autres sont recollés avec ` && `.
-   S'il ne reste rien, la commande ne crée aucune action (elle reste mesurée et
-   affichée sur la fiche du ticket).
+   S'il ne reste rien, la commande ne crée aucune action (elle reste mesurée).
 
 Le reste (arguments, variables en préfixe, redirections) est gardé : deux
 commandes qui diffèrent par un argument sont deux actions, mais elles peuvent
@@ -629,9 +628,11 @@ l'utilisateur. Son rattachement au plafond dur arrive avec l'étape 3.
 
 | Onglet | Contenu |
 |---|---|
-| À traiter | Tout ce qui bloque sur l'utilisateur, tous projets confondus : questions, specs à valider, recettes à valider, propositions de l'Auditeur (après les tickets plus avancés). Liste à gauche, détail et réponse à droite. |
+| À traiter | Tout ce qui bloque sur l'utilisateur, tous projets confondus : questions, specs à valider, recettes à valider, propositions de l'Auditeur (après les tickets plus avancés). Liste à gauche, détail et réponse à droite. Le détail montre tout ce que la décision engage : pour une spec, la spec, le design (s'il existe) avec ses maquettes et fichiers, et l'architecture ; pour une recette, le verdict du Testeur, le texte et les captures. |
 | Projets | Vue d'ensemble : une ligne par projet, le nombre de tickets à chaque étape, ce qui tourne en ce moment. Un clic sur une ligne ouvre le Kanban du projet. Dans le bloc « Machine », chaque commande tient sur une ligne coupée par « … », qu'un clic déplie. |
 | Mesures | Métriques et journaux (section 13). |
+
+Entre « À traiter » et « Projets », la barre porte en plus un lien au nom du dernier projet consulté (kanban, fiche ou journal), vers son Kanban ; sans consultation, il n'apparaît que s'il n'existe qu'un projet.
 
 **Accueil** : « À traiter » s'il y a quelque chose à traiter, sinon « Projets ».
 
