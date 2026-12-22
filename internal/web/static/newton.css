@@ -300,7 +300,7 @@ td.points { color: var(--warn); }
 .points .over-msg { margin: .6rem 0 0; }
 
 /* Onglet Mesures (ticket #18) */
-.fam{display:flex;gap:.15rem;margin:0 0 1rem;border-bottom:1px solid var(--line)}
+.fam{display:flex;flex-wrap:wrap;gap:.15rem;margin:0 0 1rem;border-bottom:1px solid var(--line)}
 .fam a{padding:.5rem .85rem;margin-bottom:-1px;border-bottom:2px solid transparent;color:var(--fg);white-space:nowrap}
 .fam a:hover{background:var(--sunk);text-decoration:none;border-radius:6px 6px 0 0}
 .fam a.on{border-bottom-color:var(--accent);color:var(--accent);font-weight:600}
