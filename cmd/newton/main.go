@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -93,7 +95,13 @@ func main() {
 		}
 	}()
 	cfg.Commit, cfg.SourceDir = commit, sourceDir
-	if err := run(ctx, cfg, ready); err != nil {
+	sup := supervisionFromEnv()
+	if sup != nil {
+		// Si le lanceur meurt, sa sortie se ferme : sans cet abonnement, le premier message écrit tuerait Newton
+		// avant son arrêt propre. Les processus lancés retrouvent le comportement par défaut.
+		signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	}
+	if err := runSupervised(ctx, cfg, ready, sup); err != nil {
 		fmt.Fprintln(os.Stderr, "newton :", err)
 		os.Exit(1)
 	}
@@ -101,7 +109,29 @@ func main() {
 
 // run démarre Newton, envoie l'adresse d'écoute réelle sur ready, puis sert jusqu'à l'annulation de ctx.
 func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
+	return runSupervised(ctx, cfg, ready, nil)
+}
+
+// runSupervised est run sous un lanceur quand sup n'est pas nil.
+func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, sup *supervision) error {
 	defer close(ready)
+	ctx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	var controlling atomic.Bool
+	var confirmed chan struct{} // nil hors du contrôle : sa branche du select ne s'ouvre jamais
+	if sup != nil {
+		controlling.Store(sup.control)
+		if sup.control {
+			confirmed = make(chan struct{})
+		}
+		ch := confirmed
+		confirm := sync.OnceFunc(func() {
+			if ch != nil {
+				close(ch)
+			}
+		})
+		go sup.watch(confirm, cancelRun)
+	}
 	cleanTestDirs(os.TempDir())
 	if cfg.TempData {
 		dir, err := os.MkdirTemp("", "newton-test-")
@@ -175,46 +205,66 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		NoAutoAudit: cfg.Test,
 		ChromeBin:   cfg.ChromeBin,
 		OpenCopy:    func(dir, addr string) (func(), error) { return copie.Open(st, cfg.DataDir, dir, addr) }})
-	// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
-	// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
-	if err := eng.Recover(); err != nil {
-		return fmt.Errorf("reprise au démarrage : %w", err)
+	// La boucle du moteur fait avancer les tickets. À l'arrêt, les agents en cours sont arrêtés
+	// et la base n'est fermée qu'après leur dernier enregistrement.
+	engineCtx, stopEngine := context.WithCancel(context.Background())
+	engineDone := make(chan struct{})
+	started := false
+	defer func() {
+		stopEngine()
+		if started {
+			<-engineDone
+		}
+	}()
+	var notice update.Notice
+	// startWork lance tout ce qui agit. En contrôle, il attend la confirmation.
+	startWork := func() error {
+		// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
+		// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
+		if err := eng.Recover(); err != nil {
+			return fmt.Errorf("reprise au démarrage : %w", err)
+		}
+		started = true
+		go func() {
+			eng.Run(engineCtx)
+			close(engineDone)
+		}()
+		go watchUpdates(engineCtx, update.Checker{SourceDir: cfg.SourceDir, Commit: cfg.Commit}, &notice)
+		return nil
+	}
+	if confirmed == nil {
+		if err := startWork(); err != nil {
+			return err
+		}
 	}
 
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("écoute sur %s : %w", cfg.Addr, err)
 	}
-	var notice update.Notice
 	srv := &http.Server{
 		Handler: web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, Mirror: gitops.Mirror, DockerSock: cfg.DockerSock,
-			Test: cfg.Test, TempData: cfg.TempData, Version: cfg.Commit, Update: notice.Get, Usage: usageRec, IsNewton: isNewton}),
+			Test: cfg.Test, TempData: cfg.TempData, Control: controlling.Load, Version: cfg.Commit, Update: notice.Get, Usage: usageRec, IsNewton: isNewton}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-
-	// La boucle du moteur fait avancer les tickets. À l'arrêt, les agents en cours sont arrêtés
-	// et la base n'est fermée qu'après leur dernier enregistrement.
-	engineCtx, stopEngine := context.WithCancel(context.Background())
-	engineDone := make(chan struct{})
-	go func() {
-		eng.Run(engineCtx)
-		close(engineDone)
-	}()
-	defer func() {
-		stopEngine()
-		<-engineDone
-	}()
-
-	go watchUpdates(engineCtx, update.Checker{SourceDir: cfg.SourceDir, Commit: cfg.Commit}, &notice)
 
 	ready <- ln.Addr().String()
 
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
-	select {
-	case err := <-served:
-		return err
-	case <-ctx.Done():
+	for waiting := true; waiting; {
+		select {
+		case err := <-served:
+			return err
+		case <-confirmed:
+			confirmed = nil
+			if err := startWork(); err != nil {
+				return err
+			}
+			controlling.Store(false)
+		case <-ctx.Done():
+			waiting = false
+		}
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
