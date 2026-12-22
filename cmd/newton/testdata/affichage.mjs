@@ -139,6 +139,9 @@ try {
       const one = short.filter(c => !c.text.includes("\n")), two = short.filter(c => c.text.includes("\n"));
       check(`${width} px : une commande d'une ligne est entière`, one.length > 0 && one.every(c => !c.cut && c.height < 30), JSON.stringify(one));
       check(`${width} px : une commande de deux lignes est coupée à une`, two.length > 0 && two.every(c => c.cut && c.height < 30), JSON.stringify(two));
+      // Une marge interne en bas d'un bloc coupé laisserait voir le haut de la ligne suivante.
+      const pads = await page.js("[...document.querySelectorAll('.points .cmdline code')].map(c => getComputedStyle(c).paddingBottom)");
+      check(`${width} px : rien de la ligne suivante ne dépasse sous une commande coupée`, pads.every(p => p === "0px"), [...new Set(pads)].join(" "));
       const clipped = await page.js(CLIPPED);
       check(`${width} px : la première ligne d'une commande de deux lignes n'est pas rognée`, clipped.length === 0, clipped.join(" "));
     }

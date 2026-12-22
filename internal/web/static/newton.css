@@ -322,7 +322,7 @@ td.points { color: var(--warn); }
 /* Commande du bloc « Machine » : une ligne coupée par « … », un clic la déplie. */
 .cmdline { display: block; width: 100%; padding: 0; font-weight: 400; text-align: left; color: inherit; background: none; border: 0; border-radius: 4px; }
 .cmdline:hover { filter: none; }
-.cmdline code { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; white-space: pre-wrap; word-break: break-all; }
+.cmdline code { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; padding-block: 0; overflow: hidden; white-space: pre-wrap; word-break: break-all; }
 .cmdline:hover code { outline: 1px solid var(--line); }
 .cmdline[aria-expanded=true] code { -webkit-line-clamp: none; }
 
