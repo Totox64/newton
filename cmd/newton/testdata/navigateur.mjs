@@ -238,6 +238,42 @@ try {
   check("en-tête : « Nouveau ticket » a la hauteur du choix de fusion", Math.abs(boxes[0].hauteur - boxes[1].hauteur) <= 1.5, boxes[0].hauteur + " / " + boxes[1].hauteur);
   rmSync(dir, { recursive: true, force: true });
 
+  // 6. Le lien du projet dans la barre : clic, mise à jour en direct, retour arrière.
+  const LIEN = "document.querySelector('header.bar .tab.project')";
+  const lien = () => page.js(`(a => a ? a.getAttribute('href') + (a.classList.contains('on') ? ' actif ' : ' ') + a.textContent.trim() : 'absent')(${LIEN})`);
+  const lire = (sql, ...args) => {
+    const db = new DatabaseSync(join(data, "newton.db"), { readOnly: true, timeout: 5000 });
+    try { return db.prepare(sql).get(...args); } finally { db.close(); }
+  };
+  const ouvertures = () => lire("SELECT count(*) AS n FROM usage_actions WHERE action = 'ouvrir_ecran' AND screen = 'kanban' AND project_id = 1").n;
+  const dernier = () => lire("SELECT project_id AS id FROM last_project")?.id;
+  await page.goto("/reglages");
+  const avantClic = ouvertures();
+  await page.js(`${LIEN}.click(); 1`);
+  await page.waitFor("kanban par la barre", "location.pathname === '/projets/1' && document.readyState === 'complete'", 8000).catch(() => {});
+  check("barre : un clic sur le lien ouvre le kanban du projet", (await page.js("location.pathname")) === "/projets/1" && (await lien()) === "/projets/1 actif boutique", await lien());
+  await until("ouverture comptée", () => ouvertures() > avantClic, 8000).catch(() => {});
+  check("barre : l'ouverture par le lien est comptée comme une ouverture du kanban", ouvertures() === avantClic + 1, avantClic + " puis " + ouvertures());
+
+  // Une autre fenêtre consulte un second projet : la page rechargée en place garde son projet, actif.
+  await post("/projets", { name: "atelier", remote_url: remote });
+  await new Promise((resolve, reject) => {
+    http.get(base + "/projets/2", { headers: { "Sec-Fetch-Mode": "navigate" } }, res => { res.resume(); res.on("end", resolve); }).on("error", reject);
+  });
+  await page.js(`window.__marque = 1; ${LIEN}.dataset.ancien = 1; 1`);
+  await post("/projets/1/tickets", { kind: "feature", title: "Ticket direct", description: "d" });
+  await page.waitFor("barre rechargée", `!!${LIEN} && !${LIEN}.dataset.ancien && document.querySelector('.board').innerText.includes('Ticket direct')`, 10000).catch(() => {});
+  check("barre : après la mise à jour en direct, même lien, toujours actif", (await lien()) === "/projets/1 actif boutique" && !(await page.js(`!!${LIEN}.dataset.ancien`)) && (await page.js("window.__marque")) === 1, await lien());
+  check("barre : la mise à jour en direct n'est pas une consultation", dernier() === 2, String(dernier()));
+
+  await page.goto("/projets/1");
+  await page.goto("/projets/2");
+  await page.js("history.back(); 1");
+  await page.waitFor("retour arrière", "location.pathname === '/projets/1' && document.readyState === 'complete'", 8000).catch(() => {});
+  await until("retour arrière noté", () => dernier() === 1, 8000).catch(() => {});
+  await page.goto("/reglages");
+  check("barre : après un retour arrière, le lien désigne le kanban réaffiché", (await lien()) === "/projets/1 boutique", await lien());
+
   // 7. La barre sur une fenêtre étroite, avec un nom de projet de 80 caractères sans espace.
   // Le formulaire s'arrête à 40 : le nom est allongé directement dans la base de l'essai.
   await post("/projets", { name: "long", remote_url: remote });
