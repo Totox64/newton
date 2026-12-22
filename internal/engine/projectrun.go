@@ -36,6 +36,9 @@ type projectSpec struct {
 	env    []string // variables propres à l'agent
 	// started est appelé une fois l'exécution enregistrée (nil : rien).
 	started func(store.Run) error
+	// prepare, s'il est là, complète l'exécution juste avant son lancement, avec sa plage de ports. stop est appelé
+	// après l'arrêt des processus de l'agent et avant que les ports soient rendus.
+	prepare func(portBase int, spec *runner.Spec) (stop func(), err error)
 	// check lit le résultat structuré ; son erreur fait échouer l'exécution.
 	check func(json.RawMessage) error
 }
@@ -123,6 +126,14 @@ func (e *Engine) projectRun(ctx context.Context, p store.Project, sub store.Subs
 	spec.Env = append(spec.Env, dockerEnv...)
 	spec.Wrap = e.d.Quota.WrapAgent(slice)
 	spec.Waited = func() time.Duration { return e.measure.waited(spec.Mark) }
+	if ps.prepare != nil {
+		stop, err := ps.prepare(portBase, &spec)
+		if err != nil {
+			e.finishQuota(slice)
+			return abort(err)
+		}
+		defer stop()
+	}
 	e.logErr("socket de mesure des commandes", e.ensureMeasure())
 	e.measure.register(spec.Mark, run.ID, slice, runInfo{Agent: ps.agent, ProjectID: p.ID, ProjectName: p.Name, Workdir: ps.dir})
 	res, runErr := e.d.Run(ctx, spec)

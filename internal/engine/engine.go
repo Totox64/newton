@@ -48,6 +48,11 @@ type Deps struct {
 	Self string
 	// NoAutoAudit coupe l'audit automatique (instance de test).
 	NoAutoAudit bool
+	// OpenCopy fabrique dans dir la copie isolée de l'instance et la sert sur addr, pour la passe ergonomie ;
+	// stop l'arrête. nil : la passe échoue.
+	OpenCopy func(dir, addr string) (stop func(), err error)
+	// ChromeBin est l'exécutable de Chrome de la passe ergonomie ; "" : cherché sur le PATH.
+	ChromeBin string
 }
 
 // tickInterval est le délai entre deux passages quand rien ne réveille la boucle :
@@ -452,6 +457,8 @@ func (e *Engine) Recover() error {
 	if _, err := runner.KillOrphans(filepath.Join(e.d.DataDir, "subs")); err != nil {
 		return err
 	}
+	// La copie d'une passe ergonomie coupée par un arrêt brutal.
+	e.logErr("suppression du dossier de l'audit", os.RemoveAll(e.auditRoot()))
 	// Le journal technique ne garde que EventRetention : purge une fois, au démarrage.
 	e.logErr("purge du journal technique", e.purgeEvents())
 	_, err := e.d.Store.InterruptRunning()

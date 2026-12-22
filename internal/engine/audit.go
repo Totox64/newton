@@ -299,7 +299,7 @@ func (e *Engine) auditPass(ctx context.Context, a store.Audit, p store.Project, 
 	if err != nil {
 		res = projectResult{status: projectFailed, msg: err.Error()}
 	} else {
-		res = e.projectRun(ctx, p, sub, projectSpec{
+		ps := projectSpec{
 			agent: "auditeur", dir: auditDir(e.d.DataDir, p.Name), prompt: prompt, schema: agents.AuditSchema,
 			env:     []string{"NEWTON_PASSE=" + a.Pass},
 			started: func(run store.Run) error { return st.AddAuditRun(a.ID, run.ID, a.Pass) },
@@ -307,7 +307,11 @@ func (e *Engine) auditPass(ctx context.Context, a store.Audit, p store.Project, 
 				found, err = parseAudit(raw)
 				return err
 			},
-		})
+		}
+		if a.Pass == store.PassErgonomie {
+			ps.prepare = e.prepareErgonomie
+		}
+		res = e.projectRun(ctx, p, sub, ps)
 	}
 	if res.status == projectDone {
 		err := e.applyAudit(a, found)
