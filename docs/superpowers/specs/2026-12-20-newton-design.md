@@ -629,7 +629,7 @@ l'utilisateur. Son rattachement au plafond dur arrive avec l'étape 3.
 | Onglet | Contenu |
 |---|---|
 | À traiter | Tout ce qui bloque sur l'utilisateur, tous projets confondus : questions, specs à valider, recettes à valider, propositions de l'Auditeur (après les tickets plus avancés). Liste à gauche, détail et réponse à droite. Le détail montre tout ce que la décision engage : pour une spec, la spec, le design (s'il existe) avec ses maquettes et fichiers, et l'architecture ; pour une recette, le verdict du Testeur, le texte et les captures. |
-| Projets | Vue d'ensemble : une ligne par projet, le nombre de tickets à chaque étape, ce qui tourne en ce moment. Un clic sur une ligne ouvre le Kanban du projet. |
+| Projets | Vue d'ensemble : une ligne par projet, le nombre de tickets à chaque étape, ce qui tourne en ce moment. Un clic sur une ligne ouvre le Kanban du projet. Dans le bloc « Machine », chaque commande tient sur une ligne coupée par « … », qu'un clic déplie. |
 | Mesures | Métriques et journaux (section 13). |
 
 Entre « À traiter » et « Projets », la barre porte en plus un lien au nom du dernier projet consulté (kanban, fiche ou journal), vers son Kanban ; sans consultation, il n'apparaît que s'il n'existe qu'un projet.
@@ -644,6 +644,9 @@ sont sur une page à part, accessible par une icône. **[choix de rédaction]**
 Une colonne par étape. Une carte montre le type (feature ou bug), le titre et un
 état court : agent en cours, attente de validation, question, pause pour quota
 avec l'heure de reprise, CI en cours.
+
+Le tableau prend toute la largeur de la fenêtre. Les colonnes sont égales et ne descendent pas sous 220 px : au-delà,
+le tableau défile horizontalement.
 
 La colonne « Terminé » ne montre que les 10 derniers tickets fusionnés, le plus
 récent en haut ; son compteur donne le nombre total de tickets terminés.
