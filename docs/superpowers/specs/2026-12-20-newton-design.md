@@ -247,7 +247,7 @@ la fusion. Newton fait un contrôle léger sur le diff du ticket :
 | Architecte | Opus | Choisit l'approche technique et découpe en étapes. | Architecture : approche, fichiers touchés, étapes | La solution la plus simple qui satisfait la spec. Suivre les habitudes du code. Étapes petites et testables une par une. |
 | Développeur | Sonnet | Code et teste dans le worktree. | Développement : résumé, commits, état des tests | TDD : le test échoue avant le code. Pour un bug, d'abord un test qui le reproduit. Un commit par étape. Rien hors de la spec. Tests et lint verts avant de rendre. |
 | Relecteur | Opus | Relit le diff par rapport à la spec et à l'architecture. | Revue : remarques classées bloquantes ou non | Juger selon la spec, pas selon ses goûts. Seules les remarques bloquantes renvoient au Développeur. Vérifier que les tests testent vraiment quelque chose. |
-| Testeur | Sonnet | Lance l'application et vérifie chaque critère d'acceptation. | Recette : un verdict et une preuve par critère | Captures d'écran avec Playwright et Chrome sans affichage, sauf si le ticket n'a rien de visible. Ne jamais corriger le code : il constate et renvoie. |
+| Testeur | Sonnet | Lance l'application et vérifie chaque critère d'acceptation. | Recette : un verdict et une preuve par critère | Captures d'écran avec le Chrome installé, sans affichage, sauf si le ticket n'a rien de visible. Ne jamais corriger le code : il constate et renvoie. |
 | Éclaireur | Haiku | À l'ajout d'un projet, détermine comment le démarrer et le tester. | Fiche de lancement du projet | Voir ci-dessous. |
 | Auditeur | Opus **[choix de rédaction]** | Audite Newton (ergonomie, fiabilité, usage, consommation de tokens) et propose des tickets. Projet Newton seulement. | Tickets dans « Propositions » | Voir section 14. |
 
@@ -702,9 +702,9 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
   page affichée à la suite d'une action (la page pose un drapeau à l'envoi du formulaire ;
   pour `/`, la redirection n'exécute aucun script et seul l'écran d'arrivée compte). Une
   page qui se déplace seule (ticket annulé ailleurs) ne compte pas non plus. Limite : un
-  navigateur piloté par un agent (Playwright) est vu comme un utilisateur ; les agents ne
-  pilotent aujourd'hui que l'instance de test, qui a sa propre base. Le cas de l'instance
-  réelle relève de la passe « usage » de l'Auditeur.
+  navigateur piloté par un agent est vu comme un utilisateur ; les agents ne pilotent que
+  l'instance de test, qui a sa propre base, et la copie isolée de la passe ergonomie, qui
+  ne collecte rien (section 14).
 - **Aucun contenu saisi.** Ni réponse, commentaire, titre ou description de ticket, nom ou
   adresse de projet, nom d'abonnement, token, valeur de poids ou de part de machine, nom
   de pièce, paramètre d'adresse ou message d'erreur. Les valeurs textuelles viennent de
@@ -750,13 +750,33 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
     projet (contexte de base, part de cache, allers-retours, relances), et
     propose comment la réduire : consignes plus courtes, outils retirés,
     modèle plus léger pour un agent, découpage différent d'une étape.
-  - La passe **ergonomie** (il parcourt l'interface réelle dans un navigateur)
-    viendra dans un ticket suivant.
+  - ergonomie : il parcourt dans un navigateur sans affichage **une copie
+    isolée de l'instance réelle** et propose des améliorations (action
+    principale difficile à trouver, trop de clics, libellé obscur, écran
+    surchargé, défaut d'accessibilité), avec une capture d'écran jointe à
+    chaque proposition.
+- **Copie isolée** (passe ergonomie) : ses actions sont de simples
+  formulaires, un clic sur l'instance en service annulerait un ticket ou
+  changerait un réglage. Newton sert donc lui-même, sur un port de
+  l'exécution, une copie de la base et des pièces prise au début de la passe,
+  avec un moteur dont la boucle n'est jamais démarrée : ni agent, ni
+  intégration, ni `gh`, ni `git push`. La copie ne contient ni token, ni
+  dossier de configuration du CLI, ni fiche de lancement, ni réponse de
+  l'utilisateur à une question ; les titres et descriptions des tickets y
+  sont. L'Auditeur ne lit jamais les fichiers de données réels.
+- **Navigateur** : la commande `newton navigateur` pilote le Chrome installé
+  sur la machine par son protocole de débogage, sur un tube, sans Node ni
+  téléchargement. Chrome n'atteint que la copie. Sans Chrome, la passe échoue
+  avec un message qui le dit.
+- **Nettoyage** : à la fin de la passe, quelle qu'elle soit, la copie et le
+  navigateur sont arrêtés et le dossier `<données>/audit/` est supprimé ;
+  après un arrêt brutal, au démarrage suivant.
 - **Sortie** : des tickets dans la colonne « Propositions ». L'utilisateur
   valide (le ticket passe au Backlog) ou rejette avec un motif.
 - **Garde-fous** : 5 propositions au plus par audit, toutes passes confondues.
   Chaque passe reçoit ce qui reste, les premières servies d'abord ; au plafond,
-  les suivantes ne partent pas. La consigne porte les rejets avec leur motif,
+  les suivantes ne partent pas. Une proposition d'ergonomie sans capture
+  valide est un résultat mal formé. La consigne porte les rejets avec leur motif,
   les propositions en attente et les tickets ouverts, et Newton écarte un titre
   identique à un rejet (casse et espaces de début et de fin ignorés).
 - **Échec** : une passe en échec (erreur, durée dépassée, résultat mal formé ou
@@ -822,7 +842,6 @@ durée, puisque le CLI les fournit gratuitement.
 - La forme exacte du résultat qu'un agent rend à Newton (partie de fiche,
   verdict, question).
 - Le stockage des pièces jointes de la fiche (maquettes, captures d'écran).
-- La façon dont le Testeur et l'Auditeur pilotent Playwright.
 - La normalisation des commandes pour reconnaître une même action.
 - La liste initiale des commandes non pesées.
 - Le moyen d'empêcher un agent d'écrire hors de son worktree (bac à sable de

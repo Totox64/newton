@@ -16,6 +16,7 @@ de chaque projet ; chaque ticket a ses ports, et rien de ce qu'un agent lance ne
 - le CLI `claude` (Claude Code)
 - le CLI `gh` (GitHub), connecté au compte qui peut pousser sur les dépôts des projets (`gh auth status`)
 - Linux
+- Google Chrome (ou Chromium), pour la passe ergonomie de l'audit et les captures du Testeur
 - pour donner Docker aux agents (facultatif) : Docker et `sudo apt install uidmap slirp4netns`, voir plus bas
 
 ## Lancer
@@ -34,6 +35,7 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 | | `NEWTON_CLAUDE_BIN` | `claude` |
 | | `NEWTON_GH_BIN` | `gh` |
 | | `NEWTON_DOCKER_SOCK` | `$XDG_RUNTIME_DIR/newton-docker.sock` |
+| | `NEWTON_CHROME_BIN` | `google-chrome`, sinon `chromium` |
 | `--test` | | instance de test, voir plus bas |
 
 ## Premier usage
@@ -81,9 +83,19 @@ propositions viennent de l'Auditeur.
 
 ### L'audit (projet Newton seulement)
 
-L'**Auditeur** (Opus) regarde Newton lui-même à partir de ses mesures et dépose des propositions. Il tourne au niveau du
+L'**Auditeur** (Opus) regarde Newton lui-même, à partir de ses mesures et de son interface, et dépose des propositions. Il tourne au niveau du
 projet, sans ticket, dans un dossier de travail temporaire sur la branche principale, supprimé ensuite. Un audit joue
-trois passes, chacune une exécution distincte, dans cet ordre : **fiabilité**, **usage**, **tokens**.
+quatre passes, chacune une exécution distincte, dans cet ordre : **fiabilité**, **usage**, **tokens**, **ergonomie**.
+
+- **Ergonomie.** L'Auditeur parcourt l'interface dans un navigateur sans affichage et joint une capture d'écran à chaque
+  proposition ; elle s'affiche sous « À traiter » et sur la fiche, et les agents du ticket la lisent. Il ne parcourt pas
+  l'instance en service mais une **copie isolée**, que Newton fabrique au début de la passe et sert lui-même sur un port
+  de l'exécution : aucun agent, aucune intégration, ni `gh` ni `git push`, et un bandeau qui le dit. La copie montre les
+  projets, tickets, mesures et propositions réels, **titres et descriptions compris** (les captures peuvent en contenir,
+  elles restent sur ta machine) ; elle ne contient ni token, ni dossier du CLI, ni fiche de lancement, ni réponse à une
+  question. Elle est supprimée à la fin de la passe (`<données>/audit/`), ou au démarrage suivant après un arrêt brutal.
+  Le navigateur est le Chrome installé, piloté par `newton navigateur` (`newton navigateur --aide`), sans Node ni
+  téléchargement. Sans Chrome, la passe échoue en le disant.
 
 - **Plafond.** 5 propositions au plus par audit, toutes passes confondues, les premières passes servies d'abord. Au
   plafond, les passes suivantes ne partent pas. Un titre identique à celui d'une proposition rejetée (casse et espaces
@@ -396,13 +408,13 @@ Chaque appel du faux CLI est enregistré dans `<données>/scenario/appels/<agent
 configuration, token) : on y lit le chemin du transcript, `--allow-account-switch` et l'abonnement utilisé.
 Sans ces fichiers témoins, tous les agents réussissent.
 
-*Rejouer un audit.* Sur l'instance de test, ajoute le projet Newton puis clique sur « Lancer un audit » : trois
-exécutions de l'Auditeur se suivent et deux propositions apparaissent, une de la passe fiabilité et une de la passe
-tokens (la passe usage ne propose rien). Deux fichiers témoins de `<données>/scenario/`, valables tant qu'ils existent :
+*Rejouer un audit.* Sur l'instance de test, ajoute le projet Newton puis clique sur « Lancer un audit » : quatre
+exécutions de l'Auditeur se suivent et trois propositions apparaissent, une de la passe fiabilité, une de la passe
+tokens et une de la passe ergonomie, avec sa capture (la passe usage ne propose rien). Chrome doit être installé. Deux fichiers témoins de `<données>/scenario/`, valables tant qu'ils existent :
 
 - `touch <données>/scenario/audit-vide` : aucune passe ne propose rien (« Rien à proposer »).
 - `touch <données>/scenario/audit-echec` : toutes les passes échouent ; `echo usage > <données>/scenario/audit-echec`
-  ne fait échouer que la passe usage (`fiabilite`, `usage` ou `tokens`). Après le second échec, supprime le fichier puis
+  ne fait échouer que la passe usage (`fiabilite`, `usage`, `tokens` ou `ergonomie`). Après le second échec, supprime le fichier puis
   clique sur « Relancer » dans « À traiter ».
 La CI du dépôt (GitHub Actions, `.github/workflows/ci.yml`) lance le lint, les tests avec le détecteur de
 concurrence et la construction, à chaque push sur `main` et sur chaque pull request.
