@@ -24,7 +24,7 @@ h2 { font-size: 1rem; margin: 1.5rem 0 .5rem; }
 p { margin: .5rem 0; }
 .muted { color: var(--muted); }
 .grow { flex: 1; }
-.crumb { margin: 0 0 .15rem; font-size: .85rem; color: var(--muted); }
+.crumb { margin: 0 0 .15rem; font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
 .scroll { overflow-x: auto; margin-top: .75rem; }
 
 /* Barre du haut */
@@ -107,10 +107,11 @@ code { font: .88em ui-monospace, SFMono-Regular, Menlo, monospace; background: v
 .item { display: block; padding: .6rem .85rem; color: var(--fg); border-left: 3px solid transparent; }
 .item:hover { background: var(--sunk); text-decoration: none; }
 .item.on { background: var(--accent-bg); border-left-color: var(--accent); }
-.item .k { display: block; font-size: .78rem; color: var(--warn); }
+.item .k { display: block; font-size: .78rem; color: var(--warn); overflow-wrap: anywhere; }
 .item .k.arrete, .item .k.nocommit, .item .k.audit-arrete { color: var(--error); }
 .item b { font-weight: 600; overflow-wrap: anywhere; }
 .inbox-detail { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.1rem 1.35rem; min-width: 0; }
+.inbox-detail > p { overflow-wrap: anywhere; }
 .empty { text-align: center; padding: 4rem 1rem; }
 
 /* Vue d'ensemble et tableaux */
