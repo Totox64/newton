@@ -96,10 +96,11 @@ var templateFS embed.FS
 var staticFS embed.FS
 
 type server struct {
-	d     Deps
-	log   *slog.Logger
-	jr    *journal.Recorder // nul sans base (tests)
-	pages map[string]*template.Template
+	d       Deps
+	started time.Time // démarrage du serveur, compté dans le compteur de changements
+	log     *slog.Logger
+	jr      *journal.Recorder // nul sans base (tests)
+	pages   map[string]*template.Template
 
 	dockerMu sync.Mutex // cache de l'état du Docker réservé : le sonder coûte jusqu'à 2 s
 	dockerAt time.Time
@@ -130,7 +131,7 @@ func newServer(d Deps) *server {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	s := &server{d: d, log: d.Log, pages: map[string]*template.Template{}}
+	s := &server{d: d, started: time.Now(), log: d.Log, pages: map[string]*template.Template{}}
 	if d.Store != nil {
 		s.jr = journal.New(d.Store, d.Log)
 		s.log = slog.New(journal.Handler(d.Log.Handler(), s.jr))
