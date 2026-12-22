@@ -99,3 +99,16 @@ func TestNoDeadlock(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+func TestValidAgentLimit(t *testing.T) {
+	for in, want := range map[string]int{"1": 1, "5": 5, "20": 20, " 8 ": 8} {
+		if got, err := workflow.ValidAgentLimit(in); err != nil || got != want {
+			t.Errorf("ValidAgentLimit(%q) = %d, %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"", "0", "21", "-1", "2.5", "2,5", "abc"} {
+		if _, err := workflow.ValidAgentLimit(in); err == nil || err.Error() != "un nombre entier de 1 à 20 est attendu" {
+			t.Errorf("ValidAgentLimit(%q) : %v", in, err)
+		}
+	}
+}

@@ -5,6 +5,7 @@ package workflow
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"newton/internal/actweight"
@@ -18,6 +19,9 @@ const (
 	MaxRetries = 1
 	// MaxWIP : tickets en cours par projet, de la spécification à la recette.
 	MaxWIP = 3
+	// MinAgentLimit et MaxAgentLimit bornent le réglage du nombre d'agents en même temps.
+	MinAgentLimit = 1
+	MaxAgentLimit = 20
 	// MaxAgents : agents en même temps, tous projets confondus (Éclaireurs compris). Il laisse toujours assez de
 	// points libres pour qu'une action du poids le plus haut puisse passer : sinon des agents pourraient tous
 	// attendre une commande qu'aucun ne peut lancer.
@@ -46,6 +50,15 @@ type Outcome struct {
 	LaunchSheet string
 	// PRTitle : Développeur, titre de PR proposé (type(scope): description).
 	PRTitle string
+}
+
+// ValidAgentLimit lit la saisie du nombre d'agents en même temps.
+func ValidAgentLimit(s string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < MinAgentLimit || n > MaxAgentLimit {
+		return 0, fmt.Errorf("un nombre entier de %d à %d est attendu", MinAgentLimit, MaxAgentLimit)
+	}
+	return n, nil
 }
 
 type role struct{ step, part string }
