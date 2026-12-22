@@ -72,6 +72,8 @@
         // Ce que l'utilisateur a déplié ou fait défiler reste en place.
         var open = [];
         document.querySelectorAll("details[open][id]").forEach(function (d) { open.push(d.id); });
+        var unfolded = [];
+        document.querySelectorAll(".cmdline[aria-expanded=true]").forEach(function (b) { unfolded.push(b.id); });
         // Les parties à lire d'« À traiter » peuvent arriver ouvertes : une partie refermée doit le rester.
         var closed = [];
         document.querySelectorAll("details.lire[id]:not([open])").forEach(function (d) { closed.push(d.id); });
@@ -86,6 +88,10 @@
         open.forEach(function (id) {
           var d = document.getElementById(id);
           if (d) d.open = true;
+        });
+        unfolded.forEach(function (id) {
+          var b = document.getElementById(id);
+          if (b) b.setAttribute("aria-expanded", "true");
         });
         closed.forEach(function (id) {
           var d = document.getElementById(id);
@@ -143,6 +149,12 @@
         banner("Newton redémarre…");
       });
   }
+
+  // Une commande du bloc « Machine » se déplie et se replie au clic (Entrée et Espace compris : c'est un bouton).
+  document.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest ? e.target.closest(".cmdline") : null;
+    if (b) b.setAttribute("aria-expanded", b.getAttribute("aria-expanded") === "true" ? "false" : "true");
+  });
 
   // Part de machine : la valeur concrète (cœurs, Go) se recalcule à la frappe. Délégué au document : le contenu
   // de la page est remplacé à chaque mise à jour en direct.
