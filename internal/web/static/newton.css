@@ -184,7 +184,9 @@ th { color: var(--muted); font-weight: 500; font-size: .82rem; white-space: nowr
   main { padding: 1rem .9rem; }
   .inbox { grid-template-columns: 1fr; }
   .head > a, .head > button, .head > form, .head > details { margin-top: 0; }
-  .menu-body { right: auto; left: 0; }
+  .head { position: relative; }
+  .menu { position: static; }
+  .menu-body { left: auto; right: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .toggle i, .toggle i::after { transition: none; }
