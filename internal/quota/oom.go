@@ -1,8 +1,11 @@
 package quota
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // eventField lit un compteur d'un fichier memory.events, 0 s'il est absent.
@@ -58,4 +61,58 @@ func (t *oomTally) add(s oomSample) {
 	default: // les deux plafonds dans la même fenêtre
 		t.total += min(kills, t.causeOwn)
 	}
+}
+
+// oomTracker suit une exécution de StartRun à FinishRun : une lecture unique à la fin ne dirait pas quel plafond a
+// causé quel arrêt quand les deux ont été atteints.
+type oomTracker struct {
+	run, instance string // dossiers des slices de l'exécution et de l'instance
+	tally         *oomTally
+	stop, done    chan struct{}
+}
+
+// newOOMTracker prépare le suivi d'une exécution qui part de zéro, sans le lancer.
+func newOOMTracker(run, instance string, own int) *oomTracker {
+	return &oomTracker{run: run, instance: instance, tally: newOOMTally(own), stop: make(chan struct{}), done: make(chan struct{})}
+}
+
+// ownOOM lit le nombre de fois où le plafond posé sur la slice elle-même a été atteint.
+func ownOOM(dir string) (int, bool) {
+	b, err := os.ReadFile(filepath.Join(dir, "memory.events.local"))
+	if err != nil {
+		return 0, false
+	}
+	return eventField(string(b), "oom"), true
+}
+
+// sample lit les processus tués d'abord, les causes ensuite : la cause d'un arrêt déjà vu est ainsi visible.
+func (t *oomTracker) sample() {
+	read := func() string {
+		b, _ := os.ReadFile(filepath.Join(t.run, "memory.events"))
+		return string(b)
+	}
+	s := oomSample{kills: parseOOMKills(read())}
+	s.own, s.local = ownOOM(t.instance)
+	s.below = eventField(read(), "oom")
+	t.tally.add(s)
+}
+
+func (t *oomTracker) follow() {
+	defer close(t.done)
+	tick := time.NewTicker(groupPoll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-t.stop:
+			return
+		case <-tick.C:
+			t.sample()
+		}
+	}
+}
+
+// halt arrête le suivi lancé par follow et attend sa fin.
+func (t *oomTracker) halt() {
+	close(t.stop)
+	<-t.done
 }

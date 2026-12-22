@@ -189,6 +189,7 @@ type Manager struct {
 	lastErr    string
 	lastErrRun int64
 	stopped    bool
+	runs       map[string]*oomTracker // suivi des arrêts de chaque exécution en cours, par slice
 }
 
 // Detect prépare le gestionnaire de l'instance dont le dossier de données est donné.
@@ -407,6 +408,13 @@ func (m *Manager) Reset() {
 	if !m.enabled() {
 		return
 	}
+	m.mu.Lock()
+	runs := m.runs
+	m.runs = nil
+	m.mu.Unlock()
+	for _, t := range runs {
+		t.halt()
+	}
 	m.ctl("stop", m.instance)
 	m.ctl("revert", m.instance)
 }
@@ -436,7 +444,25 @@ func (m *Manager) StartRun(runID int64) (string, error) {
 	if err := m.ctl("start", slice); err != nil {
 		return "", m.keepErr(runID, "démarrage de la slice "+slice, err)
 	}
+	m.track(slice)
 	return slice, nil
+}
+
+// runTracker prépare le suivi d'une slice d'exécution ; own est le compteur de l'instance à son départ.
+func (m *Manager) runTracker(slice string, own int) *oomTracker {
+	return newOOMTracker(filepath.Join(m.root, SlicePath(slice)), filepath.Join(m.root, SlicePath(m.instance)), own)
+}
+
+func (m *Manager) track(slice string) {
+	own, _ := ownOOM(filepath.Join(m.root, SlicePath(m.instance)))
+	t := m.runTracker(slice, own)
+	go t.follow()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.runs == nil {
+		m.runs = map[string]*oomTracker{}
+	}
+	m.runs[slice] = t
 }
 
 // Slice rend le nom de la slice de l'instance.
@@ -451,18 +477,25 @@ func (m *Manager) Wrap(slice string) []string {
 	return []string{"systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", "OOMPolicy=continue", "--slice=" + slice, "--"}
 }
 
-// FinishRun lit le nombre de processus tués par le plafond mémoire dans la slice de l'exécution, puis l'arrête :
-// tout ce qui reste dedans, détaché ou non, est tué.
+// FinishRun rend le nombre de processus de l'exécution tués par le plafond mémoire de l'instance (ceux qu'une
+// instance imbriquée a tués avec son propre plafond n'en sont pas), puis arrête sa slice : tout ce qui reste
+// dedans, détaché ou non, est tué.
 func (m *Manager) FinishRun(slice string) int {
 	if slice == "" || !m.enabled() {
 		return 0
 	}
-	n := 0
-	if b, err := os.ReadFile(filepath.Join(m.root, SlicePath(slice), "memory.events")); err == nil {
-		n = parseOOMKills(string(b))
+	m.mu.Lock()
+	t := m.runs[slice]
+	delete(m.runs, slice)
+	m.mu.Unlock()
+	if t != nil {
+		t.halt()
+	} else {
+		t = m.runTracker(slice, 0)
 	}
+	t.sample() // avant l'arrêt de la slice, qui fait disparaître ses compteurs
 	m.ctl("stop", slice)
-	return n
+	return t.tally.total
 }
 
 // agentScript prépare le scope du CLI pour que Newton y crée un sous-groupe par commande : le CLI se range dans

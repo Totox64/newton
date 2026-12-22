@@ -1,6 +1,12 @@
 package quota
 
-import "testing"
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
 
 func TestEventField(t *testing.T) {
 	events := "low 0\nmax 12\noom 3\noom_kill 2\noom_group_kill 7\n"
@@ -45,5 +51,121 @@ func TestOOMTally(t *testing.T) {
 		if tally.total != c.want {
 			t.Errorf("%s : %d arrêts, attendu %d", c.name, tally.total, c.want)
 		}
+	}
+}
+
+// cgroups est un faux cgroup : la slice de l'instance et celle d'une exécution de celle-ci.
+type cgroups struct {
+	t             *testing.T
+	m             *Manager
+	instance, run string // dossiers
+}
+
+func fakeCgroups(t *testing.T) *cgroups {
+	t.Helper()
+	o := opts(t, newFake(), "cpu memory")
+	m := New(o)
+	root := filepath.Join(o.Sysfs, "user.slice/user-1.slice/user@1.service")
+	name := "newton-" + dirHash("/data/x") + "-r7.slice"
+	c := &cgroups{t: t, m: m, instance: filepath.Join(root, SlicePath(m.instance)), run: filepath.Join(root, SlicePath(name))}
+	if err := os.MkdirAll(c.run, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// replace écrit un fichier d'un seul coup, comme le voit un lecteur du noyau : jamais à moitié.
+func (c *cgroups) replace(dir, name, content string) {
+	c.t.Helper()
+	tmp := filepath.Join(dir, name+".tmp")
+	put(dir, name+".tmp", content)
+	if err := os.Rename(tmp, filepath.Join(dir, name)); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// limit écrit le compteur local de l'instance ; events, ceux de l'exécution.
+func (c *cgroups) limit(own int) {
+	c.replace(c.instance, "memory.events.local", fmt.Sprintf("low 0\noom %d\noom_kill 0\n", own))
+}
+
+func (c *cgroups) events(below, kills int) {
+	c.replace(c.run, "memory.events", fmt.Sprintf("low 0\noom %d\noom_kill %d\n", below, kills))
+}
+
+func (c *cgroups) start() string {
+	c.t.Helper()
+	slice, err := c.m.StartRun(7)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return slice
+}
+
+// poll laisse le suivi faire plusieurs relevés.
+func poll() { time.Sleep(4 * groupPoll) }
+
+func TestFinishRunIgnoresNestedCap(t *testing.T) {
+	c := fakeCgroups(t)
+	c.limit(0)
+	slice := c.start()
+	c.events(3, 1)
+	poll()
+	if n := c.m.FinishRun(slice); n != 0 {
+		t.Fatalf("arrêt d'une instance imbriquée compté : %d", n)
+	}
+}
+
+func TestFinishRunCountsOwnCapJustBeforeTheEnd(t *testing.T) {
+	c := fakeCgroups(t)
+	c.limit(0)
+	slice := c.start()
+	c.limit(3)
+	c.events(0, 1)
+	if n := c.m.FinishRun(slice); n != 1 {
+		t.Fatalf("arrêts = %d, attendu 1", n)
+	}
+}
+
+// Les deux sortes d'arrêts à des moments différents : le suivi les distingue, une lecture finale ne le pourrait pas.
+func TestFinishRunSeparatesBothCaps(t *testing.T) {
+	c := fakeCgroups(t)
+	c.limit(0)
+	slice := c.start()
+	c.events(3, 1)
+	poll()
+	c.limit(2)
+	c.events(3, 2)
+	poll()
+	if n := c.m.FinishRun(slice); n != 1 {
+		t.Fatalf("arrêts = %d, attendu 1", n)
+	}
+}
+
+func TestFinishRunIgnoresEarlierOwnCap(t *testing.T) {
+	c := fakeCgroups(t)
+	c.limit(5)
+	slice := c.start()
+	c.events(3, 1)
+	if n := c.m.FinishRun(slice); n != 0 {
+		t.Fatalf("un arrêt antérieur de l'instance compte encore : %d", n)
+	}
+}
+
+// Sans FinishRun, l'arrêt de Newton termine le suivi.
+func TestStopEndsTracking(t *testing.T) {
+	c := fakeCgroups(t)
+	slice := c.start()
+	c.m.mu.Lock()
+	tr := c.m.runs[slice]
+	c.m.mu.Unlock()
+	if tr == nil {
+		t.Fatal("aucun suivi")
+	}
+	c.m.Stop()
+	select {
+	case <-tr.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("le suivi tourne encore")
 	}
 }
