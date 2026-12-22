@@ -87,8 +87,9 @@ type measuredRun struct {
 type pendingCmd struct {
 	run     measuredRun
 	command string
-	weight  int   // poids avec lequel la commande a été comptée (0 : non pesée)
-	waitMS  int64 // temps passé dans la file d'attente
+	weight  int              // poids avec lequel la commande a été comptée (0 : non pesée)
+	waitMS  int64            // temps passé dans la file d'attente
+	origin  actweight.Origin // origine du poids, fixée au passage au hook ("" : inconnue)
 	// timeout est le délai de l'appel Bash (0 : inconnu).
 	timeout time.Duration
 	// state : les points tenus par la commande, nil si elle n'en tient pas (non pesée, ou run_in_background).
@@ -107,6 +108,7 @@ type waiter struct {
 	// background : commande lancée avec run_in_background, l'agent n'attend pas sa fin : elle fait la queue
 	// comme les autres mais ne tient pas de points une fois passée.
 	background bool
+	origin     actweight.Origin
 	timeout    time.Duration // délai de l'appel Bash
 }
 
@@ -341,7 +343,7 @@ func (m *measurer) admitLocked() {
 // pass laisse passer une commande en attente : jeton rendu, points comptés. Sous m.mu.
 func (m *measurer) pass(w *waiter, forced bool) {
 	tok := newToken()
-	p := pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds(), timeout: w.timeout}
+	p := pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds(), origin: w.origin, timeout: w.timeout}
 	if !w.background {
 		p.state = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
 		m.counted[tok] = p.state
@@ -398,17 +400,18 @@ func (m *measurer) expire(tok string) {
 	m.admit()
 }
 
-// defaultWeigh est le poids appris de l'action de la commande dans son projet, 3 sans mesure, 0 si non pesée.
-func (m *measurer) defaultWeigh(info runInfo, command string) int {
+// defaultWeigh rend le poids d'une commande dans son projet et son origine : appris de son action, sinon estimé
+// d'après les commandes proches, sinon 3 ; 0 si elle n'est pas pesée.
+func (m *measurer) defaultWeigh(info runInfo, command string) (int, actweight.Origin) {
 	if _, ok := actweight.Normalize(command, info.Workdir); !ok {
-		return 0
+		return 0, actweight.OriginNone
 	}
-	actions, err := m.e.ProjectActions(store.Project{ID: info.ProjectID, Name: info.ProjectName})
+	book, err := ProjectBook(m.e.d.Store, m.e.d.DataDir, m.e.QuotaStatus(), store.Project{ID: info.ProjectID, Name: info.ProjectName})
 	if err != nil {
 		m.e.logErr("poids d'une commande", err)
-		return actweight.StartWeight
+		return actweight.StartWeight, "" // origine inconnue : des mesures existent peut-être
 	}
-	return actweight.Weigh(actions, command, info.Workdir)
+	return book.Weigh(command, info.Workdir)
 }
 
 // Hook : le marqueur est la valeur de NEWTON_RUN, une liste séparée par des virgules dont le dernier élément est
@@ -436,10 +439,13 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 	if !found {
 		return ""
 	}
+	var weight int
+	var origin actweight.Origin // inconnue quand le poids est imposé par un test
 	if weigh == nil {
-		weigh = m.defaultWeigh
+		weight, origin = m.defaultWeigh(run.info, command)
+	} else {
+		weight = weigh(run.info, command)
 	}
-	weight := weigh(run.info, command)
 
 	m.mu.Lock()
 	if _, ok := m.runs[run.mark]; !ok { // l'exécution s'est terminée pendant le calcul du poids
@@ -448,7 +454,7 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 	}
 	if weight <= 0 {
 		tok := newToken()
-		m.pending[tok] = pendingCmd{run: run, command: command}
+		m.pending[tok] = pendingCmd{run: run, command: command, origin: origin}
 		m.mu.Unlock()
 		return tok
 	}
@@ -456,7 +462,7 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 	w := &waiter{
 		cmd: workflow.Cmd{Seq: m.seq, Weight: weight, Scout: run.info.TicketID == 0, Step: run.info.Step, Kind: run.info.Kind,
 			ProjectID: run.info.ProjectID, Position: run.info.Position, TicketID: run.info.TicketID},
-		run: run, command: command, since: time.Now(), ready: make(chan struct{}), background: background,
+		run: run, command: command, since: time.Now(), ready: make(chan struct{}), background: background, origin: origin,
 		timeout: time.Duration(req.TimeoutMS) * time.Millisecond,
 	}
 	if len(m.queue) == 0 {
@@ -586,7 +592,7 @@ func (m *measurer) Start(token string, pid int) {
 			defer expiry.Stop()
 		}
 		wait, weight := p.waitMS, p.weight
-		meas := store.CommandMeasure{RunID: p.run.id, Command: p.command, StartedAt: began, WaitMS: &wait, Weight: &weight}
+		meas := store.CommandMeasure{RunID: p.run.id, Command: p.command, StartedAt: began, WaitMS: &wait, Weight: &weight, Origin: string(p.origin)}
 		if g != nil {
 			defer g.Remove()
 			u, err := g.Wait(ctx)

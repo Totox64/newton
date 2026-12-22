@@ -148,9 +148,8 @@ func segments(cmd string, strict bool) []string {
 	return out
 }
 
-// Normalize rend la forme normalisée d'une commande lancée dans workdir. ok est faux si la commande
-// n'est composée que de commandes non pesées : elle ne crée alors aucune action.
-func Normalize(cmd, workdir string) (string, bool) {
+// weighed rend les segments pesés d'une commande lancée dans workdir.
+func weighed(cmd, workdir string) []string {
 	cmd = replaceDir(cmd, workdir)
 	// Le découpage strict ne sert qu'aux commandes qui contiennent un arrêt : pour les autres, la forme normalisée,
 	// et donc les poids appris, ne changent pas.
@@ -164,6 +163,13 @@ func Normalize(cmd, workdir string) (string, bool) {
 			kept = append(kept, s)
 		}
 	}
+	return kept
+}
+
+// Normalize rend la forme normalisée d'une commande lancée dans workdir. ok est faux si la commande
+// n'est composée que de commandes non pesées : elle ne crée alors aucune action.
+func Normalize(cmd, workdir string) (string, bool) {
+	kept := weighed(cmd, workdir)
 	if len(kept) == 0 {
 		return "", false
 	}

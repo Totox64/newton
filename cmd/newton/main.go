@@ -84,9 +84,9 @@ func main() {
 	case "version":
 		fmt.Println(commit)
 		return
-	case "serve", "lanceur", "installer":
+	case "serve", "lanceur", "installer", "rejeu":
 	default:
-		fmt.Fprintln(os.Stderr, "usage : newton serve|lanceur|installer|version [--data dossier] [--addr 127.0.0.1:7777] [--test]")
+		fmt.Fprintln(os.Stderr, "usage : newton serve|lanceur|installer|rejeu|version [--data dossier] [--addr 127.0.0.1:7777] [--test]")
 		os.Exit(2)
 	}
 	cfg, err := config.Load(os.Args[2:], os.Getenv)
@@ -95,6 +95,12 @@ func main() {
 		os.Exit(2)
 	}
 	switch command {
+	case "rejeu":
+		if err := replay(cfg, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "newton :", err)
+			os.Exit(1)
+		}
+		return
 	case "installer":
 		if err := install(cfg, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "newton :", err)

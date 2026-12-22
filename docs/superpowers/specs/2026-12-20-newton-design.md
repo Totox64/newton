@@ -385,7 +385,8 @@ fait tourner.
 - Les commandes instantanées (`ls`, `git status`…) ne sont pas pesées.
 - Un agent en cours d'exécution porte un poids fixe léger, car il occupe de la
   mémoire même quand il réfléchit.
-- Une action jamais vue démarre au poids 3.
+- Une action jamais mesurée reçoit un poids estimé d'après les commandes proches
+  du même projet ; sans commande proche mesurée, elle démarre au poids 3.
 
 **Échelle [choix de rédaction]** : la capacité totale est de 10 points. Un poids
 `w` signifie que l'action utilise jusqu'à `w × 10 %` de la part de machine, sur
@@ -410,7 +411,24 @@ sa tranche, son poids remonte dès la fois suivante.
    affichée sur la fiche du ticket).
 
 Le reste (arguments, variables en préfixe, redirections) est gardé : deux
-commandes qui diffèrent par un argument sont deux actions.
+commandes qui diffèrent par un argument sont deux actions, mais elles peuvent
+être proches.
+
+**Commandes proches [choix de rédaction]** : chaque commande pesée a au plus une
+**famille**, lue sur ses segments pesés, dans l'ordre :
+
+1. Les affectations de tête `NOM=valeur` sont ignorées si la valeur ne contient
+   ni `$`, ni guillemet, ni accent grave, ni parenthèse.
+2. Le premier mot restant doit correspondre à `^[A-Za-z0-9_.+/-]+$`, sinon on
+   passe au segment suivant. On garde son nom de base (`/usr/bin/go` donne `go`).
+3. Le deuxième mot est ajouté s'il correspond à `^[a-z][a-z0-9_:-]*$`
+   (`go test`, `make lint`) ; sinon la famille est le programme seul (`python3`,
+   `gofmt`).
+4. Aucun segment reconnaissable : pas de famille.
+
+Deux commandes sont proches si elles ont la même famille dans le même projet. Les
+mesures d'un autre projet ne servent jamais. Des mots de script (`for i`)
+forment parfois une famille : c'est accepté.
 
 **Commandes non pesées** : premier mot parmi `ls cd pwd echo printf cat head tail
 wc grep rg find sort uniq cut sed awk jq which mkdir rm cp mv touch true test [`,
@@ -426,9 +444,33 @@ dernières mesures exploitables (pic de RAM et temps CPU connus). Le poids est l
 tranche du plus grand de deux nombres : le 9e décile par rang de ces mesures, et
 la charge de la plus récente (c'est ce qui fait remonter le poids dès la fois
 suivante). Une valeur au-dessus de 50 % donne 5 et le signalement « trop
-lourde ». Sans mesure exploitable : poids de départ 3, affiché « 3 ? ». Un agent
-n'a pas de poids. Constantes : `Capacity = 10`, `StartWeight = 3`,
-`History = 10`, `HeavyLoad = 0,50`.
+lourde ». Sur l'écran d'un projet, une action sans mesure exploitable est affichée
+« 3 ? ». Un agent n'a pas de poids. Constantes : `Capacity = 10`,
+`StartWeight = 3`, `History = 10`, `HeavyLoad = 0,50`.
+
+**Poids d'une commande et origine [choix de rédaction]**, dans cet ordre de
+priorité :
+
+1. `appris` : son action a au moins une mesure exploitable dans le projet ; poids
+   calculé comme ci-dessus.
+2. `estimé` : sinon, le même calcul sur les mesures exploitables de sa famille
+   (les 10 dernières, 9e décile et plus récente).
+3. `départ` : sinon, 3.
+
+Une commande non pesée vaut 0 et son origine est `aucune`. L'origine est celle du
+passage au hook ; elle est enregistrée avec la mesure dans la table
+`command_weight_origins`. L'origine est inconnue pour les mesures antérieures à
+cette table, et pour une commande pesée alors que les mesures du projet étaient
+illisibles (elle passe au poids 3).
+
+**Rejeu** : `newton rejeu [--data dossier]` applique l'ancienne règle (action
+exacte ou 3) puis celle-ci aux commandes enregistrées, chacune avec les seules
+mesures terminées avant son passage au hook. Il donne par règle les commandes par
+origine, sous-estimées (poids sous la tranche de la charge mesurée), dont celles
+de tranche 4 ou 5, et surestimées, puis la répartition par origine des poids 3
+enregistrés (origine enregistrée, sinon ancienne règle rejouée). La base est
+ouverte en lecture seule ; le rejeu travaille sur une copie temporaire sans
+secrets, supprimée à la fin, et ne donne aucun texte de commande.
 
 ### Ordonnancement
 
@@ -452,8 +494,9 @@ change pas.
 
 Règles de la file (décidées avec l'utilisateur, ticket #10) :
 
-- **Poids d'une commande** : le poids appris de son action dans son projet au
-  moment où elle se présente au hook, 3 si elle n'a jamais été mesurée. Il ne
+- **Poids d'une commande** : au moment où elle se présente au hook, le poids
+  appris de son action dans son projet, sinon estimé d'après les commandes
+  proches, sinon 3 (voir « Actions et poids »). Il ne
   change plus tant que la commande attend ou tourne. Une commande non pesée
   (uniquement des commandes instantanées) vaut 0 point et passe toujours, même
   si d'autres attendent.
@@ -632,8 +675,9 @@ saisi, cause d'échec, message du journal ni texte de commande.
 ### Journal technique, retours et attentes **[choix de rédaction]**
 
 - **Attente des commandes.** Chaque mesure de commande porte le temps passé dans
-  la file d'attente (en millisecondes) et le poids avec lequel elle a été comptée.
-  Une commande non pesée a 0 et 0. Les mesures d'avant la migration ont ces deux
+  la file d'attente (en millisecondes), le poids avec lequel elle a été comptée et
+  l'origine de ce poids (voir « Actions et poids »). Une commande non pesée a 0, 0
+  et l'origine `aucune`. Les mesures d'avant la migration ont ces deux
   valeurs « inconnues », distinctes de zéro.
 - **Événements.** Chacun a une date, un type, un message, et le projet, le ticket,
   l'exécution et l'abonnement quand ils existent. Types (liste fermée) :

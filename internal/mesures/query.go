@@ -44,7 +44,7 @@ const Usage = `usage : newton mesures <vue> [options]   (lecture seule, instance
 vues :
   journal      événements techniques : nombre par type, puis date, type et identifiants
   executions   exécutions d'agents : nombre par état, puis détail, tokens et coût
-  commandes    mesures des commandes : durée, RAM, CPU, attente, poids
+  commandes    mesures des commandes : durée, RAM, CPU, attente, poids et son origine
   usage        usage de l'interface : actions par écran et par action, refusées, clics
   tokens       totaux par agent, étape, modèle ou projet : cache, allers-retours, relances
 options :
