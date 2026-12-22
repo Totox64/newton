@@ -161,3 +161,15 @@ func TestBuildPromptUserPieces(t *testing.T) {
 		}
 	}
 }
+
+// La capture d'une proposition validée est annoncée aux agents du ticket, et seulement quand il y en a une.
+func TestPromptAnnouncesTheCapture(t *testing.T) {
+	b := engine.Brief{Project: store.Project{Name: "p"}, Ticket: store.Ticket{ID: 4, Kind: "bug", Title: "t"}, Agent: "analyste", PiecesDir: "/d/pieces/4"}
+	if got := engine.BuildPrompt(b); strings.Contains(got, "capture.png") || strings.Contains(got, "Capture jointe") {
+		t.Fatal(got)
+	}
+	b.Ticket.Capture = store.CaptureName
+	if got := engine.BuildPrompt(b); !strings.Contains(got, "Capture jointe") || !strings.Contains(got, "/d/pieces/4/auditeur/capture.png") {
+		t.Fatal(got)
+	}
+}
