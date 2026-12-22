@@ -367,7 +367,7 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | Kanban d'un projet | Une colonne par étape (dont « Propositions » sur le projet Newton), une carte par ticket avec son état. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. Sur le projet Newton, on y lance un audit et on y lit son état. La marque « sans CI » y apparaît si le projet n'a pas de CI. Le tableau prend toute la largeur de la fenêtre ; si elle est trop petite, il défile horizontalement. |
 | Fiche d'un ticket | Les six parties en onglets, ouverte sur l'étape en cours. L'interrupteur « Autonome », le journal, et le menu « ⋯ » (pause, passer en premier, annuler). |
 | Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
-| Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), l'état du Docker réservé, la version en service et la mise à jour. |
+| Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 
 La barre du haut porte aussi un lien au nom du dernier projet consulté (kanban, fiche ou journal), qui ouvre son Kanban depuis n'importe quel écran. Tant qu'aucun projet n'a été consulté, il n'apparaît que s'il n'existe qu'un projet.
 
@@ -390,6 +390,22 @@ Tout est dans le dossier de données, lisible par toi seul :
 | `maj/` | Mise à jour de Newton : voir plus bas |
 
 Newton écrit son journal (erreurs du moteur, échecs de `gh` ou de git) sur la sortie d'erreur.
+
+## Mise à jour du CLI Claude
+
+Newton tient à jour le CLI `claude` de la machine : il lance `claude update` à son démarrage puis toutes les 2 heures.
+C'est toujours actif, sans réglage ni interrupteur. Les exécutions en cours finissent sur leur version, les suivantes
+prennent la nouvelle, sans redémarrer Newton.
+
+Les agents sont lancés avec les noms courts des modèles (`fable`, `opus`, `sonnet`, `haiku`), que le CLI traduit vers
+la version la plus récente qu'il connaît : un CLI à jour donne la dernière version de chaque modèle. « Dernière version »
+s'entend pour le canal de mise à jour configuré dans le CLI.
+
+« Réglages » › « Claude CLI » montre la version en service, la date de la dernière vérification et, si elle a échoué,
+son erreur (tokens masqués). Un échec n'arrête rien : les agents tournent avec la version en place, et la vérification
+suivante a lieu 2 heures plus tard.
+
+L'instance de test (`--test`) et la copie isolée de l'audit ne mettent jamais le CLI à jour.
 
 ## Mise à jour
 
@@ -479,7 +495,7 @@ go test -count=1 -v -run 'Cap|Real' ./internal/quota ./internal/engine ./interna
 temporaire effacé à l'arrêt, avec le faux CLI (`bin/fakeclaude`) et deux abonnements, « essai » et « essai 2 ». Tous les agents réussissent
 et le Développeur commite un fichier. Elle refuse les dépôts qui ne sont pas locaux, le dossier de données réel, et tout dossier de données dont un projet
 pointe ailleurs que dans ce dossier. Un dépôt local ajouté est d'abord copié dans ses données : les fusions vont dans
-cette copie, jamais dans le dépôt donné. Elle n'appelle jamais `gh` et ignore `NEWTON_DATA`.
+cette copie, jamais dans le dépôt donné. Elle n'appelle jamais `gh`, ne met pas le CLI Claude à jour et ignore `NEWTON_DATA`.
 Ajouter le projet Newton (le dossier source, ou un dépôt local qui a le même `origin`) y crée une proposition
 d'exemple, une seule fois. Elle ne lance **aucun audit automatique** (l'automatique est couvert par les tests du
 moteur). Un bandeau rayé la distingue de l'instance réelle. Pour recetter un ticket de Newton sans toucher à ton instance.
