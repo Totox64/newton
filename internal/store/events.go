@@ -15,6 +15,10 @@ const (
 	EventRepliSessionNeuve = "repli_session_neuve"
 	EventArretPlafond      = "arret_plafond"
 	EventCommandeForcee    = "commande_forcee"
+	EventMajDebut          = "maj_debut"
+	EventMajReussie        = "maj_reussie"
+	EventMajEchec          = "maj_echec"
+	EventRetourArriere     = "retour_arriere"
 )
 
 // EventRetention est la durée de conservation des événements du journal technique.
