@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -46,13 +47,25 @@ type Keeper struct {
 
 	mu       sync.Mutex // jamais tenu pendant une commande
 	status   Status
+	path     string // fichier réel de Bin à la dernière lecture de la version
 	revision int64
 }
 
-// Status rend l'état courant.
+// Status rend l'état courant. Le CLI pouvant être mis à jour hors de Newton, la version est relue quand Bin
+// ne désigne plus le fichier de la dernière lecture.
 func (k *Keeper) Status() Status {
+	path := resolve(k.Bin)
+	k.mu.Lock()
+	s, changed := k.status, path != k.path
+	k.mu.Unlock()
+	if !changed {
+		return s
+	}
+	version, _ := k.version(context.Background())
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.path = path
+	k.setVersion(version)
 	return k.status
 }
 
@@ -93,8 +106,10 @@ func (k *Keeper) CheckNow(ctx context.Context) {
 	k.mu.Unlock()
 	if unknown {
 		// Pour l'afficher pendant la vérification.
+		path := resolve(k.Bin)
 		if version, err := k.version(ctx); err == nil {
 			k.mu.Lock()
+			k.path = path
 			k.setVersion(version)
 			k.mu.Unlock()
 		}
@@ -102,6 +117,7 @@ func (k *Keeper) CheckNow(ctx context.Context) {
 	updateCtx, cancel := context.WithTimeout(ctx, updateTimeout)
 	defer cancel()
 	stdout, stderr, updateErr := k.exec(updateCtx, k.Bin, "update")
+	path := resolve(k.Bin)
 	version, versionErr := k.version(ctx)
 	if ctx.Err() != nil {
 		return
@@ -118,6 +134,7 @@ func (k *Keeper) CheckNow(ctx context.Context) {
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	k.path = path
 	k.status = Status{Version: version, CheckedAt: time.Now(), Err: message}
 	k.revision++
 }
@@ -189,4 +206,17 @@ func run(ctx context.Context, name string, args ...string) ([]byte, []byte, erro
 		err = nil // le CLI, lui, a réussi
 	}
 	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+// resolve rend le fichier réel désigné par bin, "" s'il est introuvable.
+func resolve(bin string) string {
+	path, err := exec.LookPath(bin)
+	if err != nil {
+		return ""
+	}
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return ""
+	}
+	return real
 }

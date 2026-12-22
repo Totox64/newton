@@ -206,3 +206,40 @@ func TestRunRepeatsEveryTwoHours(t *testing.T) {
 		t.Fatal("Run ne rend pas la main")
 	}
 }
+
+// Le CLI peut être mis à jour hors de Newton : le lien déplacé change la version rendue.
+func TestStatusFollowsTheInstalledVersion(t *testing.T) {
+	old, oldDir := fakeCLI(t, "")
+	newer, newDir := fakeCLI(t, "")
+	write(t, filepath.Join(newDir, "version"), "2.0.0")
+	link := filepath.Join(t.TempDir(), "claude")
+	if err := os.Symlink(old, link); err != nil {
+		t.Fatal(err)
+	}
+	k, _ := keeper(link)
+	k.CheckNow(context.Background())
+	reads := func(dir string) int {
+		b, _ := os.ReadFile(filepath.Join(dir, "lectures"))
+		return strings.Count(string(b), "v")
+	}
+	before := reads(oldDir)
+	if k.Status().Version != "1.0.0" || k.Status().Version != "1.0.0" || reads(oldDir) != before {
+		t.Fatal("version relue sans changement")
+	}
+	revision := k.Revision()
+	os.Remove(link)
+	if err := os.Symlink(newer, link); err != nil {
+		t.Fatal(err)
+	}
+	if v := k.Status().Version; v != "2.0.0" || k.Revision() == revision {
+		t.Fatal("version :", v)
+	}
+	k.Status()
+	if reads(newDir) != 1 {
+		t.Fatal("lectures :", reads(newDir))
+	}
+	os.Remove(link)
+	if v := k.Status().Version; v != "" {
+		t.Fatal("CLI retiré, version :", v)
+	}
+}
