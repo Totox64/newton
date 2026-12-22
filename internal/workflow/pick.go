@@ -50,7 +50,7 @@ func Pending(tickets []store.Ticket) []store.Ticket {
 // Pick choisit les tickets à lancer maintenant, dans l'ordre.
 // lastServed donne, par projet, l'instant de son dernier lancement. running est le nombre d'agents déjà en cours.
 func Pick(tickets []store.Ticket, lastServed map[int64]int64, running int) []store.Ticket {
-	return PickWhere(tickets, lastServed, AgentSlots(running, 0), nil)
+	return PickWhere(tickets, lastServed, AgentSlots(running, store.DefaultMaxAgents), nil)
 }
 
 // PickWhere est Pick avec un nombre de places d'agent (voir AgentSlots) et un filtre : un ticket refusé par ok n'est pas candidat, mais compte toujours dans les tickets en cours.

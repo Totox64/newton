@@ -34,11 +34,11 @@ func TestNeverStartedCommandReturnsPoints(t *testing.T) {
 	var played atomic.Bool
 	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
 		admitted := time.Now()
-		if h.hook("jq . #w1") == "" { // refusée par le CLI : jamais démarrée
+		if h.hook("jq . #w2") == "" { // refusée par le CLI : jamais démarrée
 			return
 		}
 		passed := make(chan string, 1)
-		go func() { passed <- h.hook("true #w9") }() // 1 + 1 + 9 = 11
+		go func() { passed <- h.hook("true #w9") }() // 2 + 9 = 11
 		select {
 		case upd := <-passed:
 			if upd == "" || time.Since(admitted) < 300*time.Millisecond {
@@ -49,7 +49,7 @@ func TestNeverStartedCommandReturnsPoints(t *testing.T) {
 			return
 		}
 		s := b.e.SchedForTest()
-		if s.Used != 10 || len(s.Running) != 1 || s.Running[0].Weight != 9 {
+		if s.Used != 9 || len(s.Running) != 1 || s.Running[0].Weight != 9 {
 			t.Errorf("état : %+v", s)
 		}
 		played.Store(true)
@@ -75,7 +75,7 @@ func TestOnlyNeverStartedParallelCommandReturnsPoints(t *testing.T) {
 		defer func() { <-done }()
 		time.Sleep(900 * time.Millisecond)
 		s := b.e.SchedForTest()
-		if s.Used != 4 || len(s.Running) != 1 || s.Running[0].Command != "sleep 2 #w3" {
+		if s.Used != 3 || len(s.Running) != 1 || s.Running[0].Command != "sleep 2 #w3" {
 			t.Errorf("état : %+v", s)
 		}
 		played.Store(true)
@@ -98,7 +98,7 @@ func TestLateStartIsCountedAgain(t *testing.T) {
 			return
 		}
 		waitFor(t, "points rendus", func() bool { return len(b.e.SchedForTest().Running) == 0 })
-		other := h.run("sleep 1.5 #w8") // 1 + 8
+		other := h.run("sleep 1.5 #w8")
 		if other == nil {
 			return
 		}
@@ -107,7 +107,7 @@ func TestLateStartIsCountedAgain(t *testing.T) {
 		defer func() { <-done; other.Wait() }()
 		waitFor(t, "commande tardive recomptée", func() bool {
 			s := b.e.SchedForTest()
-			return len(s.Running) == 2 && s.Used == 18 && s.Over
+			return len(s.Running) == 2 && s.Used == 17 && s.Over
 		})
 		// Démarrée : elle garde ses points au-delà du délai.
 		time.Sleep(300 * time.Millisecond)
@@ -140,7 +140,7 @@ func TestStartedCommandKeepsPoints(t *testing.T) {
 		}
 		defer c.Wait()
 		time.Sleep(600 * time.Millisecond)
-		if s := b.e.SchedForTest(); len(s.Running) != 1 || s.Used != 4 {
+		if s := b.e.SchedForTest(); len(s.Running) != 1 || s.Used != 3 {
 			t.Errorf("état : %+v", s)
 		}
 		played.Store(true)
@@ -194,7 +194,7 @@ func TestBashTimeoutReturnsPoints(t *testing.T) {
 		}
 		began := time.Now()
 		_, done := launch(t, upd)
-		next := h.hook("true #w5") // 1 + 7 + 5 = 13 : attend
+		next := h.hook("true #w5") // 7 + 5 = 12 : attend
 		if next == "" {
 			return
 		}
@@ -202,12 +202,12 @@ func TestBashTimeoutReturnsPoints(t *testing.T) {
 			t.Errorf("passée après %s, commande lente finie : %v", d, ended(done))
 		}
 		s := b.e.SchedForTest()
-		if s.Used != 6 || len(s.Running) != 1 || s.Running[0].Weight != 5 {
+		if s.Used != 5 || len(s.Running) != 1 || s.Running[0].Weight != 5 {
 			t.Errorf("état : %+v", s)
 		}
 		runShell(t, next)
 		<-done
-		waitFor(t, "points rendus", func() bool { return b.e.SchedForTest().Used == 1 })
+		waitFor(t, "points rendus", func() bool { return b.e.SchedForTest().Used == 0 })
 		played.Store(true)
 	})
 	b.ticket(t, "feature", "A")
@@ -249,11 +249,11 @@ func TestBashTimeoutCountsFromStart(t *testing.T) {
 		_, d1 := launch(t, queued)
 		_, d2 := launch(t, long)
 		time.Sleep(250 * time.Millisecond)
-		if s := b.e.SchedForTest(); len(s.Running) != 2 || s.Used != 8 {
+		if s := b.e.SchedForTest(); len(s.Running) != 2 || s.Used != 7 {
 			t.Errorf("délai pas encore écoulé : %+v", s)
 		}
 		time.Sleep(900 * time.Millisecond)
-		if s := b.e.SchedForTest(); len(s.Running) != 1 || s.Running[0].Weight != 3 || s.Used != 4 || ended(d1) {
+		if s := b.e.SchedForTest(); len(s.Running) != 1 || s.Running[0].Weight != 3 || s.Used != 3 || ended(d1) {
 			t.Errorf("après le délai court : %+v", s)
 		}
 		<-d1
@@ -282,7 +282,7 @@ func TestQuotaBashTimeoutMeasure(t *testing.T) {
 		tok := tokenOf(t, upd)
 		q.holdGroup(sliceOf(sp), tok, true, map[string]string{"memory.peak": "123456\n", "cpu.stat": "usage_usec 2500000\n"})
 		_, done := launch(t, upd)
-		waitFor(t, "points rendus au délai", func() bool { return q.e.SchedForTest().Used == 1 })
+		waitFor(t, "points rendus au délai", func() bool { return q.e.SchedForTest().Used == 0 })
 		if ended(done) {
 			t.Error("la commande est déjà finie")
 		}
@@ -293,7 +293,7 @@ func TestQuotaBashTimeoutMeasure(t *testing.T) {
 		}
 		q.holdGroup(sliceOf(sp), tok, false, nil)
 		waitMeasures(t, q.s, runs[0].ID, 1)
-		if s := q.e.SchedForTest(); s.Used != 1 || len(s.Running) != 0 {
+		if s := q.e.SchedForTest(); s.Used != 0 || len(s.Running) != 0 {
 			t.Errorf("total après la fin : %+v", s)
 		}
 		played.Store(true)
@@ -328,7 +328,7 @@ func TestAgentStopsItsSlowCommandWithFullQueue(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			var played atomic.Bool
 			b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
-				upd := h.hookTimeout("sleep 30 #w9", c.timeout) // 1 + 9 : file pleine
+				upd := h.hookTimeout("sleep 30 #w9", c.timeout) // 1 point libre : file pleine
 				if upd == "" {
 					return
 				}
@@ -390,7 +390,7 @@ func TestAgentStopsItsSlowCommandWithFullQueue(t *testing.T) {
 func TestStalledQueue(t *testing.T) {
 	var played atomic.Bool
 	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
-		slow := h.run("sleep 1.5 #w7") // 1 + 7
+		slow := h.run("sleep 1.5 #w7")
 		if slow == nil {
 			return
 		}

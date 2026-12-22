@@ -40,6 +40,7 @@ const (
 	ActRefaireFicheLancement = "refaire_fiche_lancement"
 	ActReglerPoids           = "regler_poids"
 	ActReglerPartMachine     = "regler_part_machine"
+	ActReglerLimiteAgents    = "regler_limite_agents"
 	ActAjouterAbonnement     = "ajouter_abonnement"
 	ActTesterAbonnement      = "tester_abonnement"
 	ActRemplacerToken        = "remplacer_token"

@@ -58,8 +58,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 
 - Un agent qui a un doute pose une question : le ticket attend ta réponse, puis l'agent reprend.
 - **Mode autonome** : réglable par projet et par ticket, à tout moment. Il saute les deux validations, jamais les questions.
-- **Limites** : 5 agents en même temps au plus (Éclaireurs compris), dans une capacité de 10 points (1 point par agent,
-  de 1 à 5 par commande), 3 tickets en cours par projet au plus, 3 retours au plus du Relecteur ou du Testeur vers le
+- **Limites** : un nombre d'agents en même temps réglable dans les Réglages (5 par défaut, de 1 à 20 ; tickets,
+  Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (de 1 à 5
+  points par commande, aucun pour un agent) ; 3 tickets en cours par projet au plus, 3 retours au plus du Relecteur ou du Testeur vers le
   Développeur. Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
   voie : l'ordre est strict (ticket le plus proche de la fin d'abord, bugs avant features, projets à tour de rôle),
   l'attente n'est comptée ni dans la durée de la commande ni dans les 60 minutes d'une exécution, le délai du hook
@@ -164,7 +165,7 @@ ouverts en PR et fusionnés automatiquement. Le CLI `gh` doit donc être install
 - **Éclaireur** (Haiku) : à l'ajout d'un projet, et pour chaque projet qui n'en a pas, il explore le dépôt et écrit
   la fiche de lancement : prérequis, démarrage, tests, vérification, et « À demander » pour ce qui manque (un secret,
   un accès). Il ne pose pas de question. La fiche est sur le Kanban, avec « Refaire la fiche ». Le Développeur et
-  le Testeur la reçoivent ; le Testeur la corrige quand elle ne marche plus. L'Éclaireur compte dans les 5 agents.
+  le Testeur la reçoivent ; le Testeur la corrige quand elle ne marche plus. L'Éclaireur compte dans la limite des agents.
 - **Ports** : chaque ticket reçoit 10 ports entre 20000 et 29999, libres sur la machine et propres au ticket,
   donnés aux agents (`NEWTON_PORTS=20000-20009` et dans la consigne). Ils sont gardés jusqu'à la fin du ticket.
 - **Rien ne survit à une exécution** : à la fin de chaque agent, réussite, échec ou délai dépassé, Newton arrête
@@ -367,7 +368,7 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | Kanban d'un projet | Une colonne par étape (dont « Propositions » sur le projet Newton), une carte par ticket avec son état. La colonne « Terminé » ne montre que les 10 derniers tickets fusionnés, le plus récent en haut ; son compteur donne le total. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. Sur le projet Newton, on y lance un audit et on y lit son état. La marque « sans CI » y apparaît si le projet n'a pas de CI. Le tableau prend toute la largeur de la fenêtre ; si elle est trop petite, il défile horizontalement. |
 | Fiche d'un ticket | Les six parties en onglets, ouverte sur l'étape en cours. L'interrupteur « Autonome », le journal, et le menu « ⋯ » (pause, passer en premier, annuler). |
 | Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
-| Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), l'état du Docker réservé, la version en service et la mise à jour. |
+| Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version en service et la mise à jour. |
 
 La barre du haut porte aussi un lien au nom du dernier projet consulté (kanban, fiche ou journal), qui ouvre son Kanban depuis n'importe quel écran. Tant qu'aucun projet n'a été consulté, il n'apparaît que s'il n'existe qu'un projet.
 

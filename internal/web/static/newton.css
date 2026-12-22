@@ -268,17 +268,15 @@ tr.heavy td:first-child { box-shadow: inset 3px 0 0 var(--error); }
 tr.unlearned td:first-child code { color: var(--muted); }
 
 /* Ordonnancement par points : bloc « Machine », file d'attente, icône des cartes */
-.points { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: .9rem 1.1rem; margin: 0 0 1.25rem; }
+section.points { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: .9rem 1.1rem; margin: 0 0 1.25rem; }
 .points h2 { margin: 0 0 .5rem; display: flex; align-items: baseline; gap: .75rem; flex-wrap: wrap; }
 .points h2 .tot { font-weight: 400; color: var(--muted); font-size: .9rem; }
 .gauge { display: grid; gap: 3px; margin: .4rem 0 .6rem; }
 .gauge i { height: 1.1rem; border-radius: 3px; background: var(--sunk); border: 1px solid var(--line); }
-.gauge i.a { background: var(--accent); border-color: var(--accent); }
 .gauge i.c { background: var(--ok); border-color: var(--ok); }
 .gauge i.over { background: var(--error); border-color: var(--error); }
 .legend { display: flex; gap: 1.1rem; flex-wrap: wrap; font-size: .85rem; color: var(--muted); }
 .legend span::before { content: ""; display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; margin-right: .35rem; vertical-align: -.05rem; background: var(--sunk); border: 1px solid var(--line); }
-.legend .a::before { background: var(--accent); border-color: var(--accent); }
 .legend .c::before { background: var(--ok); border-color: var(--ok); }
 .pts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 1rem 1.5rem; margin-top: .6rem; }
 .pts-grid > * { min-width: 0; }

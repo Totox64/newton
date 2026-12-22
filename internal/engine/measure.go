@@ -290,13 +290,7 @@ func (m *measurer) waited(mark string) time.Duration {
 	return d
 }
 
-// points rend les points des commandes pesées en cours.
-func (m *measurer) points() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.pointsLocked()
-}
-
+// pointsLocked rend les points des commandes pesées en cours. Sous m.mu.
 func (m *measurer) pointsLocked() int {
 	n := 0
 	for _, c := range m.counted {
@@ -305,12 +299,10 @@ func (m *measurer) pointsLocked() int {
 	return n
 }
 
-// admit réexamine la file : les commandes qui rentrent dans les points libres passent. Les agents sont comptés
-// avant de prendre le verrou du measurer.
+// admit réexamine la file : les commandes qui rentrent dans les points libres passent.
 func (m *measurer) admit() {
-	agents := m.e.agentCount()
 	m.mu.Lock()
-	m.admitLocked(agents)
+	m.admitLocked()
 	m.mu.Unlock()
 }
 
@@ -322,7 +314,7 @@ func (m *measurer) queueCmds() []workflow.Cmd {
 	return cmds
 }
 
-func (m *measurer) admitLocked(agents int) {
+func (m *measurer) admitLocked() {
 	if len(m.queue) == 0 {
 		return
 	}
@@ -330,7 +322,7 @@ func (m *measurer) admitLocked(agents int) {
 	// même passage : on recommence tant qu'il en est passé une.
 	for again := true; again && len(m.queue) > 0; {
 		again = false
-		for _, c := range workflow.Admit(m.queueCmds(), agents, m.pointsLocked(), m.served) {
+		for _, c := range workflow.Admit(m.queueCmds(), m.pointsLocked(), m.served) {
 			i := -1
 			for j, w := range m.queue {
 				if w.cmd.Seq == c.Seq {
@@ -454,7 +446,6 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 	} else {
 		weight = weigh(run.info, command)
 	}
-	agents := m.e.agentCount()
 
 	m.mu.Lock()
 	if _, ok := m.runs[run.mark]; !ok { // l'exécution s'est terminée pendant le calcul du poids
@@ -483,7 +474,7 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 	}
 	run.wait.waiting++
 	m.version++
-	m.admitLocked(agents)
+	m.admitLocked()
 	m.mu.Unlock()
 
 	timer := time.NewTimer(forceAfter)
@@ -620,11 +611,16 @@ func (m *measurer) Start(token string, pid int) {
 // snapshot rend l'état des points pour l'écran.
 func (m *measurer) snapshot() SchedState {
 	agents := m.e.agentCount()
+	// Lue avant de prendre m.mu : aucune lecture de la base sous ce verrou.
+	limit, err := m.e.d.Store.MaxAgents()
+	if err != nil {
+		m.e.logErr("lecture de la limite d'agents", err)
+		limit = store.DefaultMaxAgents
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cmdPoints := m.pointsLocked()
-	st := SchedState{Capacity: actweight.Capacity, Used: workflow.Used(agents, cmdPoints), Free: workflow.Free(agents, cmdPoints),
-		Agents: agents, MaxAgents: workflow.MaxAgents}
+	st := SchedState{Capacity: actweight.Capacity, Used: cmdPoints, Free: workflow.Free(cmdPoints), Agents: agents, MaxAgents: limit}
 	st.Stalled = m.stalledLocked()
 	st.Version = m.version
 	st.Over = st.Used > st.Capacity

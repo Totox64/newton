@@ -51,6 +51,7 @@
     <p>{{.Wait.Detail}}</p>
     {{if eq .Wait.Link "poids"}}<p><a href="/projets/{{.Project.ID}}#poids">Régler les poids du projet</a></p>{{end}}
     {{if eq .Wait.Link "machine"}}<p><a href="/projets#machine">Voir les points et la file</a></p>{{end}}
+    {{if eq .Wait.Link "agents"}}<p><a href="/reglages#agents">Changer la limite dans les réglages</a></p>{{end}}
     {{if eq .Wait.Link "reglages"}}<p><a href="/reglages">Remplacer le token dans les réglages</a></p>{{end}}
   </section>
   {{end}}

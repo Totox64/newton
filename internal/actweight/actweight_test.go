@@ -10,7 +10,7 @@ const wt = "/data/worktrees/newton/9"
 const gb = 1 << 30
 
 func TestConstants(t *testing.T) {
-	if AgentWeight != 1 || History != 10 || StartWeight != 3 || Capacity != 10 {
+	if History != 10 || StartWeight != 3 || Capacity != 10 {
 		t.Fatal("constantes inattendues")
 	}
 }

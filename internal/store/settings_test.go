@@ -63,6 +63,39 @@ func TestRunOOMKills(t *testing.T) {
 	}
 }
 
+// Sans réglage enregistré, la limite d'agents vaut 5.
+func TestMaxAgentsDefault(t *testing.T) {
+	s := open(t)
+	n, err := s.MaxAgents()
+	if err != nil || n != 5 {
+		t.Fatal(n, err)
+	}
+}
+
+// La limite d'agents survit à la fermeture de la base, et se remplace.
+func TestMaxAgentsPersists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	a, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetMaxAgents(12); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetMaxAgents(8); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	b, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if n, err := b.MaxAgents(); err != nil || n != 8 {
+		t.Fatal(n, err)
+	}
+}
+
 // Sans consultation, le projet de la barre est le seul projet existant ; avec zéro ou plusieurs, aucun.
 func TestLastProjectWithoutConsultation(t *testing.T) {
 	s := open(t)

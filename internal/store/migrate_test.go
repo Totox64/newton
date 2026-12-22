@@ -431,3 +431,48 @@ func TestMigration011KeepsData(t *testing.T) {
 		t.Fatalf("schémas différents :\n%v\n%v", a, b)
 	}
 }
+
+// Une base en version 21 garde ses actions d'usage, accepte la nouvelle et refuse toujours une inconnue.
+func TestMigration022KeepsUsageActions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:21] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version = 21`)
+	insert := `INSERT INTO usage_actions (at, screen, action, result) VALUES ('2026-12-20T10:00:00Z', 'reglages', ?, 'acceptee')`
+	if _, err := db.Exec(insert, "regler_part_machine"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var kept int
+	s.db.QueryRow(`SELECT COUNT(*) FROM usage_actions WHERE action = 'regler_part_machine'`).Scan(&kept)
+	if kept != 1 {
+		t.Fatal("lignes gardées :", kept)
+	}
+	if _, err := s.db.Exec(insert, "regler_limite_agents"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(insert, "inconnue"); err == nil {
+		t.Fatal("action inconnue acceptée")
+	}
+	fresh, err := Open(filepath.Join(t.TempDir(), "neuve.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	if a, b := dumpSchema(t, s.db), dumpSchema(t, fresh.db); fmt.Sprint(a) != fmt.Sprint(b) {
+		t.Fatalf("schémas différents :\n%v\n%v", a, b)
+	}
+}
