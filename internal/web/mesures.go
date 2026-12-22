@@ -490,7 +490,7 @@ func (s *server) measuresTech(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	d.Pager = pg
+	d.Pager, d.Path = pg, link(pg.Page)
 	// Les messages sont masqués à l'affichage : ceux enregistrés avant que le masquage existe sont couverts aussi.
 	tokens, _ := st.SubscriptionTokens()
 	for _, e := range evs {
