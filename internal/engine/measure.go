@@ -48,6 +48,12 @@ type measurer struct {
 	forceAfter time.Duration // attente au bout de laquelle une commande passe de force
 	startGrace time.Duration // délai laissé à une commande admise pour démarrer avant de rendre ses points
 
+	// movedAt est le dernier mouvement de la file : passage d'une commande pesée, ou file qui cesse d'être vide.
+	// stallStep compte les minutes de blocage déjà signalées par la version (0 : file qui avance).
+	movedAt    time.Time
+	stallStep  int
+	stallAfter time.Duration
+
 	// weigh calcule le poids d'une commande ; remplacé dans les tests.
 	weigh func(info runInfo, command string) int
 }
@@ -117,7 +123,7 @@ type cmdState struct {
 
 func newMeasurer(e *Engine) *measurer {
 	return &measurer{e: e, sock: filepath.Join(e.d.RunDir, "hook.sock"), runs: map[string]measuredRun{}, pending: map[string]pendingCmd{},
-		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin, startGrace: startGrace}
+		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin, startGrace: startGrace, stallAfter: StallAfter}
 }
 
 // ensureMeasure ouvre le socket de l'instance s'il ne l'est pas.
@@ -354,6 +360,7 @@ func (m *measurer) pass(w *waiter, forced bool) {
 		m.stamp++
 		m.served[w.cmd.ProjectID] = m.stamp
 	}
+	m.movedAt, m.stallStep = time.Now(), 0
 	m.endWait(w.run)
 	w.token, w.forced = tok, forced
 	m.version++
@@ -460,6 +467,9 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 			ProjectID: run.info.ProjectID, Position: run.info.Position, TicketID: run.info.TicketID},
 		run: run, command: command, since: time.Now(), ready: make(chan struct{}), background: background,
 		timeout: time.Duration(req.TimeoutMS) * time.Millisecond,
+	}
+	if len(m.queue) == 0 {
+		m.movedAt, m.stallStep = w.since, 0
 	}
 	m.queue = append(m.queue, w)
 	if run.wait.waiting == 0 {
@@ -608,7 +618,9 @@ func (m *measurer) snapshot() SchedState {
 	defer m.mu.Unlock()
 	cmdPoints := m.pointsLocked()
 	st := SchedState{Capacity: actweight.Capacity, Used: workflow.Used(agents, cmdPoints), Free: workflow.Free(agents, cmdPoints),
-		Agents: agents, MaxAgents: workflow.MaxAgents, Version: m.version}
+		Agents: agents, MaxAgents: workflow.MaxAgents}
+	st.Stalled = m.stalledLocked()
+	st.Version = m.version
 	st.Over = st.Used > st.Capacity
 	for _, c := range m.counted {
 		st.Running = append(st.Running, SchedCmd{TicketID: c.info.TicketID, ProjectID: c.info.ProjectID, Scout: c.info.TicketID == 0,
@@ -624,6 +636,24 @@ func (m *measurer) snapshot() SchedState {
 		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Agent: w.run.info.Agent, Command: w.command, Weight: c.Weight, Since: w.since})
 	}
 	return st
+}
+
+// stalledLocked rend la durée du blocage de la file, 0 si elle avance. Le blocage apparaît sans événement : la
+// version augmente au franchissement du seuil puis à chaque minute entière, pour que les pages ouvertes se mettent à
+// jour (elles lisent l'état toutes les 2 s, aucun minuteur n'est nécessaire). Sous m.mu.
+func (m *measurer) stalledLocked() time.Duration {
+	var since time.Duration
+	step := 0
+	if len(m.queue) > 0 {
+		if d := time.Since(m.movedAt); d >= m.stallAfter {
+			since, step = d, 1+int((d-m.stallAfter)/time.Minute)
+		}
+	}
+	if step != m.stallStep {
+		m.stallStep = step
+		m.version++
+	}
+	return since
 }
 
 // agentPath rend la variable PATH des agents : le dossier du lanceur « newton » d'abord. Dans os/exec, la dernière

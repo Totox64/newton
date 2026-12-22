@@ -111,3 +111,10 @@ func (e *Engine) SetStartGraceForTest(d time.Duration) {
 	defer e.measure.mu.Unlock()
 	e.measure.startGrace = d
 }
+
+// SetStallAfterForTest règle la durée sans passage au bout de laquelle la file est dite bloquée.
+func (e *Engine) SetStallAfterForTest(d time.Duration) {
+	e.measure.mu.Lock()
+	defer e.measure.mu.Unlock()
+	e.measure.stallAfter = d
+}

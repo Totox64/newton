@@ -385,3 +385,49 @@ func TestAgentStopsItsSlowCommandWithFullQueue(t *testing.T) {
 		})
 	}
 }
+
+// Critères 14, 16 : la file qui n'avance plus est signalée après le seuil, et plus dès qu'une commande pesée passe.
+func TestStalledQueue(t *testing.T) {
+	var played atomic.Bool
+	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
+		slow := h.run("sleep 1.5 #w7") // 1 + 7
+		if slow == nil {
+			return
+		}
+		time.Sleep(600 * time.Millisecond)
+		// File vide : rien à signaler, même sans passage depuis longtemps.
+		if s := b.e.SchedForTest(); s.Stalled != 0 {
+			t.Errorf("file vide : %+v", s)
+		}
+		waiting := make(chan string, 1)
+		go func() { waiting <- h.hook("true #w5") }()
+		waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
+		before := b.e.SchedForTest()
+		if before.Stalled != 0 { // le compte part du moment où la file cesse d'être vide
+			t.Errorf("avant le seuil : %+v", before)
+		}
+		h.hook("ls") // sans poids : ne remet pas le compte à zéro
+		time.Sleep(500 * time.Millisecond)
+		stalled := b.e.SchedForTest()
+		if stalled.Stalled < 400*time.Millisecond || stalled.Version <= before.Version {
+			t.Errorf("bloquée : %+v", stalled)
+		}
+		if again := b.e.SchedForTest(); again.Version != stalled.Version {
+			t.Errorf("la version change à chaque lecture : %d puis %d", stalled.Version, again.Version)
+		}
+		slow.Wait()
+		next := <-waiting
+		s := b.e.SchedForTest()
+		if next == "" || s.Stalled != 0 || s.Version <= stalled.Version {
+			t.Errorf("après le passage : %+v", s)
+		}
+		runShell(t, next)
+		played.Store(true)
+	})
+	b.e.SetStallAfterForTest(400 * time.Millisecond)
+	b.ticket(t, "feature", "A")
+	b.drain()
+	if !played.Load() {
+		t.Fatal("scénario non joué")
+	}
+}
