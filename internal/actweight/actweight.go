@@ -36,6 +36,8 @@ var unweighed = map[string]bool{
 	"git add": true, "git rev-parse": true,
 	// La lecture des mesures par un agent : elle ne fait que lire, elle n'attend jamais dans la file.
 	"newton mesures": true,
+	// L'arrêt de processus : un agent doit pouvoir arrêter sa commande lente même quand la file est pleine.
+	"kill": true, "pkill": true, "killall": true,
 }
 
 // isUnweighed dit si un segment (déjà aux blancs réduits) est une commande non pesée.
@@ -77,8 +79,22 @@ func replaceDir(cmd, dir string) string {
 	return b.String()
 }
 
-// segments réduit les blancs hors guillemets et coupe sur && || ; | hors guillemets.
-func segments(cmd string) []string {
+// hasStop dit si un des segments est un arrêt de processus.
+func hasStop(segs []string) bool {
+	for _, s := range segs {
+		switch words := strings.Fields(s); {
+		case len(words) == 0:
+		case words[0] == "kill" || words[0] == "pkill" || words[0] == "killall":
+			return true
+		}
+	}
+	return false
+}
+
+// segments réduit les blancs hors guillemets et coupe sur && || ; | hors guillemets. En découpage strict, il coupe
+// aussi sur un retour à la ligne et sur un « & » seul (pas celui d'une redirection) et ignore les commentaires : une
+// commande d'arrêt, sans poids, ne doit pas en cacher une pesée.
+func segments(cmd string, strict bool) []string {
 	var out []string
 	var cur strings.Builder
 	flush := func() {
@@ -106,6 +122,12 @@ func segments(cmd string) []string {
 		case c == '\'' || c == '"':
 			quote = c
 			cur.WriteByte(c)
+		case strict && c == '#' && (i == 0 || strings.IndexByte(" \t\r\n;&|()", cmd[i-1]) >= 0):
+			for i+1 < len(cmd) && cmd[i+1] != '\n' {
+				i++
+			}
+		case strict && c == '\n':
+			flush()
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
 			if s := cur.String(); s != "" && !strings.HasSuffix(s, " ") {
 				cur.WriteByte(' ')
@@ -118,6 +140,8 @@ func segments(cmd string) []string {
 		case c == '&' && i+1 < len(cmd) && cmd[i+1] == '&':
 			i++
 			flush()
+		case strict && c == '&' && (i == 0 || (cmd[i-1] != '>' && cmd[i-1] != '<')) && (i+1 == len(cmd) || cmd[i+1] != '>'):
+			flush()
 		default:
 			cur.WriteByte(c)
 		}
@@ -128,8 +152,15 @@ func segments(cmd string) []string {
 
 // weighed rend les segments pesés d'une commande lancée dans workdir.
 func weighed(cmd, workdir string) []string {
+	cmd = replaceDir(cmd, workdir)
+	// Le découpage strict ne sert qu'aux commandes qui contiennent un arrêt : pour les autres, la forme normalisée,
+	// et donc les poids appris, ne changent pas.
+	segs := segments(cmd, true)
+	if !hasStop(segs) {
+		segs = segments(cmd, false)
+	}
 	var kept []string
-	for _, s := range segments(replaceDir(cmd, workdir)) {
+	for _, s := range segs {
 		if !isUnweighed(s) {
 			kept = append(kept, s)
 		}

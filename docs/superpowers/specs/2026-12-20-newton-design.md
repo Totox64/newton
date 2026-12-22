@@ -444,9 +444,8 @@ dernières mesures exploitables (pic de RAM et temps CPU connus). Le poids est l
 tranche du plus grand de deux nombres : le 9e décile par rang de ces mesures, et
 la charge de la plus récente (c'est ce qui fait remonter le poids dès la fois
 suivante). Une valeur au-dessus de 50 % donne 5 et le signalement « trop
-lourde ». Sur l'écran d'un projet, une action sans
-mesure exploitable est affichée « 3 ? ». Poids
-fixe d'un agent : 1. Constantes : `Capacity = 10`,
+lourde ». Sur l'écran d'un projet, une action sans mesure exploitable est affichée
+« 3 ? ». Poids fixe d'un agent : 1. Constantes : `Capacity = 10`,
 `StartWeight = 3`, `AgentWeight = 1`, `History = 10`, `HeavyLoad = 0,50`.
 
 **Poids d'une commande et origine [choix de rédaction]**, dans cet ordre de
@@ -460,8 +459,9 @@ priorité :
 
 Une commande non pesée vaut 0 et son origine est `aucune`. L'origine est celle du
 passage au hook ; elle est enregistrée avec la mesure dans la table
-`command_weight_origins`. Les mesures antérieures à cette table ont une origine
-inconnue.
+`command_weight_origins`. L'origine est inconnue pour les mesures antérieures à
+cette table, et pour une commande pesée alors que les mesures du projet étaient
+illisibles (elle passe au poids 3).
 
 **Rejeu** : `newton rejeu [--data dossier]` applique l'ancienne règle (action
 exacte ou 3) puis celle-ci aux commandes enregistrées, chacune avec les seules
@@ -499,6 +499,11 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   change plus tant que la commande attend ou tourne. Une commande non pesée
   (uniquement des commandes instantanées) vaut 0 point et passe toujours, même
   si d'autres attendent.
+- **Commandes d'arrêt** (ticket #32) : `kill`, `pkill` et `killall` sont des
+  commandes non pesées, pour qu'un agent puisse arrêter sa commande lente même
+  file pleine. Une commande mixte (un arrêt et une commande pesée) garde un poids
+  et attend son tour. Pour une commande qui contient un arrêt, le découpage coupe
+  aussi sur un retour à la ligne et sur un `&` seul, et ignore les commentaires.
 - **Ordre strict** : les commandes en attente passent dans l'ordre de la
   section 6 (Éclaireurs d'abord, puis ticket le plus proche de la fin, bugs
   avant features, projets à tour de rôle, ordre dans la colonne, ordre
@@ -514,6 +519,21 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   toujours le groupe vide (arrière-plan compris) et le plafond dur s'applique
   toujours à l'arrière-plan. Ce qu'un agent laisse en arrière-plan ne compte donc
   pas dans la garantie « 5 agents, poids 5 ».
+- **Commande jamais démarrée** (ticket #32) : le CLI peut refuser une commande
+  après la réponse du hook. Une commande admise qui n'a pas démarré au bout de
+  **30 s** rend ses points. Son jeton reste : si elle démarre plus tard, elle est
+  de nouveau comptée, même au-delà de la capacité, et mesurée.
+- **Délai de l'outil Bash** (ticket #32) : le hook transmet le délai réel de
+  l'appel (`timeout` demandé, sinon `BASH_DEFAULT_TIMEOUT_MS` ou 120 s, borné par
+  `BASH_MAX_TIMEOUT_MS` ou 600 s). Compté depuis le démarrage, il est le moment où
+  le CLI passe la commande en arrière-plan : elle rend alors ses points, sans que
+  Newton lui envoie de signal. Sa mesure reste complète. **Conséquence acceptée** :
+  la machine peut faire plus de travail que les 10 points ne l'indiquent ; le
+  plafond dur s'applique toujours.
+- **File qui n'avance plus** (ticket #32) : si la file n'est pas vide et qu'aucune
+  commande pesée n'est passée depuis **10 minutes** (compte repris quand la file
+  cesse d'être vide), la page Projets affiche un avertissement avec la durée et les
+  commandes qui tiennent des points. Rien n'est ajouté dans « À traiter ».
 - **Redémarrage de Newton** : l'état est en mémoire. Après un redémarrage il n'y
   a plus aucune commande comptée ni en attente.
 - **Attente et durées** : le temps d'attente n'est compté ni dans la durée

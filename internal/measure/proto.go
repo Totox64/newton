@@ -32,9 +32,12 @@ type Request struct {
 	Marker  string `json:"marker,omitempty"`  // hook : NEWTON_RUN de l'environnement du CLI
 	Command string `json:"command,omitempty"` // hook : commande d'origine
 	// Background : hook, la commande est lancée avec run_in_background : l'agent n'attend pas sa fin.
-	Background bool   `json:"background,omitempty"`
-	Token      string `json:"token,omitempty"` // start : jeton rendu au hook
-	PID        int    `json:"pid,omitempty"`   // start : shell qui exécute la commande
+	Background bool `json:"background,omitempty"`
+	// TimeoutMS : hook, délai de l'appel Bash, au bout duquel le CLI passe la commande en arrière-plan et rend la main
+	// à l'agent (0 : inconnu).
+	TimeoutMS int64  `json:"timeout_ms,omitempty"`
+	Token     string `json:"token,omitempty"` // start : jeton rendu au hook
+	PID       int    `json:"pid,omitempty"`   // start : shell qui exécute la commande
 	// Args : mesures, arguments de la commande « newton mesures ». Marker est alors le dernier élément de NEWTON_RUN.
 	Args []string `json:"args,omitempty"`
 }
@@ -57,6 +60,12 @@ type Response struct {
 type Handler interface {
 	Hook(ctx context.Context, marker, command string, background bool) string
 	Start(token string, pid int)
+}
+
+// RequestHandler reçoit la requête « hook » entière (délai de l'appel Bash compris). Interface facultative du
+// gestionnaire : Serve l'appelle à la place de Hook quand il l'a.
+type RequestHandler interface {
+	HookRequest(ctx context.Context, req Request) string
 }
 
 // MesuresHandler est la lecture des mesures par un agent. Interface facultative du gestionnaire : un gestionnaire
@@ -103,7 +112,11 @@ func Serve(ln net.Listener, h Handler) {
 					io.Copy(io.Discard, br)
 					cancel()
 				}()
-				resp.Token = h.Hook(ctx, req.Marker, req.Command, req.Background)
+				if rh, ok := h.(RequestHandler); ok {
+					resp.Token = rh.HookRequest(ctx, req)
+				} else {
+					resp.Token = h.Hook(ctx, req.Marker, req.Command, req.Background)
+				}
 				if ctx.Err() != nil {
 					return
 				}

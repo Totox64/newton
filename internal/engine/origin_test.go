@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,5 +100,41 @@ func TestCommandWeightOrigin(t *testing.T) {
 	got := finish(<-tok)
 	if got.Command != "go test ./c" || *got.Weight != 2 || got.Origin != "estimé" {
 		t.Errorf("après attente : poids %d origine %q", *got.Weight, got.Origin)
+	}
+}
+
+// Mesures illisibles : la commande passe au poids de départ, mais l'origine reste inconnue, car des mesures
+// existent peut-être.
+func TestCommandWeightOriginUnreadable(t *testing.T) {
+	data := t.TempDir()
+	path := filepath.Join(data, "newton.db")
+	s, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	p, _ := s.CreateProject("p", "u", "main")
+	sub, _ := s.CreateSubscription("a", "tok")
+	r, _ := s.StartProjectRun(p.ID, sub.ID, "eclaireur", "haiku")
+	if err := s.AddCommandMeasure(store.CommandMeasure{RunID: r.ID, Command: "go test ./a", StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec("UPDATE command_measures SET duration_ms = 'illisible'"); err != nil {
+		t.Fatal(err)
+	}
+	e := New(Deps{Store: s, DataDir: data, RunDir: t.TempDir(), Self: "/bin/true"})
+	if err := e.ensureMeasure(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.measure.close)
+
+	weight, origin := e.measure.defaultWeigh(runInfo{ProjectID: p.ID, ProjectName: p.Name}, "go test ./b")
+	if weight != 3 || origin != "" {
+		t.Errorf("poids %d origine %q, attendu 3 et une origine inconnue", weight, origin)
 	}
 }
