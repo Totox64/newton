@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"newton/internal/actweight"
 	"newton/internal/measure"
 	"newton/internal/runner"
 )
@@ -305,5 +307,81 @@ func TestQuotaBashTimeoutMeasure(t *testing.T) {
 	m := waitMeasures(t, q.s, runs[0].ID, 1)[0]
 	if m.PeakBytes == nil || *m.PeakBytes != 123456 || m.CPUMS == nil || *m.CPUMS != 2500 || *m.Weight != 7 || m.WaitMS == nil || m.DurationMS < 1100 {
 		t.Errorf("mesure : %+v", m)
+	}
+}
+
+// realWeigh pèse comme Newton (commandes sans poids comprises) avec le poids « #wN » des commandes pesées.
+func realWeigh(command string, ticketID int64) int {
+	if _, ok := actweight.Normalize(command, ""); !ok {
+		return 0
+	}
+	return weightOf(command, ticketID)
+}
+
+// Critères 11, 12, 18 : file pleine à cause d'une commande lente, son agent l'arrête, avant comme après son passage en
+// arrière-plan.
+func TestAgentStopsItsSlowCommandWithFullQueue(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		timeout time.Duration
+	}{{"avant le délai", 600 * time.Second}, {"après le passage en arrière-plan", 300 * time.Millisecond}} {
+		t.Run(c.name, func(t *testing.T) {
+			var played atomic.Bool
+			b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
+				upd := h.hookTimeout("sleep 30 #w9", c.timeout) // 1 + 9 : file pleine
+				if upd == "" {
+					return
+				}
+				slow, done := launch(t, upd)
+				background := c.timeout < time.Second
+				var second *exec.Cmd
+				if background {
+					waitFor(t, "arrière-plan", func() bool { return len(b.e.SchedForTest().Running) == 0 })
+					other := h.hook("sleep 30 #w9") // la file est de nouveau pleine
+					if other == "" {
+						return
+					}
+					second, _ = launch(t, other)
+				}
+				waiting := make(chan string, 1)
+				go func() { waiting <- h.hook("sleep 0.1 #w5") }()
+				waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
+
+				asked := time.Now()
+				stop := h.hook(fmt.Sprintf("kill %d", slow.Process.Pid))
+				if stop == "" || time.Since(asked) > 2*time.Second || len(b.e.SchedForTest().Queue) != 1 || ended(done) {
+					t.Errorf("arrêt %q après %s", stop, time.Since(asked))
+					return
+				}
+				runShell(t, stop)
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+					t.Error("la commande lente n'est pas arrêtée")
+					return
+				}
+				if background { // la seconde commande lente tient toujours les points : arrêtée de même
+					runShell(t, h.hook(fmt.Sprintf("pkill -x nwt-absent || kill %d", second.Process.Pid)))
+				}
+				select {
+				case next := <-waiting:
+					if next == "" {
+						t.Error("la commande en file n'a pas de jeton")
+						return
+					}
+					runShell(t, next)
+				case <-time.After(5 * time.Second):
+					t.Error("la file n'avance pas")
+					return
+				}
+				played.Store(true)
+			})
+			b.e.SetWeighForTest(realWeigh)
+			b.ticket(t, "feature", "A")
+			b.drain()
+			if !played.Load() {
+				t.Fatal("scénario non joué")
+			}
+		})
 	}
 }
