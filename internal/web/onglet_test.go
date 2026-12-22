@@ -3,6 +3,7 @@ package web_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,5 +34,23 @@ func TestVersionDiffersAfterRestart(t *testing.T) {
 	}
 	if b := versionOf(t, first); b != a {
 		t.Fatal("le compteur bouge sans écriture :", a, b)
+	}
+}
+
+// Une page d'une version ne doit jamais tourner avec le script ou les styles d'une autre gardés en cache.
+func TestStaticFilesNeverFromAnotherVersion(t *testing.T) {
+	_, s, fe, data := app(t)
+	for _, commit := range []string{"aaa", "bbb"} {
+		h := web.New(web.Deps{Store: s, Engine: fe, DataDir: data, Version: commit})
+		body := do(h, "GET", "/projets", nil).Body.String()
+		for _, file := range []string{"/static/newton.js", "/static/newton.css"} {
+			if !strings.Contains(body, `"`+file+`?v=`+commit+`"`) {
+				t.Errorf("version %s : la page ne date pas %s", commit, file)
+			}
+			rec := do(h, "GET", file+"?v="+commit, nil)
+			if rec.Code != 200 || rec.Header().Get("Cache-Control") != "no-store" {
+				t.Errorf("%s : %d, Cache-Control %q", file, rec.Code, rec.Header().Get("Cache-Control"))
+			}
+		}
 	}
 }
