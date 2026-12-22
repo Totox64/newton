@@ -338,6 +338,8 @@ try {
   };
   ecrire(db => {
     executions(db, "testeur", modele, 120);
+    // Le nombre de pages attendu plus bas ne doit pas dépendre de ce que les tickets des étapes précédentes ont journalisé.
+    db.exec("DELETE FROM events");
     const q = db.prepare("INSERT INTO events (at, kind, message) VALUES (?, 'echec', ?)");
     for (let i = 0; i < 120; i++) q.run(maintenant(), "essai " + i);
   });
