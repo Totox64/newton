@@ -18,6 +18,7 @@ type pointsCmd struct {
 	Why      string // pourquoi elle attend, pour la file
 	Next     bool   // la prochaine à passer
 	Forced   bool
+	Key      string // identifie la commande d'une lecture de la page à l'autre : « <ticket>-<Since en ns> »
 }
 
 // pointsView est le bloc « Machine » : points, ce qui tourne, la file.
@@ -57,15 +58,16 @@ func pointsOf(st engine.SchedState, names map[int64]string, now time.Time) point
 		}
 		return fmt.Sprintf("%s #%d", names[c.ProjectID], c.TicketID)
 	}
+	key := func(c engine.SchedCmd) string { return fmt.Sprintf("%d-%d", c.TicketID, c.Since.UnixNano()) }
 	for _, c := range st.Running {
-		m := pointsCmd{Ticket: label(c), TicketID: c.TicketID, Command: c.Command, Weight: c.Weight, Forced: c.Forced}
+		m := pointsCmd{Ticket: label(c), TicketID: c.TicketID, Command: c.Command, Weight: c.Weight, Forced: c.Forced, Key: key(c)}
 		v.Running = append(v.Running, m)
 		if c.Forced {
 			v.Forced = append(v.Forced, m)
 		}
 	}
 	for i, c := range st.Queue {
-		m := pointsCmd{Ticket: label(c), TicketID: c.TicketID, Command: c.Command, Weight: c.Weight, Next: i == 0,
+		m := pointsCmd{Ticket: label(c), TicketID: c.TicketID, Command: c.Command, Weight: c.Weight, Next: i == 0, Key: key(c),
 			Since: "attend " + duration(now.Sub(c.Since).Milliseconds())}
 		if i == 0 {
 			m.Why = fmt.Sprintf("Poids %d, %s. Elle passe dès que %s.", c.Weight, plural(st.Free, "point libre", "points libres"), freeNeeded(c.Weight, st.Free))

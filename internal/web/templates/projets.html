@@ -11,8 +11,8 @@
   </div>
   <div class="legend"><span class="c">commandes en cours</span><span class="f">libres</span></div>
   {{if .Stalled}}<p class="msg warn over-msg" role="status">La file n'avance plus : aucune commande pesée n'est passée depuis {{.Stalled}}.
-    {{if .Running}}Points tenus par : {{range $i, $c := .Running}}{{if $i}} ; {{end}}<code>{{$c.Command}}</code> (poids {{$c.Weight}}, {{if $c.TicketID}}ticket <a href="/tickets/{{$c.TicketID}}">{{$c.Ticket}}</a>{{else}}{{$c.Ticket}}{{end}}){{end}}.{{else}}Aucune commande en cours ne tient de points.{{end}}</p>{{end}}
-  {{if .Forced}}{{range .Forced}}<p class="msg warn over-msg" role="status">Une commande a attendu près de 24 h : Newton l'a laissée passer de force (<code>{{.Command}}</code>, poids {{.Weight}}, {{if .TicketID}}ticket <a href="/tickets/{{.TicketID}}">{{.Ticket}}</a>{{else}}{{.Ticket}}{{end}}). Aucune autre commande pesée ne passe tant que les points ne sont pas redescendus.</p>{{end}}{{end}}
+    {{if .Running}}Points tenus par : {{range $i, $c := .Running}}{{if $i}} ; {{end}}<button type="button" class="cmdline" id="cmd-bloquee-{{$c.Key}}" aria-expanded="false"><code>{{$c.Command}}</code></button> (poids {{$c.Weight}}, {{if $c.TicketID}}ticket <a href="/tickets/{{$c.TicketID}}">{{$c.Ticket}}</a>{{else}}{{$c.Ticket}}{{end}}){{end}}.{{else}}Aucune commande en cours ne tient de points.{{end}}</p>{{end}}
+  {{if .Forced}}{{range .Forced}}<p class="msg warn over-msg" role="status">Une commande a attendu près de 24 h : Newton l'a laissée passer de force (<button type="button" class="cmdline" id="cmd-forcee-{{.Key}}" aria-expanded="false"><code>{{.Command}}</code></button>, poids {{.Weight}}, {{if .TicketID}}ticket <a href="/tickets/{{.TicketID}}">{{.Ticket}}</a>{{else}}{{.Ticket}}{{end}}). Aucune autre commande pesée ne passe tant que les points ne sont pas redescendus.</p>{{end}}{{end}}
   <div class="pts-grid">
     <div>
       <h3>En cours · {{.Agents}} {{if gt .Agents 1}}agents{{else}}agent{{end}} (max {{.MaxAgents}}), {{len .Running}} {{if gt (len .Running) 1}}commandes{{else}}commande{{end}}</h3>
@@ -20,7 +20,7 @@
       <table>
         <thead><tr><th>Ticket</th><th>Commande</th><th class="n">Poids</th></tr></thead>
         <tbody>
-        {{range .Running}}<tr><td>{{if .TicketID}}<a href="/tickets/{{.TicketID}}">{{.Ticket}}</a>{{else}}<span class="muted">{{.Ticket}}</span>{{end}}</td><td><code>{{.Command}}</code></td><td class="n"><span class="w w{{.Weight}}">{{.Weight}}</span></td></tr>{{end}}
+        {{range .Running}}<tr><td>{{if .TicketID}}<a href="/tickets/{{.TicketID}}">{{.Ticket}}</a>{{else}}<span class="muted">{{.Ticket}}</span>{{end}}</td><td><button type="button" class="cmdline" id="cmd-cours-{{.Key}}" aria-expanded="false"><code>{{.Command}}</code></button></td><td class="n"><span class="w w{{.Weight}}">{{.Weight}}</span></td></tr>{{end}}
         </tbody>
       </table>
       {{else}}<p class="muted">Aucune commande pesée en cours.</p>{{end}}
@@ -30,7 +30,7 @@
       {{if .Queue}}
       <ol>
         {{range .Queue}}
-        <li><span>{{if .TicketID}}<a href="/tickets/{{.TicketID}}">{{.Ticket}}</a>{{else}}{{.Ticket}}{{end}} <code>{{.Command}}</code>{{if .Next}} <span class="badge ok next">prochaine</span>{{end}}</span><span><span class="w w{{.Weight}}">{{.Weight}}</span> <span class="since">{{.Since}}</span></span>
+        <li><span class="what">{{if .TicketID}}<a href="/tickets/{{.TicketID}}">{{.Ticket}}</a>{{else}}<span>{{.Ticket}}</span>{{end}} <button type="button" class="cmdline" id="cmd-attente-{{.Key}}" aria-expanded="false"><code>{{.Command}}</code></button>{{if .Next}} <span class="badge ok next">prochaine</span>{{end}}</span><span><span class="w w{{.Weight}}">{{.Weight}}</span> <span class="since">{{.Since}}</span></span>
           <span class="why">{{.Why}}</span></li>
         {{end}}
       </ol>
