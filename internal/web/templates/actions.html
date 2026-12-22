@@ -4,6 +4,27 @@
 {{define "proof"}}{{if .Capture}}<figure class="proof"><a href="/tickets/{{.ID}}/auditeur/{{.Capture}}" target="_blank" rel="noopener" title="Ouvrir en grand" data-usage="ouvrir_piece"><img src="/tickets/{{.ID}}/auditeur/{{.Capture}}" alt="Capture d'écran jointe à la proposition"></a><figcaption>Capture prise par l'Auditeur · {{.Capture}} · cliquer pour agrandir</figcaption></figure>{{end}}{{end}}
 {{define "origine"}}{{if or .Audit .Pass}}<p class="origin">Origine : <b>audit {{.Audit}}</b> · passe <b>{{.Pass}}</b></p>{{end}}{{end}}
 
+{{/* Ce qu'on lit avant de décider, partagé par « À traiter » et la fiche. Donnée : Ticket, Files, Shots, Verdict, VerdictOK. */}}
+{{define "verdict"}}{{if .Verdict}}<p class="verdict{{if .VerdictOK}} ok{{else}} back{{end}}">{{.Verdict}}</p>{{end}}{{end}}
+
+{{define "fichiers"}}
+{{if .Files}}
+<h2>Maquettes et fichiers</h2>
+<ul class="files">
+  {{range .Files}}<li><a href="/tickets/{{$.Ticket.ID}}/pieces/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece">{{.}}</a></li>{{end}}
+</ul>
+{{end}}
+{{end}}
+
+{{define "captures"}}
+{{if .Shots}}
+<h2>Captures d'écran</h2>
+<div class="shots">
+  {{range .Shots}}<figure><a href="/tickets/{{$.Ticket.ID}}/pieces/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece"><img src="/tickets/{{$.Ticket.ID}}/pieces/{{pathSegment .}}" alt="Capture {{.}}" loading="lazy"></a><figcaption>{{.}}</figcaption></figure>{{end}}
+</div>
+{{end}}
+{{end}}
+
 {{/* Les deux décisions d'une proposition : « Valider » et « Rejeter » ont la même forme, seule la couleur change. */}}
 {{define "action-proposition"}}
 <section class="callout proposition">

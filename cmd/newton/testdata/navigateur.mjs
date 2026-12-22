@@ -106,6 +106,17 @@ try {
   check("le ticket affiché ne change pas sous les yeux", shown.includes("Ticket A") && !shown.includes("Valider la recette"), shown.replace(/\s+/g, " ").slice(0, 80));
   check("le formulaire déplié reste déplié", await page.js("document.getElementById('modifier-1').open"));
 
+  // Les replis choisis survivent à la mise à jour en direct : un repli refermé le reste, un repli ouvert aussi.
+  const repli = id => `!!document.getElementById('${id}') && document.getElementById('${id}').open`;
+  await page.goto("/a-traiter?ticket=1");
+  await page.js("document.getElementById('lire-spec-1').open = false; document.getElementById('lire-architecture-1').open = true; window.__avant = document.getElementById('lire-spec-1'); 1");
+  await post("/projets/1/tickets", { kind: "feature", title: "Ticket replis", description: "d" });
+  await state(3, '"step":"specification","state":"validation"');
+  await page.waitFor("contenu remplacé", "document.querySelector('.inbox-list').innerText.includes('Ticket replis') && !window.__avant.isConnected", 20000);
+  check("mise à jour en direct : un repli refermé reste fermé", !(await page.js(repli("lire-spec-1"))));
+  check("mise à jour en direct : un repli ouvert reste ouvert", await page.js(repli("lire-architecture-1")));
+  await post("/tickets/3/annuler");
+
   // 2. Un formulaire refusé garde son message et ce qui était saisi, et la barre continue de suivre.
   await page.goto("/projets");
   await page.js("document.getElementById('ajouter-projet').open = true; document.querySelector('[name=name]').value = 'vitrine'; document.querySelector('[name=remote_url]').value = '/depot/absent'; document.querySelector('#ajouter-projet form').submit(); 1");
@@ -283,6 +294,8 @@ try {
   db.prepare("UPDATE projects SET name = ? WHERE id = ?").run(long, longId);
   db.close();
   await page.goto("/projets/" + longId);
+  // La fiche est désignée par son titre : les numéros dépendent des tickets créés plus haut.
+  const fiche = "/tickets/" + lire("SELECT id FROM tickets WHERE title = 'Ticket direct'").id;
   const capture = async nom => {
     if (!process.env.NEWTON_CAPTURES) return;
     const r = await page.send("Page.captureScreenshot", { format: "png" });
@@ -290,7 +303,7 @@ try {
   };
   for (const width of [420, 1280]) {
     await page.send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
-    for (const [ecran, path] of [["kanban", "/projets/" + longId], ["reglages", "/reglages"], ["a-traiter", "/a-traiter"], ["mesures", "/mesures"], ["projets", "/projets"], ["fiche", "/tickets/3"]]) {
+    for (const [ecran, path] of [["kanban", "/projets/" + longId], ["reglages", "/reglages"], ["a-traiter", "/a-traiter"], ["mesures", "/mesures"], ["projets", "/projets"], ["fiche", fiche]]) {
       await page.goto(path);
       const m = await page.js(`({
         scroll: document.documentElement.scrollWidth, width: document.documentElement.clientWidth,

@@ -72,6 +72,9 @@
         // Ce que l'utilisateur a déplié ou fait défiler reste en place.
         var open = [];
         document.querySelectorAll("details[open][id]").forEach(function (d) { open.push(d.id); });
+        // Les parties à lire d'« À traiter » peuvent arriver ouvertes : une partie refermée doit le rester.
+        var closed = [];
+        document.querySelectorAll("details.lire[id]:not([open])").forEach(function (d) { closed.push(d.id); });
         var board = document.querySelector(".board");
         var left = board ? board.scrollLeft : 0;
         var top = window.scrollY;
@@ -83,6 +86,10 @@
         open.forEach(function (id) {
           var d = document.getElementById(id);
           if (d) d.open = true;
+        });
+        closed.forEach(function (id) {
+          var d = document.getElementById(id);
+          if (d) d.open = false;
         });
         board = document.querySelector(".board");
         if (board) board.scrollLeft = left;

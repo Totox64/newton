@@ -72,22 +72,12 @@
 
   {{if .Part}}
   <section class="part">
-    {{if .Verdict}}<p class="verdict{{if .VerdictOK}} ok{{else}} back{{end}}">{{.Verdict}}</p>{{end}}
+    {{template "verdict" .}}
     {{if .Content}}<div class="prose">{{markdown .Content}}</div>
     {{else if .Working}}<p class="muted">{{articleLe .Working}} y travaille. La page se mettra à jour toute seule.</p>
     {{else}}<p class="muted">Pas encore écrite.</p>{{end}}
-    {{if .Files}}
-    <h2>Maquettes et fichiers</h2>
-    <ul class="files">
-      {{range .Files}}<li><a href="/tickets/{{$.Ticket.ID}}/pieces/{{.}}" target="_blank" rel="noopener" data-usage="ouvrir_piece">{{.}}</a></li>{{end}}
-    </ul>
-    {{end}}
-    {{if .Shots}}
-    <h2>Captures d'écran</h2>
-    <div class="shots">
-      {{range .Shots}}<figure><a href="/tickets/{{$.Ticket.ID}}/pieces/{{.}}" target="_blank" rel="noopener" data-usage="ouvrir_piece"><img src="/tickets/{{$.Ticket.ID}}/pieces/{{.}}" alt="Capture {{.}}" loading="lazy"></a><figcaption>{{.}}</figcaption></figure>{{end}}
-    </div>
-    {{end}}
+    {{template "fichiers" .}}
+    {{template "captures" .}}
   </section>
   {{else if eq .Ticket.Step "backlog"}}
   <p class="muted">Ce ticket attend son tour au Backlog. Il partira tout seul.</p>
