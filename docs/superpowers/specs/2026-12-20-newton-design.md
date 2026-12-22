@@ -426,28 +426,29 @@ dernières mesures exploitables (pic de RAM et temps CPU connus). Le poids est l
 tranche du plus grand de deux nombres : le 9e décile par rang de ces mesures, et
 la charge de la plus récente (c'est ce qui fait remonter le poids dès la fois
 suivante). Une valeur au-dessus de 50 % donne 5 et le signalement « trop
-lourde ». Sans mesure exploitable : poids de départ 3, affiché « 3 ? ». Poids
-fixe d'un agent : 1. Constantes : `Capacity = 10`,
-`StartWeight = 3`, `AgentWeight = 1`, `History = 10`, `HeavyLoad = 0,50`.
+lourde ». Sans mesure exploitable : poids de départ 3, affiché « 3 ? ». Un agent
+n'a pas de poids. Constantes : `Capacity = 10`, `StartWeight = 3`,
+`History = 10`, `HeavyLoad = 0,50`.
 
 ### Ordonnancement
 
-Newton prend deux décisions, à partir d'une capacité de 10 points. Les points
-utilisés sont 1 par agent en cours (Éclaireurs compris, intégration exclue) plus
-le poids de chaque commande pesée en cours.
+Newton prend deux décisions, indépendantes l'une de l'autre (ticket #38).
 
-1. **Démarrer une exécution d'agent**, s'il reste au moins 1 point libre (et du
-   quota).
-2. **Laisser passer une commande**, si son poids rentre dans les points libres.
-   Sinon la commande attend son tour, dans l'ordre des priorités. L'agent ne
-   voit qu'une commande plus longue.
+1. **Démarrer une exécution d'agent**, si le nombre d'agents en cours est sous la
+   limite réglée (et s'il y a du quota). Les points ne comptent pas.
+2. **Laisser passer une commande**, si son poids rentre dans les points libres
+   d'une capacité de 10 points. Les points utilisés sont le poids des commandes
+   pesées en cours, et rien d'autre. Sinon la commande attend son tour, dans
+   l'ordre des priorités. L'agent ne voit qu'une commande plus longue.
 
-Le nombre d'agents simultanés est limité de façon à laisser toujours assez de
-points libres pour qu'une action de poids 5 puisse passer : **au plus 5 agents à
-la fois**, Éclaireurs compris (`(10 − 5) / 1`). Sans cela, des agents
-pourraient tous attendre une commande qu'aucun ne peut lancer. La limite fixe de
-deux agents disparaît ; la limite de tickets en cours par projet (3) ne change
-pas. **[choix de rédaction]**
+La limite d'agents est un réglage global : **5 par défaut, de 1 à 20**, modifiable
+dans les Réglages. Elle compte les exécutions de tickets, les Éclaireurs et
+l'Auditeur, pas l'intégration. Le moteur la relit à chaque tour : une hausse
+s'applique sans redémarrage ; une baisse n'arrête aucun agent, et aucun ne
+démarre tant que le nombre en cours n'est pas repassé sous la limite. Les agents
+ne tenant aucun point, une commande de poids 5 au plus passe toujours dès que les
+autres commandes sont finies. La limite de tickets en cours par projet (3) ne
+change pas.
 
 Règles de la file (décidées avec l'utilisateur, ticket #10) :
 
@@ -474,8 +475,7 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   s'arrête sort de la file sans passer. Une commande `run_in_background` attend
   son tour comme les autres, puis ne tient plus de points. La mesure attend
   toujours le groupe vide (arrière-plan compris) et le plafond dur s'applique
-  toujours à l'arrière-plan. Ce qu'un agent laisse en arrière-plan ne compte donc
-  pas dans la garantie « 5 agents, poids 5 ».
+  toujours à l'arrière-plan.
 - **Commande jamais démarrée** (ticket #32) : le CLI peut refuser une commande
   après la réponse du hook. Une commande admise qui n'a pas démarré au bout de
   **30 s** rend ses points. Son jeton reste : si elle démarre plus tard, elle est
@@ -687,8 +687,8 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
     `passer_premier`, `annuler`.
   - Page du projet : `regler_autonome_projet`, `regler_fusion`,
     `refaire_fiche_lancement`, `regler_poids`.
-  - Réglages : `regler_part_machine`, `ajouter_abonnement`, `tester_abonnement`,
-    `remplacer_token`.
+  - Réglages : `regler_part_machine`, `regler_limite_agents`, `ajouter_abonnement`,
+    `tester_abonnement`, `remplacer_token`.
   - Propositions : `valider_proposition`, `rejeter_proposition`.
   Une action lancée depuis un autre écran que la fiche (« Valider » depuis « À traiter »)
   porte l'écran d'où elle est partie.
