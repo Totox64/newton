@@ -200,6 +200,38 @@ try {
     check("une commande passée de « En attente » à « En cours » est repliée", !!now && !now.open && now.height < 30, JSON.stringify(now?.open));
     check("la commande restée en cours est toujours dépliée", JSON.stringify(await opened()) === JSON.stringify([running]), JSON.stringify(await opened()));
   });
+
+  await scenario("Kanban en pleine largeur", async () => {
+    await state("courtes");
+    for (const width of [420, 1280, 1920, 2532]) {
+      await page.view(width);
+      await page.goto("/projets/1");
+      const k = await page.js(`(() => { const b = document.querySelector('.board'), m = document.querySelector('main'), s = getComputedStyle(m);
+        return { cols: [...b.children].map(c => c.getBoundingClientRect().width), board: b.getBoundingClientRect().width,
+          room: document.documentElement.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight),
+          scroll: b.scrollWidth, client: b.clientWidth }; })()`);
+      const min = Math.min(...k.cols), max = Math.max(...k.cols);
+      check(`${width} px : 8 colonnes égales d'au moins 220 px`, k.cols.length === 8 && min >= 219.9 && max - min < 0.5, `${k.cols.length} colonnes, ${min} à ${max}`);
+      check(`${width} px : le tableau occupe toute la largeur`, Math.abs(k.board - k.room) <= 1, `${k.board} sur ${k.room}`);
+      if (width === 2532) check("2532 px : au moins 280 px par colonne, sans défilement", min >= 280 && k.scroll <= k.client, `${min} px, ${k.scroll}/${k.client}`);
+      if (width === 1280) {
+        const end = await page.js(`(() => { const b = document.querySelector('.board'); b.scrollLeft = b.scrollWidth; window.scrollTo(9999, 0);
+          return { left: b.scrollLeft, over: b.lastElementChild.getBoundingClientRect().right - b.getBoundingClientRect().right,
+            step: b.lastElementChild.dataset.step, page: window.scrollX }; })()`);
+        check("1280 px : le tableau défile jusqu'à « Terminé », pas la page",
+          end.left > 0 && end.step === "termine" && end.over <= 1 && end.page === 0, JSON.stringify(end));
+      }
+    }
+  });
+
+  await scenario("les autres pages gardent leur largeur", async () => {
+    await page.view(2532);
+    for (const path of ["/projets", "/a-traiter", "/mesures", "/tickets/1", "/tickets/1/journal", "/reglages"]) {
+      await page.goto(path);
+      const width = await page.js("document.querySelector('main').getBoundingClientRect().width");
+      check(`${path} : 1376 px de large à 2532 px`, Math.abs(width - 1376) < 1, String(width));
+    }
+  });
 } catch (e) {
   check("déroulement", false, e.message);
 } finally {
