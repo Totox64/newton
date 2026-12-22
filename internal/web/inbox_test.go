@@ -390,3 +390,101 @@ func TestInboxSpecDesignFileCount(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+// recetteToValidate prépare un ticket dont la recette attend une validation ; verdict vide = aucun passage du Testeur.
+func recetteToValidate(t *testing.T, s *store.Store, fe *fakeEngine, verdict string, pieces ...string) store.Ticket {
+	t.Helper()
+	p, _ := s.CreateProject("boutique", "u", "main")
+	sub, _ := s.CreateSubscription("a", "tok")
+	tk := waiting(t, s, p.ID, "Recherche", "recette", "validation", "")
+	s.PutSection(tk.ID, "spec", "Texte de la partie spec.")
+	s.PutSection(tk.ID, "design", "Texte de la partie design.")
+	s.PutSection(tk.ID, "recette", "Texte de la recette.")
+	if verdict != "" {
+		r, _ := s.StartRun(tk.ID, sub.ID, "testeur", "sonnet")
+		s.FinishRun(r.ID, "done", store.RunOutcome{Verdict: verdict})
+	}
+	writePieces(t, fe, tk.ID, pieces...)
+	return tk
+}
+
+func TestInboxRecetteShowsVerdictTextAndShots(t *testing.T) {
+	h, s, fe, _ := app(t)
+	tk := recetteToValidate(t, s, fe, "ok", "critere-1.png", "maquette.html")
+	d := detailOf(t, h, tk.ID)
+	piece := "/tickets/" + itoa(tk.ID) + "/pieces/critere-1.png"
+	last := -1
+	for _, want := range []string{`<p class="verdict ok">Verdict du Testeur : conforme</p>`, "Texte de la recette.", "<h2>Captures d'écran</h2>",
+		`<a href="` + piece + `" target="_blank"`, `<img src="` + piece + `"`, "Valider la recette", "Renvoyer au développement", "Ouvrir la fiche"} {
+		i := strings.Index(d, want)
+		if i <= last {
+			t.Fatalf("%q absent ou mal placé :\n%s", want, d)
+		}
+		last = i
+	}
+	for _, bad := range []string{"maquette.html", "lire-", "Texte de la partie spec.", "Texte de la partie design."} {
+		if strings.Contains(d, bad) {
+			t.Errorf("%q ne doit pas être affiché", bad)
+		}
+	}
+}
+
+func TestInboxRecetteNotConformAndWithoutShots(t *testing.T) {
+	h, s, fe, _ := app(t)
+	tk := recetteToValidate(t, s, fe, "retour")
+	d := detailOf(t, h, tk.ID)
+	if !strings.Contains(d, `<p class="verdict back">Verdict du Testeur : non conforme</p>`) {
+		t.Error("verdict non conforme absent :", d)
+	}
+	if strings.Contains(d, "Captures d") {
+		t.Error("intitulé des captures affiché sans capture")
+	}
+}
+
+func TestInboxRecetteWithoutVerdict(t *testing.T) {
+	h, s, fe, _ := app(t)
+	tk := recetteToValidate(t, s, fe, "")
+	d := detailOf(t, h, tk.ID)
+	if strings.Contains(d, "verdict") || strings.Contains(d, "Verdict du Testeur") || !strings.Contains(d, "Texte de la recette.") {
+		t.Fatal(d)
+	}
+}
+
+// Les autres éléments d'« À traiter » gardent leur détail, même quand le ticket a des parties et des pièces.
+func TestInboxOtherDetailsUnchanged(t *testing.T) {
+	h, s, fe, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	sub, _ := s.CreateSubscription("a", "tok")
+	question := waiting(t, s, p.ID, "Question", "specification", "question", "architecte")
+	r, _ := s.StartRun(question.ID, sub.ID, "testeur", "sonnet")
+	s.FinishRun(r.ID, "done", store.RunOutcome{Verdict: "ok"})
+	s.AskQuestion(question.ID, r.ID, "Laquelle ?")
+	arrete := waiting(t, s, p.ID, "Arrêt", "revue", "failed", "relecteur")
+	for _, tk := range []store.Ticket{question, arrete} {
+		for _, part := range []string{"spec", "design", "architecture", "recette"} {
+			s.PutSection(tk.ID, part, "Texte de la partie "+part+".")
+		}
+		writePieces(t, fe, tk.ID, "maquette.html", "capture.png")
+		d := detailOf(t, h, tk.ID)
+		for _, bad := range []string{"lire-", "Texte de la partie", "/pieces/", "Verdict du Testeur"} {
+			if strings.Contains(d, bad) {
+				t.Errorf("ticket %d : %q ne doit pas être affiché", tk.ID, bad)
+			}
+		}
+	}
+}
+
+// Après une décision prise depuis « À traiter », on y revient.
+func TestInboxDecisionsReturnToInbox(t *testing.T) {
+	for action, step := range map[string]string{"valider": "specification", "modifier": "specification", "renvoyer": "recette"} {
+		h, s, _, _ := app(t)
+		p, _ := s.CreateProject("boutique", "u", "main")
+		tk := waiting(t, s, p.ID, "t", step, "validation", "")
+		s.PutSection(tk.ID, "spec", "s")
+		s.PutSection(tk.ID, "architecture", "a")
+		rec := do(h, "POST", "/tickets/"+itoa(tk.ID)+"/"+action, url.Values{"retour": {"/a-traiter"}, "part": {"spec"}, "comment": {"c"}})
+		if rec.Code != 303 || rec.Header().Get("Location") != "/a-traiter" {
+			t.Errorf("%s : %d vers %q", action, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+}

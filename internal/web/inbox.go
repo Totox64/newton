@@ -47,7 +47,6 @@ type inboxData struct {
 	chrome
 	Items    []pendingItem
 	Selected *pendingItem
-	Body     string // texte de la recette, en Markdown
 	Read     inboxRead
 	Action   actionView
 	Audit    *inboxAudit // détail d'un audit arrêté
@@ -58,6 +57,7 @@ type inboxData struct {
 type inboxRead struct {
 	Ticket    store.Ticket
 	Parts     []inboxPart // les replis d'une spec à valider
+	Content   string      // le texte d'une recette à valider, en Markdown
 	Files     []string
 	Shots     []string
 	Verdict   string
@@ -71,9 +71,10 @@ type inboxPart struct{ Key, Title, Content string }
 var gate1Parts = map[string]bool{"spec": true, "design": true, "architecture": true}
 
 // read rassemble ce que le bouton de décision du ticket engage.
-func (s *server) read(t store.Ticket, kind string, sections map[string]string) inboxRead {
+func (s *server) read(t store.Ticket, kind string, sections map[string]string) (inboxRead, error) {
 	v := inboxRead{Ticket: t}
-	if kind == "spec" {
+	switch kind {
+	case "spec":
 		for _, p := range sheetParts {
 			if gate1Parts[p.key] && sections[p.key] != "" {
 				v.Parts = append(v.Parts, inboxPart{Key: p.key, Title: p.title, Content: sections[p.key]})
@@ -82,8 +83,18 @@ func (s *server) read(t store.Ticket, kind string, sections map[string]string) i
 		if sections["design"] != "" {
 			v.Files, _ = s.pieces(t.ID)
 		}
+	case "recette":
+		v.Content = sections["recette"]
+		_, v.Shots = s.pieces(t.ID)
+		if v.Content != "" {
+			last, err := s.d.Store.LastVerdict(t.ID, "testeur")
+			if err != nil {
+				return v, err
+			}
+			v.Verdict, v.VerdictOK = verdict(last)
+		}
 	}
-	return v
+	return v, nil
 }
 
 // inboxAudit est le détail d'un audit arrêté.
@@ -132,10 +143,10 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			data.usage(store.ScreenATraiter, "", selected.Ticket.ProjectID, selected.Ticket.ID)
-			if selected.Kind == "recette" {
-				data.Body = sections["recette"]
+			if data.Read, err = s.read(selected.Ticket, selected.Kind, sections); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
 			}
-			data.Read = s.read(selected.Ticket, selected.Kind, sections)
 			data.Action = s.actionFor(selected.Ticket, sections, "/a-traiter")
 		}
 	}

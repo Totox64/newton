@@ -52,7 +52,9 @@
       </div>
     </details>
     {{end}}
-    {{if .Body}}<div class="prose">{{markdown .Body}}</div>{{end}}
+    {{template "verdict" .Read}}
+    {{if .Read.Content}}<div class="prose">{{markdown .Read.Content}}</div>{{end}}
+    {{template "captures" .Read}}
     {{template "action" .Action}}
     <p><a href="/tickets/{{.Selected.Ticket.ID}}">Ouvrir la fiche</a></p>
     {{end}}
