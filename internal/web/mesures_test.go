@@ -187,6 +187,9 @@ func TestMesuresDetailAndLinks(t *testing.T) {
 	if !strings.Contains(body, "Développeur") {
 		t.Fatal("titre lisible")
 	}
+	if !strings.Contains(body, "Le détail (erreurs, réponses) se lit sur le ticket.") || strings.Contains(body, "texte des commandes") {
+		t.Fatal("la page ne doit plus annoncer le texte des commandes sur le ticket")
+	}
 	scout := getPage(h, "/mesures?axe=agent&valeur=eclaireur").Body.String()
 	if !strings.Contains(scout, `href="/projets/1"`) || strings.Contains(scout, `href="/tickets/0"`) {
 		t.Fatal("l'Éclaireur renvoie à son projet")

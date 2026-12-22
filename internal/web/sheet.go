@@ -51,9 +51,8 @@ type ticketData struct {
 	Verdict     string
 	VerdictOK   bool
 	Action      actionView
-	PRLink      string       // adresse de la PR, seulement si elle est en https
-	Local       bool         // dépôt distant local : intégration sans plateforme
-	Measures    []measureRun // mesures des commandes, une entrée par exécution du ticket
+	PRLink      string // adresse de la PR, seulement si elle est en https
+	Local       bool   // dépôt distant local : intégration sans plateforme
 }
 
 // loadTicket renvoie le ticket désigné par la requête, s'il existe et n'est pas annulé.
@@ -153,20 +152,6 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		return
 	}
 	if data.Wait, err = wc.ticket(t, data.Project); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	runs, err := st.RunsByTicket(t.ID)
-	if err == nil {
-		var ms []store.CommandMeasure
-		if ms, err = st.MeasuresByTicket(t.ID); err == nil {
-			var names map[int64]string
-			if names, err = s.subNames(); err == nil {
-				data.Measures = measureRuns(runs, ms, names)
-			}
-		}
-	}
-	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -434,64 +419,4 @@ func (s *server) subNames() (map[int64]string, error) {
 		names[sub.ID] = sub.Name
 	}
 	return names, nil
-}
-
-// measureCell est une valeur d'une mesure : Unknown dit qu'elle n'a pas été relevée (jamais affichée comme zéro).
-type measureCell struct {
-	Text    string
-	Unknown bool
-}
-
-// measureRow est une commande mesurée.
-type measureRow struct {
-	Start, Command string
-	Duration       string
-	Peak, CPU      measureCell
-	Kills          measureCell
-	KilledN        int // arrêts forcés ; 0 si aucun ou inconnu
-}
-
-// measureRun est le bloc d'une exécution : ses commandes mesurées dans l'ordre chronologique.
-type measureRun struct {
-	Agent, Started, Sub string
-	Open                bool // le premier bloc est ouvert
-	Rows                []measureRow
-	Stops               int  // arrêts forcés de l'ensemble
-	DurationOnly        bool // au moins une commande n'a que sa durée
-}
-
-// measureRuns groupe les mesures d'un ticket par exécution, dans l'ordre des exécutions.
-func measureRuns(runs []store.Run, ms []store.CommandMeasure, subNames map[int64]string) []measureRun {
-	by := map[int64][]store.CommandMeasure{}
-	for _, m := range ms {
-		by[m.RunID] = append(by[m.RunID], m)
-	}
-	var out []measureRun
-	for _, run := range runs {
-		name := subNames[run.SubscriptionID]
-		if name == "" {
-			name = "#" + strconv.FormatInt(run.SubscriptionID, 10)
-		}
-		mr := measureRun{Agent: agentName(run.Agent), Started: when(run.StartedAt), Sub: name, Open: len(out) == 0}
-		for _, m := range by[run.ID] {
-			row := measureRow{Start: m.StartedAt.Local().Format("15:04:05"), Command: m.Command, Duration: shortDuration(m.DurationMS)}
-			unknown := measureCell{Text: "inconnu", Unknown: true}
-			row.Peak, row.CPU, row.Kills = unknown, unknown, unknown
-			if m.PeakBytes != nil {
-				row.Peak = measureCell{Text: megabytes(*m.PeakBytes)}
-			}
-			if m.CPUMS != nil {
-				row.CPU = measureCell{Text: shortDuration(*m.CPUMS)}
-			}
-			if m.OOMKills != nil {
-				row.Kills = measureCell{Text: strconv.Itoa(*m.OOMKills)}
-				row.KilledN = *m.OOMKills
-				mr.Stops += *m.OOMKills
-			}
-			mr.DurationOnly = mr.DurationOnly || row.Peak.Unknown || row.CPU.Unknown || row.Kills.Unknown
-			mr.Rows = append(mr.Rows, row)
-		}
-		out = append(out, mr)
-	}
-	return out
 }
