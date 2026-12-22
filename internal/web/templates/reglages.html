@@ -79,9 +79,35 @@
 </section>
 <section id="version">
   <h2>Version</h2>
-  <p>En service : {{if .Version}}<code>{{short .Version}}</code>{{else}}<span class="muted">inconnue (construit sans <code>make build</code>)</span>{{end}}</p>
-  {{if .Newer}}<p><span class="badge warn">nouvelle version</span> <code>{{short .Newer}}</code> est sur main.</p>
-  <p class="muted">Dans le dépôt de Newton : <code>git switch main &amp;&amp; git pull &amp;&amp; make build</code>, puis redémarre Newton.</p>
-  {{else}}<p class="muted">Newton regarde main toutes les 15 minutes, sans rien modifier.</p>{{end}}
+  <div class="version-box">
+  <p>En service : {{if .Version}}<code>{{short .Version}}</code>{{else}}<span class="muted">inconnue</span>{{end}}</p>
+  {{with .Maj}}
+  <div class="row">
+    <form class="switch" method="post" action="/reglages/maj">
+      <input type="hidden" name="on" value="{{if .Auto}}0{{else}}1{{end}}">
+      <button class="toggle{{if .Auto}} on{{end}}" role="switch" aria-checked="{{if .Auto}}true{{else}}false{{end}}"{{if .Disabled}} disabled{{end}}><i></i>Mise à jour automatique</button>
+    </form>
+    {{if .Unavailable}}<span class="badge warn">indisponible</span>{{else if eq .Phase "attente"}}<span class="badge pause">en attente d'un moment calme</span>{{else if .Running}}<span class="badge t-info">en cours</span>{{end}}
+  </div>
+  {{if .Unavailable}}<p class="muted">{{.Unavailable}}</p>{{end}}
+  {{if .Waiting}}<p class="muted">{{.Waiting}}</p>{{end}}
+  {{if .Running}}{{if .Target}}<p>Vers <code>{{short .Target}}</code></p>{{end}}
+  <ol class="passes">{{range .Steps}}<li class="{{.Class}}">{{.Label}}</li>{{end}}</ol>
+  {{else if .Newer}}<p>{{if .NewerFailed}}<span class="badge err">déjà en échec</span>{{else}}<span class="badge warn">nouvelle version</span>{{end}} <code>{{short .Newer}}</code> est sur main.</p>{{end}}
+  {{if .Postponed}}<p class="msg warn" role="status"><span class="badge warn">reportée</span> {{.Postponed}}</p>{{end}}
+  <div class="row"><form method="post" action="/reglages/maj/lancer"><button{{if .ButtonOff}} disabled{{end}}>{{.Button}}</button></form></div>
+  {{if .Manual}}<p class="muted">À la main : <code>git switch main &amp;&amp; git pull &amp;&amp; make build</code></p>{{end}}
+  {{if .Last}}
+  <h3>Dernière mise à jour</h3>
+  <p>{{if .Last.OK}}<span class="badge ok">réussie</span>{{else}}<span class="badge err">échec</span>{{end}} vers <code>{{.LastCommit}}</code> · {{.LastAt}}{{if not .Last.OK}} · étape <b>{{.LastStage}}</b>{{end}}</p>
+  {{if not .Last.OK}}
+  <pre>{{.Last.Error}}</pre>
+  {{if .Last.RolledBack}}<p class="msg warn" role="status"><span class="badge warn">retour arrière</span> vers <code>{{.LastFrom}}</code> et sa base · {{template "maj-ticket" .}}</p>
+  {{else}}<p>{{template "maj-ticket" .}}</p>{{end}}
+  {{end}}
+  {{end}}
+  {{end}}
+  </div>
 </section>
 {{end}}
+{{define "maj-ticket"}}{{if .Last.TicketID}}<a href="/tickets/{{.Last.TicketID}}">Ticket de bug #{{.Last.TicketID}}</a>{{else}}aucun projet Newton, pas de ticket{{end}}{{end}}

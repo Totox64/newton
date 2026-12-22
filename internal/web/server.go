@@ -74,6 +74,8 @@ type Deps struct {
 	// Version : commit de l'exécutable ("" si inconnu). Update rend le commit plus récent sur main, "" sinon.
 	Version string
 	Update  func() string
+	// Updates pilote la mise à jour de Newton (nul : indisponible, comme sur la copie de l'audit).
+	Updates Updates
 	// Control dit si Newton est en contrôle après une mise à jour : toute action est alors refusée (nul : jamais).
 	Control func() bool
 	// IsNewton dit si le dépôt donné à l'ajout d'un projet est celui de Newton (nul : jamais).
@@ -186,6 +188,8 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /mesures/usage", s.measuresUsage)
 	mux.HandleFunc("POST /usage", s.usageBeacon)
 	mux.HandleFunc("GET /reglages", s.settings)
+	mux.HandleFunc("POST /reglages/maj", s.track(fixedAction(store.ActReglerMajAuto), store.ScreenReglages, s.setAutoUpdate))
+	mux.HandleFunc("POST /reglages/maj/lancer", s.track(fixedAction(store.ActLancerMaj), store.ScreenReglages, s.requestUpdate))
 	mux.HandleFunc("POST /reglages/part-machine", s.track(fixedAction(store.ActReglerPartMachine), store.ScreenReglages, s.setMachineShare))
 	mux.HandleFunc("POST /reglages/abonnements", s.track(fixedAction(store.ActAjouterAbonnement), store.ScreenReglages, s.addSubscription))
 	mux.HandleFunc("POST /reglages/abonnements/{id}/tester", s.track(fixedAction(store.ActTesterAbonnement), store.ScreenReglages, s.testSubscription))

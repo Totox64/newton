@@ -176,6 +176,7 @@ type settingsData struct {
 	DockerOK      bool         // le Docker réservé aux agents répond
 	DockerSock    string       // son socket
 	Version       string       // commit de l'exécutable
+	Maj           majView      // mise à jour de Newton
 	DefaultDate   string       // date proposée : un an après aujourd'hui
 	AddName       string       // saisie gardée après un ajout refusé
 	AddDate       string       // date saisie gardée après un ajout refusé, sinon DefaultDate
@@ -225,6 +226,10 @@ func (s *server) renderSettingsWith(w http.ResponseWriter, status int, errMsg, n
 	frame.Keep = frame.Keep || notice != ""
 	form.chrome, form.Notice, form.Subscriptions = frame, notice, rows
 	form.DockerOK, form.DockerSock, form.Version = s.dockerUp(), s.d.DockerSock, s.d.Version
+	if form.Maj, err = s.majView(); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if form.Machine == nil {
 		m, err := s.machine("", "")
 		if err != nil {

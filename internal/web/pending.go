@@ -28,6 +28,9 @@ type chrome struct {
 	TempData     bool       // ses données sont temporaires
 	Copy         bool       // copie isolée de l'audit
 	Newer        string     // commit plus récent sur main, "" si à jour
+	Commit       string     // commit en service : le script recharge la page quand il change
+	Updating     bool       // une mise à jour est en cours : une coupure est alors un redémarrage
+	Control      bool       // nouvelle version en contrôle : actions suspendues
 
 	// Ce que la page dit d'elle-même aux données d'usage (attributs de <body>, voir usage.go).
 	UScreen, UPart    string // écran, et partie de la fiche affichée
@@ -149,6 +152,12 @@ func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, err
 	if s.d.Update != nil {
 		c.Newer = s.d.Update()
 	}
+	c.Commit, c.Control = s.d.Version, s.controlling()
+	st, err := s.updateStatus()
+	if err != nil {
+		return c, nil, err
+	}
+	c.Updating = updating(st)
 	// Lue avant le reste : au pire la page se rafraîchit une fois de trop, jamais une fois de moins.
 	version, err := s.changes()
 	if err != nil {
