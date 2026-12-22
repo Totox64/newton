@@ -169,3 +169,24 @@ func TestAuditScriptsAndWitnesses(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// <agent>.<passe>.sh, s'il existe, est lancé à la place de <agent>.sh, pour sa passe seulement.
+func TestPassShellScript(t *testing.T) {
+	bin, scenario := build(t), t.TempDir()
+	os.WriteFile(filepath.Join(scenario, "auditeur.jsonl"), []byte(`{"type":"result","is_error":false,"result":"ok","session_id":"s"}`+"\n"), 0o644)
+	os.WriteFile(filepath.Join(scenario, "auditeur.sh"), []byte("echo commun >> trace\n"), 0o644)
+	os.WriteFile(filepath.Join(scenario, "auditeur.ergonomie.sh"), []byte("echo ergonomie >> trace\n"), 0o644)
+	work := t.TempDir()
+	for _, pass := range []string{"ergonomie", "usage"} {
+		cmd := exec.Command(bin)
+		cmd.Dir = work
+		cmd.Env = append(os.Environ(), "NEWTON_AGENT=auditeur", "NEWTON_PASSE="+pass, "NEWTON_TICKET=", "FAKECLAUDE_SCRIPT_DIR="+scenario,
+			"FAKECLAUDE_SCRIPT=", "FAKECLAUDE_RECORD=", "FAKECLAUDE_RECORD_DIR=", "FAKECLAUDE_SHELL=")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(work, "trace")); string(b) != "ergonomie\ncommun\n" {
+		t.Fatalf("%q", b)
+	}
+}

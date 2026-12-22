@@ -1,20 +1,27 @@
 package main
 
 import (
+	"bytes"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
-	"newton/internal/config"
+	"newton/internal/navigateur"
 )
 
 // waitPage attend que la page contienne want.
 func waitPage(t *testing.T, u, want string) string {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(40 * time.Second)
 	for {
 		b := get(t, u)
 		if strings.Contains(b, want) {
@@ -27,13 +34,111 @@ func waitPage(t *testing.T, u, want string) string {
 	}
 }
 
+// testInstance est une instance de test lancée par le vrai exécutable : la passe ergonomie appelle « newton
+// navigateur », et dans un test en processus le lanceur rappellerait le binaire de test.
+type testInstance struct {
+	bin, data, addr, base string
+	env                   []string
+	cmd                   *exec.Cmd
+}
+
+func newTestInstance(t *testing.T) (in *testInstance, source string) {
+	t.Helper()
+	if _, err := navigateur.Find(""); err != nil {
+		t.Skip("Chrome absent")
+	}
+	source = cloneOf(t, remote(t))
+	bin := filepath.Join(t.TempDir(), "newton")
+	if out, err := exec.Command("go", "build", "-ldflags", "-X main.sourceDir="+source, "-o", bin, "newton/cmd/newton").CombinedOutput(); err != nil {
+		t.Fatalf("%s", out)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	in = &testInstance{bin: bin, data: t.TempDir(), addr: addr, base: "http://" + addr,
+		env: append(os.Environ(), "NEWTON_CLAUDE_BIN="+buildFake(t), "NEWTON_GH_BIN=gh-absent", "XDG_RUNTIME_DIR="+t.TempDir(),
+			"FAKECLAUDE_SCRIPT_DIR=", "FAKECLAUDE_RECORD_DIR=", "FAKECLAUDE_SCRIPT=", "FAKECLAUDE_RECORD=")}
+	t.Cleanup(in.kill)
+	in.start(t)
+	return in, source
+}
+
+func (in *testInstance) start(t *testing.T) {
+	t.Helper()
+	in.cmd = exec.Command(in.bin, "serve", "--test", "--data", in.data, "--addr", in.addr)
+	in.cmd.Env = in.env
+	if err := in.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if r, err := http.Get(in.base + "/healthz"); err == nil {
+			r.Body.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("l'instance n'a pas démarré")
+		}
+	}
+}
+
+func (in *testInstance) kill() {
+	if in.cmd != nil {
+		in.cmd.Process.Signal(syscall.SIGTERM)
+		in.cmd.Wait()
+		in.cmd = nil
+	}
+}
+
+// processesCiting compte les processus dont la ligne de commande cite s.
+func processesCiting(s string) int {
+	n := 0
+	entries, _ := os.ReadDir("/proc")
+	for _, e := range entries {
+		if _, err := strconv.Atoi(e.Name()); err != nil {
+			continue
+		}
+		if b, err := os.ReadFile("/proc/" + e.Name() + "/cmdline"); err == nil && bytes.Contains(b, []byte(s)) {
+			n++
+		}
+	}
+	return n
+}
+
+var copyAddr = regexp.MustCompile(`"NEWTON_COPIE":"http://([^"]+)"`)
+
+// cleanedAfterPass vérifie qu'il ne reste ni Chrome, ni copie qui écoute, ni dossier de l'audit.
+func (in *testInstance) cleanedAfterPass(t *testing.T) {
+	t.Helper()
+	audit := filepath.Join(in.data, "audit")
+	if _, err := os.Stat(audit); !os.IsNotExist(err) {
+		t.Fatal("dossier de l'audit restant :", err)
+	}
+	if n := processesCiting(audit); n != 0 {
+		t.Fatal("processus restants :", n)
+	}
+	records, _ := filepath.Glob(filepath.Join(in.data, "scenario", "appels", "auditeur.*.json"))
+	seen := 0
+	for _, path := range records {
+		b, _ := os.ReadFile(path)
+		if m := copyAddr.FindSubmatch(b); m != nil {
+			seen++
+			if c, err := net.DialTimeout("tcp", string(m[1]), time.Second); err == nil {
+				c.Close()
+				t.Fatal("la copie écoute encore sur", string(m[1]))
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("aucune passe ergonomie enregistrée")
+	}
+}
+
 func TestTestInstanceReplaysAudit(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir())
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
-	t.Setenv("FAKECLAUDE_RECORD_DIR", "")
-	source := cloneOf(t, remote(t))
-	cfg := config.Config{Test: true, DataDir: t.TempDir(), Addr: "127.0.0.1:0", ClaudeBin: buildFake(t), GhBin: "gh-absent", SourceDir: source}
-	base, stop := start(t, cfg)
+	in, source := newTestInstance(t)
+	base := in.base
 	post(t, base, "/projets", url.Values{"name": {"source"}, "remote_url": {source}})
 	project := base + "/projets/1"
 	// Aucun audit automatique sur l'instance de test.
@@ -43,17 +148,25 @@ func TestTestInstanceReplaysAudit(t *testing.T) {
 	}
 
 	post(t, base, "/projets/1/audit", nil)
-	waitPage(t, project, "<b>2 propositions créées</b>, 0 écartée.")
+	waitPage(t, project, "<b>3 propositions créées</b>, 0 écartée.")
 	// Relue après la fin de l'audit : le premier rendu a pu lire les tickets avant la dernière passe.
 	page := get(t, project)
-	if strings.Count(page, "<td>Auditeur</td>") != 3 || strings.Count(page, "card proposition") != 3 { // avec la proposition d'exemple
+	if strings.Count(page, "<td>Auditeur</td>") != 4 || strings.Count(page, "card proposition") != 4 { // avec la proposition d'exemple
 		t.Fatal(page)
 	}
 	if card := get(t, base+"/tickets/2"); !strings.Contains(card, "Origine : <b>audit 1</b> · passe <b>fiabilité</b>") {
 		t.Fatal(card)
 	}
+	card := get(t, base+"/tickets/4")
+	if !strings.Contains(card, "passe <b>ergonomie</b>") || !strings.Contains(card, `src="/tickets/4/auditeur/capture.png"`) {
+		t.Fatal(card)
+	}
+	if img := get(t, base+"/tickets/4/auditeur/capture.png"); !strings.HasPrefix(img, "\x89PNG") || len(img) < 1000 {
+		t.Fatal("capture illisible", len(img))
+	}
+	in.cleanedAfterPass(t)
 
-	witness := func(name string) string { return filepath.Join(cfg.DataDir, "scenario", name) }
+	witness := func(name string) string { return filepath.Join(in.data, "scenario", name) }
 	if err := os.WriteFile(witness("audit-vide"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -68,5 +181,40 @@ func TestTestInstanceReplaysAudit(t *testing.T) {
 	os.Remove(witness("audit-echec"))
 	post(t, base, "/projets/1/audit/relancer", nil)
 	waitPage(t, project, "Audit 3 · terminé")
-	stop()
+
+	os.WriteFile(witness("audit-echec"), []byte("ergonomie"), 0o600)
+	post(t, base, "/projets/1/audit", nil)
+	waitPage(t, project, "Passe <b>ergonomie</b> en échec deux fois")
+	in.cleanedAfterPass(t)
+}
+
+// Après un arrêt brutal pendant la passe, le dossier de la copie disparaît au démarrage suivant.
+func TestAuditDirRemovedAfterBrutalStop(t *testing.T) {
+	in, source := newTestInstance(t)
+	post(t, in.base, "/projets", url.Values{"name": {"source"}, "remote_url": {source}})
+	waitPage(t, in.base+"/projets/1", "écrite")
+	marker := filepath.Join(t.TempDir(), "passe")
+	script := "newton navigateur <<'FIN'\nouvrir /projets\ncapture a.png\nFIN\necho ok > '" + marker + "'\nsleep 60\n"
+	if err := os.WriteFile(filepath.Join(in.data, "scenario", "auditeur.ergonomie.sh"), []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	post(t, in.base, "/projets/1/audit", nil)
+	waitFile(t, marker)
+	in.cmd.Process.Kill()
+	in.cmd.Wait()
+	in.cmd = nil
+	db := filepath.Join(in.data, "audit", "donnees", "newton.db")
+	if _, err := os.Stat(db); err != nil {
+		t.Fatal("la copie devait exister à l'arrêt :", err)
+	}
+	// Un témoin que seule la suppression du dossier fait disparaître.
+	left := filepath.Join(in.data, "audit", "temoin")
+	os.WriteFile(left, nil, 0o600)
+	in.start(t)
+	if _, err := os.Stat(left); !os.IsNotExist(err) {
+		t.Fatal("dossier de l'audit gardé après le redémarrage :", err)
+	}
+	// La passe reprend, avec le scénario d'origine, puis tout est nettoyé.
+	waitPage(t, in.base+"/projets/1", "Audit 1 · terminé")
+	in.cleanedAfterPass(t)
 }

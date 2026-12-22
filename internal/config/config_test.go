@@ -128,3 +128,10 @@ func TestLoadTestModeIgnoresEnvAndSymlinks(t *testing.T) {
 		t.Fatal("lien vers les données réelles accepté")
 	}
 }
+
+func TestLoadChromeBin(t *testing.T) {
+	c, err := config.Load(nil, env(map[string]string{"HOME": "/h", "NEWTON_CHROME_BIN": "/opt/chrome"}))
+	if err != nil || c.ChromeBin != "/opt/chrome" {
+		t.Fatalf("%+v %v", c, err)
+	}
+}

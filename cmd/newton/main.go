@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"newton/internal/config"
+	"newton/internal/copie"
 	"newton/internal/engine"
 	"newton/internal/forge"
 	"newton/internal/gitops"
@@ -170,7 +171,9 @@ func run(ctx context.Context, cfg config.Config, ready chan<- string) error {
 		// Newton démarre quand même, et les réglages le disent.
 		Quota: q,
 		// L'instance de test ne lance un audit qu'à la demande : sinon il partirait dès l'ajout du projet Newton.
-		NoAutoAudit: cfg.Test})
+		NoAutoAudit: cfg.Test,
+		ChromeBin:   cfg.ChromeBin,
+		OpenCopy:    func(dir, addr string) (func(), error) { return copie.Open(st, cfg.DataDir, dir, addr) }})
 	// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
 	// et les agents qui auraient survécu à un arrêt brutal sont arrêtés.
 	if err := eng.Recover(); err != nil {
