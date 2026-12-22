@@ -103,10 +103,15 @@ func (l *lanceur) succeed(s update.State) error {
 	if err := l.d.SaveState(update.State{Result: res, Previous: p.From}); err != nil {
 		return err
 	}
-	if err := l.d.Prune(p.From); err != nil {
+	l.prune(p.From)
+	return nil
+}
+
+// prune borne les sauvegardes et les versions gardées. Son échec ne change pas le résultat de la mise à jour.
+func (l *lanceur) prune(previous string) {
+	if err := l.d.Prune(previous); err != nil {
 		l.log.Error("ménage des anciennes versions", "erreur", err)
 	}
-	return nil
 }
 
 // rollBack remet la base sauvegardée et note l'échec. Une restauration impossible laisse la bascule en attente :
@@ -125,5 +130,9 @@ func (l *lanceur) rollBack(s update.State, stage, text string, rolledBack bool) 
 	}
 	res := l.result(p)
 	res.Stage, res.Error, res.RolledBack = stage, text, rolledBack
-	return l.d.SaveState(update.State{Result: res, Previous: s.Previous})
+	if err := l.d.SaveState(update.State{Result: res, Previous: s.Previous}); err != nil {
+		return err
+	}
+	l.prune(s.Previous)
+	return nil
 }
