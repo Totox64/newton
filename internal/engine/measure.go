@@ -433,6 +433,34 @@ func (m *measurer) defaultWeigh(info runInfo, command string) (int, actweight.Or
 	return book.Weigh(command, info.Workdir)
 }
 
+// runLocked returns the innermost registered run of a marker (the value of NEWTON_RUN). Under m.mu.
+func (m *measurer) runLocked(marker string) (measuredRun, bool) {
+	parts := strings.Split(marker, ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		if r, ok := m.runs[parts[i]]; ok {
+			return r, true
+		}
+	}
+	return measuredRun{}, false
+}
+
+// sleepRefusal is given to the agent whose command mixes « sleep » and other commands.
+const sleepRefusal = "Commande non exécutée : elle mélange `sleep` et d'autres commandes, et occuperait la machine pendant l'attente. " +
+	"Refais-la en plusieurs appels Bash, avec le `sleep` seul dans le sien. " +
+	"Pour une boucle d'attente : vérifie, lance un `sleep` seul, puis revérifie, chaque fois dans un appel séparé."
+
+// Refuse sends back a command of a known run that mixes « sleep » and other commands: it would hold points while
+// waiting. An unknown run is never refused: its command runs as it is.
+func (m *measurer) Refuse(marker, command string) string {
+	m.mu.Lock()
+	_, known := m.runLocked(marker)
+	m.mu.Unlock()
+	if !known || actweight.SleepUse(command) != actweight.SleepMixed {
+		return ""
+	}
+	return sleepRefusal
+}
+
 // Hook : le marqueur est la valeur de NEWTON_RUN, une liste séparée par des virgules dont le dernier élément est
 // l'exécution la plus intérieure. Rend "" pour une exécution inconnue : la commande n'est pas mesurée.
 // Une commande pesée qui ne rentre pas dans les points libres attend ici : le hook de l'agent reste ouvert.
@@ -444,15 +472,7 @@ func (m *measurer) Hook(ctx context.Context, marker, command string, background 
 func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string {
 	marker, command, background := req.Marker, req.Command, req.Background
 	m.mu.Lock()
-	var run measuredRun
-	found := false
-	parts := strings.Split(marker, ",")
-	for i := len(parts) - 1; i >= 0; i-- {
-		if r, ok := m.runs[parts[i]]; ok {
-			run, found = r, true
-			break
-		}
-	}
+	run, found := m.runLocked(marker)
 	weigh, quit, forceAfter := m.weigh, m.quit, m.forceAfter
 	m.mu.Unlock()
 	if !found {
