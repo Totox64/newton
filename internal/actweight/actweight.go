@@ -159,6 +159,10 @@ func weighed(cmd, workdir string) []string {
 	if !hasStop(segs) {
 		segs = segments(cmd, false)
 	}
+	return dropUnweighed(segs)
+}
+
+func dropUnweighed(segs []string) []string {
 	var kept []string
 	for _, s := range segs {
 		if !isUnweighed(s) {
@@ -168,10 +172,33 @@ func weighed(cmd, workdir string) []string {
 	return kept
 }
 
+// withoutHeredocs returns the weighed segments of a command read without the text of its here-documents. If none is
+// found, newlines separate commands too: a command placed after a here-document is never hidden by the one carrying it.
+func withoutHeredocs(cmd, workdir string) []string {
+	stripped := stripHeredocs(cmd)
+	kept := weighed(stripped, workdir)
+	if len(kept) == 0 && stripped != cmd {
+		kept = dropUnweighed(segments(replaceDir(stripped, workdir), true))
+	}
+	return kept
+}
+
 // Normalize rend la forme normalisée d'une commande lancée dans workdir. ok est faux si la commande
 // n'est composée que de commandes non pesées : elle ne crée alors aucune action.
 func Normalize(cmd, workdir string) (string, bool) {
 	kept := weighed(cmd, workdir)
+	if len(kept) == 0 {
+		kept = withoutHeredocs(cmd, workdir)
+	}
+	return joined(kept)
+}
+
+// OldNormalize is Normalize without the here-document case: the replay uses it to apply the previous weighing rule.
+func OldNormalize(cmd, workdir string) (string, bool) {
+	return joined(weighed(cmd, workdir))
+}
+
+func joined(kept []string) (string, bool) {
 	if len(kept) == 0 {
 		return "", false
 	}

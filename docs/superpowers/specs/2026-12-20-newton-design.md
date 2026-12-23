@@ -416,7 +416,11 @@ commandes qui diffèrent par un argument sont deux actions, mais elles peuvent
 **Close commands [choix de rédaction]**: each weighed command has at most one
 **group**, read from its weighed segments, after the text of its heredocs
 (`<<EOF`, `<<'EOF'`, `<<"EOF"`, `<<-EOF`) is removed: that text is never read as
-commands. A heredoc without its closing line is left as is. In order:
+commands. A heredoc without its closing line is left as is. If a command has no
+weighed segment as written, but has one once that text is removed (newlines then
+separate commands too), it is weighed: its action and group are read from these
+segments (`cat > f <<EOF … EOF` then `go test ./...` is the action
+`go test ./...`). In order:
 
 1. Leading `NAME=value` assignments are ignored if the value holds no `$`, quote,
    backquote or parenthesis.
@@ -472,7 +476,8 @@ weight 3).
 else estimated by family, else 3; heredoc text read; CPU counted whatever the
 duration) then the current one to the recorded commands, each with only the
 measures finished before it reached the hook. Both are judged against the same
-real load, the current one. For each rule it gives commands per origin,
+real load, the current one. Commands weighed by the current rule only (after a
+heredoc) are not compared, though it learns from them. For each rule it gives commands per origin,
 underestimated (weight below the band of the measured load), among them those of
 band 4 or 5, overestimated, and commands under 1 s (duration and CPU time) of
 weight 3 or more; then the split per origin of the recorded weights of 3 (recorded

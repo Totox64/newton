@@ -52,3 +52,19 @@ func TestOldBookKeepsFamilies(t *testing.T) {
 	b.Add("go test ./...", "/w/9", 0.9, true)
 	check(t, b, "go test ./internal/web", 5, actweight.OriginEstimated)
 }
+
+// A command placed after a heredoc is weighed, even if nothing else in the line is.
+func TestWeighCommandAfterHeredoc(t *testing.T) {
+	const cmd = "cat > f <<EOF\nbonjour\nEOF\ngo test ./..."
+	b := actweight.NewBook()
+	b.Add("go test ./...", "/w/9", 0.9, true)
+	check(t, b, cmd, 5, actweight.OriginLearned)
+	check(t, b, "cat > f <<EOF\nbonjour\nEOF\ngo test -v ./...", 5, actweight.OriginEstimated)
+	check(t, b, "cat > f <<EOF\ngo test ./...\nEOF", 0, actweight.OriginNone) // the text of a heredoc is not a command
+	check(t, b, "cat > f <<EOF\nbonjour\nEOF\necho ok\ngo test ./...", 5, actweight.OriginLearned)
+	check(t, b, "cat > f <<EOF\nbonjour\nEOF\nls", 0, actweight.OriginNone)
+
+	old := actweight.NewOldBook()
+	old.Add("go test ./...", "/w/9", 0.9, true)
+	check(t, old, cmd, 0, actweight.OriginNone)
+}

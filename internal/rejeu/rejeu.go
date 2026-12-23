@@ -13,8 +13,8 @@ import (
 	"newton/internal/store"
 )
 
-// Counts sums up a rule over the weighed commands with a known load. Under: weight below the band of the measured
-// load; Over: weight above it.
+// Counts sums up a rule over the commands with a known load that both rules weigh. Under: weight below the
+// band of the measured load; Over: weight above it.
 type Counts struct {
 	Learned, Estimated, Start int // par origine du poids
 	Under                     int
@@ -53,7 +53,7 @@ type Threes struct{ Total, Start, Learned, Estimated int }
 type Result struct {
 	CPU, Mem, NCPU int // part de machine réglée au moment du rejeu, et cœurs
 	MemTotal       uint64
-	Commands       int    // commandes pesées à charge connue
+	Commands       int    // commandes pesées par les deux règles, à charge connue
 	Old, New       Counts // previous rule (actweight.OldLoad and Family), current rule (Load and Group)
 	Threes         Threes
 }
@@ -62,7 +62,8 @@ type Result struct {
 type replayed struct {
 	store.CommandMeasure
 	workdir, norm string
-	weighs        bool
+	weighs        bool      // weighed by the current rule
+	compared      bool      // weighed by the previous rule too
 	hook, end     time.Time // passage au hook, fin de la commande
 	old, cur      reading   // previous and current rule
 }
@@ -103,6 +104,7 @@ func Run(st *store.Store, dataDir string, nCPU int, memTotal uint64) (Result, er
 				x.hook = m.StartedAt.Add(-time.Duration(*m.WaitMS) * time.Millisecond)
 			}
 			x.norm, x.weighs = actweight.Normalize(m.Command, x.workdir)
+			_, x.compared = actweight.OldNormalize(m.Command, x.workdir)
 			x.old.group, _ = actweight.Family(m.Command, x.workdir)
 			x.old.load, x.old.known = actweight.OldLoad(m, sh)
 			x.cur.group, _ = actweight.Group(m.Command, x.workdir)
@@ -155,7 +157,7 @@ func (r *Result) replay(all []replayed, i int) {
 			r.Threes.Start++
 		}
 	}
-	if !x.weighs || !x.cur.known {
+	if !x.compared || !x.cur.known {
 		return
 	}
 	// Both rules are judged against the same real load.
