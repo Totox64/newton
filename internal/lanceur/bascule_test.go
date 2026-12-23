@@ -330,7 +330,8 @@ func TestBrokenVersionsAreRolledBack(t *testing.T) {
 		"pages":   {store.StageControle, "/projets : HTTP 500"},
 	} {
 		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
+			// Not parallel: each case writes and runs its own scripts. A process started by another case meanwhile
+			// briefly holds a copy of the open files: "text file busy" on a script, or a data directory still locked.
 			r := newRig(t)
 			r.version("neuf", mode)
 			timeout := 20 * time.Second
