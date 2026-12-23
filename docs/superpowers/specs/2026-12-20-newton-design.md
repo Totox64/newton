@@ -670,7 +670,7 @@ poids, au suivi des quotas et à l'auto-amélioration.
 
 | Famille | Ce qui est enregistré |
 |---|---|
-| Usage de l'interface | Chaque action de l'utilisateur, l'écran, le nombre de clics pour y arriver, la fréquence |
+| Usage de l'interface | Each user action, its screen, its journey clicks (everything since the previous action, browsing included), its frequency; the screen clicks are derived when reading |
 | Exécutions et actions | Durée, tokens, coût, CPU, RAM, poids, temps d'attente, résultat, allers-retours, questions posées |
 | Technique | Erreurs du serveur, échecs et relances d'agents, pauses pour quota, arrêts forcés par le plafond |
 
@@ -714,9 +714,9 @@ saisi, cause d'échec, message du journal ni texte de commande.
 ### Usage de l'interface **[choix de rédaction]**
 
 Table `usage_actions` (migration 012), une ligne par action de l'utilisateur. L'onglet
-« Mesures » (vue « Usage de l'interface ») en montre le classement des actions et des écrans,
-avec le nombre moyen de clics ; les agents lisent ces données par la commande
-`newton mesures usage` (voir « Lecture des mesures par les agents » du README).
+The « Mesures » screen (« Usage de l'interface » view) ranks actions and screens, with two average
+click counts per action (journey clicks and screen clicks, below); agents read this data with
+`newton mesures usage` (see « Lecture des mesures par les agents » in the README).
 
 - **Champs.** `at` (date UTC, RFC 3339) ; `screen` : `a_traiter`, `projets`, `kanban`,
   `fiche`, `journal`, `reglages` ou `mesures` (migration 013 ; l'onglet « Mesures » compte
@@ -759,6 +759,20 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
     l'arrivée. Exemple : arrivée sur « Projets » (rang 1, 1 clic), clic sur un projet
     (rang 2, 2 clics), « Nouveau ticket », « Créer le ticket » : `creer_ticket`, rang 3,
     4 clics ; l'action suivante repart de zéro.
+  - **Screen clicks** (second number, `clicks` keeps its meaning of journey clicks): the clicks
+    made since the last screen opening (`ouvrir_ecran`, which includes switching a tab of the
+    ticket or a view of « Mesures ») of the same journey, or since the previous action if no
+    screen was opened in between; the click that triggers the action is included. Opening an
+    attachment or a PR (`ouvrir_piece`, `ouvrir_pr`) does not reset the count. The same rule
+    applies to opening rows. Example: « Réglages » opened at click 45, then the automatic update
+    switch: `regler_maj_auto` has 46 journey clicks and 1 screen click.
+    - It is computed when reading, from the recorded rows (nothing is added to the database, so
+      older rows have it too), over the whole journey, whatever period or project is asked for.
+    - It is **unknown**, never zero, when the journey, rank or clicks of the row are NULL, when
+      a rank is missing between the row and its reference (the screen opening or the previous
+      action: lost beacon, action answered with a 404, purged rows), when the reference has
+      NULL clicks, or when the result is zero or negative. Unknown rows are left out of the
+      average and counted apart.
   - **Limites acceptées.** Plusieurs onglets : chaque onglet a son parcours, et un onglet
     ouvert depuis un autre en commence un neuf, sans reprendre ses clics (un garde sur
     `window.name` écarte le `sessionStorage` recopié). Retour arrière : il compte pour un
@@ -806,8 +820,10 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
   SELECT screen, COUNT(*) AS n FROM usage_actions WHERE at >= ? AND at < ? GROUP BY screen ORDER BY n DESC
   ```
 
-  Les dates sont au format de `at` (par exemple `2026-12-01T00:00:00Z`). Le nombre de
-  clics moyen d'une action se lit de la même façon, sur `clicks` (en écartant les NULL).
+  Les dates sont au format de `at` (par exemple `2026-12-01T00:00:00Z`). The average journey
+  clicks of an action are read the same way, on `clicks` (leaving out NULLs). The average screen
+  clicks need the previous rows of each journey: the command and the screen share one SQL
+  fragment (`screenClicksCTE` in `internal/store/usage.go`), joined on the row `id`.
 
 ## 14. Auto-amélioration (projet Newton seulement)
 
