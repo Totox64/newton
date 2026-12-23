@@ -137,9 +137,12 @@ func TestWeightsUnknownAndEmpty(t *testing.T) {
 
 	text := a.text("/mesures/poids?periode=30j")
 	wantParts(t, text, "Commandes correctement pondérées inconnu", "0 sur 0 évaluable", "3 commandes pesées à charge inconnue", "Justes 0 · inconnu")
-	if strings.Contains(text, "0 %") {
-		t.Error("unknown shown as 0 %:", text)
+	// The score block has no evaluable command: no percentage there, not even 0 %.
+	if score, _, _ := strings.Cut(text, "Par origine du poids"); strings.Contains(score, "0 %") {
+		t.Error("unknown shown as 0 %:", score)
 	}
+	// In the table the share of the weighed commands is known, the share of right ones is not.
+	wantParts(t, text, "Appris 3 100 % 0 inconnu 0 0 0 0")
 }
 
 func TestWeightsFollowMachineShare(t *testing.T) {
@@ -150,4 +153,54 @@ func TestWeightsFollowMachineShare(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantParts(t, a.text("/mesures/poids"), "0 sur 4 évaluables", "Surestimées 4 · 100 %")
+}
+
+// rows returns the text of each row of the table with this caption heading.
+func rows(t *testing.T, body, heading string) []string {
+	t.Helper()
+	i := strings.Index(body, "<h2>"+heading+"</h2>")
+	if i < 0 {
+		t.Fatalf("heading %q missing", heading)
+	}
+	table := body[i:]
+	table = table[:strings.Index(table, "</table>")]
+	var out []string
+	for _, row := range strings.Split(table, "<tr>")[1:] {
+		out = append(out, plain(row))
+	}
+	return out
+}
+
+func wantRows(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestWeightsByOriginAndProject(t *testing.T) {
+	a := newWeightsApp(t)
+	now := time.Now()
+	a.add(3, "alpha", "go test", 3, 3, "appris", now)
+	a.add(1, "alpha", "go vet", 2, 5, "estimé", now)
+	a.add(1, "alpha", "make", 3, 1, "départ", now)
+	a.add(1, "alpha", "go run", 3, 3, "", now)
+	a.add(2, "beta", "go test", 3, 0, "appris", now)
+	if _, err := a.s.CreateProject("gamma", "u", "main"); err != nil {
+		t.Fatal(err)
+	}
+	body := a.get("/mesures/poids")
+	wantRows(t, rows(t, body, "Par origine du poids"),
+		"Origine Pesées Part Évaluables % justes Justes Sous-estimées dont réel 4-5 Surestimées",
+		"Appris 5 63 % 3 100 % 3 0 0 0",
+		"Estimé 1 13 % 1 0 % 0 1 1 0",
+		"Départ 1 13 % 1 0 % 0 0 0 1",
+		"Inconnue 1 13 % 1 100 % 1 0 0 0",
+		"Total 8 100 % 6 67 % 4 1 1 1")
+	wantRows(t, rows(t, body, "Par projet"),
+		"Projet Évaluables % justes Justes Sous-estimées dont réel 4-5 Surestimées",
+		"alpha 6 67 % 4 1 1 1",
+		"beta 0 inconnu 0 0 0 0",
+		"Total 6 67 % 4 1 1 1")
+	wantParts(t, body, `<a href="/projets/1">alpha</a>`)
 }

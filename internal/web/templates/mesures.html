@@ -82,6 +82,24 @@
  </div>
 </section>
 {{end}}
+
+<h2>Par origine du poids</h2>
+<div class="scroll"><table class="stats">
+<thead><tr><th>Origine</th><th class="n">Pesées</th><th class="n">Part</th><th class="n">Évaluables</th><th class="n">% justes</th><th class="n">Justes</th><th class="n">Sous-estimées</th><th class="n">dont réel 4-5</th><th class="n">Surestimées</th></tr></thead>
+<tbody>
+{{range .Origins}}<tr><td>{{.Label}}</td><td class="n">{{.Weighed}}</td><td class="n">{{.Part}}</td>{{template "accuracycells" .}}</tr>
+{{end}}</tbody>
+<tfoot><tr><th>Total</th><td class="n">{{.Total.Weighed}}</td><td class="n">100 %</td>{{template "accuracycells" .Total}}</tr></tfoot>
+</table></div>
+
+<h2>Par projet</h2>
+<div class="scroll"><table class="stats">
+<thead><tr><th>Projet</th><th class="n">Évaluables</th><th class="n">% justes</th><th class="n">Justes</th><th class="n">Sous-estimées</th><th class="n">dont réel 4-5</th><th class="n">Surestimées</th></tr></thead>
+<tbody>
+{{range .Projects}}<tr><td><a href="{{.URL}}">{{.Label}}</a></td>{{template "accuracycells" .}}</tr>
+{{end}}</tbody>
+<tfoot><tr><th>Total</th>{{template "accuracycells" .Total}}</tr></tfoot>
+</table></div>
 {{end}}{{end}}
 {{end}}
 
@@ -106,6 +124,8 @@
 {{end}}
 {{end}}
 {{end}}
+
+{{define "accuracycells"}}<td class="n">{{.Evaluable}}</td><td class="n">{{.RightPct}}</td><td class="n">{{.Right}}</td><td class="n">{{.Under}}</td><td class="n">{{.UnderHeavy}}</td><td class="n">{{.Over}}</td>{{end}}
 
 {{define "pager"}}<div class="pager">{{if .Prev}}<a href="{{.Prev}}">← Précédente</a>{{else}}<span class="off">← Précédente</span>{{end}}<span>Page {{.Page}} sur {{.Pages}} · 50 par page</span>{{if .Next}}<a href="{{.Next}}">Suivante →</a>{{else}}<span class="off">Suivante →</span>{{end}}</div>{{end}}
 

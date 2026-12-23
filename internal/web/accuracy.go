@@ -14,17 +14,31 @@ import (
 
 // weightsData is the content of the « Apprentissage des poids » tab for a period with weighed commands.
 type weightsData struct {
-	Total accuracyView
+	Total             accuracyView
+	Origins, Projects []accuracyRow
 }
+
+// accuracyRow is a row of the tables by origin and by project.
+type accuracyRow struct {
+	Label, URL string
+	Part       template.HTML // share of the weighed commands
+	accuracyView
+}
+
+// weightOrigins are the rows of the table by origin, in this order.
+var weightOrigins = []struct {
+	origin actweight.Origin
+	label  string
+}{{actweight.OriginLearned, "Appris"}, {actweight.OriginEstimated, "Estimé"}, {actweight.OriginStart, "Départ"}, {"", "Inconnue"}}
 
 // accuracyView is an actweight.Accuracy ready to be displayed.
 type accuracyView struct {
-	Evaluable, Right, Under, UnderHeavy, Over string
-	RightPct, UnderPct, OverPct               template.HTML
-	Unjudged                                  string
-	HasScore                                  bool // at least one evaluable command
-	RightWidth, UnderWidth, OverWidth         int
-	EvaluableWord, UnjudgedWords              string
+	Weighed, Evaluable, Right, Under, UnderHeavy, Over string
+	RightPct, UnderPct, OverPct                        template.HTML
+	Unjudged                                           string
+	HasScore                                           bool // at least one evaluable command
+	RightWidth, UnderWidth, OverWidth                  int
+	EvaluableWord, UnjudgedWords                       string
 }
 
 // roundedPct is n out of d rounded to the nearest percent; d must not be 0.
@@ -40,7 +54,7 @@ func percentCell(n, d int) template.HTML {
 
 func accuracyViewOf(a actweight.Accuracy) accuracyView {
 	n := func(v int) string { return thousands(int64(v)) }
-	v := accuracyView{Evaluable: n(a.Evaluable), Right: n(a.Right), Under: n(a.Under), UnderHeavy: n(a.UnderHeavy), Over: n(a.Over),
+	v := accuracyView{Weighed: n(a.Weighed), Evaluable: n(a.Evaluable), Right: n(a.Right), Under: n(a.Under), UnderHeavy: n(a.UnderHeavy), Over: n(a.Over),
 		RightPct: percentCell(a.Right, a.Evaluable), UnderPct: percentCell(a.Under, a.Evaluable), OverPct: percentCell(a.Over, a.Evaluable),
 		Unjudged: n(a.Weighed - a.Evaluable), HasScore: a.Evaluable > 0, EvaluableWord: "évaluable", UnjudgedWords: "commande pesée"}
 	if a.Evaluable > 1 {
@@ -114,6 +128,16 @@ func (s *server) measuresWeights(w http.ResponseWriter, r *http.Request) {
 		return engine.WorktreeDir(s.d.DataDir, names[m.ProjectID], m.TicketID)
 	}
 	report := actweight.Assess(ms, workdir, sh, nil)
-	d.Weights = &weightsData{Total: accuracyViewOf(report.Total)}
+	data := &weightsData{Total: accuracyViewOf(report.Total)}
+	for _, o := range weightOrigins {
+		a := report.ByOrigin[o.origin]
+		data.Origins = append(data.Origins, accuracyRow{Label: o.label, Part: percentCell(a.Weighed, report.Total.Weighed), accuracyView: accuracyViewOf(a)})
+	}
+	for _, p := range projects { // already sorted by name
+		if a, ok := report.ByProject[p.ID]; ok {
+			data.Projects = append(data.Projects, accuracyRow{Label: p.Name, URL: projectCellOf(p.ID, p.Name).URL, accuracyView: accuracyViewOf(a)})
+		}
+	}
+	d.Weights = data
 	s.render(w, http.StatusOK, "mesures", d)
 }
