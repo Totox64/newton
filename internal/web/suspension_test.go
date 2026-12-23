@@ -61,7 +61,7 @@ func TestSuspensionBannerOnEveryPage(t *testing.T) {
 	pages := map[string]string{ // page, then the address it goes back to
 		"/a-traiter": "/a-traiter", "/projets": "/projets", "/projets/" + pid: "/projets/" + pid,
 		"/tickets/" + tid + "?partie=design": "/tickets/" + tid + "?partie=design", "/tickets/" + tid + "/journal": "/tickets/" + tid + "/journal",
-		"/mesures": "", "/reglages": "/reglages",
+		"/mesures": "/mesures?axe=projet&periode=7j", "/reglages": "/reglages",
 	}
 	f.status = update.Status{Phase: update.PhaseWaiting, Waiting: "2 agents en cours, 1 commande en attente."}
 	for page := range pages {

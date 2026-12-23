@@ -52,6 +52,7 @@ const (
 	ActReglerMajAuto         = "regler_maj_auto"
 	ActLancerMaj             = "lancer_maj"
 	ActReprendreLancements   = "reprendre_lancements"
+	ActReordonner            = "reordonner"
 )
 
 // Résultats d'une action.
