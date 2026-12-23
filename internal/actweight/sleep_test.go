@@ -46,3 +46,28 @@ func TestSleepUse(t *testing.T) {
 		}
 	}
 }
+
+func TestSleepAloneHasNoWeight(t *testing.T) {
+	book := actweight.NewBook()
+	for _, cmd := range []string{"sleep 60", "sleep 1m 30s", "sleep 5 # attente du serveur"} {
+		for range 3 {
+			book.Add(cmd, "/w", 0.9, true)
+		}
+		if w, origin := book.Weigh(cmd, "/w"); w != 0 || origin != actweight.OriginNone {
+			t.Errorf("%q : poids %d, origine %q", cmd, w, origin)
+		}
+		if n, ok := actweight.Normalize(cmd, "/w"); ok {
+			t.Errorf("%q forme une action : %q", cmd, n)
+		}
+		if w := actweight.Weigh(nil, cmd, "/w"); w != 0 {
+			t.Errorf("%q : poids %d", cmd, w)
+		}
+	}
+}
+
+// Old measures of mixed commands stay filed under the same key: a « sleep » is not an unweighed segment.
+func TestMixedSleepKeepsItsNormalizedForm(t *testing.T) {
+	if n, ok := actweight.Normalize("sleep 5; go test ./...", "/w"); !ok || n != "sleep 5 && go test ./..." {
+		t.Fatalf("%q %v", n, ok)
+	}
+}

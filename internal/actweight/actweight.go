@@ -150,6 +150,11 @@ func segments(cmd string, strict bool) []string {
 
 // weighed rend les segments pesés d'une commande lancée dans workdir.
 func weighed(cmd, workdir string) []string {
+	// A « sleep » on its own holds no points. It is not in unweighed: old measures of « sleep 5; go test » would then
+	// be filed under « go test ».
+	if SleepUse(cmd) == SleepAlone {
+		return nil
+	}
 	cmd = replaceDir(cmd, workdir)
 	// Le découpage strict ne sert qu'aux commandes qui contiennent un arrêt : pour les autres, la forme normalisée,
 	// et donc les poids appris, ne changent pas.
