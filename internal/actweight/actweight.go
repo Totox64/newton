@@ -183,16 +183,29 @@ func withoutHeredocs(cmd, workdir string) []string {
 	return dropUnweighed(segments(replaceDir(stripped, workdir), true))
 }
 
-// containsAll reports whether every revealed command appears in one of the written segments, whose here-documents may
-// still hold their text (quoted "$(cat <<EOF)") or not.
+// containsAll reports whether every revealed command appears in the written segments at least as many times as in the
+// revealed ones: "make" is not held by "make lint" alone when both were revealed. The here-documents of a written
+// segment may still hold their text (quoted "$(cat <<EOF)") or not.
 func containsAll(written, revealed []string) bool {
 	pad := func(s string) string { return " " + strings.Join(strings.Fields(s), " ") + " " }
-	var texts []string
-	for _, w := range written {
-		texts = append(texts, pad(w), pad(stripHeredocs(w)))
+	// count includes overlapping occurrences: two neighbours share their space.
+	count := func(text, sub string) (n int) {
+		for i := range len(text) {
+			if strings.HasPrefix(text[i:], sub) {
+				n++
+			}
+		}
+		return n
 	}
 	return !slices.ContainsFunc(revealed, func(r string) bool {
-		return !slices.ContainsFunc(texts, func(t string) bool { return strings.Contains(t, pad(r)) })
+		sub, missing := pad(r), 0
+		for _, s := range revealed {
+			missing += count(pad(s), sub)
+		}
+		for _, w := range written {
+			missing -= max(count(pad(w), sub), count(pad(stripHeredocs(w)), sub))
+		}
+		return missing > 0
 	})
 }
 

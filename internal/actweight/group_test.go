@@ -99,3 +99,15 @@ func TestNormalizeKeepsHeredocText(t *testing.T) {
 		}
 	}
 }
+
+// A command placed after a heredoc is weighed even when its text is part of another command of the same line.
+func TestWeighCommandAfterHeredocContainedInAnother(t *testing.T) {
+	const head = "cat > f <<EOF\nbonjour\nEOF\n"
+	b := actweight.NewBook()
+	b.Add("make", "/w/9", 0.9, true)
+	b.Add("go test ./...", "/w/9", 0.9, true)
+	b.Add("make lint", "/w/9", 0.05, true)
+	b.Add("go test ./... -run X", "/w/9", 0.05, true)
+	check(t, b, head+"make && make lint", 5, actweight.OriginEstimated)
+	check(t, b, head+"go test ./...; go test ./... -run X", 5, actweight.OriginEstimated)
+}
