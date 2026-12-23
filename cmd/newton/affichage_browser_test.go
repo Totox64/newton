@@ -77,12 +77,20 @@ func TestLayoutInBrowser(t *testing.T) {
 	st.SetLaunch(p.ID, "done", "", "")
 	st.SetNewton(p.ID, true)
 	// Un ticket par colonne, sauf « Revue » et « Recette », laissées vides.
+	var last int64
 	for _, step := range []string{"developpement", store.StepPropositions, "backlog", "specification", "integration", "termine"} {
 		tk, err := st.CreateTicket(p.ID, "feature", "Ouvrir le kanban d'un projet directement depuis la barre du haut, sans passer par « Projets »", "d")
 		if err != nil {
 			t.Fatal(err)
 		}
 		st.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step = step })
+		last = tk.ID
+	}
+	// The finished ticket gets all six parts, so that every tab of its sheet is a link.
+	for _, part := range []string{"spec", "design", "architecture", "developpement", "revue", "recette"} {
+		if err := st.PutSection(last, part, "Contenu de la partie "+part+"."); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	stub := &schedStub{Engine: engine.New(engine.Deps{Store: st, DataDir: data})}
