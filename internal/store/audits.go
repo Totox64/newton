@@ -44,6 +44,7 @@ type Audit struct {
 	Tries              int // relances déjà faites de la passe courante
 	Created, Discarded int // propositions créées et écartées
 	StartedAt, EndedAt time.Time
+	WithSelection      bool // false for audits closed before the selection step existed
 }
 
 // Open dit si l'audit interdit d'en lancer un autre.
@@ -59,20 +60,28 @@ type NewProposal struct {
 	Attach func(ticketID int64) error
 }
 
+// Candidate is a subject found by a pass, neither created nor discarded yet.
+type Candidate struct {
+	ID, Audit                int64
+	Pass                     string // pass that found it
+	Kind, Title, Description string
+	Capture                  []byte // PNG of an ergonomics candidate; not read back by Candidates
+}
+
 // AuditRun dit de quel audit et de quelle passe vient une exécution.
 type AuditRun struct {
 	Audit int64
 	Pass  string
 }
 
-const auditCols = `id, project_id, auto, state, pass, error, tries, created, discarded, started_at, ended_at`
+const auditCols = `id, project_id, auto, state, pass, error, tries, created, discarded, started_at, ended_at, with_selection`
 
 const openAudit = `state IN ('idle','running','failed')`
 
 func scanAudit(row interface{ Scan(...any) error }) (Audit, error) {
 	var a Audit
 	var started, ended int64
-	err := row.Scan(&a.ID, &a.ProjectID, &a.Auto, &a.State, &a.Pass, &a.Error, &a.Tries, &a.Created, &a.Discarded, &started, &ended)
+	err := row.Scan(&a.ID, &a.ProjectID, &a.Auto, &a.State, &a.Pass, &a.Error, &a.Tries, &a.Created, &a.Discarded, &started, &ended, &a.WithSelection)
 	a.StartedAt = time.Unix(0, started)
 	if ended != 0 {
 		a.EndedAt = time.Unix(0, ended)
@@ -211,4 +220,32 @@ func (s *Store) AuditRuns(projectID int64) (map[int64]AuditRun, error) {
 		out[id] = r
 	}
 	return out, rows.Err()
+}
+
+// Candidates lists the candidates of a project, oldest first, without their captures.
+func (s *Store) Candidates(projectID int64) ([]Candidate, error) {
+	rows, err := s.db.Query(`SELECT c.id, c.audit_id, c.pass, c.kind, c.title, c.description FROM audit_candidates c
+		JOIN audits a ON a.id = c.audit_id WHERE a.project_id = ? ORDER BY c.id`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Candidate
+	for rows.Next() {
+		var c Candidate
+		if err := rows.Scan(&c.ID, &c.Audit, &c.Pass, &c.Kind, &c.Title, &c.Description); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// CandidateCounts counts the candidates found by an audit, and those left in reserve by the other audits of its
+// project.
+func (s *Store) CandidateCounts(auditID int64) (found, reserved int, err error) {
+	err = s.db.QueryRow(`SELECT COUNT(*) FILTER (WHERE c.audit_id = ?), COUNT(*) FILTER (WHERE c.audit_id != ?)
+		FROM audit_candidates c JOIN audits a ON a.id = c.audit_id
+		WHERE a.project_id = (SELECT project_id FROM audits WHERE id = ?)`, auditID, auditID, auditID).Scan(&found, &reserved)
+	return found, reserved, err
 }
