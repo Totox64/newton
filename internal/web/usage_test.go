@@ -102,6 +102,7 @@ func TestEveryActionIsRecordedOnce(t *testing.T) {
 		{store.ActReprendre, "fiche", "/tickets/" + tid + "/pause", url.Values{"on": {"0"}}, 0, tk.ID},
 		{store.ActReglerAutonomeTicket, "fiche", "/tickets/" + tid + "/autonome", url.Values{"mode": {"oui"}}, 0, tk.ID},
 		{store.ActPasserPremier, "fiche", "/tickets/" + tid + "/premier", nil, 0, tk.ID},
+		{store.ActReglerPrioTicket, "fiche", "/tickets/" + tid + "/prio", url.Values{"on": {"1"}}, 0, tk.ID},
 		{store.ActAnnuler, "fiche", "/tickets/" + tid + "/annuler", nil, 0, tk.ID},
 		{store.ActValiderProposition, "fiche", "/tickets/" + tid + "/valider-proposition", nil, 0, tk.ID},
 		{store.ActRejeterProposition, "fiche", "/tickets/" + tid + "/rejeter-proposition", url.Values{"reason": {"non"}}, 0, tk.ID},

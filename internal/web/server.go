@@ -44,6 +44,8 @@ type Engine interface {
 	SetTicketAutonomous(ticketID int64, mode string) error
 	SetProjectAutonomous(projectID int64, on bool) error
 	MoveFirst(ticketID int64) error
+	// SetTicketPrio sets or removes the PRIO tag of a ticket.
+	SetTicketPrio(ticketID int64, on bool) error
 	// MoveBefore places a ticket before another one in its column (beforeID 0: at the bottom).
 	MoveBefore(ticketID, beforeID int64, step string) error
 	Cancel(ctx context.Context, ticketID int64) error
@@ -189,6 +191,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /tickets/{id}/pause", s.track(pauseAction, store.ScreenFiche, s.pause))
 	mux.HandleFunc("POST /tickets/{id}/autonome", s.track(fixedAction(store.ActReglerAutonomeTicket), store.ScreenFiche, s.ticketAutonomous))
 	mux.HandleFunc("POST /tickets/{id}/premier", s.track(fixedAction(store.ActPasserPremier), store.ScreenFiche, s.moveFirst))
+	mux.HandleFunc("POST /tickets/{id}/prio", s.track(fixedAction(store.ActReglerPrioTicket), store.ScreenFiche, s.prio))
 	mux.HandleFunc("POST /tickets/{id}/deplacer", s.track(fixedAction(store.ActReordonner), store.ScreenKanban, s.move))
 	mux.HandleFunc("POST /tickets/{id}/annuler", s.track(fixedAction(store.ActAnnuler), store.ScreenFiche, s.cancel))
 	mux.HandleFunc("GET /mesures", s.measuresRuns)

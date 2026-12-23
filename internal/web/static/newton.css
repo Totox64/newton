@@ -484,3 +484,11 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 .card.drop-before::before { top: calc(-.25rem - 2.5px); }
 .card.drop-after::after { bottom: calc(-.25rem - 2.5px); }
 #ordre-erreur .msg { margin: 1rem 0 0; }
+
+/* PRIO tag */
+.badge.prio { color: var(--card); background: var(--warn); border-color: var(--warn); letter-spacing: .05em; vertical-align: .1em; }
+.card.prio { border-left: 3px solid var(--warn); }
+label.check { display: flex; align-items: flex-start; gap: .5rem; color: var(--fg); }
+label.check input { width: auto; margin: .25rem 0 0; }
+label.check .muted { display: block; font-size: .82rem; }
+.toggle.prio.on i { background: var(--warn); }
