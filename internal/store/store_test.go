@@ -404,3 +404,24 @@ func TestUpdateTicketKeepsPRTitle(t *testing.T) {
 		t.Fatalf("%+v", again)
 	}
 }
+
+func TestCreateTicketWithMode(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	yes, no := true, false
+	for _, want := range []*bool{nil, &yes, &no} {
+		tk, err := s.CreateTicketWithMode(p.ID, "feature", "t", "d", want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read, _ := s.Ticket(tk.ID)
+		for _, got := range []*bool{tk.Autonomous, read.Autonomous} {
+			if (got == nil) != (want == nil) || (got != nil && *got != *want) {
+				t.Errorf("mode %v : %v", want, got)
+			}
+		}
+	}
+	if tk, err := s.CreateTicket(p.ID, "bug", "t", "d"); err != nil || tk.Autonomous != nil {
+		t.Fatalf("%v %+v", err, tk)
+	}
+}

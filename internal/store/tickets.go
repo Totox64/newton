@@ -69,11 +69,22 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	return t, mapErr(err)
 }
 
-// CreateTicket crée un ticket en dernier du Backlog de son projet. kind vaut "feature" ou "bug".
+// CreateTicket creates a ticket, last in the Backlog of its project, following the project's autonomous mode.
+// kind is "feature" or "bug".
 func (s *Store) CreateTicket(projectID int64, kind, title, description string) (Ticket, error) {
-	res, err := s.db.Exec(`INSERT INTO tickets (project_id, kind, title, description, created_at, position)
-		VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tickets WHERE project_id = ?))`,
-		projectID, kind, title, description, now(), projectID)
+	return s.CreateTicketWithMode(projectID, kind, title, description, nil)
+}
+
+// CreateTicketWithMode is CreateTicket with the ticket's own autonomous mode; nil follows the project. The mode is
+// written by the same insert as the ticket, so no agent can ever see the ticket with another one.
+func (s *Store) CreateTicketWithMode(projectID int64, kind, title, description string, autonomous *bool) (Ticket, error) {
+	var auto any
+	if autonomous != nil {
+		auto = *autonomous
+	}
+	res, err := s.db.Exec(`INSERT INTO tickets (project_id, kind, title, description, autonomous, created_at, position)
+		VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tickets WHERE project_id = ?))`,
+		projectID, kind, title, description, auto, now(), projectID)
 	if err != nil {
 		return Ticket{}, fmt.Errorf("création du ticket : %w", mapErr(err))
 	}
