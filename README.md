@@ -299,10 +299,10 @@ connaître le chemin d'installation. `newton mesures --aide` donne le mode d'emp
 | Vue | Ce qu'elle rend |
 |---|---|
 | `journal` | nombre d'événements techniques par type, puis les événements (date, type, identifiants du projet, du ticket, de l'exécution et de l'abonnement) |
-| `executions` | nombre d'exécutions par état, puis les exécutions : agent, modèle, état, verdict, durée, tokens (entrée, sortie, cache lu, cache créé), coût, arrêts par le plafond, questions |
+| `executions` | number of runs by state, then the runs: agent, model, state, verdict, duration, tokens (input, output, cache read, cache created), cost (possibly unknown or a minimum, see « Incomplete costs »), stops by the cap, questions |
 | `commandes` | durée, pic de RAM, temps CPU, arrêts par le plafond, attente, poids des commandes et origine de ce poids (`appris`, `estimé`, `départ` ; `aucune` pour une commande non pesée) ; « inconnu » (`null` en JSON) reste distinct de zéro |
 | `usage` | interface actions by screen, then by action, share of refused ones, and two average click counts: journey clicks (everything since the previous action) and screen clicks (since the last screen opening); rows with an unknown value are left out of each average and counted separately |
-| `tokens` | totaux par `--par agent` (défaut), `etape`, `modele` ou `projet` : exécutions, tokens, part de cache, coût, retours vers le Développeur par origine, relances |
+| `tokens` | totals by `--par agent` (default), `etape`, `modele` or `projet`: runs, tokens, cache share, cost (with the number of incomplete costs), returns to the Développeur by origin, restarts |
 
 Options : `--depuis` et `--jusqu-a` (date `AAAA-MM-JJ` ou RFC 3339 en UTC, ou durée en arrière comme `24h` ou `7j` ; début
 compris, fin exclue ; **par défaut les 7 derniers jours**, rappelés dans la sortie), `--projet <id|courant>` (`courant` :
@@ -311,6 +311,20 @@ le projet de l'exécution qui appelle), `--agent <nom>` (pas pour `usage`), `--p
 toujours sur toute la période) et `--json` (une ligne JSON compacte). « Par étape » désigne la partie de fiche de
 l'agent (spec, design, architecture, développement, revue, recette) ; l'Éclaireur et l'Auditeur sont comptés « hors étape ». Part de
 cache : cache lu sur (entrée + cache lu + cache créé). Une période sans donnée le dit et rend le code 0.
+
+**Incomplete costs.** A run cut before the CLI returns its result (maximum duration, Newton stopping, ticket canceled,
+CLI killed or crashed) keeps the tokens of the messages received, for ticket and project runs alike. Its cost in dollars
+is not estimated:
+
+| Run | Journal and « Mesures » tab | `executions` |
+|---|---|---|
+| cut before any result: cost unknown | « inconnu » | `cout_usd=inconnu`, `"cout_usd": null` in JSON |
+| cut after a result, during a later turn: cost is a minimum | « au moins 0,35 $ » | the amount in `cout_usd`, then `cout_minimum=oui`, `"cout_minimum": true` in JSON |
+
+A total that includes such runs reads « au moins 3,42 $ (1 coût inconnu) », the number counting both kinds, or
+« inconnu » when none of its runs has a known cost. In the `tokens` view, `couts_incomplets=N` (`"couts_incomplets": N`)
+follows the cost of each group and of the total; `cout_usd` is `inconnu` (`null`) when every cost is unknown. A cost that
+really is zero stays 0. Runs recorded before this distinction keep their values.
 
 **Ce qu'elle ne donne jamais** : un token d'abonnement, un secret de fiche de lancement, un texte saisi (noms et titres :
 projets, tickets et abonnements ne sont désignés que par leur identifiant), la cause d'un échec (`runs.error`), le message
@@ -379,7 +393,7 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. Dans le bloc « Machine », chaque commande tient sur une ligne coupée par « … » : un clic la déplie. C'est l'accueil quand rien ne t'attend. |
 | Kanban d'un projet | Une colonne par étape (dont « Propositions » sur le projet Newton), une carte par ticket avec son état. La colonne « Terminé » ne montre que les 10 derniers tickets fusionnés, le plus récent en haut ; son compteur donne le total. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. Sur le projet Newton, on y lance un audit et on y lit son état. La marque « sans CI » y apparaît si le projet n'a pas de CI. Le tableau prend toute la largeur de la fenêtre ; si elle est trop petite, il défile horizontalement. |
 | Fiche d'un ticket | The six parts as tabs, opened on the current step. The « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). |
-| Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
+| Journal d'un ticket | Each run with its duration, tokens and cost, the totals, and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 
 La barre du haut porte aussi un lien au nom du dernier projet consulté (kanban, fiche ou journal), qui ouvre son Kanban depuis n'importe quel écran. Tant qu'aucun projet n'a été consulté, il n'apparaît que s'il n'existe qu'un projet.
