@@ -246,8 +246,8 @@ func (e *Engine) MoveFirst(ticketID int64) error {
 	return nil
 }
 
-// errMoveRefused is shown when the board the user dragged a card on no longer matches the tickets.
-var errMoveRefused = errors.New("déplacement impossible : le tableau a changé")
+// ErrMoveRefused is returned when the board the user dragged a card on no longer matches the tickets.
+var ErrMoveRefused = errors.New("déplacement impossible : le tableau a changé")
 
 // MoveBefore places a ticket just before another one in the column step, or at the bottom of it when beforeID is 0.
 func (e *Engine) MoveBefore(ticketID, beforeID int64, step string) error {
@@ -260,7 +260,7 @@ func (e *Engine) MoveBefore(ticketID, beforeID int64, step string) error {
 		return err
 	}
 	if !ok {
-		return errMoveRefused
+		return ErrMoveRefused
 	}
 	e.moved(t.ProjectID)
 	return nil
