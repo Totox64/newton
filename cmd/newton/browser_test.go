@@ -13,6 +13,7 @@ import (
 // La mise à jour en direct vit dans le navigateur : elle est essayée dans un vrai Chrome.
 // L'essai est sauté là où Node ou Chrome manquent.
 func TestLiveUpdateInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}

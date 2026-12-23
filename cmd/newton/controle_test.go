@@ -29,6 +29,7 @@ func postStatus(t *testing.T, base, path string, v url.Values) int {
 
 // En contrôle : les pages répondent, rien ne part et rien n'est accepté jusqu'à la confirmation.
 func TestControlModeUntilConfirmed(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	cfg := config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t)), Commit: "abc1234"}
 	base, stop := start(t, cfg)
@@ -100,6 +101,7 @@ func TestControlModeUntilConfirmed(t *testing.T) {
 
 // Une variable héritée d'un lanceur qui n'est pas le processus parent est ignorée et retirée.
 func TestSupervisionNeedsTheParentPid(t *testing.T) {
+	// Not parallel: the test changes the environment of the process.
 	for _, c := range []struct {
 		pid, control string
 		super, ctrl  bool

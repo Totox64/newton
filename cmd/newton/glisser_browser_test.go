@@ -77,6 +77,7 @@ func (s *slowNewton) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // Cards are dragged with the mouse in a real Chrome. Skipped where Node or Chrome are missing.
 // NEWTON_CAPTURES=<directory> also keeps screenshots.
 func TestDragInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}

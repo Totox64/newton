@@ -14,6 +14,7 @@ import (
 // Chrome, puis relues dans la base. Newton et le débogage de Chrome prennent des ports
 // libres : des essais lancés en même temps ne se gênent pas. L'essai est sauté là où Node (24 ou plus) ou Chrome manquent.
 func TestUsageInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}

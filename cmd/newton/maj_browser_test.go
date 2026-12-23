@@ -37,6 +37,7 @@ func (a *announced) Revision() int64 {
 
 // Une page ouverte pendant un redémarrage se remet à jour seule : essayée dans un vrai Chrome.
 func TestUpdatePageInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}

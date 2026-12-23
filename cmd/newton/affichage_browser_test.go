@@ -48,6 +48,7 @@ func longCommand(tag string, n int) string {
 // Les commandes du bloc « Machine » et la largeur du Kanban, mesurées dans un vrai Chrome.
 // NEWTON_CAPTURES=<dossier> garde en plus des captures d'écran.
 func TestLayoutInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}

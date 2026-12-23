@@ -67,6 +67,7 @@ func cliConfig(t *testing.T, bin string) config.Config {
 
 // La version installée au démarrage apparaît dans les réglages sans redémarrer.
 func TestClaudeIsUpdatedAtStart(t *testing.T) {
+	t.Parallel()
 	c := newCLIDir(t)
 	c.script("v1", "1.0.0", `ln -sfn "$d/v2" "$d/claude"`, "")
 	c.script("v2", "2.0.0", "", "")
@@ -82,6 +83,7 @@ func TestClaudeIsUpdatedAtStart(t *testing.T) {
 
 // Un échec de mise à jour s'affiche et les agents tournent quand même.
 func TestFailedUpdateDoesNotStopAgents(t *testing.T) {
+	t.Parallel()
 	c := newCLIDir(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t))
 	base := serve(t, cliConfig(t, c.script("claude", "1.0.0", `echo "réseau injoignable" >&2; exit 1`, "")))
 	waitFor(t, "erreur affichée", func() bool {
@@ -95,6 +97,7 @@ func TestFailedUpdateDoesNotStopAgents(t *testing.T) {
 
 // Une exécution en cours pendant la mise à jour se termine ; la suivante utilise la nouvelle version.
 func TestUpdateDuringAnAgentRun(t *testing.T) {
+	t.Parallel()
 	c := newCLIDir(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t))
 	// La mise à jour attend le feu vert, et l'agent de la version 1 attend qu'elle soit faite.
 	c.script("v1", "1.0.0", `while [ ! -e "$d/go" ]; do sleep 0.05; done
@@ -121,6 +124,7 @@ ln -sfn "$d/v2" "$d/claude"; touch "$d/fait"`, `while [ ! -e "$d/fait" ]; do sle
 
 // L'instance de test ne met jamais le CLI à jour, même si on le lui demande.
 func TestTestInstanceNeverUpdatesClaude(t *testing.T) {
+	// Not parallel: prepareTest changes the environment of the process.
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
 	t.Setenv("FAKECLAUDE_RECORD_DIR", "")
 	c := newCLIDir(t)
@@ -139,6 +143,7 @@ func TestTestInstanceNeverUpdatesClaude(t *testing.T) {
 
 // Sans KeepClaude (tous les tests qui appellent run), le CLI n'est jamais mis à jour.
 func TestNoUpdateWithoutKeepClaude(t *testing.T) {
+	t.Parallel()
 	c := newCLIDir(t)
 	cfg := cliConfig(t, c.script("claude", "1.0.0", "", ""))
 	cfg.KeepClaude = false
@@ -152,6 +157,7 @@ func TestNoUpdateWithoutKeepClaude(t *testing.T) {
 
 // L'arrêt de Newton n'attend pas la fin d'une mise à jour lente.
 func TestStopDuringSlowUpdate(t *testing.T) {
+	t.Parallel()
 	c := newCLIDir(t)
 	_, stop := start(t, cliConfig(t, c.script("claude", "1.0.0", "sleep 60", "")))
 	waitFor(t, "mise à jour en cours", func() bool { return strings.Contains(c.read("appels"), "update") })
@@ -164,6 +170,7 @@ func TestStopDuringSlowUpdate(t *testing.T) {
 
 // Le vrai exécutable tient le CLI à jour sans rien demander : main() l'active.
 func TestBinaryKeepsClaudeUpToDate(t *testing.T) {
+	t.Parallel()
 	c := newCLIDir(t)
 	bin := c.script("claude", "1.0.0", "", "")
 	addr := freeAddr(t)

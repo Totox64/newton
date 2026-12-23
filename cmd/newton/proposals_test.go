@@ -51,6 +51,7 @@ func newtonState(t *testing.T, data string) (known map[string]bool, proposals ma
 }
 
 func TestTestInstanceRecognizesNewton(t *testing.T) {
+	// Not parallel: prepareTest changes the environment of the process.
 	t.Setenv("TMPDIR", t.TempDir())
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
 	bare := remote(t)
@@ -84,6 +85,7 @@ func TestTestInstanceRecognizesNewton(t *testing.T) {
 }
 
 func TestRealInstanceRecognizesNewtonAtStartup(t *testing.T) {
+	t.Parallel()
 	bare := remote(t)
 	data := t.TempDir()
 	st, err := storetest.Open(filepath.Join(data, "newton.db"))

@@ -15,6 +15,7 @@ import (
 
 // Au démarrage, les données d'usage de plus de 90 jours sont supprimées, les autres restent.
 func TestUsagePurgedAtBoot(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	s, _ := storetest.Open(filepath.Join(data, "newton.db"))
 	for _, age := range []time.Duration{91 * 24 * time.Hour, 10 * 24 * time.Hour} {
@@ -67,6 +68,7 @@ func usageRowsOf(t *testing.T, data string) []store.Usage {
 // Une instance lancée avec --test enregistre dans la base de son propre dossier de données : celle de l'autre
 // instance ne change pas.
 func TestTestInstanceUsageStaysInItsOwnDatabase(t *testing.T) {
+	// Not parallel: prepareTest changes the environment of the process.
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
 	real, test := t.TempDir(), t.TempDir()
 	_, stopReal := start(t, config.Config{DataDir: real, Addr: "127.0.0.1:0", ClaudeBin: "claude"})

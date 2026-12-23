@@ -79,6 +79,12 @@ func start(t *testing.T, cfg config.Config) (base string, stop func()) {
 	if !cfg.TempData {
 		seed(t, cfg.DataDir)
 	}
+	if cfg.Test {
+		// prepareTest sets these variables: restore them so that the parallel tests do not inherit them.
+		for _, name := range []string{"FAKECLAUDE_SCRIPT_DIR", "FAKECLAUDE_RECORD_DIR"} {
+			t.Setenv(name, os.Getenv(name))
+		}
+	}
 	startMu.Lock()
 	defer startMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -185,6 +191,7 @@ func setup(t *testing.T, base string) {
 }
 
 func TestWorkflowEndToEnd(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t))})
 	setup(t, base)
@@ -206,6 +213,7 @@ func TestWorkflowEndToEnd(t *testing.T) {
 }
 
 func TestAutonomousEndToEnd(t *testing.T) {
+	t.Parallel()
 	base := serve(t, config.Config{DataDir: t.TempDir(), Addr: "127.0.0.1:0", ClaudeBin: buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t))})
 	setup(t, base)
 	post(t, base, "/projets/1/autonome", url.Values{"on": {"1"}})
@@ -215,6 +223,7 @@ func TestAutonomousEndToEnd(t *testing.T) {
 
 // Un ticket autonome va jusqu'à la fusion dans le dépôt distant (local : sans plateforme ni CI).
 func TestE2EToTermine(t *testing.T) {
+	t.Parallel()
 	data, bare := t.TempDir(), remote(t)
 	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t)), GhBin: "gh-absent"})
 	post(t, base, "/reglages/abonnements", url.Values{"name": {"perso"}, "token": {"tok"}, "expires": {time.Now().AddDate(1, 0, 0).Format("2006-01-02")}})
@@ -253,6 +262,7 @@ func TestE2EToTermine(t *testing.T) {
 
 // L'arrêt de Newton arrête l'agent en cours ; au redémarrage, le ticket repart tout seul.
 func TestRestartResumesWorkflow(t *testing.T) {
+	t.Parallel()
 	data, recDir := t.TempDir(), t.TempDir()
 	env := []string{"FAKECLAUDE_SCRIPT_DIR=" + scripts(t), "FAKECLAUDE_RECORD_DIR=" + recDir}
 	// Un enregistrement par agent : l'Éclaireur du projet tourne en même temps que l'Analyste du ticket.
@@ -295,6 +305,7 @@ func TestRestartResumesWorkflow(t *testing.T) {
 
 // Un arrêt brutal laisse une exécution « en cours » dans la base : au redémarrage, le ticket repart.
 func TestRecoverAtBoot(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	s, _ := storetest.Open(filepath.Join(data, "newton.db"))
 	p, _ := s.CreateProject("p", "u", "main")
@@ -311,6 +322,7 @@ func TestRecoverAtBoot(t *testing.T) {
 }
 
 func TestRunFailsOnBusyAddress(t *testing.T) {
+	t.Parallel()
 	base := serve(t, config.Config{DataDir: t.TempDir(), Addr: "127.0.0.1:0", ClaudeBin: "claude"})
 	err := run(context.Background(), config.Config{DataDir: t.TempDir(), Addr: strings.TrimPrefix(base, "http://"), ClaudeBin: "claude"}, make(chan string, 1))
 	if err == nil {
@@ -320,6 +332,7 @@ func TestRunFailsOnBusyAddress(t *testing.T) {
 
 // Une seconde instance sur le même dossier de données est refusée avant d'avoir touché à quoi que ce soit.
 func TestSecondInstanceIsRefused(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	fake := buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t), "FAKECLAUDE_SLEEP_MS=60000")
 	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: fake})
@@ -416,6 +429,7 @@ func gone(pid int, wait time.Duration) bool {
 
 // Fermer le terminal où tourne Newton arrête aussi ses agents.
 func TestHangupStopsAgents(t *testing.T) {
+	t.Parallel()
 	rec := filepath.Join(t.TempDir(), "rec.json")
 	cmd, base := startBinary(t, t.TempDir(), rec)
 	pid := agentPid(t, base, rec)
@@ -434,6 +448,7 @@ func TestHangupStopsAgents(t *testing.T) {
 
 // Newton tué brutalement laisse son agent derrière lui : le démarrage suivant l'arrête avant de relancer le ticket.
 func TestOrphanAgentIsStoppedAtRestart(t *testing.T) {
+	t.Parallel()
 	data, rec := t.TempDir(), filepath.Join(t.TempDir(), "rec.json")
 	cmd, base := startBinary(t, data, rec)
 	pid := agentPid(t, base, rec)
@@ -451,6 +466,7 @@ func TestOrphanAgentIsStoppedAtRestart(t *testing.T) {
 
 // L'instance de test : faux CLI, abonnement d'essai, données temporaires supprimées à l'arrêt.
 func TestTestInstanceEndToEnd(t *testing.T) {
+	// Not parallel: prepareTest changes the environment of the process.
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
@@ -484,6 +500,7 @@ func TestTestInstanceEndToEnd(t *testing.T) {
 // Revue finale : une instance de test refuse un dossier de données dont un projet pointe hors de ce dossier
 // (copie des données réelles, autre instance) : elle pousserait sur de vrais dépôts.
 func TestTestInstanceRefusesForeignProjects(t *testing.T) {
+	// Not parallel: prepareTest changes the environment of the process.
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
 	t.Setenv("FAKECLAUDE_RECORD_DIR", "")
 	data := t.TempDir()
@@ -500,6 +517,7 @@ func TestTestInstanceRefusesForeignProjects(t *testing.T) {
 }
 
 func TestCleanTestDirs(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	mk := func(name string, lock bool) string {
 		p := filepath.Join(tmp, name)
@@ -531,6 +549,7 @@ func TestCleanTestDirs(t *testing.T) {
 
 // Instance de test : deux abonnements d'essai, sans doublon à la seconde préparation, appels du faux CLI enregistrés.
 func TestPrepareTestTwoSubscriptions(t *testing.T) {
+	// Not parallel: prepareTest changes the environment of the process.
 	data := t.TempDir()
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
 	t.Setenv("FAKECLAUDE_RECORD_DIR", "")

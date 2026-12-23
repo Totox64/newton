@@ -197,6 +197,7 @@ func titles(t *testing.T, st *store.Store) (all []string, bugs int) {
 }
 
 func TestUpdateSucceeds(t *testing.T) {
+	t.Parallel()
 	e := newE2E(t)
 	userBefore := fingerprintRepo(t, e.user)
 	next := e.push("suite", map[string]string{"NOTES": "v2"})
@@ -272,6 +273,7 @@ func failure(t *testing.T, files map[string]string, stage string) (e *e2e, pidBe
 }
 
 func TestUpdateThatDoesNotBuild(t *testing.T) {
+	t.Parallel()
 	_, before, after := failure(t, map[string]string{"internal/web/casse.go": "package web\n\nfunc casse() { pas du Go }\n"},
 		"étape <b>construction</b>")
 	if len(before) != 1 || len(after) != 1 || before[0] != after[0] {
@@ -280,6 +282,7 @@ func TestUpdateThatDoesNotBuild(t *testing.T) {
 }
 
 func TestUpdateThatDoesNotStart(t *testing.T) {
+	t.Parallel()
 	failure(t, map[string]string{"cmd/newton/boum.go": `package main
 
 import (
@@ -298,6 +301,7 @@ func init() {
 
 // Une migration qui supprime les tickets : la version démarre, le contrôle la refuse.
 func TestUpdateThatFailsTheControl(t *testing.T) {
+	t.Parallel()
 	migrate, err := os.ReadFile("../../internal/store/migrate.go")
 	if err != nil {
 		t.Fatal(err)

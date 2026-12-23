@@ -18,6 +18,7 @@ import (
 
 // A pass unfolded by the user stays unfolded when a new pass updates the page: tried in a real Chrome.
 func TestPassesInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}

@@ -128,6 +128,7 @@ func children(pid int) (out []int) {
 func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
 
 func TestInstallerAndVersion(t *testing.T) {
+	t.Parallel()
 	exe := buildVersion(t, "abc1234", "/nulle/part")
 	if out, err := exec.Command(exe, "version").Output(); err != nil || strings.TrimSpace(string(out)) != "abc1234" {
 		t.Fatal(string(out), err)
@@ -177,6 +178,7 @@ func installed(t *testing.T) (data string) {
 
 // Arrêter le service arrête Newton et ses agents, puis libère le verrou.
 func TestStoppingTheLauncherStopsNewtonAndAgents(t *testing.T) {
+	t.Parallel()
 	data := installed(t)
 	pidFile := filepath.Join(t.TempDir(), "agent.pid")
 	dir := scripts(t)
@@ -212,6 +214,7 @@ func TestStoppingTheLauncherStopsNewtonAndAgents(t *testing.T) {
 
 // Un plantage hors mise à jour fait sortir le lanceur avec un code non nul : systemd relance la même version.
 func TestCrashExitsTheLauncher(t *testing.T) {
+	t.Parallel()
 	data := installed(t)
 	addr := freeAddr(t)
 	d := update.DirOf(data)
@@ -242,6 +245,7 @@ func TestCrashExitsTheLauncher(t *testing.T) {
 
 // Newton survit à la disparition brutale de son lanceur le temps de s'arrêter proprement, et ne lui survit pas.
 func TestNewtonStopsWhenTheLauncherDies(t *testing.T) {
+	t.Parallel()
 	data := installed(t)
 	l := startLauncher(t, update.DirOf(data).Link(), data, freeAddr(t))
 	newton := children(l.cmd.Process.Pid)
@@ -254,6 +258,7 @@ func TestNewtonStopsWhenTheLauncherDies(t *testing.T) {
 
 // Lancé avec --test, le lanceur se remplace par l'instance de test, sans rien gérer.
 func TestLauncherInTestModeIsPlainServe(t *testing.T) {
+	t.Parallel()
 	exe := buildVersion(t, "abc1234", "")
 	cmd := exec.Command(exe, "lanceur", "--test", "--addr", "127.0.0.1:0")
 	cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir())

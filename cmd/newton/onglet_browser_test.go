@@ -56,6 +56,7 @@ func formerNewton(next http.Handler, script []byte) http.Handler {
 
 // Un onglet resté ouvert pendant une mise à jour ne présente jamais un bouton inerte : essayé dans un vrai Chrome.
 func TestStaleTabInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}

@@ -16,6 +16,7 @@ import (
 )
 
 func TestReplayCommand(t *testing.T) {
+	t.Parallel()
 	bin := buildNewton(t)
 	data, tmp := t.TempDir(), t.TempDir()
 	path := filepath.Join(data, "newton.db")

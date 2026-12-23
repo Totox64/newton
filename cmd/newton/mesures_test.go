@@ -83,6 +83,7 @@ func envValue(env, key string) string {
 // Critères 19, 20, 22, 24 : deux instances aux données différentes ; la commande lancée par un agent de B (lancée
 // depuis un agent de A) lit B, jamais A ; le lanceur de A ne donne rien à un agent de B.
 func TestMesuresTwoInstancesEndToEnd(t *testing.T) {
+	// Not parallel: the instances listen on fixed ports.
 	xdg := t.TempDir()
 	base := append(os.Environ(), "XDG_RUNTIME_DIR="+xdg)
 	cited := regexp.MustCompile("`(newton mesures --aide)`").FindStringSubmatch(agents.MesuresHint())

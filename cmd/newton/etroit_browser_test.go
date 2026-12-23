@@ -159,6 +159,7 @@ func (cappedEngine) QuotaStatus() engine.QuotaState {
 // Dans une fenêtre de 420 px, aucun écran ne défile horizontalement, quel que soit le nom du projet : essayé dans un
 // vrai Chrome.
 func TestNarrowInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}
