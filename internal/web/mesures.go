@@ -1,6 +1,7 @@
 package web
 
 import (
+	"database/sql"
 	"fmt"
 	"html"
 	"html/template"
@@ -207,8 +208,9 @@ type eventView struct {
 
 type rankView struct {
 	Name, Count, Detail string
-	Unknown             bool
-	Width               int
+	// Actions only: the two click averages, formatted; empty when unknown.
+	Journey, OnScreen string
+	Width             int
 }
 
 type mesuresData struct {
@@ -519,6 +521,17 @@ func rankViews(counts []store.UsageCount, labels map[string]string, detail func(
 	return out
 }
 
+// clicksText formats an average number of clicks; an unknown one gives an empty string.
+func clicksText(avg sql.NullFloat64) string {
+	switch {
+	case !avg.Valid:
+		return ""
+	case avg.Float64 >= 2:
+		return decimal(avg.Float64) + " clics"
+	}
+	return decimal(avg.Float64) + " clic"
+}
+
 // measuresUsage sert « Usage de l'interface » : actions et écrans classés, avec le nombre moyen de clics.
 func (s *server) measuresUsage(w http.ResponseWriter, r *http.Request) {
 	st := s.d.Store
@@ -565,14 +578,7 @@ func (s *server) measuresUsage(w http.ResponseWriter, r *http.Request) {
 	d.Actions = rankViews(counts, actionLabels, func(c store.UsageCount) string { return "" })
 	for i, c := range counts {
 		a := avg[c.Name]
-		switch {
-		case !a.Avg.Valid:
-			d.Actions[i].Unknown = true
-		case a.Avg.Float64 >= 2:
-			d.Actions[i].Detail = decimal(a.Avg.Float64) + " clics"
-		default:
-			d.Actions[i].Detail = decimal(a.Avg.Float64) + " clic"
-		}
+		d.Actions[i].Journey, d.Actions[i].OnScreen = clicksText(a.Avg), clicksText(a.ScreenAvg)
 	}
 	d.Screens = rankViews(scr, screenLabels, func(store.UsageCount) string { return "ouvertures" })
 	s.render(w, http.StatusOK, "mesures", d)

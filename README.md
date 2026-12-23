@@ -291,7 +291,7 @@ connaître le chemin d'installation. `newton mesures --aide` donne le mode d'emp
 | `journal` | nombre d'événements techniques par type, puis les événements (date, type, identifiants du projet, du ticket, de l'exécution et de l'abonnement) |
 | `executions` | nombre d'exécutions par état, puis les exécutions : agent, modèle, état, verdict, durée, tokens (entrée, sortie, cache lu, cache créé), coût, arrêts par le plafond, questions |
 | `commandes` | durée, pic de RAM, temps CPU, arrêts par le plafond, attente, poids des commandes et origine de ce poids (`appris`, `estimé`, `départ` ; `aucune` pour une commande non pesée) ; « inconnu » (`null` en JSON) reste distinct de zéro |
-| `usage` | actions de l'interface par écran puis par action, part de refusées, nombre de clics moyen (lignes aux clics inconnus écartées et comptées à part) |
+| `usage` | interface actions by screen, then by action, share of refused ones, and two average click counts: journey clicks (everything since the previous action) and screen clicks (since the last screen opening); rows with an unknown value are left out of each average and counted separately |
 | `tokens` | totaux par `--par agent` (défaut), `etape`, `modele` ou `projet` : exécutions, tokens, part de cache, coût, retours vers le Développeur par origine, relances |
 
 Options : `--depuis` et `--jusqu-a` (date `AAAA-MM-JJ` ou RFC 3339 en UTC, ou durée en arrière comme `24h` ou `7j` ; début

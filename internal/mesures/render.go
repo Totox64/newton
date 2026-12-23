@@ -67,6 +67,9 @@ type UsageLine struct {
 	PartRefusees  float64  `json:"part_refusees"`
 	ClicsMoyen    *float64 `json:"clics_moyen"`
 	ClicsInconnus int64    `json:"clics_inconnus"`
+	// Screen clicks: since the last screen opening.
+	ClicsEcranMoyen    *float64 `json:"clics_ecran_moyen"`
+	ClicsEcranInconnus int64    `json:"clics_ecran_inconnus"`
 }
 
 // TokenGroup regroupe des exécutions : tokens, part de cache, retours vers le Développeur par origine, relances.
@@ -99,6 +102,8 @@ type Report struct {
 	Omises        int         `json:"omises"` // lignes de détail non rendues (limite)
 	Tronque       bool        `json:"tronque"`
 	ClicsInconnus int64       `json:"clics_inconnus,omitempty"` // usage : lignes écartées de la moyenne
+	// Usage view only (nil elsewhere): rows left out of the screen clicks average; a pointer so that zero shows.
+	ClicsEcranInconnus *int64 `json:"clics_ecran_inconnus,omitempty"`
 
 	Evenements []EventLine   `json:"evenements,omitempty"`
 	Executions []RunLine     `json:"executions,omitempty"`
@@ -182,6 +187,9 @@ func (r Report) Text() string {
 	if r.ClicsInconnus > 0 {
 		fmt.Fprintf(&b, "clics inconnus (écartés de la moyenne) : %d\n", r.ClicsInconnus)
 	}
+	if r.ClicsEcranInconnus != nil {
+		fmt.Fprintf(&b, "clics_ecran_inconnus (écartés de la moyenne sur l'écran) : %d\n", *r.ClicsEcranInconnus)
+	}
 	if r.Totaux != nil {
 		b.WriteString("total : " + groupText(*r.Totaux) + "\n")
 	}
@@ -217,11 +225,15 @@ func usageText(u UsageLine) string {
 	if u.Action != "" {
 		name += "/" + u.Action
 	}
-	avg := "-"
-	if u.ClicsMoyen != nil {
-		avg = fmt.Sprintf("%.2f", *u.ClicsMoyen)
+	return fmt.Sprintf("%s n=%d refusees=%d (%.1f %%) clics_moyen=%s clics_inconnus=%d clics_ecran_moyen=%s clics_ecran_inconnus=%d",
+		name, u.N, u.Refusees, u.PartRefusees*100, average(u.ClicsMoyen), u.ClicsInconnus, average(u.ClicsEcranMoyen), u.ClicsEcranInconnus)
+}
+
+func average(p *float64) string {
+	if p == nil {
+		return "-"
 	}
-	return fmt.Sprintf("%s n=%d refusees=%d (%.1f %%) clics_moyen=%s clics_inconnus=%d", name, u.N, u.Refusees, u.PartRefusees*100, avg, u.ClicsInconnus)
+	return fmt.Sprintf("%.2f", *p)
 }
 
 func groupText(g TokenGroup) string {

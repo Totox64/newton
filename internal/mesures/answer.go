@@ -86,7 +86,8 @@ func counts(in []store.MesuresCount) []Count {
 }
 
 func usageLine(u store.UsageStat) UsageLine {
-	l := UsageLine{Ecran: u.Screen, Action: u.Action, N: u.N, Refusees: u.Refused, ClicsMoyen: u.ClicksAvg, ClicsInconnus: u.ClicksUnknown}
+	l := UsageLine{Ecran: u.Screen, Action: u.Action, N: u.N, Refusees: u.Refused, ClicsMoyen: u.ClicksAvg, ClicsInconnus: u.ClicksUnknown,
+		ClicsEcranMoyen: u.ScreenClicksAvg, ClicsEcranInconnus: u.ScreenClicksUnknown}
 	if u.N > 0 {
 		l.PartRefusees = float64(u.Refused) / float64(u.N)
 	}
@@ -132,7 +133,10 @@ func fill(st *store.Store, r *Report, f store.MesuresFilter, q Query) error {
 			return err
 		}
 		r.Total, r.Vide = total, total == 0
+		var screenUnknown int64
+		r.ClicsEcranInconnus = &screenUnknown
 		for _, u := range screens {
+			screenUnknown += u.ScreenClicksUnknown
 			r.Ecrans = append(r.Ecrans, usageLine(u))
 			r.ClicsInconnus += u.ClicksUnknown
 		}

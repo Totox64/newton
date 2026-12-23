@@ -346,6 +346,9 @@ td.points { color: var(--warn); }
 .rank .bar2{grid-column:1/-1;height:.35rem;border-radius:3px;background:var(--sunk)}
 .rank .bar2 i{display:block;height:100%;border-radius:3px;background:var(--accent)}
 .rank .c{font-size:.85rem;color:var(--muted);white-space:nowrap}
+.rank .clics{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:0 1.25rem;font-size:.85rem;color:var(--muted)}
+.rank .clics>span{white-space:nowrap}
+.rank .clics b{font-weight:650;color:var(--fg);font-variant-numeric:tabular-nums}
 .ev .t{white-space:nowrap}
 .ev .msg-c{overflow-wrap:anywhere}
 .badge.t-err{color:var(--error);background:var(--error-bg)}

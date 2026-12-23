@@ -46,6 +46,8 @@ vues :
   executions   exécutions d'agents : nombre par état, puis détail, tokens et coût
   commandes    mesures des commandes : durée, RAM, CPU, attente, poids et son origine
   usage        usage de l'interface : actions par écran et par action, refusées, clics
+               clics_moyen : clics de parcours, tout ce qui a été cliqué depuis l'action précédente.
+               clics_ecran_moyen : clics sur l'écran, depuis la dernière ouverture d'écran.
   tokens       totaux par agent, étape, modèle ou projet : cache, allers-retours, relances
 options :
   --depuis X, --jusqu-a X   période : date AAAA-MM-JJ ou RFC 3339 (UTC), ou durée en arrière (24h, 7j) ; défaut : 7 derniers jours

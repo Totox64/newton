@@ -95,6 +95,12 @@ func seedNarrow(t *testing.T, st *store.Store, base, label, name string) []narro
 		}
 	}
 
+	// A complete journey, so that an action with a long label shows two known two-digit averages.
+	for i, action := range []string{store.ActOuvrirEcran, store.ActReglerMajAuto} {
+		must(st.AddUsage(store.Usage{Screen: store.ScreenReglages, Action: action, Result: store.UsageAcceptee,
+			Journey: "etroit", Rank: i + 1, Clicks: 45 + 45*i}))
+	}
+
 	var pages []narrowPage
 	add := func(title, path, expected string, columns int) {
 		pages = append(pages, narrowPage{label + " · " + title, base + path, expected, columns})
