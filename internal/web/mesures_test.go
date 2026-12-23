@@ -437,6 +437,10 @@ func TestMesuresUsageCollection(t *testing.T) {
 
 // Avec un gros historique, chaque vue répond en moins d'une seconde.
 func TestMesuresUnderOneSecond(t *testing.T) {
+	// Not parallel: this test measures a duration.
+	if raceEnabled {
+		t.Skip("lancé sans -race, dans une étape de CI à part : le détecteur de courses le ralentit plus de vingt fois")
+	}
 	h, _, db := mesApp(t)
 	for _, q := range []string{
 		`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('alpha','u','main','x'), ('beta','u','main','x'), ('gamma','u','main','x')`,
@@ -492,11 +496,7 @@ func TestMesuresUnderOneSecond(t *testing.T) {
 	for _, axe := range []string{"projet", "agent", "modele", "abonnement"} {
 		paths = append(paths, "/mesures?axe="+axe+"&periode=tout")
 	}
-	// Une seconde sans détecteur de courses ; sous -race, SQLite est environ 50 fois plus lent : budget élargi.
 	budget := time.Second
-	if raceEnabled {
-		budget = 10 * time.Second
-	}
 	for _, p := range paths {
 		start := time.Now()
 		rec := getPage(h, p)
