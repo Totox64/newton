@@ -2,9 +2,11 @@ package web_test
 
 import (
 	"net/url"
+	"strings"
 	"testing"
 
 	"newton/internal/store"
+	"newton/internal/update"
 	"newton/internal/web"
 )
 
@@ -46,5 +48,50 @@ func TestResumeIsRecordedOnce(t *testing.T) {
 	if len(rows) != 1 || rows[0].Action != store.ActReprendreLancements || rows[0].Screen != store.ScreenKanban ||
 		rows[0].Result != store.UsageAcceptee {
 		t.Fatalf("%+v", rows)
+	}
+}
+
+func TestSuspensionBannerOnEveryPage(t *testing.T) {
+	f := &fakeUpdates{}
+	_, s, fe, data := app(t)
+	h := web.New(web.Deps{Store: s, Engine: fe, DataDir: data, Updates: f})
+	p, _ := s.CreateProject("p", "u", "main")
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	pid, tid := itoa(p.ID), itoa(tk.ID)
+	pages := map[string]string{ // page, then the address it goes back to
+		"/a-traiter": "/a-traiter", "/projets": "/projets", "/projets/" + pid: "/projets/" + pid,
+		"/tickets/" + tid + "?partie=design": "/tickets/" + tid + "?partie=design", "/tickets/" + tid + "/journal": "/tickets/" + tid + "/journal",
+		"/mesures": "", "/reglages": "/reglages",
+	}
+	f.status = update.Status{Phase: update.PhaseWaiting, Waiting: "2 agents en cours, 1 commande en attente."}
+	for page := range pages {
+		if body := getPage(h, page).Body.String(); strings.Contains(body, `class="susp"`) {
+			t.Error(page, "bandeau hors suspension")
+		}
+	}
+	f.status.Suspended = true
+	for page, back := range pages {
+		body := getPage(h, page).Body.String()
+		header := body[strings.Index(body, `<header class="bar">`):strings.Index(body, "</header>")]
+		for _, want := range []string{`<div class="susp" role="status">`, "<b>⏸ Lancements suspendus pour une mise à jour.</b>",
+			"Newton attend encore : 2 agents en cours, 1 commande en attente.", `action="/reglages/maj/reprendre"`,
+			`<button class="quiet">Reprendre les lancements</button>`, `name="retour" value="` + strings.ReplaceAll(back, "&", "&amp;")} {
+			if !strings.Contains(header, want) {
+				t.Errorf("%s : %q absent de\n%s", page, want, header)
+			}
+		}
+	}
+
+	f.status.Waiting = ""
+	if body := getPage(h, "/projets").Body.String(); strings.Contains(body, "Newton attend encore") || !strings.Contains(body, "Reprendre les lancements") {
+		t.Error("sans compteur")
+	}
+	for _, phase := range []string{update.PhaseBuilding, update.PhaseStopping} {
+		f.status.Phase = phase
+		body := getPage(h, "/projets").Body.String()
+		if !strings.Contains(body, "Construction de la nouvelle version ; les lancements reprendront ensuite.") ||
+			strings.Contains(body, "Reprendre les lancements") {
+			t.Error(phase, body)
+		}
 	}
 }
