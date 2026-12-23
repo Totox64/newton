@@ -517,3 +517,31 @@ func TestAgentGetsUserPieces(t *testing.T) {
 		t.Fatalf("dossier hors --add-dir : %v", c[0].AddDirs)
 	}
 }
+
+// The mode chosen at creation is written with the ticket: the gates obey it from the very first launch.
+func TestModeChosenAtCreationRulesTheGates(t *testing.T) {
+	yes, no := true, false
+	for _, c := range []struct {
+		name        string
+		project     bool
+		ticket      *bool
+		step, state string
+	}{
+		{"non sur un projet autonome", true, &no, "specification", "validation"},
+		// Without a commit from the fake developer, integration stops afterwards: only passing the gates matters.
+		{"oui sur un projet non autonome", false, &yes, "integration", ""},
+	} {
+		b := newBench(t)
+		b.happy()
+		b.s.SetProjectAutonomous(1, c.project)
+		tk, err := b.s.CreateTicketWithMode(1, "feature", "A", "d", c.ticket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.drain()
+		got, _ := b.s.Ticket(tk.ID)
+		if got.Step != c.step || (c.state != "" && got.State != c.state) {
+			t.Errorf("%s : %+v", c.name, got)
+		}
+	}
+}
