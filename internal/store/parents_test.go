@@ -104,3 +104,68 @@ func TestCreateChildTicketRefusesBadParent(t *testing.T) {
 		t.Fatal("a refused ticket was created")
 	}
 }
+
+func TestWaitsParent(t *testing.T) {
+	s, _ := parentStore(t)
+	a := child(t, s, 0)
+	b := child(t, s, a.ID)
+	set := func(id int64, fn func(*Ticket)) {
+		t.Helper()
+		if _, err := s.UpdateTicket(id, fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waits := func(id int64) bool {
+		t.Helper()
+		tk, err := s.Ticket(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tk.WaitsParent
+	}
+	if waits(a.ID) {
+		t.Fatal("a ticket without parent waits")
+	}
+	if !b.WaitsParent {
+		t.Fatal("the created child does not wait")
+	}
+	for name, fn := range map[string]func(*Ticket){
+		"backlog":     func(x *Ticket) { x.Step, x.State, x.Paused = "backlog", "idle", false },
+		"paused":      func(x *Ticket) { x.Paused = true },
+		"failed":      func(x *Ticket) { x.Step, x.State = "developpement", "failed" },
+		"question":    func(x *Ticket) { x.Step, x.State = "specification", "question" },
+		"validation":  func(x *Ticket) { x.Step, x.State = "recette", "validation" },
+		"integration": func(x *Ticket) { x.Step, x.State = "integration", "ci" },
+	} {
+		set(a.ID, fn)
+		if !waits(b.ID) {
+			t.Errorf("parent %s: the child does not wait", name)
+		}
+	}
+	set(a.ID, func(x *Ticket) { x.Step = "termine" })
+	if waits(b.ID) {
+		t.Fatal("parent done: the child still waits")
+	}
+	set(a.ID, func(x *Ticket) { x.Step, x.Archived = "developpement", true })
+	if waits(b.ID) {
+		t.Fatal("parent cancelled: the child still waits")
+	}
+	set(a.ID, func(x *Ticket) { x.Archived = false })
+	set(b.ID, func(x *Ticket) { x.Step = "specification" })
+	if waits(b.ID) {
+		t.Fatal("a started child does not wait anymore")
+	}
+
+	// Chain a -> b -> c with a done: c still waits for b.
+	set(b.ID, func(x *Ticket) { x.Step = "backlog" })
+	c := child(t, s, b.ID)
+	set(a.ID, func(x *Ticket) { x.Step = "termine" })
+	if waits(b.ID) || !waits(c.ID) {
+		t.Fatal("chain: only c must wait")
+	}
+	// UpdateTicket can neither lose nor change the link.
+	set(c.ID, func(x *Ticket) { x.Parent, x.WaitsParent, x.Paused = 0, false, true })
+	if got, _ := s.Ticket(c.ID); got.Parent != b.ID || !got.WaitsParent {
+		t.Fatalf("%+v", got)
+	}
+}
