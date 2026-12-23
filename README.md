@@ -40,10 +40,10 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 
 ## Premier usage
 
-1. Générer un token d'abonnement dans un terminal : `claude setup-token` (valable un an).
-2. Dans « Réglages », ajouter l'abonnement avec ce token, puis cliquer « Tester ».
-3. Sur la page d'accueil, ajouter un projet par l'adresse de son dépôt. L'Éclaireur écrit sa fiche de lancement.
-4. Créer un ticket. Il démarre tout seul.
+1. Generate a subscription token in a terminal: `claude setup-token` (valid for one year).
+2. In « Réglages », add the subscription with this token, then click « Tester ».
+3. On the home page, add a project with the address of its repository. The Éclaireur writes its launch sheet.
+4. Create a ticket. It starts on its own, unless you give it a parent ticket that is not finished yet.
 
 ## Ce que fait un ticket
 
@@ -59,6 +59,12 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 - Un agent qui a un doute pose une question : le ticket attend ta réponse, puis l'agent reprend.
 - **Memory**: agents are launched without Claude Code's auto memory, so the ticket sheet is their only memory from one
   ticket to another. The project's `CLAUDE.md` is still read.
+- **Parent ticket**: the « Nouveau ticket » window has an optional « Ticket parent (facultatif) » list with every ticket
+  of the project between Backlog and Intégration. The parent is chosen at creation only. While the parent is not in
+  « Terminé », the child stays in the Backlog: no agent, no branch, no agent slot, even after « Passer en premier ». Its
+  card says « attend le parent #n » and its sheet links to the parent. Once the parent is merged (by Newton or by hand),
+  or cancelled, the child starts on its own, from the main branch, under the usual rules (a paused child stays paused).
+  One ticket can be the parent of several, and a child can itself be a parent.
 - **Mode autonome** : réglable par projet et par ticket, à tout moment. Il saute les deux validations, jamais les questions.
 - **Limites** : un nombre d'agents en même temps réglable dans les Réglages (5 par défaut, de 1 à 20 ; tickets,
   Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (de 1 à 5
@@ -397,8 +403,8 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 |---|---|
 | À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés, audit arrêté. La liste à gauche, le détail et la réponse à droite. Pour une spec, le détail donne la spec, le design (s'il existe) avec ses maquettes et fichiers, et l'architecture, en parties repliables ; pour une recette, le verdict du Testeur, le texte et les captures. C'est l'accueil dès qu'il y a quelque chose à traiter. |
 | Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. Dans le bloc « Machine », chaque commande tient sur une ligne coupée par « … » : un clic la déplie. C'est l'accueil quand rien ne t'attend. |
-| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state. Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total. Tickets are created there, the launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. |
-| Fiche d'un ticket | The six parts as tabs, opened on the current step. The « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. |
+| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n ». Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total. Tickets are created there (with an optional parent ticket), the launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. |
+| Fiche d'un ticket | The six parts as tabs, opened on the current step. A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. |
 | Journal d'un ticket | Each run with its duration, tokens and cost, the totals, and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 
