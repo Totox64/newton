@@ -140,3 +140,21 @@ func TestWeighCommandAfterHeredocQuotedByAComment(t *testing.T) {
 		check(t, b, head+"make test && "+tail, 5, actweight.OriginEstimated)
 	}
 }
+
+// A command placed after a heredoc is weighed even when a later unweighed line quotes it, and the end of the
+// command is already measured.
+func TestWeighCommandAfterHeredocQuotedByAnUnweighedLine(t *testing.T) {
+	const head = "cat > f <<EOF\nbonjour\nEOF\n"
+	for _, c := range []struct{ first, rest string }{
+		{"make test", "python3 x.py\necho make test"},
+		{"make test", "python3 x.py\ngrep make test"},
+		{"make test", "python3 x.py\nls make test"},
+		{"make test", "python3 x.py & echo make test"},
+		{"go test ./...", "python3 x.py\necho \"fin de go test ./... ok\""},
+	} {
+		b := actweight.NewBook()
+		b.Add(c.first, "/w/9", 0.9, true)
+		b.Add(c.rest, "/w/9", 0.05, true)
+		check(t, b, head+c.first+" && "+c.rest, 5, actweight.OriginEstimated)
+	}
+}

@@ -95,7 +95,10 @@ func hasStop(segs []string) bool {
 // segments réduit les blancs hors guillemets et coupe sur && || ; | hors guillemets. En découpage strict, il coupe
 // aussi sur un retour à la ligne et sur un « & » seul (pas celui d'une redirection) et ignore les commentaires : une
 // commande d'arrêt, sans poids, ne doit pas en cacher une pesée.
-func segments(cmd string, strict bool) []string {
+func segments(cmd string, strict bool) []string { return split(cmd, strict, false) }
+
+// split is segments; with keepLines, a newline which does not separate two segments is kept as is in its segment.
+func split(cmd string, strict, keepLines bool) []string {
 	var out []string
 	var cur strings.Builder
 	flush := func() {
@@ -129,6 +132,8 @@ func segments(cmd string, strict bool) []string {
 			}
 		case strict && c == '\n':
 			flush()
+		case keepLines && c == '\n':
+			cur.WriteByte(c)
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
 			if s := cur.String(); s != "" && !strings.HasSuffix(s, " ") {
 				cur.WriteByte(' ')
@@ -174,16 +179,14 @@ func dropUnweighed(segs []string) []string {
 }
 
 // outsideHeredocs returns the weighed segments of a command with the words of its here-document bodies
-// and comments hidden.
+// and comments hidden. Their lines are then read one by one: an unweighed line holds no command, even when it
+// is written after a weighed one.
 func outsideHeredocs(cmd, workdir string) []string {
 	cmd = replaceDir(cmd, workdir)
-	masked := maskHeredocs(cmd)
-	strict := hasStop(segments(cmd, true))
-	raw, hidden := segments(cmd, strict), segments(masked, strict)
 	var kept []string
-	for i, s := range raw {
-		if !isUnweighed(s) && i < len(hidden) {
-			kept = append(kept, hidden[i])
+	for _, s := range split(maskHeredocs(cmd), hasStop(segments(cmd, true)), true) {
+		if !isUnweighed(s) {
+			kept = append(kept, dropUnweighed(segments(s, true))...)
 		}
 	}
 	return kept
