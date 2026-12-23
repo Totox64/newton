@@ -96,3 +96,26 @@ func TestCacheTTLOnFreshSessionAfterRefusedResume(t *testing.T) {
 		t.Fatalf("%q then %q", c[1].Resume, c[2].Resume)
 	}
 }
+
+// The Éclaireur and the Auditeur keep the CLI default.
+func TestCacheTTLNotSetForScoutAndAudit(t *testing.T) {
+	scout := newBench(t)
+	scout.sheetless()
+	scout.f.set("eclaireur", runner.Result{SessionID: "s", Structured: json.RawMessage(`{"status":"done","section":"## Démarrer\n\nmake run"}`)})
+	scout.drain()
+	audit := auditBench(t)
+	audit.f.set("auditeur", audited())
+	audit.start(t)
+	audit.drain()
+	for agent, b := range map[string]*bench{"eclaireur": scout, "auditeur": audit} {
+		calls := b.f.callsOf(agent)
+		if len(calls) == 0 {
+			t.Fatalf("%s not launched", agent)
+		}
+		for _, spec := range calls {
+			if got := cacheTTLs(spec.Env); len(got) != 0 {
+				t.Errorf("%s: %q", agent, got)
+			}
+		}
+	}
+}
