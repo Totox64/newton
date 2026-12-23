@@ -376,7 +376,7 @@ func startBinary(t *testing.T, data, rec string) (cmd *exec.Cmd, base string) {
 	seed(t, data)
 	cmd = exec.Command(newton, "serve", "--data", data, "--addr", addr)
 	cmd.Env = append(os.Environ(), "NEWTON_CLAUDE_BIN="+fake, "FAKECLAUDE_SCRIPT_DIR="+scripts(t),
-		"FAKECLAUDE_SLEEP_MS=60000", "FAKECLAUDE_RECORD="+rec)
+		"FAKECLAUDE_SLEEP_MS=60000", "FAKECLAUDE_RECORD_DIR="+rec)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -403,8 +403,11 @@ func agentPid(t *testing.T, base, rec string) int {
 	var got struct{ Pid int }
 	deadline := time.Now().Add(10 * time.Second)
 	for got.Pid == 0 {
-		if b, err := os.ReadFile(rec); err == nil {
-			json.Unmarshal(b, &got)
+		// One record per agent: the Éclaireur of the project runs at the same time as the Analyste of the ticket.
+		if recs, _ := filepath.Glob(filepath.Join(rec, "analyste.*.json")); len(recs) > 0 {
+			if b, err := os.ReadFile(recs[0]); err == nil {
+				json.Unmarshal(b, &got)
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("l'agent n'a pas démarré")
@@ -430,7 +433,7 @@ func gone(pid int, wait time.Duration) bool {
 // Fermer le terminal où tourne Newton arrête aussi ses agents.
 func TestHangupStopsAgents(t *testing.T) {
 	t.Parallel()
-	rec := filepath.Join(t.TempDir(), "rec.json")
+	rec := t.TempDir()
 	cmd, base := startBinary(t, t.TempDir(), rec)
 	pid := agentPid(t, base, rec)
 	cmd.Process.Signal(syscall.SIGHUP)
@@ -449,7 +452,7 @@ func TestHangupStopsAgents(t *testing.T) {
 // Newton tué brutalement laisse son agent derrière lui : le démarrage suivant l'arrête avant de relancer le ticket.
 func TestOrphanAgentIsStoppedAtRestart(t *testing.T) {
 	t.Parallel()
-	data, rec := t.TempDir(), filepath.Join(t.TempDir(), "rec.json")
+	data, rec := t.TempDir(), t.TempDir()
 	cmd, base := startBinary(t, data, rec)
 	pid := agentPid(t, base, rec)
 	cmd.Process.Kill()
