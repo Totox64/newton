@@ -204,3 +204,38 @@ func TestWeightsByOriginAndProject(t *testing.T) {
 		"Total 6 67 % 4 1 1 1")
 	wantParts(t, body, `<a href="/projets/1">alpha</a>`)
 }
+
+func TestWeightsTrend(t *testing.T) {
+	a := newWeightsApp(t)
+	y, m, d := time.Now().Date()
+	today := time.Date(y, m, d, 0, 0, 1, 0, time.Local)
+	before := today.AddDate(0, 0, -2).Add(12 * time.Hour)
+	a.add(2, "alpha", "go test", 3, 3, "appris", today)
+	a.add(1, "alpha", "go test", 3, 3, "appris", before)
+	a.add(1, "alpha", "go test", 2, 3, "appris", before)
+	a.add(1, "alpha", "go test", 2, 0, "appris", today.AddDate(0, 0, -1).Add(12*time.Hour))
+
+	body := a.get("/mesures/poids")
+	trend := func(body string) string {
+		t.Helper()
+		_, rest, found := strings.Cut(body, `<ol class="trend">`)
+		if !found {
+			t.Fatal("no trend")
+		}
+		list, _, _ := strings.Cut(rest, "</ol>")
+		return plain(list)
+	}
+	day := func(n int) string { return today.AddDate(0, 0, -n).Format("02/01") }
+	got := trend(body)
+	wantParts(t, got, "50 % "+day(2)+" n = 2 — "+day(1)+" aucune 100 % "+day(0)+" n = 2", "— "+day(6)+" aucune")
+	wantParts(t, body, "<h2>Évolution par jour</h2>")
+	if got := strings.Count(trend(a.get("/mesures/poids?periode=30j")), "aucune"); got != 28 {
+		t.Error("30 days: empty days", got)
+	}
+	for _, period := range []string{"90j", "tout"} {
+		wantParts(t, a.get("/mesures/poids?periode="+period), "<h2>Évolution par semaine</h2>", `<ol class="trend">`)
+	}
+	if body := a.get("/mesures/poids?periode=jour"); strings.Contains(body, "Évolution") || strings.Contains(body, `class="trend"`) {
+		t.Error("today has no trend")
+	}
+}

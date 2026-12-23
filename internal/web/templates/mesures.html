@@ -83,6 +83,16 @@
 </section>
 {{end}}
 
+{{if .Trend}}
+<div class="evo">
+<h2>Évolution par {{.TrendUnit}}</h2>
+<ol class="trend">
+{{range .Trend}}<li{{if not .Count}} class="none"{{end}}><b>{{.Percent}}</b><div class="col-b">{{if .Count}}<i style="height:{{.Height}}%"></i>{{end}}</div>{{.Label}}<span>{{if .Count}}n = {{.Count}}{{else}}aucune{{end}}</span></li>
+{{end}}</ol>
+<p class="note">Part des commandes justes. n = commandes évaluables.{{if eq .TrendUnit "semaine"}} Chaque semaine est datée de son lundi.{{end}}</p>
+</div>
+{{end}}
+
 <h2>Par origine du poids</h2>
 <div class="scroll"><table class="stats">
 <thead><tr><th>Origine</th><th class="n">Pesées</th><th class="n">Part</th><th class="n">Évaluables</th><th class="n">% justes</th><th class="n">Justes</th><th class="n">Sous-estimées</th><th class="n">dont réel 4-5</th><th class="n">Surestimées</th></tr></thead>

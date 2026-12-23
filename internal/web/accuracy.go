@@ -16,6 +16,54 @@ import (
 type weightsData struct {
 	Total             accuracyView
 	Origins, Projects []accuracyRow
+	TrendUnit         string // "jour" or "semaine"; empty without a trend
+	Trend             []trendView
+}
+
+// trendBucket is a day or a week of the trend.
+type trendBucket struct{ Key, Label string }
+
+// trendView is a bar of the trend; Count is 0 for a bucket without any evaluable command.
+type trendView struct {
+	Label         string
+	Percent       string
+	Height, Count int
+}
+
+// trendBuckets returns the days or weeks (from Monday) of a period up to now, their unit and the bucket of an instant.
+// first is the oldest weighed command, where the whole history starts. Today alone has no trend: nil.
+func trendBuckets(p periodDef, now, first time.Time) ([]trendBucket, string, func(time.Time) string) {
+	if p.Days == 1 {
+		return nil, "", nil
+	}
+	loc := now.Location()
+	// Noon of the local day: adding days then never skips one when the clocks move.
+	day := func(t time.Time) time.Time {
+		y, m, d := t.In(loc).Date()
+		return time.Date(y, m, d, 12, 0, 0, 0, loc)
+	}
+	unit, step, start := "jour", 1, day
+	if p.Days == 0 || p.Days > 30 {
+		unit, step = "semaine", 7
+		start = func(t time.Time) time.Time {
+			d := day(t)
+			return d.AddDate(0, 0, -(int(d.Weekday())+6)%7)
+		}
+	}
+	if p.Days != 0 {
+		first = day(now).AddDate(0, 0, 1-p.Days)
+	}
+	const key = "2006-01-02"
+	from, to := start(first), day(now)
+	format := "02/01"
+	if from.Year() != to.Year() {
+		format = "02/01/06"
+	}
+	var out []trendBucket
+	for d := from; !d.After(to); d = d.AddDate(0, 0, step) {
+		out = append(out, trendBucket{d.Format(key), d.Format(format)})
+	}
+	return out, unit, func(t time.Time) string { return start(t).Format(key) }
 }
 
 // accuracyRow is a row of the tables by origin and by project.
@@ -127,7 +175,8 @@ func (s *server) measuresWeights(w http.ResponseWriter, r *http.Request) {
 	workdir := func(m store.CommandMeasure) string {
 		return engine.WorktreeDir(s.d.DataDir, names[m.ProjectID], m.TicketID)
 	}
-	report := actweight.Assess(ms, workdir, sh, nil)
+	buckets, unit, bucketOf := trendBuckets(period, now, ms[0].StartedAt) // ms is in chronological order
+	report := actweight.Assess(ms, workdir, sh, bucketOf)
 	data := &weightsData{Total: accuracyViewOf(report.Total)}
 	for _, o := range weightOrigins {
 		a := report.ByOrigin[o.origin]
@@ -137,6 +186,15 @@ func (s *server) measuresWeights(w http.ResponseWriter, r *http.Request) {
 		if a, ok := report.ByProject[p.ID]; ok {
 			data.Projects = append(data.Projects, accuracyRow{Label: p.Name, URL: projectCellOf(p.ID, p.Name).URL, accuracyView: accuracyViewOf(a)})
 		}
+	}
+	data.TrendUnit = unit
+	for _, b := range buckets {
+		a, v := report.ByBucket[b.Key], trendView{Label: b.Label, Percent: "—"}
+		if a.Evaluable > 0 {
+			v.Height, v.Count = roundedPct(a.Right, a.Evaluable), a.Evaluable
+			v.Percent = fmt.Sprintf("%d %%", v.Height)
+		}
+		data.Trend = append(data.Trend, v)
 	}
 	d.Weights = data
 	s.render(w, http.StatusOK, "mesures", d)
