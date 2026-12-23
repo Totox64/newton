@@ -3,6 +3,9 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -267,4 +270,49 @@ func TestTimeoutSurvivesOtherFailure(t *testing.T) {
 		t.Fatalf("%d appels", len(c))
 	}
 	wantReason(t, c[2], "60 min")
+}
+
+// The real launcher, a short maximum duration and a fake CLI that stops answering: the error text it records is the
+// one that is recognised, for the automatic retry and for the manual one.
+func TestRealTimeoutIsReportedToRetries(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "fakeclaude")
+	if out, err := exec.Command("go", "build", "-o", bin, "newton/cmd/fakeclaude").CombinedOutput(); err != nil {
+		t.Fatalf("%s", out)
+	}
+	scen := t.TempDir()
+	os.WriteFile(filepath.Join(scen, "analyste.jsonl"), []byte(`{"type":"system","subtype":"init","session_id":"s-cut"}`+"\n"), 0o644)
+	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scen)
+	t.Setenv("FAKECLAUDE_SLEEP_MS", "5000")
+
+	b := newBench(t)
+	var prompts []string
+	d := b.deps()
+	d.ClaudeBin = bin
+	d.Run = func(ctx context.Context, sp runner.Spec) (runner.Result, error) {
+		prompts = append(prompts, sp.Prompt)
+		sp.Timeout = 400 * time.Millisecond
+		return runner.Run(ctx, sp)
+	}
+	b.e = engine.New(d)
+	tk := b.ticket(t, "feature", "A")
+	b.drain()
+	r, err := b.s.Run(1)
+	if err != nil || r.Status != "failed" || !strings.HasPrefix(r.Error, runner.ErrTimeout.Error()) {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if err := b.e.Retry(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	b.tickOnce()
+	if len(prompts) != 3 {
+		t.Fatalf("%d appels", len(prompts))
+	}
+	if strings.Contains(prompts[0], cutTitle) {
+		t.Fatalf("motif inattendu :\n%s", prompts[0])
+	}
+	for _, p := range prompts[1:] {
+		if !strings.Contains(p, cutTitle) || !strings.Contains(p, "Ne refais pas la même chose") {
+			t.Fatalf("motif absent :\n%s", p)
+		}
+	}
 }
