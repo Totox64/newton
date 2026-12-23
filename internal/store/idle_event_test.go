@@ -7,20 +7,20 @@ import (
 	"testing"
 )
 
-// A version 23 database keeps its events and accepts the idle wait kind; the list of kinds stays closed.
-func TestMigration024AddsIdleWaitEvent(t *testing.T) {
+// A version 25 database keeps its events and accepts the idle wait kind; the list of kinds stays closed.
+func TestMigration026AddsIdleWaitEvent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range migrations[:23] {
+	for _, m := range migrations[:25] {
 		if _, err := db.Exec(m); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, q := range []string{
-		`PRAGMA user_version = 23`,
+		`PRAGMA user_version = 25`,
 		`INSERT INTO events (at, kind, message) VALUES ('2026-12-01T00:00:00Z', 'commande_forcee', 'ancien')`,
 	} {
 		if _, err := db.Exec(q); err != nil {

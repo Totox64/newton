@@ -461,3 +461,22 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
   .bar nav:has(.project) .tab { white-space: nowrap; }
   .bar .tab.project { flex: 0 1 auto; min-width: 4.5rem; }
 }
+
+/* Passes of a sheet part: the current one, then the older ones, folded. */
+.pass-label { margin: 0 0 .75rem; font-size: .85rem; color: var(--muted); }
+.pass-label b { color: var(--fg); }
+.passes-old { max-width: 48rem; margin-top: 1.25rem; }
+.pass { margin: .5rem 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.pass > summary { width: auto; padding: .5rem .85rem; color: var(--muted); }
+.pass[open] > summary { border-bottom: 1px solid var(--line); }
+.pass > .prose { padding: .75rem .85rem; }
+
+/* Kanban: dragging a card within its column. */
+.card[draggable="true"] { cursor: grab; }
+.card.dragging { opacity: .4; }
+/* Insertion line: it fits in the space between two cards, so nothing moves during the drag. */
+.card.drop-before::before, .card.drop-after::after { content: ""; position: absolute; left: 0; right: 0; height: 3px;
+  border-radius: 2px; background: var(--accent); pointer-events: none; }
+.card.drop-before::before { top: calc(-.25rem - 2.5px); }
+.card.drop-after::after { bottom: calc(-.25rem - 2.5px); }
+#ordre-erreur .msg { margin: 1rem 0 0; }

@@ -196,11 +196,11 @@ Propositions → Backlog → Spécification → ⏸ → Développement → Revue
 
 ### Priorités
 
-Quand il n'y a pas assez de place pour tout lancer, l'ordre est :
+When there is not enough room to launch everything, the order is:
 
-1. le ticket le plus proche de la fin (Intégration, puis Recette, puis Revue…) ;
-2. à étape égale, les bugs avant les features ;
-3. à égalité, l'ordre dans la colonne, que l'utilisateur change par glisser-déposer.
+1. the ticket closest to the end (Intégration, then Recette, then Revue…);
+2. at equal step, the order in the column, which the user changes by drag and drop (bug or feature makes no
+   difference).
 
 Il n'y a pas de priorité entre projets : ils sont servis à tour de rôle.
 
@@ -504,11 +504,9 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   file pleine. Une commande mixte (un arrêt et une commande pesée) garde un poids
   et attend son tour. Pour une commande qui contient un arrêt, le découpage coupe
   aussi sur un retour à la ligne et sur un `&` seul, et ignore les commentaires.
-- **Ordre de priorité et dépassement** (ticket #53) : la file est parcourue dans
-  l'ordre de la section 6 (Éclaireurs d'abord, puis ticket le plus proche de la
-  fin, bugs avant features, projets à tour de rôle, ordre dans la colonne, ordre
-  d'arrivée) et chaque commande qui tient dans les points libres passe, même si
-  une commande plus prioritaire qui n'y tient pas attend devant elle. Une
+- **Ordre de priorité et dépassement** (ticket #53): the queue is read in the order of section 6 (Scouts first,
+  then the ticket closest to the end, projects in turn, order in the column, arrival order) and every command that
+  fits in the free points passes, even if a command with a higher priority that does not fit is waiting before it. Une
   commande qui attend depuis **5 minutes** ne peut plus être doublée : aucune
   commande pesée classée derrière elle ne passe avant elle. La file est
   réexaminée à chaque point rendu et après un passage forcé.
@@ -653,6 +651,9 @@ le tableau défile horizontalement.
 La colonne « Terminé » ne montre que les 10 derniers tickets fusionnés, le plus
 récent en haut ; son compteur donne le nombre total de tickets terminés.
 
+In every other column, a card can be dragged with the mouse to another place in the same column. The new order is
+saved (`POST /tickets/{id}/deplacer`) and decides which ticket goes first.
+
 ### Fiche d'un ticket
 
 - Les six parties sont des onglets. La fiche s'ouvre sur l'étape en cours.
@@ -742,7 +743,7 @@ click counts per action (journey clicks and screen clicks, below); agents read t
   - Menu de la fiche : `mettre_en_pause`, `reprendre`, `regler_autonome_ticket`,
     `passer_premier`, `annuler`.
   - Page du projet : `regler_autonome_projet`, `regler_fusion`,
-    `refaire_fiche_lancement`, `regler_poids`.
+    `refaire_fiche_lancement`, `regler_poids`, `reordonner` (a card dropped on the Kanban).
   - Réglages : `regler_part_machine`, `regler_limite_agents`, `ajouter_abonnement`,
     `tester_abonnement`, `remplacer_token`.
   - Propositions : `valider_proposition`, `rejeter_proposition`.
