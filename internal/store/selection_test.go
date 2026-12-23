@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -91,4 +92,91 @@ func TestCandidatesAndCounts(t *testing.T) {
 	if found, reserved, err := s.CandidateCounts(b.ID); err != nil || found != 0 || reserved != 2 {
 		t.Fatal(found, reserved, err)
 	}
+}
+
+// selecting puts the audit on the selection step, claimed.
+func selecting(t *testing.T, s *Store, id int64) {
+	t.Helper()
+	if _, err := s.db.Exec(`UPDATE audits SET pass = 'selection', state = 'idle' WHERE id = ?`, id); err != nil {
+		t.Fatal(err)
+	}
+	claim(t, s, id)
+}
+
+// candidates fills two audits: an abandoned one (ids 1 and 2) and the open one (ids 3 and 4), on selection.
+func candidates(t *testing.T, s *Store) Audit {
+	t.Helper()
+	add := func(audit int64, pass, title string, capture []byte) {
+		if _, err := s.db.Exec(`INSERT INTO audit_candidates (audit_id, pass, kind, title, description, capture) VALUES (?,?,'bug',?,'d',?)`,
+			audit, pass, title, capture); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := newAudit(t, s)
+	add(old.ID, PassErgonomie, "vieux-ergo", []byte("PNG-ancien"))
+	add(old.ID, PassUsage, "vieux-gardé", nil)
+	s.db.Exec(`UPDATE audits SET state = 'abandoned'`)
+	a := newAudit(t, s)
+	add(a.ID, PassTokens, "neuf", nil)
+	add(a.ID, PassFiabilite, "périmé", nil)
+	selecting(t, s, a.ID)
+	return a
+}
+
+func TestFinishSelection(t *testing.T) {
+	s := auditStore(t)
+	a := candidates(t, s)
+	placed := map[int64]string{}
+	place := func(id int64, png []byte) error { placed[id] = string(png); return nil }
+	if err := s.FinishSelection(a.ID, []int64{3, 1}, []int64{4}, place, auditAt); err != nil {
+		t.Fatal(err)
+	}
+	tickets, _ := s.TicketsByProject(1)
+	if len(tickets) != 2 || tickets[0].Title != "neuf" || tickets[1].Title != "vieux-ergo" {
+		t.Fatalf("%+v", tickets)
+	}
+	if tickets[0].Origin != (Origin{Audit: "2", Pass: "tokens"}) || tickets[1].Origin != (Origin{Audit: "1", Pass: "ergonomie"}) {
+		t.Fatalf("%+v %+v", tickets[0].Origin, tickets[1].Origin)
+	}
+	if tickets[0].Capture != "" || tickets[1].Capture != CaptureName || len(placed) != 1 || placed[tickets[1].ID] != "PNG-ancien" {
+		t.Fatal(tickets[0].Capture, tickets[1].Capture, placed)
+	}
+	left, _ := s.Candidates(1)
+	if len(left) != 1 || left[0].Title != "vieux-gardé" {
+		t.Fatalf("%+v", left)
+	}
+	got, _ := s.Audit(a.ID)
+	if got.State != AuditDone || got.Pass != PassSelection || got.Created != 2 || got.Discarded != 1 || !got.EndedAt.Equal(auditAt) {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestFinishSelectionIsAtomic(t *testing.T) {
+	s := auditStore(t)
+	a := candidates(t, s)
+	unchanged := func() {
+		t.Helper()
+		tickets, _ := s.TicketsByProject(1)
+		left, _ := s.Candidates(1)
+		got, _ := s.Audit(a.ID)
+		if len(tickets) != 0 || len(left) != 4 || got.Created != 0 || got.Discarded != 0 {
+			t.Fatalf("%+v %+v %+v", tickets, left, got)
+		}
+	}
+	full := func(int64, []byte) error { return errors.New("disque plein") }
+	none := func(int64, []byte) error { return nil }
+	if err := s.FinishSelection(a.ID, []int64{3, 1}, []int64{4}, full, auditAt); err == nil {
+		t.Fatal("erreur de rangement ignorée")
+	}
+	unchanged()
+	if err := s.FinishSelection(a.ID, []int64{3, 99}, nil, none, auditAt); err == nil {
+		t.Fatal("candidat inconnu accepté")
+	}
+	unchanged()
+	// A step that is not running creates nothing.
+	s.ReleaseAudit(a.ID)
+	if err := s.FinishSelection(a.ID, []int64{3}, nil, none, auditAt); err == nil {
+		t.Fatal("sélection non prise acceptée")
+	}
+	unchanged()
 }

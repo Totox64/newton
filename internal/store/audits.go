@@ -14,6 +14,8 @@ const (
 	PassUsage     = "usage"
 	PassTokens    = "tokens"
 	PassErgonomie = "ergonomie"
+	// PassSelection is the step after the passes. It is not one of AuditPasses.
+	PassSelection = "selection"
 )
 
 // AuditPasses liste les passes dans l'ordre.
@@ -21,8 +23,11 @@ var AuditPasses = []string{PassFiabilite, PassUsage, PassTokens, PassErgonomie}
 
 // PassName rend le nom affiché d'une passe.
 func PassName(pass string) string {
-	if pass == PassFiabilite {
+	switch pass {
+	case PassFiabilite:
 		return "fiabilité"
+	case PassSelection:
+		return "sélection"
 	}
 	return pass
 }
@@ -170,6 +175,60 @@ func (s *Store) FinishPass(id int64, proposals []NewProposal, discarded int, cap
 		}
 		_, err = tx.Exec(`UPDATE audits SET state = ?, pass = ?, tries = 0, error = '', created = created + ?,
 			discarded = discarded + ?, ended_at = ? WHERE id = ?`, state, pass, len(proposals), discarded, ended, id)
+		return err
+	})
+}
+
+// FinishSelection creates the proposals of the selected candidates, in that order, removes them and the discarded
+// ones, and closes the audit, in a single transaction: a crash leaves no duplicate. The origin of a proposal is that of
+// its candidate. place stores the capture of a created proposal; its error cancels everything.
+func (s *Store) FinishSelection(id int64, selected, discarded []int64, place func(ticketID int64, png []byte) error, at time.Time) error {
+	return s.inTx(func(tx *sql.Tx) error {
+		a, err := scanAudit(tx.QueryRow(`SELECT `+auditCols+` FROM audits WHERE id = ?`, id))
+		if err != nil {
+			return err
+		}
+		if a.State != AuditRunning || a.Pass != PassSelection {
+			return fmt.Errorf("la sélection de l'audit %d n'est pas en cours", id)
+		}
+		// take reads a candidate of the project and removes it.
+		take := func(candidate int64) (c Candidate, err error) {
+			err = tx.QueryRow(`DELETE FROM audit_candidates
+				WHERE id = ? AND audit_id IN (SELECT id FROM audits WHERE project_id = ?)
+				RETURNING audit_id, pass, kind, title, description, capture`, candidate, a.ProjectID).
+				Scan(&c.Audit, &c.Pass, &c.Kind, &c.Title, &c.Description, &c.Capture)
+			if err != nil {
+				return c, fmt.Errorf("candidat %d : %w", candidate, mapErr(err))
+			}
+			return c, nil
+		}
+		for _, candidate := range selected {
+			c, err := take(candidate)
+			if err != nil {
+				return err
+			}
+			origin := Origin{Audit: strconv.FormatInt(c.Audit, 10), Pass: PassName(c.Pass)}
+			ticket, err := insertProposal(tx, a.ProjectID, c.Kind, c.Title, c.Description, origin)
+			if err != nil {
+				return err
+			}
+			if c.Capture == nil {
+				continue
+			}
+			if _, err := tx.Exec(`UPDATE proposals SET capture = ? WHERE ticket_id = ?`, CaptureName, ticket); err != nil {
+				return err
+			}
+			if err := place(ticket, c.Capture); err != nil {
+				return fmt.Errorf("capture de la proposition « %s » : %w", c.Title, err)
+			}
+		}
+		for _, candidate := range discarded {
+			if _, err := take(candidate); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(`UPDATE audits SET state = 'done', tries = 0, error = '', created = created + ?,
+			discarded = discarded + ?, ended_at = ? WHERE id = ?`, len(selected), len(discarded), at.UnixNano(), id)
 		return err
 	})
 }
