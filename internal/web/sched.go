@@ -18,7 +18,7 @@ type pointsCmd struct {
 	Why      string // pourquoi elle attend, pour la file
 	Next     bool   // la prochaine à passer
 	Forced   bool
-	// Protected : commande en attente qui ne peut plus être doublée.
+	// Protected : waiting command that only higher-priority commands may still pass.
 	Protected bool
 	Key       string // identifie la commande d'une lecture de la page à l'autre : « <ticket>-<Since en ns> »
 }
@@ -161,8 +161,8 @@ func commandWait(st engine.SchedState, ticketID int64, now time.Time) waitView {
 		detail := fmt.Sprintf("L'agent a lancé « %s » (poids %d). Il ne reste que %s sur %d : la commande passera quand %s. Elle est la %s de la file, en attente depuis %s. L'agent ne voit qu'une commande plus longue.",
 			c.Command, c.Weight, plural(st.Free, "point libre", "points libres"), st.Capacity, freeNeeded(c.Weight, st.Free), ordinal(i+1), since)
 		if held := protectedRank(st.Queue); c.Weight <= st.Free && held > 0 && held <= i {
-			detail = fmt.Sprintf("L'agent a lancé « %s » (poids %d). Retenue par une commande qui attend depuis plus de 5 min. %s de la file, depuis %s.",
-				c.Command, c.Weight, ordinal(i+1), since)
+			detail = fmt.Sprintf("L'agent a lancé « %s » (poids %d). Retenue par une commande qui attend depuis plus de %d min. %s de la file, depuis %s.",
+				c.Command, c.Weight, int(engine.ProtectAfter.Minutes()), ordinal(i+1), since)
 		}
 		return waitView{Reason: "cmdwait", Class: "cmdwait", Icon: "queue", Link: "machine", Hint: hint,
 			Title: "Commande en attente", Detail: detail}

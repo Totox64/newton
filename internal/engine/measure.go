@@ -58,7 +58,7 @@ type measurer struct {
 	// protectedSeen est le nombre de commandes protégées déjà signalées par la version.
 	protectedSeen int
 
-	protectAfter time.Duration // attente au bout de laquelle une commande n'est plus doublée
+	protectAfter time.Duration // wait after which only higher-priority commands may still pass a command
 
 	// weigh calcule le poids d'une commande ; remplacé dans les tests.
 	weigh func(info runInfo, command string) int
