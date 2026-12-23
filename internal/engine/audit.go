@@ -17,7 +17,7 @@ import (
 	"newton/internal/workflow"
 )
 
-// MaxAuditProposals est le nombre de propositions qu'un audit peut créer, à sa sélection.
+// MaxAuditProposals is the number of proposals an audit can create, at its selection.
 const MaxAuditProposals = 5
 
 // AuditInterval sépare un audit automatique de la fin du dernier audit, automatique ou à la demande.
@@ -271,8 +271,8 @@ func (e *Engine) selectionPrompt(p store.Project, a store.Audit, candidates []st
 	return b.String(), nil
 }
 
-// parseAudit lit le résultat d'une passe. L'Auditeur ne pose pas de question, et un candidat mal formé
-// fait échouer toute la passe. read, s'il est là (passe ergonomie), lit la capture que chaque candidat doit porter.
+// parseAudit reads the result of a pass. The Auditor asks no question, and a malformed candidate fails the whole
+// pass. read, when set (ergonomics pass), reads the capture that every candidate must carry.
 func parseAudit(raw json.RawMessage, read func(name string) ([]byte, error)) ([]store.Candidate, error) {
 	var o struct {
 		Status    string `json:"status"`
@@ -391,7 +391,7 @@ func (e *Engine) passStep(p store.Project, a store.Audit) (auditStep, error) {
 		return auditStep{}, err
 	}
 	var found []store.Candidate
-	var read func(string) ([]byte, error) // passe ergonomie seulement
+	var read func(string) ([]byte, error) // ergonomics pass only
 	ps := projectSpec{prompt: prompt, schema: agents.AuditSchema}
 	if a.Pass == store.PassErgonomie {
 		ps.schema, ps.prepare, read = agents.AuditErgonomieSchema, e.prepareErgonomie, e.readCapture
@@ -425,7 +425,7 @@ func (e *Engine) selectionStep(p store.Project, a store.Audit) (auditStep, error
 	return auditStep{ps, func() error { return e.applySelection(a, candidates, selected, discarded) }}, nil
 }
 
-// auditPass joue l'étape courante d'un audit déjà prise.
+// auditPass plays the current step of an audit, already claimed.
 func (e *Engine) auditPass(ctx context.Context, a store.Audit, p store.Project, sub store.Subscription) {
 	st := e.d.Store
 	var res projectResult

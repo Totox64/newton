@@ -25,7 +25,7 @@ func stepLabel(pass string) string {
 	return "passe " + store.PassName(pass)
 }
 
-// passChips rend les étapes d'un audit : faites, courante (en cours, en attente ou en échec), à venir ou non lancées.
+// passChips renders the steps of an audit: done, current (running, waiting or failed), to come or not run.
 // An audit closed before the selection existed only shows its passes.
 func passChips(a store.Audit) []passChip {
 	steps := store.AuditPasses

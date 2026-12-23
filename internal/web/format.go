@@ -28,11 +28,9 @@ var funcs = template.FuncMap{
 		}
 		return sha
 	},
-	"proposals": func(n int) string { return plural(n, "proposition", "propositions") },
 	"created":   func(n int) string { return plural(n, "proposition créée", "propositions créées") },
 	"discarded": func(n int) string { return plural(n, "écartée", "écartées") },
 	// Counts of the audit: zero is written « aucun(e) ».
-	"candidates": func(n int) string { return counted(n, "aucun candidat", "candidat", "candidats") },
 	"keptCandidates": func(n int) string {
 		return counted(n, "aucun candidat gardé", "candidat gardé", "candidats gardés")
 	},
