@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"newton/internal/store"
 	"newton/internal/workflow"
@@ -30,6 +31,8 @@ type Brief struct {
 	TouchedTests []string // Relecteur : tests existants modifiés ou supprimés par le ticket
 	FixBase      string   // Relecteur d'un correctif de CI : commit à partir duquel relire
 	FixFiles     []string // Relecteur d'un correctif de CI : fichiers du ticket, seuls à relire
+
+	TimedOut *store.Run // attempt cut for exceeding its maximum duration, nil if there is none to report
 }
 
 // parts donne l'ordre des parties de la fiche, avec leur titre.
@@ -94,6 +97,15 @@ func quoteAll(paths []string) []string {
 	return out
 }
 
+// readableDuration rounds to the minute from one minute up, else to the second, with a minimum of one second.
+func readableDuration(ms int64) string {
+	d := time.Duration(ms) * time.Millisecond
+	if d >= time.Minute {
+		return fmt.Sprintf("%d min", int64(d.Round(time.Minute)/time.Minute))
+	}
+	return fmt.Sprintf("%d s", max(1, int64(d/time.Second)))
+}
+
 // BuildPrompt rédige la consigne d'une exécution à partir de la fiche du ticket.
 func BuildPrompt(b Brief) string {
 	var s strings.Builder
@@ -125,6 +137,14 @@ func BuildPrompt(b Brief) string {
 	}
 	if t.Feedback != "" {
 		fmt.Fprintf(&s, "\n# %s\n\n%s\n", feedbackTitle(t.FeedbackFrom), t.Feedback)
+	}
+	if b.TimedOut != nil {
+		after := ""
+		if b.TimedOut.DurationMS > 0 {
+			after = " après " + readableDuration(b.TimedOut.DurationMS)
+		}
+		fmt.Fprintf(&s, "\n# Tentative précédente coupée\n\nUne tentative précédente de ce travail a été coupée%s : elle a dépassé la durée maximale d'une exécution. Elle n'a rendu aucun résultat.\n", after)
+		s.WriteString("\nNe refais pas la même chose : tu serais coupé de la même façon. Regarde d'abord ce qu'elle a laissé (commits, fichiers du worktree, dossier des pièces), puis choisis une approche plus courte. N'attends pas sans limite une commande qui ne répond pas.\n")
 	}
 	if b.Agent == "developpeur" || b.Agent == "testeur" {
 		if b.LaunchSheet != "" {
