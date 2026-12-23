@@ -126,12 +126,12 @@ func accuracyViewOf(a actweight.Accuracy) accuracyView {
 	n := func(v int) string { return thousands(int64(v)) }
 	v := accuracyView{Weighed: n(a.Weighed), Evaluable: n(a.Evaluable), Right: n(a.Right), Under: n(a.Under), UnderHeavy: n(a.UnderHeavy), Over: n(a.Over),
 		RightPct: percentCell(a.Right, a.Evaluable), UnderPct: percentCell(a.Under, a.Evaluable), OverPct: percentCell(a.Over, a.Evaluable),
-		Unjudged: n(a.Weighed - a.Evaluable), HasScore: a.Evaluable > 0, EvaluableWord: "évaluable", UnjudgedWords: "commande pesée"}
+		Unjudged: n(a.Weighed - a.Evaluable), HasScore: a.Evaluable > 0, EvaluableWord: "évaluable", UnjudgedWords: "commande pesée à charge inconnue, non comptée"}
 	if a.Evaluable > 1 {
 		v.EvaluableWord = "évaluables"
 	}
 	if a.Weighed-a.Evaluable > 1 {
-		v.UnjudgedWords = "commandes pesées"
+		v.UnjudgedWords = "commandes pesées à charge inconnue, non comptées"
 	}
 	if v.HasScore {
 		v.RightWidth, v.UnderWidth, v.OverWidth = roundedPct(a.Right, a.Evaluable), roundedPct(a.Under, a.Evaluable), roundedPct(a.Over, a.Evaluable)
