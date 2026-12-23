@@ -61,6 +61,7 @@ func TestProjectLinkOnEveryScreen(t *testing.T) {
 		"/mesures":           "/mesures",
 		"/mesures/technique": "/mesures",
 		"/mesures/usage":     "/mesures",
+		"/mesures/poids":     "/mesures",
 		"/reglages":          "",
 		projectPath(p):       "projet",
 		ticket:               "projet",

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"newton/internal/engine"
+	"newton/internal/quota"
 	"newton/internal/store"
 	"newton/internal/web"
 )
@@ -95,6 +96,17 @@ func seedNarrow(t *testing.T, st *store.Store, base, label, name string) []narro
 		}
 	}
 
+	// Weighed commands over many weeks, one of them very long and without any space: the trend of the whole history
+	// and the list of the most misweighed actions of the weights tab.
+	weighed := run(plain, "developpeur")
+	weight, peak, cpu := 3, int64(1<<20), int64(0)
+	for week := range 40 {
+		for _, command := range []string{"go test ./...", "make " + strings.Repeat("x", 400)} {
+			must(st.AddCommandMeasure(store.CommandMeasure{RunID: weighed.ID, Command: command, StartedAt: time.Now().AddDate(0, 0, -7*week),
+				DurationMS: 1000, PeakBytes: &peak, CPUMS: &cpu, Weight: &weight, Origin: "appris"}))
+		}
+	}
+
 	// A complete journey, so that an action with a long label shows two known two-digit averages.
 	for i, action := range []string{store.ActOuvrirEcran, store.ActReglerMajAuto} {
 		must(st.AddUsage(store.Usage{Screen: store.ScreenReglages, Action: action, Result: store.UsageAcceptee,
@@ -131,7 +143,16 @@ func seedNarrow(t *testing.T, st *store.Store, base, label, name string) []narro
 	add("Mesures, exécutions d'un projet", "/mesures?axe="+store.AxisProject+"&valeur="+id(p.ID), "main table.journal", 11)
 	add("Mesures, technique", "/mesures/technique", "table.ev", 6)
 	add("Mesures, usage", "/mesures/usage", ".usage > div:nth-child(2) .rank li", 0)
+	add("Mesures, poids", "/mesures/poids", "table.worst .cmdline", 9)
+	add("Mesures, poids, tout l'historique", "/mesures/poids?periode=tout", ".trend li:nth-child(30)", 9)
 	return pages
+}
+
+// cappedEngine is the real engine on a machine of known size, so that the measured commands can be judged.
+type cappedEngine struct{ *engine.Engine }
+
+func (cappedEngine) QuotaStatus() engine.QuotaState {
+	return engine.QuotaState{Status: quota.Status{MemTotal: 2 << 30, NCPU: 2}}
 }
 
 // Dans une fenêtre de 420 px, aucun écran ne défile horizontalement, quel que soit le nom du projet : essayé dans un
@@ -168,7 +189,7 @@ func TestNarrowInBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { st.Close() })
-		srv := httptest.NewServer(web.New(web.Deps{Store: st, Engine: engine.New(engine.Deps{Store: st, DataDir: data}), DataDir: data}))
+		srv := httptest.NewServer(web.New(web.Deps{Store: st, Engine: cappedEngine{engine.New(engine.Deps{Store: st, DataDir: data})}, DataDir: data}))
 		t.Cleanup(srv.Close)
 		pages = append(pages, seedNarrow(t, st, srv.URL, c.label, c.name)...)
 	}
