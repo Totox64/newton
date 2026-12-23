@@ -314,7 +314,7 @@ func statusViews(m map[string]int64) []statusView {
 }
 
 func axisRowViewOf(r store.AxisRow, label, link string) axisRowView {
-	v := axisRowView{Label: label, URL: link, Runs: thousands(r.Runs), Duration: longDuration(r.DurationMS), Cost: cost(r.CostUSD),
+	v := axisRowView{Label: label, URL: link, Runs: thousands(r.Runs), Duration: longDuration(r.DurationMS), Cost: totalCost(r.CostUSD, r.Runs, r.CostsUnknown, r.CostsMinimum),
 		Status: statusViews(r.Status), In: thousands(r.InputTokens), Out: thousands(r.OutputTokens), Questions: thousands(r.Questions), Returns: thousands(r.Returns)}
 	v.CPU = aggCell(r.CPU, func(_, v int64) string { return longDuration(v) })
 	v.Peak = aggCell(r.Peak, func(_, v int64) string { return megabytes(v) })
@@ -452,7 +452,7 @@ func (s *server) measuresDetail(w http.ResponseWriter, r *http.Request, d mesure
 		v := runLineView{When: when(l.StartedAt), Project: projectCellOf(l.ProjectID, l.ProjectName),
 			Ticket: ticketCellOf(l.TicketID, l.TicketTitle, l.TicketCanceled, l.ProjectID, l.TicketID == 0),
 			Agent:  agentName(l.Agent), Subscription: l.Subscription, Model: l.Model, State: label(runLabels, l.Status), StateClass: l.Status,
-			In: thousands(l.InputTokens), Out: thousands(l.OutputTokens), Cost: cost(l.CostUSD), Duration: "—"}
+			In: thousands(l.InputTokens), Out: thousands(l.OutputTokens), Cost: runCost(l.CostUSD, l.CostKind), Duration: "—"}
 		if l.Status != "running" {
 			v.Duration = longDuration(l.DurationMS)
 		}

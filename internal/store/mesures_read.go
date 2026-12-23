@@ -113,6 +113,7 @@ type RunRow struct {
 	Agent, Model, Status, Verdict                                               string
 	DurationMS, InputTokens, OutputTokens, CacheReadTokens, CacheCreationTokens int64
 	CostUSD                                                                     float64
+	CostKind                                                                    string // "", CostUnknown or CostMinimum
 	OOMKills, Questions                                                         int
 }
 
@@ -127,7 +128,8 @@ func (s *Store) MesuresRuns(f MesuresFilter) (counts []MesuresCount, rows []RunR
 		total += int(c.N)
 	}
 	q, err2 := s.db.Query(`SELECT r.id, r.project_id, COALESCE(r.ticket_id, 0), r.started_at, r.agent, r.model, r.status, r.verdict, r.duration_ms,
-		r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_creation_tokens, r.cost_usd, r.oom_kills, COALESCE(q.questions, 0)`+
+		r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_creation_tokens, r.cost_usd, r.oom_kills, COALESCE(q.questions, 0),
+		COALESCE((SELECT kind FROM partial_costs WHERE run_id = r.id), '')`+
 		from+` ORDER BY julianday(r.started_at) DESC, r.id DESC LIMIT ?`, append(args, f.Limit)...)
 	if err2 != nil {
 		return nil, nil, 0, err2
@@ -137,7 +139,7 @@ func (s *Store) MesuresRuns(f MesuresFilter) (counts []MesuresCount, rows []RunR
 		var r RunRow
 		var at string
 		if err = q.Scan(&r.ID, &r.ProjectID, &r.TicketID, &at, &r.Agent, &r.Model, &r.Status, &r.Verdict, &r.DurationMS,
-			&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.CostUSD, &r.OOMKills, &r.Questions); err != nil {
+			&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.CostUSD, &r.OOMKills, &r.Questions, &r.CostKind); err != nil {
 			return
 		}
 		r.StartedAt, _ = time.Parse(time.RFC3339, at)
@@ -250,6 +252,7 @@ type TokenRow struct {
 	ProjectID                                                     int64
 	Runs, InputTokens, OutputTokens, CacheReadTokens, CacheCreate int64
 	CostUSD                                                       float64
+	CostsUnknown, CostsMinimum                                    int64 // runs of unknown cost, of minimum cost
 }
 
 // MesuresTokenRows rend les exécutions de la période groupées par agent, modèle et projet. Sans limite : le
@@ -257,7 +260,9 @@ type TokenRow struct {
 func (s *Store) MesuresTokenRows(f MesuresFilter) ([]TokenRow, error) {
 	cond, args := f.where("started_at", "project_id", "agent")
 	rs, err := s.db.Query(`SELECT agent, model, project_id, COUNT(*), SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens),
-		SUM(cache_creation_tokens), SUM(cost_usd) FROM runs WHERE `+cond+` GROUP BY agent, model, project_id ORDER BY agent, model, project_id`, args...)
+		SUM(cache_creation_tokens), SUM(cost_usd),
+		SUM(COALESCE(p.kind, '') = 'inconnu'), SUM(COALESCE(p.kind, '') = 'minimum')
+		FROM runs LEFT JOIN partial_costs p ON p.run_id = runs.id WHERE `+cond+` GROUP BY agent, model, project_id ORDER BY agent, model, project_id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -265,7 +270,7 @@ func (s *Store) MesuresTokenRows(f MesuresFilter) ([]TokenRow, error) {
 	var out []TokenRow
 	for rs.Next() {
 		var r TokenRow
-		if err := rs.Scan(&r.Agent, &r.Model, &r.ProjectID, &r.Runs, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreate, &r.CostUSD); err != nil {
+		if err := rs.Scan(&r.Agent, &r.Model, &r.ProjectID, &r.Runs, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreate, &r.CostUSD, &r.CostsUnknown, &r.CostsMinimum); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
