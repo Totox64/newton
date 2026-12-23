@@ -67,7 +67,7 @@ var boardSteps = []string{"backlog", "specification", "developpement", "revue", 
 
 // needsAgent dit si un ticket attend qu'un agent le prenne.
 func needsAgent(t store.Ticket) bool {
-	return t.State == "idle" && !t.Paused && t.Step != store.StepPropositions && stepRank[t.Step] < stepRank["integration"]
+	return t.State == "idle" && !t.Paused && !t.WaitsParent && t.Step != store.StepPropositions && stepRank[t.Step] < stepRank["integration"]
 }
 
 // cardState donne l'état court d'un ticket sur sa carte, et la classe qui le colore.
@@ -89,6 +89,8 @@ func cardState(t store.Ticket, wait waitView) (label, class string) {
 		return "⏸ recette à valider", "wait"
 	case kind == "arrete" || kind == "nocommit":
 		return "✕ arrêté", "stop"
+	case t.WaitsParent:
+		return wait.Label, wait.Class // says « en pause » too
 	case t.Paused:
 		return "en pause", "muted"
 	case wait.blocked() && wait.Label != "":
@@ -312,13 +314,35 @@ type ticketForm struct {
 	// loaded, "0" or "1", sent back in a hidden field. Empty, the board takes the project's current mode for both.
 	Autonomous        bool
 	AutonomousDefault string
+	Parent            int64 // chosen parent ticket, 0 for none
 }
+
+// parentOption is a ticket offered as parent in the creation window.
+type parentOption struct {
+	ID    int64
+	Label string
+}
+
+// parentOptions lists the tickets of a project that can be a parent, the most recent first.
+func parentOptions(tickets []store.Ticket) []parentOption {
+	var out []parentOption
+	for _, t := range tickets {
+		if t.CanBeParent() {
+			out = append(out, parentOption{ID: t.ID, Label: fmt.Sprintf("#%d · %s (%s)", t.ID, t.Title, label(stepLabels, t.Step))})
+		}
+	}
+	slices.SortFunc(out, func(a, b parentOption) int { return cmp.Compare(b.ID, a.ID) })
+	return out
+}
+
+const badParentMsg = "Le ticket n'a pas été créé : le ticket parent choisi n'est plus disponible (terminé, annulé ou introuvable). Choisis-en un autre ou « Aucun »."
 
 type boardData struct {
 	chrome
 	Project store.Project
 	Columns []boardColumn
 	Form    ticketForm
+	Parents []parentOption // tickets offered as parent
 	Total   int
 	// Bornes des pièces jointes, dites dans la modale et lues par son script.
 	AttachLimits, AttachAccept, AttachExt string
@@ -423,7 +447,7 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	data := boardData{chrome: frame, Project: p, Form: form, Total: len(tickets),
+	data := boardData{chrome: frame, Project: p, Form: form, Parents: parentOptions(tickets), Total: len(tickets),
 		AttachLimits: attachLimits(), AttachAccept: attachAccept(), AttachExt: strings.Join(attachExtList(), ","),
 		MaxFiles: maxAttachments, MaxSize: maxAttachmentSize}
 	data.Weights = weightRows(subs, wc.weights[p.ID], typed, wc)
@@ -618,6 +642,16 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// An empty field means no parent; anything else must name an acceptable ticket.
+	badParent := false
+	if raw := r.FormValue("parent"); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			badParent = true
+		} else {
+			form.Parent = id
+		}
+	}
 	var files []*multipart.FileHeader
 	if r.MultipartForm != nil {
 		for _, fh := range r.MultipartForm.File["pieces"] {
@@ -663,6 +697,9 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 	case msg != "":
 		refuse(msg)
 		return
+	case badParent:
+		refuse(badParentMsg)
+		return
 	}
 	// Les fichiers sont d'abord écrits dans un dossier provisoire, sur le même disque que le dossier final.
 	stage := ""
@@ -686,10 +723,15 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	t, err := s.d.Store.CreateTicketWithMode(p.ID, form.Kind, form.Title, form.Description, autonomous)
+	t, err := s.d.Store.CreateChildTicketWithMode(p.ID, form.Parent, form.Kind, form.Title, form.Description, autonomous)
 	if err != nil {
 		if stage != "" {
 			os.RemoveAll(stage)
+		}
+		if errors.Is(err, store.ErrBadParent) {
+			form.Parent = 0
+			refuse(badParentMsg)
+			return
 		}
 		refuse(err.Error())
 		return

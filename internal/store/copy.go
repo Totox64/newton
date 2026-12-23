@@ -9,8 +9,9 @@ import (
 // CopiedSecret remplace, dans une copie de la base, un texte où l'utilisateur a pu saisir un secret.
 const CopiedSecret = "Texte retiré de la copie."
 
-// CopyTo écrit dans path, qui ne doit pas exister, une image de la base sans les endroits où un secret est saisi :
-// tokens des abonnements, fiches de lancement et réponses aux questions. La base source n'est pas modifiée.
+// CopyTo writes to path, which must not exist, an image of the database without the places where a secret is typed
+// (subscription tokens, launch sheets and answers to questions) and with the tokens masked in the measured commands.
+// The source database is not modified.
 func (s *Store) CopyTo(path string) (err error) {
 	if _, err := s.db.Exec(`VACUUM INTO ?`, path); err != nil {
 		return fmt.Errorf("copie de la base : %w", err)
@@ -31,6 +32,10 @@ func (s *Store) CopyTo(path string) (err error) {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
+	// Before the tokens are erased: once gone, nothing could recognise them in the commands.
+	if err := maskCommands(db); err != nil {
+		return fmt.Errorf("masquage des commandes de la copie : %w", err)
+	}
 	for _, q := range []struct {
 		query string
 		args  []any
@@ -45,4 +50,31 @@ func (s *Store) CopyTo(path string) (err error) {
 		}
 	}
 	return db.Close()
+}
+
+// maskCommands replaces each subscription token found in a measured command, longest first.
+func maskCommands(db *sql.DB) error {
+	rows, err := db.Query(`SELECT token FROM subscriptions WHERE token != '' ORDER BY length(token) DESC`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var tokens []string
+	for rows.Next() {
+		var token string
+		if err := rows.Scan(&token); err != nil {
+			return err
+		}
+		tokens = append(tokens, token)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close() // the copy has a single connection
+	for _, t := range tokens {
+		if _, err := db.Exec(`UPDATE command_measures SET command = replace(command, ?, ?) WHERE instr(command, ?) > 0`, t, Masque, t); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -9,6 +9,10 @@
         {{- else if .Ticket.PRNumber}} · PR #{{.Ticket.PRNumber}}
         {{- else if and .Local (or (eq .Ticket.Step "integration") (eq .Ticket.Step "termine"))}} · intégration locale{{end}}</p>
       {{template "origine" .Ticket.Origin}}
+      {{with .Parent}}<p class="origin">Ticket parent :{{" "}}
+        {{- if .Archived}}#{{.ID}} · {{.Title}} · annulé, plus attendu
+        {{- else}}<a href="/tickets/{{.ID}}">#{{.ID}} · {{.Title}}</a> · {{if eq .Step "termine"}}<span class="s done">terminé</span>{{else}}<span class="s parent">pas encore terminé</span>{{end}}
+        {{- end}}</p>{{end}}
     </div>
     <span class="grow"></span>
     <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/autonome">
@@ -97,7 +101,7 @@
     {{template "fichiers" .}}
     {{template "captures" .}}
   </section>
-  {{else if eq .Ticket.Step "backlog"}}
+  {{else if and (eq .Ticket.Step "backlog") (not .Ticket.WaitsParent)}}
   <p class="muted">Ce ticket attend son tour au Backlog. Il partira tout seul.</p>
   {{end}}
 

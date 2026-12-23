@@ -509,3 +509,21 @@ func TestRefusedCreationKeepsAutonomousChoice(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateTicketWithParentAndMode(t *testing.T) {
+	h, s, _, _ := app(t)
+	s.CreateProject("boutique", "u", "main")
+	parent, _ := s.CreateTicket(1, "feature", "parent", "d")
+	form := withAuto("0", "1")
+	form.Set("parent", fmt.Sprint(parent.ID))
+	if rec := postMultipart(h, "/projets/1/tickets", form, nil); rec.Code != 303 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	child, _ := s.Ticket(parent.ID + 1)
+	if child.Autonomous == nil || !*child.Autonomous {
+		t.Errorf("mode : %v", child.Autonomous)
+	}
+	if child.Parent != parent.ID {
+		t.Errorf("parent : %d", child.Parent)
+	}
+}
