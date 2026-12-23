@@ -148,20 +148,26 @@ func TestTestInstanceReplaysAudit(t *testing.T) {
 	}
 
 	post(t, base, "/projets/1/audit", nil)
-	waitPage(t, project, "<b>3 propositions créées</b>, 0 écartée.")
-	// Relue après la fin de l'audit : le premier rendu a pu lire les tickets avant la dernière passe.
+	waitPage(t, project, "<b>5 propositions créées</b>, 2 gardées pour le prochain audit, aucune écartée.")
+	// Relue après la fin de l'audit : le premier rendu a pu lire les tickets avant la sélection.
 	page := get(t, project)
-	if strings.Count(page, "<td>Auditeur</td>") != 4 || strings.Count(page, "card proposition") != 4 { // avec la proposition d'exemple
+	if strings.Count(page, "<td>Auditeur</td>") != 5 || strings.Count(page, "card proposition") != 6 || // avec la proposition d'exemple
+		!strings.Contains(page, "Audit 1 · sélection") {
 		t.Fatal(page)
 	}
 	if card := get(t, base+"/tickets/2"); !strings.Contains(card, "Origine : <b>audit 1</b> · passe <b>fiabilité</b>") {
 		t.Fatal(card)
 	}
-	card := get(t, base+"/tickets/4")
-	if !strings.Contains(card, "passe <b>ergonomie</b>") || !strings.Contains(card, `src="/tickets/4/auditeur/capture.png"`) {
+
+	// The next audit takes up the two kept candidates, the ergonomics one with its capture, and discards the seven
+	// subjects found again.
+	post(t, base, "/projets/1/audit", nil)
+	waitPage(t, project, "<b>2 propositions créées</b>, aucune gardée pour le prochain audit, 7 écartées.")
+	card := get(t, base+"/tickets/8")
+	if !strings.Contains(card, "Origine : <b>audit 1</b> · passe <b>ergonomie</b>") || !strings.Contains(card, `src="/tickets/8/auditeur/capture.png"`) {
 		t.Fatal(card)
 	}
-	if img := get(t, base+"/tickets/4/auditeur/capture.png"); !strings.HasPrefix(img, "\x89PNG") || len(img) < 1000 {
+	if img := get(t, base+"/tickets/8/auditeur/capture.png"); !strings.HasPrefix(img, "\x89PNG") || len(img) < 1000 {
 		t.Fatal("capture illisible", len(img))
 	}
 	in.cleanedAfterPass(t)
@@ -177,10 +183,19 @@ func TestTestInstanceReplaysAudit(t *testing.T) {
 	os.WriteFile(witness("audit-echec"), []byte("usage"), 0o600)
 	post(t, base, "/projets/1/audit", nil)
 	waitPage(t, project, "Passe <b>usage</b> en échec deux fois")
-	waitPage(t, base+"/a-traiter?audit=3", "Audit arrêté · source")
+	waitPage(t, base+"/a-traiter?audit=4", "Audit arrêté · source")
 	os.Remove(witness("audit-echec"))
 	post(t, base, "/projets/1/audit/relancer", nil)
-	waitPage(t, project, "Audit 3 · terminé")
+	waitPage(t, project, "Audit 4 · terminé")
+
+	// A failed selection is retried alone.
+	os.WriteFile(witness("audit-echec"), []byte("selection"), 0o600)
+	post(t, base, "/projets/1/audit", nil)
+	waitPage(t, project, "<b>Sélection</b> en échec deux fois")
+	waitPage(t, base+"/a-traiter?audit=5", "Audit 5 : sélection en échec")
+	os.Remove(witness("audit-echec"))
+	post(t, base, "/projets/1/audit/relancer", nil)
+	waitPage(t, project, "Audit 5 · terminé")
 
 	os.WriteFile(witness("audit-echec"), []byte("ergonomie"), 0o600)
 	post(t, base, "/projets/1/audit", nil)

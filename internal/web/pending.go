@@ -60,7 +60,7 @@ type pendingItem struct {
 // Title est le titre de la ligne.
 func (i pendingItem) Title() string {
 	if i.Audit != nil {
-		return fmt.Sprintf("Audit %d : passe %s en échec", i.Audit.ID, store.PassName(i.Audit.Pass))
+		return fmt.Sprintf("Audit %d : %s en échec", i.Audit.ID, stepLabel(i.Audit.Pass))
 	}
 	return i.Ticket.Title
 }

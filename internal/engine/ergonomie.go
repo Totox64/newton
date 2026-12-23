@@ -65,9 +65,8 @@ const (
 
 var errCapture = errors.New("capture absente ou qui n'est pas une image PNG prise pendant la passe")
 
-// readCapture contrôle la capture nommée et la lit tant que le dossier de l'audit existe. Elle rend de quoi la
-// ranger dans les pièces de la proposition, quand son numéro est connu.
-func (e *Engine) readCapture(name string) (func(ticketID int64) error, error) {
+// readCapture checks the named capture and reads it while the audit directory exists.
+func (e *Engine) readCapture(name string) ([]byte, error) {
 	if !navigateur.CaptureName.MatchString(name) {
 		return nil, errCapture
 	}
@@ -88,11 +87,14 @@ func (e *Engine) readCapture(name string) (func(ticketID int64) error, error) {
 	if _, err := png.Decode(bytes.NewReader(content)); err != nil {
 		return nil, errCapture
 	}
-	return func(ticketID int64) error {
-		dir := filepath.Join(e.PiecesDir(ticketID), store.CaptureSub)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(dir, store.CaptureName), content, 0o644)
-	}, nil
+	return content, nil
+}
+
+// placeCapture stores a capture in the files of its proposal.
+func (e *Engine) placeCapture(ticketID int64, content []byte) error {
+	dir := filepath.Join(e.PiecesDir(ticketID), store.CaptureSub)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, store.CaptureName), content, 0o644)
 }

@@ -111,7 +111,7 @@ func TestAuditPassPromptAndProposals(t *testing.T) {
 	var dirs []string
 	b.f.do("auditeur", func(dir string) { dirs = append(dirs, dir) })
 	b.f.set("auditeur", audited(prop("bug", "Première"), prop("feature", "  SUJET REFUSÉ "), prop("feature", "Deuxième")),
-		audited(), audited())
+		audited(), audited(), audited(), selection(ids(1, 2, 3), nil))
 	before := b.refs(t)
 	b.start(t)
 	b.e.Tick(context.Background())
@@ -121,7 +121,7 @@ func TestAuditPassPromptAndProposals(t *testing.T) {
 	if len(c) != 1 || c[0].Model != "opus" || !strings.Contains(c[0].Schema, "proposals") {
 		t.Fatalf("%d appels %+v", len(c), c)
 	}
-	for _, want := range []string{"Passe : fiabilité", "Propositions encore permises : 5", "Sujet refusé", "déjà traité ailleurs",
+	for _, want := range []string{"Passe : fiabilité", "Sujet refusé", "déjà traité ailleurs",
 		"Proposition en attente", "Ticket ouvert"} {
 		if !strings.Contains(c[0].Prompt, want) {
 			t.Errorf("%q absent de la consigne :\n%s", want, c[0].Prompt)
@@ -130,15 +130,11 @@ func TestAuditPassPromptAndProposals(t *testing.T) {
 	if strings.Contains(c[0].Prompt, "Ticket fini") {
 		t.Error("un ticket terminé n'est pas ouvert")
 	}
-	if got := titles(b.proposals(t)); got != "Proposition en attente,Première,Deuxième" {
-		t.Fatal(got)
-	}
-	first := b.proposals(t)[1]
-	if first.Kind != "bug" || first.Origin != (store.Origin{Audit: "1", Pass: "fiabilité"}) || first.Description == "" {
-		t.Fatalf("%+v", first)
+	if got := titles(b.proposals(t)); got != "Proposition en attente" {
+		t.Fatal("proposition avant la sélection :", got)
 	}
 	a := b.lastAudit(t)
-	if a.Created != 2 || a.Discarded != 1 || a.Pass != store.PassUsage {
+	if a.Created != 0 || a.Discarded != 0 || a.Pass != store.PassUsage {
 		t.Fatalf("%+v", a)
 	}
 	m, err := b.s.AuditRuns(1)
@@ -161,30 +157,23 @@ func TestAuditPassPromptAndProposals(t *testing.T) {
 		t.Fatalf("dépôt modifié :\n%s\n---\n%s", before, after)
 	}
 
-	// La passe suivante voit les propositions de la précédente.
+	// La passe suivante voit les candidats de la précédente.
 	b.e.Tick(context.Background())
 	b.e.Wait()
 	p := b.f.callsOf("auditeur")[1].Prompt
-	if !strings.Contains(p, "Première") || !strings.Contains(p, "Passe : usage") || !strings.Contains(p, "permises : 3") {
+	if !strings.Contains(p, "Première") || !strings.Contains(p, "Passe : usage") {
 		t.Fatal(p)
 	}
-}
-
-func TestAuditKeepsFirstUpToCap(t *testing.T) {
-	if engine.MaxAuditProposals != 5 {
-		t.Fatal(engine.MaxAuditProposals)
-	}
-	b := auditBench(t)
-	b.f.set("auditeur", audited(prop("bug", "p1"), prop("bug", "p2"), prop("bug", "p3")),
-		audited(prop("bug", "p4"), prop("bug", "p5"), prop("bug", "p6"), prop("bug", "p7")), audited(prop("bug", "p8")))
-	b.start(t)
 	b.drain()
-	if got := titles(b.proposals(t)); got != "p1,p2,p3,p4,p5" {
+	if got := titles(b.proposals(t)); got != "Proposition en attente,Première,Deuxième" {
 		t.Fatal(got)
 	}
-	a := b.lastAudit(t)
-	if a.State != store.AuditDone || a.Pass != store.PassUsage || a.Created != 5 || a.Discarded != 2 || len(b.f.callsOf("auditeur")) != 2 {
-		t.Fatalf("%+v %d", a, len(b.f.callsOf("auditeur")))
+	first := b.proposals(t)[1]
+	if first.Kind != "bug" || first.Origin != (store.Origin{Audit: "1", Pass: "fiabilité"}) || first.Description == "" {
+		t.Fatalf("%+v", first)
+	}
+	if a := b.lastAudit(t); a.Created != 2 || a.Discarded != 1 || a.State != store.AuditDone {
+		t.Fatalf("%+v", a)
 	}
 }
 
@@ -245,13 +234,13 @@ func TestAuditFailureRetriesOnceThenStops(t *testing.T) {
 			b.start(t)
 			b.drain()
 			a := b.lastAudit(t)
-			if a.State != store.AuditFailed || a.Pass != store.PassUsage || a.Error == "" || a.Created != 1 {
+			if a.State != store.AuditFailed || a.Pass != store.PassUsage || a.Error == "" || a.Created != 0 {
 				t.Fatalf("%+v", a)
 			}
 			if got := passes(b.f.callsOf("auditeur")); got != "fiabilite,usage,usage" {
 				t.Fatal(got)
 			}
-			if titles(b.proposals(t)) != "gardée" || b.refs(t) != before {
+			if len(b.proposals(t)) != 0 || candidateTitles(b.candidates(t)) != "gardée" || b.refs(t) != before {
 				t.Fatal(titles(b.proposals(t)))
 			}
 			fails, retries := eventsOf(t, b.s, store.EventEchec), eventsOf(t, b.s, store.EventRelance)
