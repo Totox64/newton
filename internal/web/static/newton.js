@@ -156,6 +156,13 @@
     if (b) b.setAttribute("aria-expanded", b.getAttribute("aria-expanded") === "true" ? "false" : "true");
   });
 
+  // Sheet tabs: Chrome does not scroll the row to a focused tab that is already partly visible, so it would stay
+  // clipped. Keyboard focus only: moving the row under the mouse on press could lose the click.
+  document.addEventListener("focusin", function (e) {
+    var tab = e.target;
+    if (tab.matches(".tabs .tab:focus-visible")) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+
   // Part de machine : la valeur concrète (cœurs, Go) se recalcule à la frappe. Délégué au document : le contenu
   // de la page est remplacé à chaque mise à jour en direct.
   function fmt(n) { return n.toFixed(1).replace(".", ",").replace(/,0$/, ""); }

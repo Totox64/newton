@@ -327,6 +327,28 @@ try {
           check(`${at} : le contour du ${rank} onglet est entier`, fits(f, f.reach), boxes(f));
           await page.shot(`onglets-${rank}-${width}-${theme}`);
         }
+
+        // Every tab, both ways: a tab that is only partly on screen must be brought in whole when focused.
+        await page.goto("/tickets/6");
+        for (let i = 0; i < 40 && !(await focused()); i++) await page.press("Tab", "Tab", 9);
+        const clipped = [];
+        const inspect = async way => {
+          const f = await page.js(BOXES("document.activeElement"));
+          if (!f.visible || !fits(f, f.reach)) clipped.push(`${way} ${boxes(f)}`);
+        };
+        await inspect("Tab");
+        for (let i = 1; i < 6; i++) {
+          await page.press("Tab", "Tab", 9);
+          await inspect("Tab");
+        }
+        for (let i = 1; i < 6; i++) {
+          // modifiers: 8 is Shift.
+          for (const type of ["rawKeyDown", "keyUp"]) {
+            await page.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
+          }
+          await inspect("Maj+Tab");
+        }
+        check(`${at} : le contour de chaque onglet est entier, avec Tab et Maj+Tab`, clipped.length === 0, clipped.join(" ; "));
       }
     }
   });
