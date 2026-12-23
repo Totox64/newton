@@ -105,6 +105,15 @@ func TestOnlyOneOpenAudit(t *testing.T) {
 	}
 }
 
+// found builds the candidates of a pass.
+func found(titles ...string) []Candidate {
+	var out []Candidate
+	for _, title := range titles {
+		out = append(out, Candidate{Kind: "bug", Title: title, Description: "d"})
+	}
+	return out
+}
+
 func TestFinishPassAdvances(t *testing.T) {
 	s := auditStore(t)
 	a := newAudit(t, s)
@@ -114,38 +123,43 @@ func TestFinishPassAdvances(t *testing.T) {
 	}
 	s.FailPass(a.ID, "x", true, auditAt)
 	claim(t, s, a.ID)
-	props := []NewProposal{{Kind: "bug", Title: "t1", Description: "d"}, {Kind: "feature", Title: "t2", Description: "d"}}
-	if err := s.FinishPass(a.ID, props, 1, false, auditAt); err != nil {
+	// Seven candidates, more than an audit can create: all are kept and nothing is proposed yet.
+	if err := s.FinishPass(a.ID, found("t1", "t2", "t3", "t4", "t5", "t6", "t7"), auditAt); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.Audit(a.ID)
-	if got.State != AuditIdle || got.Pass != PassUsage || got.Tries != 0 || got.Error != "" || got.Created != 2 || got.Discarded != 1 || !got.EndedAt.IsZero() {
+	if got.State != AuditIdle || got.Pass != PassUsage || got.Tries != 0 || got.Error != "" || got.Created != 0 || got.Discarded != 0 || !got.EndedAt.IsZero() {
 		t.Fatalf("%+v", got)
 	}
 	tickets, _ := s.TicketsByProject(1)
-	if len(tickets) != 2 || tickets[0].Title != "t1" || tickets[0].Step != StepPropositions || tickets[0].Origin != (Origin{Audit: fmt.Sprint(a.ID), Pass: "fiabilité"}) {
-		t.Fatalf("%+v", tickets)
+	cands, _ := s.Candidates(1)
+	if len(tickets) != 0 || len(cands) != 7 || cands[0].Title != "t1" || cands[0].Audit != a.ID || cands[0].Pass != PassFiabilite {
+		t.Fatalf("%+v %+v", tickets, cands)
 	}
-	// Plafond : l'audit se clôt, la passe reste la dernière jouée.
-	claim(t, s, a.ID)
-	if err := s.FinishPass(a.ID, nil, 0, true, auditAt.Add(time.Hour)); err != nil {
-		t.Fatal(err)
+	// After the last pass, the audit goes to the selection.
+	for range 3 {
+		claim(t, s, a.ID)
+		if err := s.FinishPass(a.ID, nil, auditAt); err != nil {
+			t.Fatal(err)
+		}
 	}
 	got, _ = s.Audit(a.ID)
-	if got.State != AuditDone || got.Pass != PassUsage || !got.EndedAt.Equal(auditAt.Add(time.Hour)) {
+	if got.State != AuditIdle || got.Pass != PassSelection || !got.EndedAt.IsZero() {
 		t.Fatalf("%+v", got)
 	}
-	// Après la dernière passe, l'audit est terminé.
+	// Nothing found and an empty reserve: the audit ends without a selection.
+	s.db.Exec(`DELETE FROM audit_candidates`)
+	s.db.Exec(`UPDATE audits SET state = 'done'`)
 	b := newAudit(t, s)
 	for range AuditPasses {
 		claim(t, s, b.ID)
-		if err := s.FinishPass(b.ID, nil, 0, false, auditAt); err != nil {
+		if err := s.FinishPass(b.ID, nil, auditAt); err != nil {
 			t.Fatal(err)
 		}
 	}
 	got, _ = s.Audit(b.ID)
 	last, ok, _ := s.LastAudit(1)
-	if got.State != AuditDone || got.Pass != PassErgonomie || !ok || last.ID != b.ID {
+	if got.State != AuditDone || got.Pass != PassErgonomie || !got.EndedAt.Equal(auditAt) || !ok || last.ID != b.ID {
 		t.Fatalf("%+v %+v", got, last)
 	}
 	if _, ok, _ := s.LastAudit(2); ok {
@@ -153,22 +167,39 @@ func TestFinishPassAdvances(t *testing.T) {
 	}
 }
 
+// A reserve left by an earlier audit is enough to go to the selection.
+func TestFinishPassSelectsOnReserveAlone(t *testing.T) {
+	s := auditStore(t)
+	a := newAudit(t, s)
+	claim(t, s, a.ID)
+	s.FinishPass(a.ID, found("vieux"), auditAt)
+	s.db.Exec(`UPDATE audits SET state = 'abandoned'`)
+	b := newAudit(t, s)
+	for range AuditPasses {
+		claim(t, s, b.ID)
+		s.FinishPass(b.ID, nil, auditAt)
+	}
+	if got, _ := s.Audit(b.ID); got.State != AuditIdle || got.Pass != PassSelection {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func TestFinishPassIsAtomic(t *testing.T) {
 	s := auditStore(t)
 	a := newAudit(t, s)
 	claim(t, s, a.ID)
-	err := s.FinishPass(a.ID, []NewProposal{{Kind: "bug", Title: "bon", Description: "d"}, {Kind: "autre", Title: "mauvais"}}, 0, false, auditAt)
+	err := s.FinishPass(a.ID, []Candidate{{Kind: "bug", Title: "bon", Description: "d"}, {Kind: "autre", Title: "mauvais"}}, auditAt)
 	if err == nil {
 		t.Fatal("type invalide accepté")
 	}
-	tickets, _ := s.TicketsByProject(1)
+	cands, _ := s.Candidates(1)
 	got, _ := s.Audit(a.ID)
-	if len(tickets) != 0 || got.State != AuditRunning || got.Created != 0 {
-		t.Fatalf("%+v %+v", tickets, got)
+	if len(cands) != 0 || got.State != AuditRunning || got.Pass != PassFiabilite {
+		t.Fatalf("%+v %+v", cands, got)
 	}
-	// Une passe qui n'est pas en cours ne crée rien.
+	// A pass that is not running keeps nothing.
 	s.ReleaseAudit(a.ID)
-	if err := s.FinishPass(a.ID, []NewProposal{{Kind: "bug", Title: "t", Description: "d"}}, 0, false, auditAt); err == nil {
+	if err := s.FinishPass(a.ID, found("t"), auditAt); err == nil {
 		t.Fatal("passe non prise acceptée")
 	}
 }
@@ -188,7 +219,7 @@ func TestRetryAndAbandonOnlyWhenFailed(t *testing.T) {
 	refused()
 	claim(t, s, a.ID)
 	refused()
-	s.FinishPass(a.ID, []NewProposal{{Kind: "bug", Title: "t", Description: "d"}}, 2, false, auditAt)
+	s.FinishPass(a.ID, found("t"), auditAt)
 	claim(t, s, a.ID)
 	s.FailPass(a.ID, "boum", true, auditAt)
 	got, _ := s.Audit(a.ID)
@@ -205,8 +236,9 @@ func TestRetryAndAbandonOnlyWhenFailed(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	got, _ = s.Audit(a.ID)
-	if got.State != AuditIdle || got.Pass != PassUsage || got.Tries != 0 || got.Error != "" || got.Created != 1 || got.Discarded != 2 || !got.EndedAt.IsZero() {
-		t.Fatalf("%+v", got)
+	cands, _ := s.Candidates(1)
+	if got.State != AuditIdle || got.Pass != PassUsage || got.Tries != 0 || got.Error != "" || len(cands) != 1 || !got.EndedAt.IsZero() {
+		t.Fatalf("%+v %+v", got, cands)
 	}
 }
 

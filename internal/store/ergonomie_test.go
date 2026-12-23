@@ -70,51 +70,48 @@ func TestErgonomieIsTheLastPass(t *testing.T) {
 			t.Fatalf("%s attendue : %+v", pass, got)
 		}
 		claim(t, s, a.ID)
-		if err := s.FinishPass(a.ID, nil, 0, false, auditAt); err != nil {
+		if err := s.FinishPass(a.ID, nil, auditAt); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if got, _ := s.Audit(a.ID); got.State != AuditDone || got.Pass != PassErgonomie {
 		t.Fatalf("%+v", got)
 	}
-	// Plafond atteint avant la dernière : l'audit se clôt sans la jouer.
-	b := newAudit(t, s)
-	for range 2 {
-		claim(t, s, b.ID)
-		s.FinishPass(b.ID, nil, 0, false, auditAt)
-	}
-	claim(t, s, b.ID)
-	s.FinishPass(b.ID, nil, 0, true, auditAt)
-	if got, _ := s.Audit(b.ID); got.State != AuditDone || got.Pass != PassTokens {
-		t.Fatalf("%+v", got)
-	}
 }
 
-// Attach reçoit le numéro de la proposition et range sa capture ; son erreur n'en crée aucune.
-func TestFinishPassAttachesCapture(t *testing.T) {
+// The capture of a candidate reaches place with the number of its proposal; an error from it creates nothing.
+func TestSelectionAttachesCapture(t *testing.T) {
 	s := auditStore(t)
 	a := newAudit(t, s)
+	for _, pass := range AuditPasses {
+		claim(t, s, a.ID)
+		var cands []Candidate
+		if pass == PassErgonomie {
+			cands = []Candidate{{Kind: "bug", Title: "a", Description: "d", Capture: []byte("PNG")}, {Kind: "bug", Title: "sans", Description: "d"}}
+		}
+		if err := s.FinishPass(a.ID, cands, auditAt); err != nil {
+			t.Fatal(err)
+		}
+	}
 	claim(t, s, a.ID)
-	var got []int64
-	attach := func(id int64) error { got = append(got, id); return nil }
-	bad := []NewProposal{{Kind: "bug", Title: "a", Description: "d", Attach: attach},
-		{Kind: "bug", Title: "b", Description: "d", Attach: func(int64) error { return errors.New("disque plein") }}}
-	if err := s.FinishPass(a.ID, bad, 0, false, auditAt); err == nil {
-		t.Fatal("erreur d'Attach ignorée")
+	cands, _ := s.Candidates(1)
+	ids := []int64{cands[0].ID, cands[1].ID}
+	if err := s.FinishSelection(a.ID, ids, nil, func(int64, []byte) error { return errors.New("disque plein") }, auditAt); err == nil {
+		t.Fatal("erreur de rangement ignorée")
 	}
 	tickets, _ := s.TicketsByProject(1)
 	if x, _ := s.Audit(a.ID); len(tickets) != 0 || x.State != AuditRunning || x.Created != 0 {
 		t.Fatalf("%+v %+v", tickets, x)
 	}
-	got = nil
-	if err := s.FinishPass(a.ID, []NewProposal{{Kind: "bug", Title: "a", Description: "d", Attach: attach}, {Kind: "bug", Title: "sans", Description: "d"}}, 0, false, auditAt); err != nil {
+	var got []int64
+	if err := s.FinishSelection(a.ID, ids, nil, func(id int64, _ []byte) error { got = append(got, id); return nil }, auditAt); err != nil {
 		t.Fatal(err)
 	}
 	tickets, _ = s.TicketsByProject(1)
 	if len(tickets) != 2 || fmt.Sprint(got) != fmt.Sprint([]int64{tickets[0].ID}) || tickets[0].Capture != CaptureName || tickets[1].Capture != "" {
 		t.Fatal(got, tickets)
 	}
-	// Elle reste après validation et après rejet.
+	// It stays after acceptance.
 	s.AcceptProposal(tickets[0].ID)
 	if tk, _ := s.Ticket(tickets[0].ID); tk.Capture != CaptureName {
 		t.Fatalf("%+v", tk)

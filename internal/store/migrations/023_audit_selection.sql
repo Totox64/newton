@@ -26,7 +26,7 @@ CREATE TABLE audit_candidates (
 	id INTEGER PRIMARY KEY,
 	audit_id INTEGER NOT NULL REFERENCES audits(id),
 	pass TEXT NOT NULL,
-	kind TEXT NOT NULL,
+	kind TEXT NOT NULL CHECK (kind IN ('feature','bug')),
 	title TEXT NOT NULL,
 	description TEXT NOT NULL,
 	capture BLOB -- PNG of an ergonomics candidate, NULL without one

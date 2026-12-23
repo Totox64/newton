@@ -1,9 +1,12 @@
 package web_test
 
 import (
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -99,70 +102,230 @@ func chip(name, class, state string) string {
 	return fmt.Sprintf(`<li class="%s" title="%s" aria-label="%s : %s">%s</li>`, class, state, name, state, name)
 }
 
+// found builds the candidates of a pass.
+func found(titles ...string) []store.Candidate {
+	var out []store.Candidate
+	for _, title := range titles {
+		out = append(out, store.Candidate{Kind: "bug", Title: title, Description: "d"})
+	}
+	return out
+}
+
+func many(n int) []store.Candidate {
+	return found(slices.Repeat([]string{"t"}, n)...)
+}
+
+// playPass claims the pending pass of an audit and finishes it with these candidates.
+func playPass(t *testing.T, s *store.Store, id int64, cands []store.Candidate) {
+	t.Helper()
+	s.ClaimAudit(id)
+	if err := s.FinishPass(id, cands, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// playSelection claims the selection and creates the first created candidates, discards the next discarded ones.
+func playSelection(t *testing.T, s *store.Store, id int64, created, discarded int, at time.Time) {
+	t.Helper()
+	cands, err := s.Candidates(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, c := range cands {
+		ids = append(ids, c.ID)
+	}
+	s.ClaimAudit(id)
+	if err := s.FinishSelection(id, ids[:created], ids[created:created+discarded], func(int64, []byte) error { return nil }, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// emptyReserve discards every candidate left, through a fresh audit.
+func emptyReserve(t *testing.T, s *store.Store) {
+	t.Helper()
+	a, ok, err := s.CreateAudit(1, false, time.Now())
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	for range store.AuditPasses {
+		playPass(t, s, a.ID, nil)
+	}
+	if got, _ := s.Audit(a.ID); got.State != store.AuditDone {
+		cands, _ := s.Candidates(1)
+		playSelection(t, s, a.ID, 0, len(cands), time.Now())
+	}
+}
+
 func TestAuditBlockStates(t *testing.T) {
 	h, s, _ := auditApp(t)
 	at := time.Date(2026, 12, 21, 9, 8, 0, 0, time.Local)
-	two := []store.NewProposal{{Kind: "bug", Title: "a", Description: "d"}, {Kind: "bug", Title: "b", Description: "d"}}
 	a, _, _ := s.CreateAudit(1, false, at)
 	page := func() string { return proposalPage(t, h, "/projets/1") }
 
 	wantAll(t, page(), "en attente", "Audit 1 · lancé le 21/12 à 09:08", "La passe <b>fiabilité</b>", "Elle partira seule",
-		chip("Fiabilité", "", "à venir"))
+		chip("Fiabilité", "wait", "en attente"), chip("Sélection", "sel", "à venir"))
 
 	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
 	wantAll(t, page(), "La passe <b>fiabilité</b> attend", "⏳ quota, reprise")
 	s.SetExhaustedUntil(1, 0)
 
 	s.ClaimAudit(a.ID)
-	s.FinishPass(a.ID, two, 0, false, at)
+	wantAll(t, page(), "Passe <b>fiabilité</b> en cours · aucun candidat trouvé jusque-là.")
+	s.ReleaseAudit(a.ID)
+	playPass(t, s, a.ID, found("a", "b"))
 	s.ClaimAudit(a.ID)
-	wantAll(t, page(), "en cours", "Passe <b>usage</b> en cours · 2 propositions créées sur 5 au plus.",
+	wantAll(t, page(), "en cours", "Passe <b>usage</b> en cours · 2 candidats trouvés jusque-là.",
 		chip("Fiabilité", "done", "faite"), chip("Usage", "now", "en cours"), chip("Tokens", "", "à venir"),
-		`disabled title="Un audit est déjà en cours."`)
+		chip("Sélection", "sel", "à venir"), `disabled title="Un audit est déjà en cours."`)
+	if strings.Contains(page(), "sur 5 au plus") {
+		t.Fatal("ancien texte")
+	}
 
 	s.FailPass(a.ID, "boum", true, at)
 	s.ClaimAudit(a.ID)
 	wantAll(t, page(), "Passe <b>usage</b> relancée après un échec")
 
 	s.FailPass(a.ID, "boum", false, at.Add(11*time.Minute))
-	wantAll(t, page(), "arrêté", "Audit 1 · arrêté le 21/12 à 09:19", "Passe <b>usage</b> en échec deux fois · 2 propositions gardées.",
+	wantAll(t, page(), "arrêté", "Audit 1 · arrêté le 21/12 à 09:19",
+		"Passe <b>usage</b> en échec deux fois · aucune proposition créée, 2 candidats gardés.",
 		`href="/a-traiter?audit=1"`, chip("Usage", "fail", "en échec"), chip("Tokens", "skip", "non lancée"),
-		`disabled title="Un audit est arrêté`)
+		chip("Sélection", "skip sel", "non lancée"), `disabled title="Un audit est arrêté`)
 
 	s.AbandonAudit(a.ID, at)
 	body := page()
-	wantAll(t, body, "abandonné le 21/12", "2 propositions créées, gardées.", chip("Usage", "fail", "en échec"))
+	wantAll(t, body, "abandonné le 21/12", "<p>Aucune proposition créée. 2 candidats gardés pour le prochain audit.</p>",
+		chip("Usage", "fail", "en échec"))
 	if strings.Contains(body, "disabled") {
 		t.Fatal("bouton désactivé après abandon")
 	}
 
-	finish := func(created []store.NewProposal, discarded int, capped bool) {
+	// The second audit finds 13 candidates on top of the 2 in reserve.
+	b, _, _ := s.CreateAudit(1, false, at)
+	playPass(t, s, b.ID, many(13))
+	for range 3 {
+		playPass(t, s, b.ID, nil)
+	}
+	wantAll(t, page(), "La <b>sélection</b> part au prochain passage. Elle partira seule.",
+		chip("Ergonomie", "done", "faite"), chip("Sélection", "wait sel", "en attente"))
+	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
+	wantAll(t, page(), "La <b>sélection</b> attend", "⏳ quota, reprise")
+	s.SetExhaustedUntil(1, 0)
+	s.ClaimAudit(b.ID)
+	wantAll(t, page(), "<b>Sélection</b> en cours · 13 candidats trouvés par les passes, 2 en réserve à revérifier.",
+		chip("Sélection", "now sel", "en cours"))
+	s.FailPass(b.ID, "boum", true, at)
+	s.ClaimAudit(b.ID)
+	wantAll(t, page(), "<b>Sélection</b> relancée après un échec")
+	s.FailPass(b.ID, "boum", false, at)
+	wantAll(t, page(), "<b>Sélection</b> en échec deux fois · aucune proposition créée, 13 candidats gardés.",
+		chip("Sélection", "fail sel", "en échec"))
+	s.RetryAudit(b.ID)
+	playSelection(t, s, b.ID, 5, 1, at)
+	wantAll(t, page(), "terminé le 21/12", "<p><b>5 propositions créées</b>, 9 gardées pour le prochain audit, 1 écartée.</p>",
+		chip("Sélection", "done sel", "faite"))
+	if strings.Contains(page(), "Plafond atteint") {
+		t.Fatal("mention de plafond")
+	}
+
+	// Zero is written « aucune ».
+	c, _, _ := s.CreateAudit(1, false, at)
+	for range store.AuditPasses {
+		playPass(t, s, c.ID, nil)
+	}
+	playSelection(t, s, c.ID, 0, 9, at)
+	wantAll(t, page(), "<p><b>Aucune proposition créée</b>, aucune gardée pour le prochain audit, 9 écartées.</p>")
+
+	d, _, _ := s.CreateAudit(1, false, at)
+	playPass(t, s, d.ID, found("x"))
+	for range 3 {
+		playPass(t, s, d.ID, nil)
+	}
+	playSelection(t, s, d.ID, 1, 0, at)
+	wantAll(t, page(), "<p><b>1 proposition créée</b>, aucune gardée pour le prochain audit, aucune écartée.</p>")
+
+	// Nothing found and an empty reserve: no selection.
+	emptyReserve(t, s)
+	wantAll(t, page(), "<b>Rien à proposer.</b> Aucun ticket créé.", chip("Tokens", "done", "faite"),
+		chip("Sélection", "skip sel", "non lancée"))
+}
+
+// rawDB opens the database behind the store, to write rows that only an earlier version could leave.
+func rawDB(t *testing.T, data string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(data, "newton.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+// An audit closed before the selection step is displayed as before.
+func TestAuditBlockBeforeSelection(t *testing.T) {
+	h, _, _, data := auditAppData(t)
+	db := rawDB(t, data)
+	page := func() string { return proposalPage(t, h, "/projets/1") }
+	insert := func(state, pass string, created, discarded int) {
 		t.Helper()
-		b, ok, err := s.CreateAudit(1, false, at)
-		if err != nil || !ok {
-			t.Fatal(ok, err)
+		if _, err := db.Exec(`INSERT INTO audits (project_id, state, pass, created, discarded, started_at, ended_at, with_selection)
+			VALUES (1, ?, ?, ?, ?, 1, 1, 0)`, state, pass, created, discarded); err != nil {
+			t.Fatal(err)
 		}
-		for {
-			s.ClaimAudit(b.ID)
-			if err := s.FinishPass(b.ID, created, discarded, capped, at); err != nil {
-				t.Fatal(err)
-			}
-			created, discarded = nil, 0
-			if got, _ := s.Audit(b.ID); got.State == store.AuditDone {
-				return
+	}
+	insert("done", "usage", 5, 2)
+	body := page()
+	wantAll(t, body, "<p><b>5 propositions créées</b>, 2 écartées. Plafond atteint : les passes suivantes n'ont pas été lancées.</p>",
+		chip("Usage", "done", "faite"), chip("Tokens", "skip", "non lancée"))
+	if strings.Contains(body, "Sélection") || strings.Contains(body, "gardée") {
+		t.Fatal(body)
+	}
+	insert("done", "ergonomie", 0, 2)
+	wantAll(t, page(), "<p><b>Aucune proposition créée</b>, 2 écartées.</p>")
+	insert("done", "ergonomie", 2, 0)
+	wantAll(t, page(), "<p><b>2 propositions créées</b>, 0 écartée.</p>")
+	insert("done", "ergonomie", 0, 0)
+	wantAll(t, page(), "<b>Rien à proposer.</b> Aucun ticket créé.")
+	insert("abandoned", "usage", 2, 0)
+	wantAll(t, page(), "<p>2 propositions créées, gardées.</p>")
+}
+
+// An audit still open when Newton is updated may already have created proposals: the texts say so.
+func TestAuditOpenDuringUpdate(t *testing.T) {
+	h, s, _, data := auditAppData(t)
+	a, _, _ := s.CreateAudit(1, false, time.Now())
+	playPass(t, s, a.ID, found("a"))
+	if _, err := rawDB(t, data).Exec(`UPDATE audits SET created = 2`); err != nil {
+		t.Fatal(err)
+	}
+	s.ClaimAudit(a.ID)
+	s.FailPass(a.ID, "x", false, time.Now())
+	wantAll(t, proposalPage(t, h, "/projets/1"), "Passe <b>usage</b> en échec deux fois · 2 propositions déjà créées, 1 candidat gardé.")
+	wantAll(t, proposalPage(t, h, "/a-traiter"), "« Relancer » reprend à la passe usage et garde le candidat déjà trouvé.",
+		"« Abandonner » clôt l'audit sans créer d'autre proposition : ce candidat va dans la réserve.",
+		"Les propositions déjà créées (2) restent.")
+	s.AbandonAudit(a.ID, time.Now())
+	wantAll(t, proposalPage(t, h, "/projets/1"), "<p>2 propositions déjà créées. 1 candidat gardé pour le prochain audit.</p>")
+}
+
+// The reserve is only a number: no screen shows a candidate.
+func TestReserveStaysInvisible(t *testing.T) {
+	h, s, _ := auditApp(t)
+	a, _, _ := s.CreateAudit(1, false, time.Now())
+	playPass(t, s, a.ID, []store.Candidate{{Kind: "bug", Title: "TITRE-CACHÉ", Description: "DESCRIPTION-CACHÉE"}})
+	s.ClaimAudit(a.ID)
+	s.FailPass(a.ID, "x", false, time.Now())
+	hidden := func() {
+		t.Helper()
+		for _, path := range []string{"/projets/1", "/a-traiter"} {
+			if body := do(h, "GET", path, nil).Body.String(); strings.Contains(body, "CACHÉ") {
+				t.Fatal("candidat visible sur", path)
 			}
 		}
 	}
-	finish(nil, 0, false)
-	wantAll(t, page(), "terminé le 21/12", "<b>Rien à proposer.</b> Aucun ticket créé.", chip("Tokens", "done", "faite"))
-	finish(nil, 2, false)
-	wantAll(t, page(), "<b>Aucune proposition créée</b>, 2 écartées.")
-	finish(two, 1, false)
-	wantAll(t, page(), "<b>2 propositions créées</b>, 1 écartée.")
-	five := append(append([]store.NewProposal{}, two...), two[0], two[0], two[0])
-	finish(five, 2, true)
-	wantAll(t, page(), "<b>5 propositions créées</b>, 2 écartées.", "Plafond atteint : les passes suivantes n'ont pas été lancées.",
-		chip("Usage", "skip", "non lancée"))
+	hidden()
+	s.AbandonAudit(a.ID, time.Now())
+	hidden()
 }
 
 func TestAuditRunsTableApartFromScout(t *testing.T) {
@@ -186,6 +349,9 @@ func TestAuditRunsTableApartFromScout(t *testing.T) {
 		t.Fatal(body)
 	}
 	wantAll(t, auditPart, "<td>Auditeur</td>", "Audit 1 · passe usage")
+	choice, _ := s.StartProjectRun(1, 1, "auditeur", "opus")
+	s.AddAuditRun(a.ID, choice.ID, store.PassSelection)
+	wantAll(t, proposalPage(t, h, "/projets/1"), "Audit 1 · sélection")
 	if strings.Contains(auditPart, "reprise de la session") {
 		t.Fatal("note de reprise fausse pour l'Auditeur")
 	}
@@ -202,8 +368,7 @@ func TestAuditInInbox(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatal(ok, err)
 		}
-		s.ClaimAudit(a.ID)
-		s.FinishPass(a.ID, nil, 0, false, time.Now())
+		playPass(t, s, a.ID, found("x", "y"))
 		s.ClaimAudit(a.ID)
 		s.FailPass(a.ID, "durée maximale dépassée", false, time.Now())
 		return a
@@ -218,8 +383,13 @@ func TestAuditInInbox(t *testing.T) {
 
 	body = proposalPage(t, h, fmt.Sprintf("/a-traiter?audit=%d", a.ID))
 	wantAll(t, body, "Passe usage : durée maximale dépassée", `action="/projets/1/audit/relancer"`, `action="/projets/1/audit/abandonner"`,
-		">Relancer</button>", ">Abandonner</button>", chip("Usage", "fail", "en échec"), "5 propositions encore permises",
+		">Relancer</button>", ">Abandonner</button>", chip("Usage", "fail", "en échec"), chip("Sélection", "skip sel", "non lancée"),
+		"« Relancer » reprend à la passe usage et garde les 2 candidats déjà trouvés.",
+		"« Abandonner » clôt l'audit sans créer de proposition : ces 2 candidats vont dans la réserve.",
 		`data-path="/a-traiter?audit=1"`)
+	if strings.Contains(body, "encore permises") || strings.Contains(body, "déjà créées") {
+		t.Fatal(body)
+	}
 	if strings.Contains(body, "/tickets/0") {
 		t.Fatal("lien vers un ticket inexistant")
 	}
@@ -255,6 +425,21 @@ func TestAuditInInbox(t *testing.T) {
 	if strings.Join(got, ",") != "relancer_audit acceptee,relancer_audit refusee,abandonner_audit acceptee" {
 		t.Fatal(got)
 	}
+}
+
+func TestSelectionFailedInInbox(t *testing.T) {
+	h, s, _ := auditApp(t)
+	a, _, _ := s.CreateAudit(1, false, time.Now())
+	playPass(t, s, a.ID, many(13))
+	for range 3 {
+		playPass(t, s, a.ID, nil)
+	}
+	s.ClaimAudit(a.ID)
+	s.FailPass(a.ID, "réponse illisible", false, time.Now())
+	wantAll(t, proposalPage(t, h, "/a-traiter"), "<h1>Audit 1 : sélection en échec</h1>", "Sélection : réponse illisible",
+		"« Relancer » reprend à la sélection, sans rejouer les passes.",
+		"« Abandonner » clôt l'audit sans créer de proposition : les 13 candidats trouvés vont dans la réserve.",
+		chip("Sélection", "fail sel", "en échec"))
 }
 
 func TestAuditAloneRedirectsHome(t *testing.T) {

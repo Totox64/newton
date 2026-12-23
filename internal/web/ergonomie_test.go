@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +36,8 @@ func auditAppData(t *testing.T) (http.Handler, *store.Store, *memSink, string) {
 	return h, s, nil, data
 }
 
-// captured crée, par une passe ergonomie, une proposition avec sa capture et une sans, sur le projet Newton (1).
+// captured creates, through an ergonomics pass and the selection, a proposal with its capture and one without, on
+// the Newton project (1).
 func captured(t *testing.T, s *store.Store, data string) (with, without store.Ticket) {
 	t.Helper()
 	a, ok, err := s.CreateAudit(1, false, nowForTest)
@@ -45,22 +45,27 @@ func captured(t *testing.T, s *store.Store, data string) (with, without store.Ti
 		t.Fatal(ok, err)
 	}
 	for _, pass := range store.AuditPasses {
-		s.ClaimAudit(a.ID)
-		var props []store.NewProposal
+		var cands []store.Candidate
 		if pass == store.PassErgonomie {
-			attach := func(id int64) error {
-				dir := filepath.Join(data, "pieces", itoa(id), store.CaptureSub)
-				if err := os.MkdirAll(dir, 0o755); err != nil {
-					return err
-				}
-				return os.WriteFile(filepath.Join(dir, store.CaptureName), []byte("\x89PNG\r\n\x1a\nimage"), 0o644)
-			}
-			props = []store.NewProposal{{Kind: "feature", Title: "Avec capture", Description: "DESCRIPTION-VUE", Attach: attach},
+			cands = []store.Candidate{{Kind: "feature", Title: "Avec capture", Description: "DESCRIPTION-VUE", Capture: []byte("\x89PNG\r\n\x1a\nimage")},
 				{Kind: "bug", Title: "Sans capture", Description: "d"}}
 		}
-		if err := s.FinishPass(a.ID, props, 0, false, nowForTest); err != nil {
-			t.Fatal(err)
+		playPass(t, s, a.ID, cands)
+	}
+	cands, err := s.Candidates(1)
+	if err != nil || len(cands) != 2 {
+		t.Fatal(cands, err)
+	}
+	s.ClaimAudit(a.ID)
+	place := func(id int64, png []byte) error {
+		dir := filepath.Join(data, "pieces", itoa(id), store.CaptureSub)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
 		}
+		return os.WriteFile(filepath.Join(dir, store.CaptureName), png, 0o644)
+	}
+	if err := s.FinishSelection(a.ID, []int64{cands[0].ID, cands[1].ID}, nil, place, nowForTest); err != nil {
+		t.Fatal(err)
 	}
 	tickets, _ := s.TicketsByProject(1)
 	return tickets[len(tickets)-2], tickets[len(tickets)-1]
@@ -130,24 +135,22 @@ func TestFourthPassChip(t *testing.T) {
 	chips := func(states ...string) {
 		t.Helper()
 		body := proposalPage(t, h, "/projets/1")
-		for i, name := range []string{"Fiabilité", "Usage", "Tokens", "Ergonomie"} {
+		for i, name := range []string{"Fiabilité", "Usage", "Tokens", "Ergonomie", "Sélection"} {
 			wantAll(t, body, `aria-label="`+name+` : `+states[i]+`"`)
 		}
 	}
-	chips("à venir", "à venir", "à venir", "à venir")
+	chips("en attente", "à venir", "à venir", "à venir", "à venir")
 	for range 3 {
-		s.ClaimAudit(a.ID)
-		s.FinishPass(a.ID, nil, 0, false, nowForTest)
+		playPass(t, s, a.ID, nil)
 	}
 	s.ClaimAudit(a.ID)
-	chips("faite", "faite", "faite", "en cours")
+	chips("faite", "faite", "faite", "en cours", "à venir")
 	s.FailPass(a.ID, "x", false, nowForTest)
-	chips("faite", "faite", "faite", "en échec")
+	chips("faite", "faite", "faite", "en échec", "non lancée")
 	s.AbandonAudit(a.ID, nowForTest)
 	do(h, "POST", "/projets/1/audit", nil)
 	b, _, _ := s.OpenAudit()
-	s.ClaimAudit(b.ID)
-	s.FinishPass(b.ID, slices.Repeat([]store.NewProposal{{Kind: "bug", Title: "t", Description: "d"}}, 5), 0, true, nowForTest)
-	chips("faite", "non lancée", "non lancée", "non lancée")
-	wantAll(t, proposalPage(t, h, "/projets/1"), "Plafond atteint")
+	// Five candidates on the first pass no longer stop the audit.
+	playPass(t, s, b.ID, many(5))
+	chips("faite", "en attente", "à venir", "à venir", "à venir")
 }

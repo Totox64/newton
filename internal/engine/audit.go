@@ -56,7 +56,7 @@ func (e *Engine) RetryAudit(projectID int64) error {
 	return e.onFailedAudit(projectID, e.d.Store.RetryAudit)
 }
 
-// AbandonAudit clôt l'audit arrêté du projet ; les propositions déjà créées restent.
+// AbandonAudit closes the stopped audit of the project; its candidates stay in reserve.
 func (e *Engine) AbandonAudit(projectID int64) error {
 	return e.onFailedAudit(projectID, func(id int64) (bool, error) { return e.d.Store.AbandonAudit(id, e.d.Now()) })
 }
@@ -199,9 +199,20 @@ func (e *Engine) auditPrompt(p store.Project, a store.Audit) (string, error) {
 	for _, r := range rejections {
 		rejected = append(rejected, r.Title+" (motif : "+r.Reason+")")
 	}
+	candidates, err := e.d.Store.Candidates(p.ID)
+	if err != nil {
+		return "", err
+	}
+	var current, reserve []string
+	for _, c := range candidates {
+		if c.Audit == a.ID {
+			current = append(current, c.Title)
+		} else {
+			reserve = append(reserve, c.Title)
+		}
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Projet : %s (branche principale : %s)\n\nPasse : %s\nPropositions encore permises : %d\n",
-		p.Name, p.DefaultBranch, store.PassName(a.Pass), MaxAuditProposals-a.Created)
+	fmt.Fprintf(&b, "Projet : %s (branche principale : %s)\n\nPasse : %s\n", p.Name, p.DefaultBranch, store.PassName(a.Pass))
 	list := func(title string, lines []string) {
 		fmt.Fprintf(&b, "\n## %s\n\n", title)
 		if len(lines) == 0 {
@@ -214,13 +225,14 @@ func (e *Engine) auditPrompt(p store.Project, a store.Audit) (string, error) {
 	list("Propositions déjà rejetées", rejected)
 	list("Propositions en attente", proposed)
 	list("Tickets ouverts", open)
+	list("Candidats déjà trouvés dans cet audit", current)
+	list("Candidats en réserve", reserve)
 	return b.String(), nil
 }
 
-// parseAudit lit le résultat d'une passe. L'Auditeur ne pose pas de question, et une proposition mal formée
-// fait échouer toute la passe. attach, s'il est là (passe ergonomie), lit la capture que chaque proposition doit
-// porter et rend de quoi la ranger.
-func parseAudit(raw json.RawMessage, attach func(name string) (func(ticketID int64) error, error)) ([]store.NewProposal, error) {
+// parseAudit lit le résultat d'une passe. L'Auditeur ne pose pas de question, et un candidat mal formé
+// fait échouer toute la passe. read, s'il est là (passe ergonomie), lit la capture que chaque candidat doit porter.
+func parseAudit(raw json.RawMessage, read func(name string) ([]byte, error)) ([]store.Candidate, error) {
 	var o struct {
 		Status    string `json:"status"`
 		Proposals []struct {
@@ -239,9 +251,9 @@ func parseAudit(raw json.RawMessage, attach func(name string) (func(ticketID int
 	if o.Proposals == nil {
 		return nil, errors.New("liste des propositions absente")
 	}
-	var out []store.NewProposal
+	var out []store.Candidate
 	for _, p := range o.Proposals {
-		n := store.NewProposal{Kind: p.Type, Title: strings.TrimSpace(p.Title), Description: strings.TrimSpace(p.Description)}
+		n := store.Candidate{Kind: p.Type, Title: strings.TrimSpace(p.Title), Description: strings.TrimSpace(p.Description)}
 		switch {
 		case n.Kind != "feature" && n.Kind != "bug":
 			return nil, fmt.Errorf("type de proposition invalide : %q", n.Kind)
@@ -250,46 +262,15 @@ func parseAudit(raw json.RawMessage, attach func(name string) (func(ticketID int
 		case n.Description == "" || utf8.RuneCountInString(n.Description) > store.MaxDescription:
 			return nil, errors.New("description de proposition vide ou trop longue")
 		}
-		if attach != nil {
+		if read != nil {
 			var err error
-			if n.Attach, err = attach(p.Capture); err != nil {
+			if n.Capture, err = read(p.Capture); err != nil {
 				return nil, fmt.Errorf("capture de la proposition « %s » : %w", n.Title, err)
 			}
 		}
 		out = append(out, n)
 	}
 	return out, nil
-}
-
-// keepProposals écarte les titres déjà rejetés (casse et espaces de début et de fin ignorés), puis garde les
-// premières propositions dans la limite de free.
-func keepProposals(all []store.NewProposal, rejections []store.Rejection, free int) (kept []store.NewProposal, discarded int) {
-next:
-	for _, p := range all {
-		for _, r := range rejections {
-			if strings.EqualFold(strings.TrimSpace(r.Title), p.Title) {
-				discarded++
-				continue next
-			}
-		}
-		if len(kept) >= free {
-			discarded++
-			continue
-		}
-		kept = append(kept, p)
-	}
-	return kept, discarded
-}
-
-// applyAudit crée les propositions gardées d'une passe réussie et fait avancer l'audit.
-func (e *Engine) applyAudit(a store.Audit, all []store.NewProposal) error {
-	// Relus maintenant : une proposition a pu être rejetée pendant la passe.
-	rejections, err := e.d.Store.Rejections(a.ProjectID)
-	if err != nil {
-		return err
-	}
-	kept, discarded := keepProposals(all, rejections, MaxAuditProposals-a.Created)
-	return e.d.Store.FinishPass(a.ID, kept, discarded, a.Created+len(kept) >= MaxAuditProposals, e.d.Now())
 }
 
 // auditDir est le dossier de travail de l'Auditeur, distinct de celui de l'Éclaireur.
@@ -301,33 +282,33 @@ func auditDir(dataDir, project string) string {
 func (e *Engine) auditPass(ctx context.Context, a store.Audit, p store.Project, sub store.Subscription) {
 	st := e.d.Store
 	var res projectResult
-	var found []store.NewProposal
+	var found []store.Candidate
 	prompt, err := e.auditPrompt(p, a)
 	if err != nil {
 		res = projectResult{status: projectFailed, msg: err.Error()}
 	} else {
-		var attach func(string) (func(int64) error, error) // passe ergonomie seulement
+		var read func(string) ([]byte, error) // passe ergonomie seulement
 		ps := projectSpec{
 			agent: "auditeur", dir: auditDir(e.d.DataDir, p.Name), prompt: prompt, schema: agents.AuditSchema,
 			env:     []string{"NEWTON_PASSE=" + a.Pass},
 			started: func(run store.Run) error { return st.AddAuditRun(a.ID, run.ID, a.Pass) },
 			check: func(raw json.RawMessage) (err error) {
-				found, err = parseAudit(raw, attach)
+				found, err = parseAudit(raw, read)
 				return err
 			},
 		}
 		if a.Pass == store.PassErgonomie {
 			ps.schema, ps.prepare = agents.AuditErgonomieSchema, e.prepareErgonomie
-			attach = e.readCapture
+			read = e.readCapture
 		}
 		res = e.projectRun(ctx, p, sub, ps)
 	}
 	if res.status == projectDone {
-		err := e.applyAudit(a, found)
+		err := e.d.Store.FinishPass(a.ID, found, e.d.Now())
 		if err == nil {
 			return
 		}
-		e.logErr("enregistrement des propositions", err)
+		e.logErr("enregistrement des candidats", err)
 		res = projectResult{status: projectFailed, msg: err.Error(), runID: res.runID}
 	}
 	if res.status == projectFailed {
