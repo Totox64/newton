@@ -10,7 +10,8 @@ import (
 )
 
 // Les données d'usage viennent de deux sources, toutes deux faites par un navigateur :
-//   - les actions (formulaires POST), relevées ici par track, côté serveur, qui connaît le résultat ;
+//   - actions (POST forms and the fetch calls of newton.js, see fromInterface), recorded here by track, on the server
+//     side, which knows the result;
 //   - les ouvertures d'écran, de pièce et de PR, signalées par la page elle-même (balise POST /usage, voir beacon).
 //
 // Un appel sans navigateur (curl, script, agent) n'envoie pas « Sec-Fetch-Mode: navigate » et n'exécute aucun
@@ -64,6 +65,13 @@ func pauseAction(r *http.Request) string {
 
 var createdRe = regexp.MustCompile(`^/(tickets|projets)/([0-9]+)(?:$|[/?#])`)
 
+// fromInterface tells whether a browser sent the action: a form submission (navigation), or a fetch of newton.js
+// (same origin and declared by X-Newton-Direct).
+func fromInterface(r *http.Request) bool {
+	return r.Header.Get("Sec-Fetch-Mode") == "navigate" ||
+		(r.Header.Get("Sec-Fetch-Site") == "same-origin" && r.Header.Get("X-Newton-Direct") == "1")
+}
+
 // track enrobe une route POST : après le handler, une ligne est envoyée à l'enregistreur si la requête vient d'un
 // navigateur. Résultat : 2xx ou 3xx → acceptée, 404 → rien, autre code → refusée. Le handler s'exécute comme
 // sans collecte, même si l'enregistrement échoue.
@@ -74,7 +82,7 @@ func (s *server) track(name func(*http.Request) string, screen string, h http.Ha
 	return func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w}
 		h(rec, r)
-		if r.Header.Get("Sec-Fetch-Mode") != "navigate" || rec.status == http.StatusNotFound {
+		if !fromInterface(r) || rec.status == http.StatusNotFound {
 			return
 		}
 		u := store.Usage{Action: name(r), Screen: screen, Result: store.UsageAcceptee}
