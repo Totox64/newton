@@ -370,6 +370,8 @@ dialog form{max-width:none;margin:.75rem 0 0}
 .files .n{flex:1}
 .files .sz{color:var(--muted);font-size:.85rem;white-space:nowrap}
 dialog .actions{display:flex;gap:.6rem;align-items:center}
+label.check{display:flex;align-items:center;gap:.5rem;color:var(--fg);justify-self:start;cursor:pointer}
+label.check input{width:auto;margin:0;accent-color:var(--accent)}
 .pj{margin:.5rem 0}
 .pj a{margin-right:1rem}
 

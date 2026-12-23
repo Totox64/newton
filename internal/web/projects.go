@@ -306,7 +306,13 @@ type boardColumn struct {
 	Count int // nombre de tickets de l'étape, cartes masquées comprises
 }
 
-type ticketForm struct{ Kind, Title, Description, Error string }
+type ticketForm struct {
+	Kind, Title, Description, Error string
+	// Autonomous is the state of the « Autonome » box; AutonomousDefault is the project's mode when the page was
+	// loaded, "0" or "1", sent back in a hidden field. Empty, the board takes the project's current mode for both.
+	Autonomous        bool
+	AutonomousDefault string
+}
 
 type boardData struct {
 	chrome
@@ -386,6 +392,12 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		return
 	}
 	frame.Keep = frame.Keep || form.Error != "" // la modale refusée garde sa saisie
+	if form.AutonomousDefault == "" {
+		form.Autonomous, form.AutonomousDefault = p.Autonomous, "0"
+		if p.Autonomous {
+			form.AutonomousDefault = "1"
+		}
+	}
 	tickets, err := s.d.Store.TicketsByProject(p.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -590,6 +602,22 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	form := ticketForm{Kind: r.FormValue("kind"), Title: strings.TrimSpace(r.FormValue("title")),
 		Description: strings.TrimSpace(r.FormValue("description"))}
+	// The ticket gets its own mode only when the box was changed from what the project showed.
+	box, shown := r.FormValue("autonome"), r.FormValue("autonome_defaut")
+	knownShown := shown == "0" || shown == "1"
+	validMode := (box == "" || box == "1") && (shown == "" || knownShown)
+	var autonomous *bool
+	if knownShown {
+		// An invalid box is not shown back: it takes the project's mode again.
+		form.AutonomousDefault, form.Autonomous = shown, shown == "1"
+		if validMode {
+			on := box == "1"
+			form.Autonomous = on
+			if on != (shown == "1") {
+				autonomous = &on
+			}
+		}
+	}
 	var files []*multipart.FileHeader
 	if r.MultipartForm != nil {
 		for _, fh := range r.MultipartForm.File["pieces"] {
@@ -619,6 +647,9 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case form.Kind != "feature" && form.Kind != "bug":
 		refuse("Type de ticket invalide.")
+		return
+	case !validMode:
+		refuse("Mode autonome invalide.")
 		return
 	case form.Title == "":
 		refuse("Le titre du ticket est obligatoire.")
@@ -655,7 +686,7 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	t, err := s.d.Store.CreateTicket(p.ID, form.Kind, form.Title, form.Description)
+	t, err := s.d.Store.CreateTicketWithMode(p.ID, form.Kind, form.Title, form.Description, autonomous)
 	if err != nil {
 		if stage != "" {
 			os.RemoveAll(stage)
