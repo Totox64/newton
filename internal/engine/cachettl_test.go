@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -56,5 +57,42 @@ func TestAgentsGetCacheTTL(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// wantShortCache checks that each call of the Analyste carries the 5 minute duration exactly once.
+func (b *bench) wantShortCache(t *testing.T, calls int) []runner.Spec {
+	t.Helper()
+	c := b.f.callsOf("analyste")
+	if len(c) != calls {
+		t.Fatalf("%d calls, want %d", len(c), calls)
+	}
+	for i, spec := range c {
+		if got := cacheTTLs(spec.Env); !slices.Equal(got, []string{"5m"}) {
+			t.Errorf("call %d: %q", i, got)
+		}
+	}
+	return c
+}
+
+func TestCacheTTLOnResumeAfterQuestion(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.f.set("analyste", runner.Result{SessionID: "s", Structured: json.RawMessage(`{"status":"question","question":"?"}`)}, out(""))
+	tk := b.ticket(t, "feature", "A")
+	b.drain()
+	b.reply(t, tk.ID)
+	if c := b.wantShortCache(t, 2); c[1].Resume == "" {
+		t.Fatalf("no resume: %+v", c[1])
+	}
+}
+
+func TestCacheTTLOnFreshSessionAfterRefusedResume(t *testing.T) {
+	b, _, _ := cutOnA(t)
+	b.transcriptOf(t, 1, "s-quota")
+	b.f.set("analyste", runner.Result{IsError: true, Text: "No conversation found with session ID: s-quota"}, out(""))
+	b.drain()
+	if c := b.wantShortCache(t, 3); c[1].Resume == "" || c[2].Resume != "" {
+		t.Fatalf("%q then %q", c[1].Resume, c[2].Resume)
 	}
 }
