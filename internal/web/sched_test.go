@@ -308,11 +308,11 @@ func TestQueueReasonsAndProtectedBadge(t *testing.T) {
 func TestSheetOfCommandHeldByProtectedOne(t *testing.T) {
 	h, _, fe, running, _ := schedScene(t)
 	fe.setSched(engine.SchedState{Capacity: 10, Used: 7, Free: 3, Queue: []engine.SchedCmd{
-		{TicketID: 98, ProjectID: 2, Command: "docker compose up", Weight: 5, Since: time.Now().Add(-6 * time.Minute), Protected: true},
+		{TicketID: 98, ProjectID: 2, Command: "docker compose up", Weight: 5, Since: time.Now().Add(-11 * time.Minute), Protected: true},
 		{TicketID: running.ID, ProjectID: running.ProjectID, Command: "npm run lint", Weight: 2, Since: time.Now().Add(-65 * time.Second)},
 	}})
 	sheet := sheetOf(h, running)
-	const want = "L'agent a lancé « npm run lint » (poids 2). Retenue par une commande qui attend depuis plus de 5 min. 2e de la file, depuis 1 min 05 s."
+	const want = "L'agent a lancé « npm run lint » (poids 2). Retenue par une commande qui attend depuis plus de 10 min. 2e de la file, depuis 1 min 05 s."
 	if !strings.Contains(sheet, want) {
 		t.Errorf("fiche : %s", sheet)
 	}
