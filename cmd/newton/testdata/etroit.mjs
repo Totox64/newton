@@ -79,7 +79,7 @@ try {
         await fits(page, nom + ", menu ouvert");
         await inside(page, nom + ", panneau du menu dans la fenêtre", ".menu-body", 1);
       }
-      if (await page.js("!!document.querySelector('.fam')")) await inside(page, nom + ", trois familles visibles", ".fam a", 3);
+      if (await page.js("!!document.querySelector('.fam')")) await inside(page, nom + ", quatre familles visibles", ".fam a", 4);
       if (colonnes) {
         // Toutes les colonnes restent, et la dernière s'atteint en faisant défiler le tableau dans son cadre.
         const t = await page.js(`(() => {

@@ -116,15 +116,15 @@ four passes, each a separate run, in this order: **fiabilité**, **usage**, **to
 **selection**. A pass has no limit on what it finds: each subject is a *candidate*, and nothing appears in « Propositions »
 before the selection ends.
 
-- **Ergonomie.** L'Auditeur parcourt l'interface dans un navigateur sans affichage et joint une capture d'écran à chaque
-  proposition ; elle s'affiche sous « À traiter » et sur la fiche, et les agents du ticket la lisent. Il ne parcourt pas
-  l'instance en service mais une **copie isolée**, que Newton fabrique au début de la passe et sert lui-même sur un port
-  de l'exécution : aucun agent, aucune intégration, ni `gh` ni `git push`, et un bandeau qui le dit. La copie montre les
-  projets, tickets, mesures et propositions réels, **titres et descriptions compris** (les captures peuvent en contenir,
-  elles restent sur ta machine) ; elle ne contient ni token, ni dossier du CLI, ni fiche de lancement, ni réponse à une
-  question. Elle est supprimée à la fin de la passe (`<données>/audit/`), ou au démarrage suivant après un arrêt brutal.
-  Le navigateur est le Chrome installé, piloté par `newton navigateur` (`newton navigateur --aide`), sans Node ni
-  téléchargement. Sans Chrome, la passe échoue en le disant.
+- **Ergonomie.** The Auditor browses the interface in a headless browser and attaches a screenshot to each proposal; it
+  is shown under « À traiter » and on the ticket sheet, and the agents of the ticket read it. It does not browse the
+  running instance but an **isolated copy**, which Newton builds when the pass starts and serves itself on a port of the
+  run: no agent, no integration, neither `gh` nor `git push`, and a banner saying so. The copy shows the real projects,
+  tickets, measures and proposals, **titles and descriptions included** (the screenshots may contain them, they stay on
+  your machine); it holds no token (tokens are also masked in the texts of the measured commands), no CLI folder, no
+  launch sheet and no answer to a question. It is removed at the end of the pass (`<données>/audit/`), or at the next
+  start after a crash. The browser is the installed Chrome, driven by `newton navigateur` (`newton navigateur --aide`),
+  without Node or any download. Without Chrome, the pass fails and says so.
 
 - **Selection.** After the fourth pass, the Auditeur chooses among the candidates of this audit and those in reserve: at most
   5 proposals are created per audit, the most interesting first. A proposal keeps the audit and the pass that found it, and
@@ -248,10 +248,10 @@ trouvé, et Newton fonctionne en attendant. Pour y remédier, avec cgroup v2 : m
 
 ### Mesure des commandes des agents
 
-Chaque commande Bash d'un agent est mesurée : durée, pic de RAM, temps CPU et arrêts forcés par le plafond. Les mesures
-sont enregistrées avec la commande d'origine, l'exécution, le ticket et le projet. Elles servent au poids des commandes,
-et leur synthèse se lit dans l'onglet « Mesures » de l'interface et par `newton mesures` (voir « Lecture des mesures par
-les agents »).
+Each Bash command of an agent is measured: duration, peak RAM, CPU time and stops forced by the cap. The measures are
+saved with the original command, the run, the ticket and the project. They give the commands their weight, and they are
+summed up in the « Mesures » tab of the interface and by `newton mesures` (see « Lecture des mesures par les agents »).
+Its « Apprentissage des poids » tab shows whether the weights are right (see « Poids des commandes et rejeu »).
 
 **Mécanisme.** Les réglages passés aux agents déclarent un hook `PreToolUse` sur l'outil Bash, délai de 900 s
 (`engine.HookTimeout`). Le hook (`newton hook <socket>`) demande un jeton à Newton par un socket Unix de l'instance
@@ -301,6 +301,21 @@ même projet (même programme et même sous-commande, par exemple `go test`), si
 des poids, commandes sous-estimées et surestimées, répartition des poids 3 enregistrés. Il lit la base de l'instance
 (`--data dossier` pour une autre) sans la modifier, travaille sur une copie temporaire sans secrets et ne donne aucun
 texte de commande. Il peut tourner pendant que Newton sert.
+
+**« Mesures » › « Apprentissage des poids »** (`/mesures/poids`) tells whether the learning works, over a period:
+« Aujourd'hui », « 7 jours » (default), « 30 jours », « 90 jours » or « Tout ». A command counts by its start date.
+
+- A **weighed command** was recorded with a counted weight of 1 to 5. Its **real weight** is the band (1 to 5) of its
+  measured load, computed with the machine share set **today**: changing the share changes the figures of the past.
+- It is **evaluable** (« évaluable ») if its load is known. It is then **right** (« juste ») if the counted weight equals
+  the real one, **under-estimated** (« sous-estimée ») if it is lower, **over-estimated** (« surestimée ») if it is higher.
+  Commands that are not evaluable are counted apart; without any evaluable command a percentage is « inconnu », not 0 %.
+
+The tab shows the percentage of right commands; the right, under- and over-estimated ones (with the under-estimated of
+real weight 4 or 5); the same figures by origin of the weight (learned, estimated, start, unknown for old measures) and
+by project; how the percentage evolves, by day (7 and 30 days) or by week from Monday (90 days and all history); and the
+most often misweighed actions, 50 per page. That last list is the only place of « Mesures » showing command texts
+(normalized command), with subscription tokens masked. The tab only reads: no weight, measure or queue is changed.
 
 ### Lecture des mesures par les agents
 
