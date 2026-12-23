@@ -62,10 +62,10 @@
 {{if eq .Empty "period"}}
 <div class="empty" style="padding:2.5rem 1rem"><p>Aucune utilisation sur cette période ({{.PeriodLabel}}). Choisis une autre période ci-dessus.</p></div>
 {{else}}
-<p class="note">{{.PeriodNote}} Les données d'usage ne sont gardées que 90 jours. Clics : moyenne pour arriver à l'action, les mesures inconnues sont écartées.</p>
+<p class="note">{{.PeriodNote}} Les données d'usage ne sont gardées que 90 jours. Chaque action a deux moyennes de clics. « Parcours » compte tout depuis l'action précédente, consultation d'autres écrans comprise. « Sur l'écran » compte depuis la dernière ouverture d'écran. Les mesures inconnues sont écartées.</p>
 <div class="usage">
 <div><h2>Actions les plus utilisées</h2><ol class="rank">
-{{range .Actions}}<li><span>{{.Name}}</span><b class="n">{{.Count}}</b><span class="c">{{if .Unknown}}<span class="unk">inconnu</span>{{else}}{{.Detail}}{{end}}</span><span class="bar2"><i style="width:{{.Width}}%"></i></span></li>
+{{range .Actions}}<li><span>{{.Name}}</span><b class="n">{{.Count}}</b><span class="clics"><span>Parcours : {{template "clics" .Journey}}</span><span>Sur l'écran : {{template "clics" .OnScreen}}</span></span><span class="bar2"><i style="width:{{.Width}}%"></i></span></li>
 {{end}}</ol></div>
 <div><h2>Écrans les plus ouverts</h2><ol class="rank">
 {{range .Screens}}<li><span>{{.Name}}</span><b class="n">{{.Count}}</b><span class="c">{{.Detail}}</span><span class="bar2"><i style="width:{{.Width}}%"></i></span></li>
@@ -74,6 +74,8 @@
 {{end}}
 {{end}}
 {{end}}
+
+{{define "clics"}}{{if .}}<b>{{.}}</b>{{else}}<span class="unk">inconnu</span>{{end}}{{end}}
 
 {{define "pager"}}<div class="pager">{{if .Prev}}<a href="{{.Prev}}">← Précédente</a>{{else}}<span class="off">← Précédente</span>{{end}}<span>Page {{.Page}} sur {{.Pages}} · 50 par page</span>{{if .Next}}<a href="{{.Next}}">Suivante →</a>{{else}}<span class="off">Suivante →</span>{{end}}</div>{{end}}
 
