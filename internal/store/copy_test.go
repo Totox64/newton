@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // noTrace échoue si l'un des repères est lisible dans les octets d'un fichier du dossier.
@@ -85,5 +86,32 @@ func TestCopyToRefusesExistingFile(t *testing.T) {
 	db.Close()
 	if err := s.CopyTo(path); err == nil {
 		t.Fatal("fichier existant écrasé")
+	}
+}
+
+func TestCopyToMasksTokensInCommands(t *testing.T) {
+	s := auditStore(t)
+	// The short token is a prefix of the long one: the longest must be masked first.
+	const short, long = "REPERE-TOKEN-a1", "REPERE-TOKEN-a1-suite"
+	s.CreateSubscription("perso", short)
+	s.CreateSubscription("pro", long)
+	tk, _ := s.CreateTicket(1, "bug", "t", "d")
+	run, _ := s.StartRun(tk.ID, 1, "analyste", "opus")
+	command := "A=" + long + " B=" + short + " go test"
+	if err := s.AddCommandMeasure(CommandMeasure{RunID: run.ID, Command: command, StartedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "newton.db")
+	if err := s.CopyTo(path); err != nil {
+		t.Fatal(err)
+	}
+	noTrace(t, dir, short)
+	got, err := openStore(t, path).MeasuresByRun(run.ID)
+	if err != nil || len(got) != 1 || got[0].Command != "A="+Masque+" B="+Masque+" go test" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if got, _ := s.MeasuresByRun(run.ID); got[0].Command != command {
+		t.Fatal("source modified:", got[0].Command)
 	}
 }
