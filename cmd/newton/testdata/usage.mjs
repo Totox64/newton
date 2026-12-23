@@ -233,6 +233,19 @@ try {
   await six.set("#ajouter-abonnement [name=token]", "TOKEN-secret-xyz");
   await six.click("#ajouter-abonnement button");
   await until("abonnement ajouté", async () => rows().some(x => x.action === "ajouter_abonnement"));
+  // Resuming from the pause box takes a single click and counts as "reprendre".
+  await six.goto("/tickets/2");
+  before = rows().length;
+  await six.click("#menu-2 > summary");
+  await six.click('#menu-2 form[action="/tickets/2/pause"] button');
+  await six.waitFor("encadré de pause", "!!document.querySelector('#pause button') && document.readyState === 'complete'");
+  r = await lines(before + 1);
+  check("mettre en pause par le menu : mettre_en_pause", show(r.at(-1)).startsWith("mettre_en_pause/fiche p1 t2") && r.at(-1).result === "acceptee", show(r.at(-1)));
+  await six.click("#pause button");
+  await six.waitFor("retour sur la fiche reprise", "location.pathname === '/tickets/2' && document.readyState === 'complete' && !document.getElementById('pause')");
+  r = await lines(before + 2);
+  check("reprendre depuis l'encadré : un clic, compté reprendre", show(r.at(-1)).startsWith("reprendre/fiche p1 t2") && r.at(-1).clicks === 1 && r.at(-1).result === "acceptee", show(r.at(-1)));
+
   const all = rows();
   const last = all.find(x => x.action === "ajouter_abonnement");
   check("ajouter un abonnement : une ligne, écran réglages", last.screen === "reglages" && last.result === "acceptee" && last.clicks >= 1, show(last));

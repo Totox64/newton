@@ -160,6 +160,7 @@ th { color: var(--muted); font-weight: 500; font-size: .82rem; white-space: nowr
 .shots figcaption { margin-top: .25rem; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
 .callout { margin: 1.25rem 0; padding: .9rem 1.1rem; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: var(--radius); }
 .callout.stop { border-left-color: var(--error); }
+.callout.paused { background: var(--warn-bg); border-color: var(--warn); }
 .callout h2 { margin-top: 0; }
 .callout form:last-child, .callout details:last-child { margin-bottom: 0; }
 .qa { margin: .75rem 0; padding: .75rem 1rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
