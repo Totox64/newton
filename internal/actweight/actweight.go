@@ -173,6 +173,21 @@ func dropUnweighed(segs []string) []string {
 	return kept
 }
 
+// outsideHeredocs returns the weighed segments of a command with the words of its here-document bodies hidden.
+func outsideHeredocs(cmd, workdir string) []string {
+	cmd = replaceDir(cmd, workdir)
+	masked := maskHeredocs(cmd)
+	strict := hasStop(segments(cmd, true))
+	raw, hidden := segments(cmd, strict), segments(masked, strict)
+	var kept []string
+	for i, s := range raw {
+		if !isUnweighed(s) && i < len(hidden) {
+			kept = append(kept, hidden[i])
+		}
+	}
+	return kept
+}
+
 // withoutHeredocs returns the weighed segments of a command read without the text of its here-documents. Newlines then
 // separate commands too: a command placed after a here-document is never hidden by the one carrying it.
 func withoutHeredocs(cmd, workdir string) []string {
@@ -184,8 +199,8 @@ func withoutHeredocs(cmd, workdir string) []string {
 }
 
 // containsAll reports whether every revealed command appears in the written segments at least as many times as in the
-// revealed ones: "make" is not held by "make lint" alone when both were revealed. The here-documents of a written
-// segment may still hold their text (quoted "$(cat <<EOF)") or not.
+// revealed ones: "make" is not held by "make lint" alone when both were revealed. A written segment may still hold
+// its here-documents (quoted "$(cat <<EOF)").
 func containsAll(written, revealed []string) bool {
 	pad := func(s string) string { return " " + strings.Join(strings.Fields(s), " ") + " " }
 	// count includes overlapping occurrences: two neighbours share their space.
@@ -212,9 +227,10 @@ func containsAll(written, revealed []string) bool {
 // Normalize rend la forme normalisée d'une commande lancée dans workdir. ok est faux si la commande
 // n'est composée que de commandes non pesées : elle ne crée alors aucune action.
 // A command keeps its text as written, unless reading it without here-documents reveals a weighed command it lacks.
+// The text of a here-document body does not count: a script quoting a command does not run it.
 func Normalize(cmd, workdir string) (string, bool) {
 	kept := weighed(cmd, workdir)
-	if revealed := withoutHeredocs(cmd, workdir); !containsAll(kept, revealed) {
+	if revealed := withoutHeredocs(cmd, workdir); !containsAll(outsideHeredocs(cmd, workdir), revealed) {
 		kept = revealed
 	}
 	return joined(kept)

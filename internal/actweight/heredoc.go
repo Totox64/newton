@@ -8,6 +8,14 @@ type heredoc struct {
 	indent bool   // "<<-": tabs may precede the closing line
 }
 
+// closes reports whether line is the closing line of the here-document.
+func (h heredoc) closes(line string) bool {
+	if h.indent {
+		line = strings.TrimLeft(line, "\t")
+	}
+	return line == h.end
+}
+
 // shellContext is the quoting state of one level of the command: inside double quotes, or in code, which a
 // "$(" reopens within double quotes.
 type shellContext struct {
@@ -18,6 +26,34 @@ type shellContext struct {
 // stripHeredocs replaces the body and the closing line of every here-document with a ";", so that their text is
 // never read as commands. The rest of the opening line is kept. A here-document without its closing line is left as is.
 func stripHeredocs(cmd string) string {
+	return replaceHeredocs(cmd, func([]heredoc, string) string { return ";" })
+}
+
+// maskHeredocs hides the words of every here-document body. Blanks, quotes, separators and closing lines are kept:
+// the command is split into the same segments as before.
+func maskHeredocs(cmd string) string {
+	return replaceHeredocs(cmd, func(docs []heredoc, text string) string {
+		lines := strings.Split(text, "\n")
+		for i, line := range lines {
+			if len(docs) > 0 && docs[0].closes(line) {
+				docs = docs[1:]
+				continue
+			}
+			masked := []byte(line)
+			for k, c := range masked {
+				if strings.IndexByte(" \t\r;&|<>()#\"'`\\", c) < 0 {
+					masked[k] = '_'
+				}
+			}
+			lines[i] = string(masked)
+		}
+		return strings.Join(lines, "\n")
+	})
+}
+
+// replaceHeredocs replaces the text of the here-documents opened on a same line, from the newline which ends that
+// line to the last closing line, with what repl returns.
+func replaceHeredocs(cmd string, repl func(docs []heredoc, text string) string) string {
 	var out strings.Builder
 	var pending []heredoc
 	stack := []shellContext{{}}
@@ -61,10 +97,10 @@ func stripHeredocs(cmd string) string {
 				pending = append(pending, h)
 			}
 		case c == '\n' && len(pending) > 0:
-			end := skipBodies(cmd, i+1, pending)
+			docs, end := pending, skipBodies(cmd, i+1, pending)
 			pending = nil
 			if end >= 0 {
-				out.WriteByte(';')
+				out.WriteString(repl(docs, cmd[i:end]))
 				i = end
 				continue
 			}
@@ -115,11 +151,8 @@ func skipBodies(cmd string, i int, pending []heredoc) int {
 				end = len(cmd) - i
 			}
 			line := cmd[i : i+end]
-			if h.indent {
-				line = strings.TrimLeft(line, "\t")
-			}
 			i += end + 1
-			if line == h.end {
+			if h.closes(line) {
 				break
 			}
 		}
