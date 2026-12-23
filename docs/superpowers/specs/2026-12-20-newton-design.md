@@ -696,6 +696,9 @@ saisi, cause d'échec, message du journal ni texte de commande.
   `arret_plafond` (un par exécution, avec le nombre d'arrêts) et
   `commande_forcee` (avec la durée d'attente et le poids). Un arrêt voulu (arrêt
   de Newton, annulation du ticket) n'est ni un échec ni une relance.
+  `attente_inactive` (at most one per run, with the duration): the agent has
+  waited 20 minutes in a row for commands that use almost no CPU; nothing is
+  stopped (see « Idle wait warning » in `README.md`).
 - **Aucun texte recopié.** Les messages sont rédigés par Newton. Ils ne
   contiennent ni texte du CLI, de git ou de gh, ni commande, ni fiche de
   lancement, ni journaux de CI : un échec renvoie à son exécution, dont l'erreur
