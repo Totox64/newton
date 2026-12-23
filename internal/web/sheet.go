@@ -60,6 +60,7 @@ type tabView struct {
 	On         bool   // partie affichée
 	Written    bool   // la partie a un contenu
 	Working    bool   // un agent y travaille en ce moment
+	HasPasses  bool   // the part has passes to read, even if it has to be redone
 	Note       string // précision au survol
 }
 
@@ -223,7 +224,8 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		data.Path += "?partie=" + part
 	}
 	for _, p := range sheetParts {
-		tab := tabView{Key: p.key, Title: p.title, On: p.key == part, Written: sections[p.key] != "", Working: p.key == working}
+		tab := tabView{Key: p.key, Title: p.title, On: p.key == part, Written: sections[p.key] != "", Working: p.key == working,
+			HasPasses: len(passes[p.key]) > 0}
 		if p.key == "design" && !tab.Written && !tab.Working && !t.TouchesUI && sections["spec"] != "" {
 			tab.Note = "Sans objet : ce ticket ne touche pas l'interface."
 		}

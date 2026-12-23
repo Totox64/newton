@@ -74,7 +74,7 @@
   {{if ne .Ticket.Step "propositions"}}
   <nav class="tabs" aria-label="Parties de la fiche">
     {{range .Tabs}}
-    {{if or .Written .Working}}<a class="tab{{if .Written}} done{{else}} todo{{end}}{{if .Working}} now{{end}}{{if .On}} on{{end}}" href="/tickets/{{$.Ticket.ID}}?partie={{.Key}}"{{if .On}} aria-current="page"{{end}}>{{.Title}}</a>
+    {{if or .Written .Working .HasPasses}}<a class="tab{{if .Written}} done{{else}} todo{{end}}{{if .Working}} now{{end}}{{if .On}} on{{end}}" href="/tickets/{{$.Ticket.ID}}?partie={{.Key}}"{{if .On}} aria-current="page"{{end}}{{if .Note}} title="{{.Note}}"{{end}}>{{.Title}}</a>
     {{else}}<span class="tab todo{{if .On}} on{{end}}"{{if .Note}} title="{{.Note}}"{{end}}>{{.Title}}</span>{{end}}
     {{end}}
   </nav>

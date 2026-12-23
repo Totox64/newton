@@ -77,6 +77,29 @@ func TestSheetAcceptancePasses(t *testing.T) {
 		`<img src="/tickets/1/pieces/critere-1.png"`)
 }
 
+func TestSheetPartToRedoKeepsItsPasses(t *testing.T) {
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	s.PutSection(tk.ID, "spec", "spec")
+	s.PutSection(tk.ID, "architecture", "ancienne archi")
+	s.DeleteSections(tk.ID, "architecture")
+	tab := regexp.MustCompile(`<a class="tab todo[^"]*" href="/tickets/1\?partie=architecture"`)
+	for _, c := range []struct{ state, agent, wait string }{
+		{"idle", "", "Pas encore écrite."},
+		{"running", "architecte", "y travaille"},
+	} {
+		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "specification", c.state, c.agent })
+		b := main(t, do(h, "GET", "/tickets/1?partie=architecture", nil).Body.String())
+		if !tab.MatchString(b) {
+			t.Fatalf("%s : onglet non cliquable ou marqué écrit :\n%s", c.state, b)
+		}
+		inOrder(t, b, c.wait, `<details class="pass" id="passe-1-architecture-1">`, "ancienne archi")
+		if strings.Contains(b, "pass-label") {
+			t.Fatal("ligne de passe principale sur une partie à refaire")
+		}
+	}
+}
+
 func TestSheetPassIdsAreUniqueAndStable(t *testing.T) {
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
