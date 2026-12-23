@@ -373,7 +373,9 @@ func (s *server) measuresRuns(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d.Family, d.Path = "runs", "/mesures"
+	// La mise à jour en direct relit l'adresse déclarée : elle doit porter tout ce que la vue a retenu.
+	key := q.Get("valeur")
+	d.Family, d.Path = "runs", runsURL(axis.Key, period.Key, key, 1)
 	d.FamLinks = famLinks("runs")
 	d.AxisLabel, d.PeriodLabel, d.PeriodNote = axis.Label, period.Label, period.note(now)
 	for _, a := range axes {
@@ -387,7 +389,7 @@ func (s *server) measuresRuns(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusOK, "mesures", d)
 		return
 	}
-	if key := q.Get("valeur"); key != "" {
+	if key != "" {
 		s.measuresDetail(w, r, d, axis, period, key, from, to)
 		return
 	}
@@ -425,6 +427,7 @@ func (s *server) measuresDetail(w http.ResponseWriter, r *http.Request, d mesure
 		}
 	}
 	d.Detail, d.Pager = true, pg
+	d.Path = runsURL(axis.Key, period.Key, key, pg.Page)
 	d.BackURL = runsURL(axis.Key, period.Key, "", 1)
 	d.DetailTitle = key
 	if len(lines) == 0 {
@@ -487,7 +490,7 @@ func (s *server) measuresTech(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	d.Pager = pg
+	d.Pager, d.Path = pg, link(pg.Page)
 	// Les messages sont masqués à l'affichage : ceux enregistrés avant que le masquage existe sont couverts aussi.
 	tokens, _ := st.SubscriptionTokens()
 	for _, e := range evs {
@@ -527,7 +530,7 @@ func (s *server) measuresUsage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d.Family, d.Path = "usage", "/mesures/usage"
+	d.Family, d.Path = "usage", usagePeriodURL(period.Key)
 	d.FamLinks = famLinks("usage")
 	d.PeriodLabel, d.PeriodNote = period.Label, period.note(now)
 	for _, p := range periods[:4] {

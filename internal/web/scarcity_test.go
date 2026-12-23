@@ -147,13 +147,13 @@ func TestBelowThresholdShowsNothingNew(t *testing.T) { // critère 1
 	}
 }
 
-func TestScarceNoReasonForBacklogHeldByWIP(t *testing.T) { // le ticket est retenu par la limite, pas par la rareté
+func TestScarceReasonShownWhateverInProgress(t *testing.T) { // aucune limite de tickets en cours ne masque la rareté
 	h, s, _, b := scarce(t)
 	for i := 0; i < 3; i++ {
 		waiting(t, s, b.ProjectID, "en cours "+strconv.Itoa(i), "developpement", "running", "claude")
 	}
-	if strings.Contains(sheetOf(h, b), "En attente : perso est en rareté") {
-		t.Error("raison de rareté affichée pour un ticket retenu par la limite de tickets en cours")
+	if sheet := sheetOf(h, b); !strings.Contains(sheet, "En attente : perso est en rareté") {
+		t.Errorf("raison de rareté absente : %s", sheet)
 	}
 }
 

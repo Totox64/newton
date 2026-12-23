@@ -317,3 +317,19 @@ func TestSheetOfCommandHeldByProtectedOne(t *testing.T) {
 		t.Errorf("fiche : %s", sheet)
 	}
 }
+
+// Le motif « agent libre » s'affiche quel que soit le nombre de tickets en cours du projet.
+func TestReadyTicketHeldByAgentLimitWhateverInProgress(t *testing.T) {
+	h, s, fe, _, ready := schedScene(t)
+	for i := range 3 {
+		waiting(t, s, ready.ProjectID, fmt.Sprint("en cours ", i), "developpement", "running", "developpeur")
+	}
+	fe.setSched(engine.SchedState{Capacity: 10, Free: 10, Agents: 5, MaxAgents: 5})
+	const why = "attend un agent libre : 5 agents en cours, limite 5"
+	if raw := do(h, "GET", "/projets/2", nil).Body.String(); !strings.Contains(raw, `<span class="s points">`+why+`</span>`) {
+		t.Errorf("carte : %s", raw)
+	}
+	if sheet := sheetOf(h, ready); !strings.Contains(sheet, "En attente d'un agent libre") {
+		t.Errorf("fiche : %s", sheet)
+	}
+}

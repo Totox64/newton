@@ -26,7 +26,7 @@ func TestPickOrder(t *testing.T) {
 		cand(4, 1, "feature", "specification", 0), cand(5, 1, "feature", "recette", 9),
 	}
 	// Plus proche de la fin d'abord ; à étape égale, les bugs ; puis la position.
-	if got := ids(workflow.Pick(all, nil, 0)); !slices.Equal(got, []int64{5, 2, 3, 4}) {
+	if got := ids(workflow.Pick(all, nil, 0)); !slices.Equal(got, []int64{5, 2, 3, 4, 1}) {
 		t.Fatal(got)
 	}
 	if got := ids(workflow.Pick(all[2:4], nil, 0)); !slices.Equal(got, []int64{3, 4}) {
@@ -59,9 +59,9 @@ func TestPickLimits(t *testing.T) {
 	for i := int64(1); i <= 6; i++ {
 		all = append(all, cand(i, 1, "feature", "backlog", i))
 	}
-	// Plus de limite fixe à deux agents : seule la limite de tickets en cours du projet borne ici.
-	if got := workflow.Pick(all, nil, 0); len(got) != workflow.MaxWIP {
-		t.Fatal("limite de tickets en cours :", ids(got))
+	// Un seul projet : seule la limite d'agents borne les lancements.
+	if got := workflow.Pick(all, nil, 0); len(got) != store.DefaultMaxAgents {
+		t.Fatal("un seul projet remplit la limite d'agents :", ids(got))
 	}
 	if got := workflow.Pick(all, nil, store.DefaultMaxAgents-1); len(got) != 1 {
 		t.Fatal(ids(got))
@@ -77,29 +77,13 @@ func TestPickLimits(t *testing.T) {
 	if got := workflow.Pick(spread, nil, 0); len(got) != store.DefaultMaxAgents {
 		t.Fatal("au plus DefaultMaxAgents agents :", ids(got))
 	}
-	// 2 tickets déjà en cours dans le projet (dont un en attente de validation) : un seul Backlog peut entrer.
+	// Des tickets en cours ou en validation dans le projet ne retiennent pas le Backlog ; un ticket en revue passe avant lui.
 	busy := cand(7, 1, "feature", "developpement", 0)
 	busy.State = "running"
 	gate := cand(8, 1, "feature", "specification", 0)
 	gate.State = "validation"
-	if got := ids(workflow.Pick(append(slices.Clone(all), busy, gate), nil, 0)); !slices.Equal(got, []int64{1}) {
-		t.Fatal(got)
-	}
-	// 3 en cours : plus aucun Backlog, mais les tickets en cours avancent toujours.
-	third := cand(9, 1, "feature", "revue", 0)
-	if got := ids(workflow.Pick(append(slices.Clone(all), busy, gate, third), nil, 0)); !slices.Equal(got, []int64{9}) {
-		t.Fatal(got)
-	}
-	// Un ticket annulé ou resté à l'intégration ne compte pas dans les tickets en cours.
-	gone := cand(10, 1, "feature", "developpement", 0)
-	gone.Archived = true
-	integ := cand(11, 1, "feature", "integration", 0)
-	if got := workflow.Pick(append(slices.Clone(all), gone, integ), nil, 0); len(got) != workflow.MaxWIP {
-		t.Fatal(ids(got))
-	}
-	// La limite est par projet : un autre projet garde sa place.
-	other := cand(20, 2, "feature", "backlog", 1)
-	if got := ids(workflow.Pick(append(slices.Clone(all), busy, gate, third, other), nil, 0)); !slices.Equal(got, []int64{9, 20}) {
+	review := cand(9, 1, "feature", "revue", 0)
+	if got := ids(workflow.Pick(append(slices.Clone(all), busy, gate, review), nil, 0)); !slices.Equal(got, []int64{9, 1, 2, 3, 4}) {
 		t.Fatal(got)
 	}
 }
@@ -116,9 +100,8 @@ func TestPickRoundRobin(t *testing.T) {
 	}
 }
 
-// Un ticket pris au Backlog garde l'étape « backlog » pendant que son espace de travail se prépare :
-// il compte déjà dans les tickets en cours de son projet.
-func TestPickCountsTicketBeingPrepared(t *testing.T) {
+// Aucun plafond par projet : des tickets en validation ou en préparation ne retiennent pas le Backlog.
+func TestPickIgnoresTicketsInProgress(t *testing.T) {
 	preparing := cand(3, 1, "feature", "backlog", 3)
 	preparing.State = "running"
 	waiting := func(id int64) store.Ticket {
@@ -127,13 +110,8 @@ func TestPickCountsTicketBeingPrepared(t *testing.T) {
 		return x
 	}
 	all := []store.Ticket{waiting(1), waiting(2), preparing, cand(4, 1, "feature", "backlog", 4)}
-	if got := workflow.Pick(all, nil, 1); len(got) != 0 {
-		t.Fatal("quatrième ticket mis en cours :", ids(got))
-	}
-	// Un autre projet n'est pas concerné.
-	all = append(all, cand(5, 2, "feature", "backlog", 1))
-	if got := workflow.Pick(all, nil, 1); !slices.Equal(ids(got), []int64{5}) {
-		t.Fatal(ids(got))
+	if got := ids(workflow.Pick(all, nil, 1)); !slices.Equal(got, []int64{4}) {
+		t.Fatal(got)
 	}
 }
 
@@ -150,16 +128,15 @@ func TestPickWhereSkipsRefused(t *testing.T) {
 	}
 }
 
-// Un ticket refusé qui est en développement compte toujours dans le WIP du projet.
-func TestPickWhereRefusedStillCountsInWIP(t *testing.T) {
+// Des tickets refusés par le filtre ne retiennent pas le Backlog de leur projet.
+func TestPickWhereRefusedDoesNotHoldBacklog(t *testing.T) {
 	var all []store.Ticket
-	for i := int64(1); i <= workflow.MaxWIP; i++ {
+	for i := int64(1); i <= 3; i++ {
 		all = append(all, cand(i, 1, "feature", "specification", i))
 	}
 	all = append(all, cand(99, 1, "feature", "backlog", 99))
-	refuseDev := func(t store.Ticket) bool { return t.Step == "backlog" }
-	if got := ids(workflow.PickWhere(all, nil, 0, refuseDev)); len(got) != 0 {
-		// seul le backlog est accepté, mais les tickets refusés en spécification remplissent le WIP
+	onlyBacklog := func(t store.Ticket) bool { return t.Step == "backlog" }
+	if got := ids(workflow.PickWhere(all, nil, store.DefaultMaxAgents, onlyBacklog)); !slices.Equal(got, []int64{99}) {
 		t.Fatal(got)
 	}
 }
@@ -186,18 +163,15 @@ func TestPendingSkipsWhatDoesNotCount(t *testing.T) {
 	}
 }
 
-func TestPendingBacklogHeldByWIP(t *testing.T) {
-	back := cand(1, 1, "feature", "backlog", 1)
-	var busy []store.Ticket
-	for i := int64(2); i <= int64(1+workflow.MaxWIP); i++ {
+// Un ticket prêt au Backlog est en attente d'un agent, quel que soit le nombre de tickets en cours de son projet.
+func TestPendingBacklogWhateverInProgress(t *testing.T) {
+	all := []store.Ticket{cand(1, 1, "feature", "backlog", 1)}
+	for i := int64(2); i <= 6; i++ {
 		b := cand(i, 1, "feature", "developpement", 0)
 		b.State = "running"
-		busy = append(busy, b)
+		all = append(all, b)
 	}
-	if got := ids(workflow.Pending(append([]store.Ticket{back}, busy...))); len(got) != 0 {
-		t.Fatal("retenu par la limite :", got)
-	}
-	if got := ids(workflow.Pending(append([]store.Ticket{back}, busy[1:]...))); !slices.Equal(got, []int64{1}) {
+	if got := ids(workflow.Pending(all)); !slices.Equal(got, []int64{1}) {
 		t.Fatal(got)
 	}
 }

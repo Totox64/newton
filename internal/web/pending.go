@@ -372,7 +372,7 @@ func (c waitCtx) ticket(t store.Ticket, p store.Project) (waitView, error) {
 		return w, nil
 	}
 	if !c.pending[t.ID] {
-		return waitView{}, nil // retenu par la limite de tickets en cours : la rareté n'est pas la raison
+		return waitView{}, nil // pas candidat à un lancement (archivé, par exemple) : aucun motif d'attente
 	}
 	if w := c.scarceWait(p); w.blocked() {
 		return w, nil

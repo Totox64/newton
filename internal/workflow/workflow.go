@@ -16,8 +16,6 @@ const (
 	MaxReturns = 3
 	// MaxRetries : relances automatiques d'une exécution qui échoue.
 	MaxRetries = 1
-	// MaxWIP : tickets en cours par projet, de la spécification à la recette.
-	MaxWIP = 3
 	// MinAgentLimit et MaxAgentLimit bornent le réglage du nombre d'agents en même temps.
 	MinAgentLimit = 1
 	MaxAgentLimit = 20
