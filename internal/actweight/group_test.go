@@ -158,3 +158,21 @@ func TestWeighCommandAfterHeredocQuotedByAnUnweighedLine(t *testing.T) {
 		check(t, b, head+c.first+" && "+c.rest, 5, actweight.OriginEstimated)
 	}
 }
+
+// A command placed after a heredoc is weighed even when the heredoc body holds a separator followed by an
+// instant command.
+func TestWeighCommandAfterHeredocHoldingAnInstantCommand(t *testing.T) {
+	for _, c := range []struct{ body, command string }{
+		{"cd x && echo ok", "make test"},
+		{"echo a; echo b", "go test ./..."},
+		{"ls | grep x", "make test"},
+	} {
+		b := actweight.NewBook()
+		b.Add(c.command, "/w/9", 0.9, true)
+		check(t, b, "cat > run.sh <<'EOF'\n"+c.body+"\nEOF\n"+c.command, 5, actweight.OriginLearned)
+	}
+	cmd := "cat > run.sh <<'EOF'\ncd x && echo ok\nEOF\nmake test && python3 x.py"
+	if got, _ := actweight.Normalize(cmd, "/w/9"); got != "make test && python3 x.py" {
+		t.Errorf("Normalize = %q, want %q", got, "make test && python3 x.py")
+	}
+}

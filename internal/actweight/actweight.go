@@ -179,14 +179,18 @@ func dropUnweighed(segs []string) []string {
 }
 
 // outsideHeredocs returns the weighed segments of a command with the words of its here-document bodies
-// and comments hidden. Their lines are then read one by one: an unweighed line holds no command, even when it
-// is written after a weighed one.
+// and comments hidden. A segment is discarded from its raw text: hiding the words of a body must not turn an instant
+// command into a weighed one. The lines of the others are then read one by one: an unweighed line holds no command,
+// even when it is written after a weighed one.
 func outsideHeredocs(cmd, workdir string) []string {
 	cmd = replaceDir(cmd, workdir)
+	strict := hasStop(segments(cmd, true))
+	// Masking keeps blanks, quotes and separators: both texts are split into the same segments.
+	raw, hidden := segments(cmd, strict), split(maskHeredocs(cmd), strict, true)
 	var kept []string
-	for _, s := range split(maskHeredocs(cmd), hasStop(segments(cmd, true)), true) {
-		if !isUnweighed(s) {
-			kept = append(kept, dropUnweighed(segments(s, true))...)
+	for i, s := range raw {
+		if !isUnweighed(s) && i < len(hidden) {
+			kept = append(kept, dropUnweighed(segments(hidden[i], true))...)
 		}
 	}
 	return kept
