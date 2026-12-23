@@ -316,3 +316,71 @@ func TestRealTimeoutIsReportedToRetries(t *testing.T) {
 		}
 	}
 }
+
+// No agent, on a ticket or on a project, is launched with a maximum duration.
+func TestAgentRunsHaveNoTimeout(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.sheetless()
+	b.f.set("eclaireur", out(""))
+	b.f.set("analyste", out(`,"touches_ui":true`))
+	b.f.set("auditeur", audited())
+	b.s.SetProjectAutonomous(1, true)
+	b.ticket(t, "feature", "A")
+	b.drain()
+	if err := b.s.SetNewton(1, true); err != nil {
+		t.Fatal(err)
+	}
+	b.start(t)
+	b.drain()
+	for _, agent := range []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur", "eclaireur", "auditeur"} {
+		calls := b.f.callsOf(agent)
+		if len(calls) == 0 {
+			t.Errorf("%s : jamais lancé", agent)
+		}
+		for _, sp := range calls {
+			if sp.Timeout != 0 {
+				t.Errorf("%s : durée maximale %s", agent, sp.Timeout)
+			}
+		}
+	}
+}
+
+// The real launcher and a fake CLI, two hours of which are already elapsed (simulated through Waited): the run goes
+// to its end. The Auditor shares the Scout's path (projectrun.go).
+func TestLongRunIsNotCut(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "fakeclaude")
+	if out, err := exec.Command("go", "build", "-o", bin, "newton/cmd/fakeclaude").CombinedOutput(); err != nil {
+		t.Fatalf("%s", out)
+	}
+	scen := t.TempDir()
+	for _, agent := range []string{"analyste", "eclaireur"} {
+		line := `{"type":"result","is_error":false,"result":"ok","session_id":"s","structured_output":{"status":"done","section":"PARTIE"}}`
+		os.WriteFile(filepath.Join(scen, agent+".jsonl"), []byte(line+"\n"), 0o644)
+	}
+	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scen)
+	t.Setenv("FAKECLAUDE_SLEEP_MS", "500")
+
+	for _, agent := range []string{"analyste", "eclaireur"} {
+		t.Run(agent, func(t *testing.T) {
+			b := newBench(t)
+			d := b.deps()
+			d.ClaudeBin = bin
+			d.Run = func(ctx context.Context, sp runner.Spec) (runner.Result, error) {
+				sp.Waited = func() time.Duration { return -2 * time.Hour }
+				return runner.Run(ctx, sp)
+			}
+			b.e = engine.New(d)
+			if agent == "analyste" {
+				b.ticket(t, "feature", "A")
+			} else {
+				b.sheetless()
+			}
+			b.tickOnce()
+			r, err := b.s.Run(1)
+			if err != nil || r.Agent != agent || r.Status != "done" || r.Error != "" {
+				t.Fatalf("%+v %v", r, err)
+			}
+		})
+	}
+}
