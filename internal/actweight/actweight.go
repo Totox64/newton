@@ -21,6 +21,8 @@ const (
 	HeavyLoad = 0.50
 	// MaxWeight est le poids le plus haut d'une action.
 	MaxWeight = 5
+	// ShortMS is the duration, in milliseconds, under which a measure counts with its RAM only.
+	ShortMS = 1000
 )
 
 // unweighed est la liste des commandes instantanées, qui ne forment pas d'action : le premier mot,
@@ -182,9 +184,18 @@ type Share struct {
 	CPUCores float64 // cœurs × part de CPU
 }
 
-// Load rend la charge d'une mesure, en fraction de la part de machine (la plus forte des deux ressources).
-// ok est faux si le pic de RAM ou le temps CPU est inconnu, ou si aucune ressource n'est calculable.
+// Load returns the load of a measure, as a fraction of the machine share: the highest of peak RAM and average CPU.
+// A measure shorter than ShortMS counts with its RAM only: a few busy cores for an instant do not load the machine.
+// ok is false if the peak RAM or the CPU time is unknown, or if no resource can be computed.
 func Load(m store.CommandMeasure, sh Share) (load float64, ok bool) {
+	if m.DurationMS < ShortMS {
+		m.DurationMS = 0 // no average CPU
+	}
+	return OldLoad(m, sh)
+}
+
+// OldLoad is the load rule without the short measure case: the replay uses it to apply the previous weighing rule.
+func OldLoad(m store.CommandMeasure, sh Share) (load float64, ok bool) {
 	if m.PeakBytes == nil || m.CPUMS == nil {
 		return 0, false
 	}
