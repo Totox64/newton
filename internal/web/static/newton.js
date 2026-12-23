@@ -398,7 +398,16 @@
     d.innerHTML = '<div class="lb-h"><p id="lightbox-title" aria-live="polite"><span class="lb-name"></span> <span class="lb-pos"></span></p>' +
       '<button type="button" data-modal-close aria-label="Fermer">✕ Fermer</button></div>' +
       '<div class="lb-view"><img alt=""></div>' +
-      '<div class="lb-nav"></div>';
+      '<div class="lb-nav"><button type="button" class="lb-prev" aria-label="Image précédente">‹ Précédente</button>' +
+      '<button type="button" class="lb-next" aria-label="Image suivante">Suivante ›</button></div>';
+    d.querySelector(".lb-prev").addEventListener("click", function () { show(current - 1); });
+    d.querySelector(".lb-next").addEventListener("click", function () { show(current + 1); });
+    d.addEventListener("keydown", function (e) {
+      var step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+      if (!step || gallery.length < 2 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      show(current + step);
+    });
     // A click that is neither on the image nor on a button closes the view.
     d.addEventListener("click", function (e) {
       if (!e.target.closest("img, button")) d.close();
@@ -419,6 +428,7 @@
     if (!lightbox) lightbox = createLightbox();
     gallery = Array.prototype.slice.call(a.closest(".shots, .proof").querySelectorAll("a"));
     thumbnail = a;
+    lightbox.querySelectorAll(".lb-nav button").forEach(function (b) { b.hidden = gallery.length < 2; });
     show(gallery.indexOf(a));
     lightbox.showModal();
   });
