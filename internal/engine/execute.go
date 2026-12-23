@@ -211,7 +211,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		e.recordQuota(sub.ID, res)
 		outcome = store.RunOutcome{OOMKills: oomKills,
 			SessionID: res.SessionID, DurationMS: res.DurationMS,
-			CostUSD: ownCost(res.CostUSD, before), SessionCostUSD: res.CostUSD,
+			CostUSD: ownCost(res.CostUSD, before), SessionCostUSD: res.CostUSD, CostKind: res.CostKind,
 			InputTokens: res.Usage.Input, OutputTokens: res.Usage.Output,
 			CacheReadTokens: res.Usage.CacheRead, CacheCreationTokens: res.Usage.CacheCreation,
 		}

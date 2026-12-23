@@ -143,7 +143,7 @@ func (e *Engine) projectRun(ctx context.Context, p store.Project, sub store.Subs
 		runErr = errors.New(e.memoryKillMessage())
 	}
 	e.recordQuota(sub.ID, res)
-	outcome := store.RunOutcome{OOMKills: oomKills, SessionID: res.SessionID, DurationMS: res.DurationMS, CostUSD: res.CostUSD,
+	outcome := store.RunOutcome{OOMKills: oomKills, SessionID: res.SessionID, DurationMS: res.DurationMS, CostUSD: res.CostUSD, CostKind: res.CostKind,
 		InputTokens: res.Usage.Input, OutputTokens: res.Usage.Output,
 		CacheReadTokens: res.Usage.CacheRead, CacheCreationTokens: res.Usage.CacheCreation}
 	finish := func(status, msg string) {
