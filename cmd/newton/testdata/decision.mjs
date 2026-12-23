@@ -183,6 +183,38 @@ async function keyboard(page, tickets) {
   }
 }
 
+// Contrast of the link's text on its background, in both themes and for its three colours.
+async function themes(page, tickets) {
+  const contrast = `(() => {
+    const style = getComputedStyle(document.querySelector('main .goto'));
+    const light = c => {
+      const [r, g, b] = c.match(/[\\d.]+/g).slice(0, 3).map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const [a, b] = [light(style.color), light(style.backgroundColor)].sort((x, y) => y - x);
+    return { ratio: (a + 0.05) / (b + 0.05), background: style.backgroundColor };
+  })()`;
+  const backgrounds = {};
+  for (const theme of ["light", "dark"]) {
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+    for (const s of sizes) {
+      await page.size(s);
+      for (const kind of ["spec", "proposition", "arrete"]) {
+        const { id } = tickets.find(t => t.kind === kind);
+        for (const [screen, path] of [["fiche", `/tickets/${id}`], ["a-traiter", `/a-traiter?ticket=${id}`]]) {
+          await page.goto(path);
+          const c = await page.js(contrast);
+          check(`${screen} ${kind} ${s.width}, thème ${theme}, contraste`, c.ratio >= 4.5, c.ratio.toFixed(2) + " sur " + c.background);
+          backgrounds[theme + " " + kind] = c.background;
+          if (kind === "spec") await page.shot(`${screen}-${s.width}-${theme}`);
+        }
+      }
+    }
+  }
+  check("fonds distincts selon le thème et la décision", new Set(Object.values(backgrounds)).size === 6, JSON.stringify(backgrounds));
+  await page.send("Emulation.setEmulatedMedia", { features: [] });
+}
+
 // The sheet stays open while the ticket starts and stops waiting, then the decision is taken after following the link.
 async function liveUpdate(page, tickets) {
   const drive = query => fetch(`${control}/?${query}`);
@@ -248,6 +280,7 @@ try {
   const tickets = JSON.parse(list);
   await layout(page, tickets);
   await keyboard(page, tickets);
+  await themes(page, tickets);
   await liveUpdate(page, tickets);
 } catch (e) {
   check("déroulement", false, e.message);
