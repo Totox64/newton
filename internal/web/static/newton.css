@@ -302,7 +302,7 @@ section.points { background: var(--card); border: 1px solid var(--line); border-
 .queue .what .cmdline[aria-expanded=true] { flex-basis: 100%; }
 .queue li::before { counter-increment: q; content: counter(q); color: var(--muted); font-variant-numeric: tabular-nums; }
 .queue .since { color: var(--warn); font-size: .85rem; white-space: nowrap; }
-.queue .next { font-size: .72rem; }
+.queue .next { font-size: .72rem; white-space: normal; border-radius: .8rem; }
 .queue .why { grid-column: 2 / 4; font-size: .82rem; color: var(--muted); }
 .s.points, .s.cmdwait { color: var(--warn); }
 td.points { color: var(--warn); }
@@ -491,6 +491,15 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 @media (max-width:760px){.score{grid-template-columns:minmax(0,1fr)}.keys{grid-template-columns:minmax(0,1fr)}.trend{min-width:0}}
 .evo,.score>*{min-width:0}
 .pick .grp{flex-wrap:wrap}
+
+/* Passes of a sheet part: the current one, then the older ones, folded. */
+.pass-label { margin: 0 0 .75rem; font-size: .85rem; color: var(--muted); }
+.pass-label b { color: var(--fg); }
+.passes-old { max-width: 48rem; margin-top: 1.25rem; }
+.pass { margin: .5rem 0; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+.pass > summary { width: auto; padding: .5rem .85rem; color: var(--muted); }
+.pass[open] > summary { border-bottom: 1px solid var(--line); }
+.pass > .prose { padding: .75rem .85rem; }
 
 /* Kanban: dragging a card within its column. */
 .card[draggable="true"] { cursor: grab; }
