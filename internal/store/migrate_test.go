@@ -568,19 +568,19 @@ func TestMigration025KeepsSections(t *testing.T) {
 	}
 }
 
-// A version 27 database keeps its usage rows, accepts the resume action and still refuses an unknown one.
-func TestMigration028KeepsUsageActions(t *testing.T) {
+// A version 28 database keeps its usage rows, accepts the resume action and still refuses an unknown one.
+func TestMigration029KeepsUsageActions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range migrations[:27] {
+	for _, m := range migrations[:28] {
 		if _, err := db.Exec(m); err != nil {
 			t.Fatal(err)
 		}
 	}
-	db.Exec(`PRAGMA user_version = 27`)
+	db.Exec(`PRAGMA user_version = 28`)
 	insert := `INSERT INTO usage_actions (at, screen, action, result) VALUES ('2026-12-20T10:00:00Z', 'reglages', ?, 'acceptee')`
 	for _, action := range []string{"regler_limite_agents", "reordonner"} {
 		if _, err := db.Exec(insert, action); err != nil {
