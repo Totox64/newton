@@ -75,7 +75,7 @@ func TestCaptureShownAndServed(t *testing.T) {
 	h, s, _, data := auditAppData(t)
 	with, without := captured(t, s, data)
 	src := "/tickets/" + itoa(with.ID) + "/auditeur/capture.png"
-	figure := []string{`<figure class="proof"><a href="` + src + `" target="_blank" rel="noopener"`, `<img src="` + src + `" alt="Capture d'écran jointe à la proposition"`, "cliquer pour agrandir"}
+	figure := []string{`<figure class="proof"><a href="` + src + `" target="_blank" rel="noopener"`, `<img src="` + src + `" alt="Capture d'écran jointe à la proposition"`, "cliquer pour l'afficher en grand"}
 
 	inbox := proposalPage(t, h, "/a-traiter?ticket="+itoa(with.ID))
 	wantAll(t, inbox, figure...)

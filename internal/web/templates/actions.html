@@ -1,7 +1,7 @@
 {{/* Blocs d'action d'un ticket, partagés par « À traiter » et la fiche. Donnée : actionView. */}}
 {{define "retour"}}{{if .Retour}}<input type="hidden" name="retour" value="{{.Retour}}">{{end}}{{end}}
 
-{{define "proof"}}{{if .Capture}}<figure class="proof"><a href="/tickets/{{.ID}}/auditeur/{{.Capture}}" target="_blank" rel="noopener" title="Ouvrir en grand" data-usage="ouvrir_piece"><img src="/tickets/{{.ID}}/auditeur/{{.Capture}}" alt="Capture d'écran jointe à la proposition"></a><figcaption>Capture prise par l'Auditeur · {{.Capture}} · cliquer pour agrandir</figcaption></figure>{{end}}{{end}}
+{{define "proof"}}{{if .Capture}}<figure class="proof"><a href="/tickets/{{.ID}}/auditeur/{{.Capture}}" target="_blank" rel="noopener" title="Ouvrir en grand" data-usage="ouvrir_piece"><img src="/tickets/{{.ID}}/auditeur/{{.Capture}}" alt="Capture d'écran jointe à la proposition"></a><figcaption>Capture prise par l'Auditeur · {{.Capture}} · cliquer pour l'afficher en grand</figcaption></figure>{{end}}{{end}}
 {{define "origine"}}{{if or .Audit .Pass}}<p class="origin">Origine : <b>audit {{.Audit}}</b> · passe <b>{{.Pass}}</b></p>{{end}}{{end}}
 
 {{/* Ce qu'on lit avant de décider, partagé par « À traiter » et la fiche. Donnée : Ticket, Files, Shots, Verdict, VerdictOK. */}}
