@@ -64,8 +64,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   Développeur. Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
   voie. The queue follows a priority order (Scouts, ticket closest to the end, projects in turn, then the order of the
   cards in their Kanban column; bug or feature makes no difference), but a command that fits in the free points
-  overtakes those that do not. Après 5 minutes
-  d'attente, une commande ne peut plus être doublée : les points se vident jusqu'à ce qu'elle passe,
+  overtakes those that do not. After 10 minutes of waiting, a command is protected: no weighted command ranked behind
+  it passes before it, so free points build up until it fits. Higher-priority commands may still pass first if they fit
+  in the free points. Par ailleurs,
   l'attente n'est comptée ni dans la durée de la commande ni dans les 60 minutes d'une exécution, le délai du hook
   est de 24 heures et une commande qui attendrait jusque-là passe de force. Les points sont rendus à la fin du shell de
   la commande, même s'il reste des processus d'arrière-plan ; une commande `run_in_background` attend son tour puis ne
