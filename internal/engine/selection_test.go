@@ -1,11 +1,19 @@
 package engine_test
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"newton/internal/engine"
+	"newton/internal/runner"
 	"newton/internal/store"
 )
 
@@ -105,5 +113,281 @@ func TestNoSelectionWithoutCandidates(t *testing.T) {
 	b.drain()
 	if a := b.lastAudit(t); a.State != store.AuditDone || a.Pass != store.PassErgonomie || len(b.f.all()) != 4 {
 		t.Fatalf("%+v %d", a, len(b.f.all()))
+	}
+}
+
+// selection builds the result of a selection.
+func selection(selected, discarded []int64) runner.Result {
+	raw, _ := json.Marshal(map[string]any{"status": "done",
+		"selected": append([]int64{}, selected...), "discarded": append([]int64{}, discarded...)})
+	r := out("")
+	r.Structured = raw
+	return r
+}
+
+func ids(n ...int64) []int64 { return n }
+
+// thenSelect queues the results of an audit: what each pass finds, then the selection.
+func (b *bench) thenSelect(fiabilite []string, sel runner.Result) {
+	b.f.set("auditeur", audited(fiabilite...), audited(), audited(), audited(), sel)
+}
+
+// lastPrompt is the prompt of the last call of the Auditor.
+func (b *bench) lastPrompt() string {
+	c := b.f.callsOf("auditeur")
+	return c[len(c)-1].Prompt
+}
+
+// At most 5 proposals, in the order returned; the others are kept and taken up by the next audit, which selects on the
+// reserve alone.
+func TestSelectionCreatesAtMostFive(t *testing.T) {
+	if engine.MaxAuditProposals != 5 {
+		t.Fatal(engine.MaxAuditProposals)
+	}
+	b := auditBench(t)
+	b.thenSelect(props("p", 7), selection(ids(7, 6, 5, 4, 3, 2, 1), nil))
+	before := b.refs(t)
+	b.start(t)
+	b.drain()
+	if got := titles(b.proposals(t)); got != "p7,p6,p5,p4,p3" {
+		t.Fatal(got)
+	}
+	a := b.lastAudit(t)
+	if a.State != store.AuditDone || a.Pass != store.PassSelection || a.Created != 5 || a.Discarded != 0 || b.refs(t) != before {
+		t.Fatalf("%+v", a)
+	}
+	if got := candidateTitles(b.candidates(t)); got != "p1,p2" {
+		t.Fatal(got)
+	}
+	c := b.f.callsOf("auditeur")
+	if got := passes(c); got != "fiabilite,usage,tokens,ergonomie,selection" {
+		t.Fatal(got)
+	}
+	last := c[len(c)-1]
+	if !strings.Contains(last.Schema, "selected") || last.Model != "opus" {
+		t.Fatal(last.Schema, last.Model)
+	}
+	for _, want := range []string{"Sélection", "Propositions à retenir au plus : 5", "## Candidats en réserve (à revérifier)\n\nAucun.",
+		"## Candidats de cet audit", "### Candidat 1 — p1\n", "Type : bug · origine : audit 1, passe fiabilité", "## Constaté"} {
+		if !strings.Contains(last.Prompt, want) {
+			t.Errorf("%q absent de la consigne :\n%s", want, last.Prompt)
+		}
+	}
+	runs, err := b.s.AuditRuns(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selections := 0
+	for _, r := range runs {
+		if r.Pass == store.PassSelection {
+			selections++
+		}
+	}
+	if len(runs) != 5 || selections != 1 {
+		t.Fatal(runs)
+	}
+
+	b.thenSelect(nil, selection(ids(2, 1), nil))
+	b.start(t)
+	b.drain()
+	if got := titles(b.proposals(t)); got != "p7,p6,p5,p4,p3,p2,p1" {
+		t.Fatal(got)
+	}
+	p := b.lastPrompt()
+	reserve, current, _ := strings.Cut(p, "## Candidats de cet audit")
+	if !strings.Contains(reserve, "### Candidat 1 — p1") || !strings.Contains(current, "Aucun.") {
+		t.Fatal(p)
+	}
+	// They keep the audit that found them.
+	if got := b.proposals(t)[6]; got.Origin != (store.Origin{Audit: "1", Pass: "fiabilité"}) {
+		t.Fatalf("%+v", got.Origin)
+	}
+	if a := b.lastAudit(t); a.ID != 2 || a.State != store.AuditDone || a.Created != 2 || len(b.candidates(t)) != 0 {
+		t.Fatalf("%+v", a)
+	}
+}
+
+func TestSelectionDiscardsRejectedAndIdenticalTitles(t *testing.T) {
+	b := auditBench(t)
+	rejected := b.proposal(t, "Sujet refusé")
+	b.thenSelect([]string{prop("bug", "  SUJET REFUSÉ "), prop("bug", "Double"), prop("feature", " double"), prop("bug", "Périmé"), prop("bug", "Bon")},
+		selection(ids(1, 2, 3, 5), ids(4)))
+	b.start(t)
+	for range store.AuditPasses {
+		b.step(context.Background())
+	}
+	// Rejected while the selection runs: read again when it is applied.
+	b.f.do("auditeur", func(string) { b.s.RejectProposal(rejected.ID, "non") })
+	b.step(context.Background())
+	a := b.lastAudit(t)
+	if a.State != store.AuditDone || a.Created != 2 || a.Discarded != 3 || titles(b.proposals(t)) != "Double,Bon" || len(b.candidates(t)) != 0 {
+		t.Fatalf("%+v %s %s", a, titles(b.proposals(t)), candidateTitles(b.candidates(t)))
+	}
+}
+
+func TestSelectionFailureRetriesOnceThenStops(t *testing.T) {
+	raw := func(s string) runner.Result {
+		r := out("")
+		r.Structured = json.RawMessage(s)
+		return r
+	}
+	bad := map[string]runner.Result{
+		"erreur du CLI":    {IsError: true, Text: "x"},
+		"question":         raw(`{"status":"question","selected":[],"discarded":[]}`),
+		"sans listes":      raw(`{"status":"done"}`),
+		"sans écartés":     raw(`{"status":"done","selected":[1]}`),
+		"numéro inconnu":   selection(ids(1, 9), nil),
+		"retenu répété":    selection(ids(1, 1), nil),
+		"retenu et écarté": selection(ids(1), ids(1)),
+	}
+	for name, res := range bad {
+		t.Run(name, func(t *testing.T) {
+			b := auditBench(t)
+			b.thenSelect([]string{prop("bug", "seul")}, res)
+			b.start(t)
+			b.drain()
+			a := b.lastAudit(t)
+			if a.State != store.AuditFailed || a.Pass != store.PassSelection || a.Error == "" || a.Created != 0 {
+				t.Fatalf("%+v", a)
+			}
+			if got := passes(b.f.callsOf("auditeur")); got != "fiabilite,usage,tokens,ergonomie,selection,selection" {
+				t.Fatal(got)
+			}
+			if len(b.proposals(t)) != 0 || candidateTitles(b.candidates(t)) != "seul" || len(eventsOf(t, b.s, store.EventRelance)) != 1 {
+				t.Fatal(titles(b.proposals(t)))
+			}
+			// « Relancer » replays the selection alone.
+			b.f.set("auditeur", selection(ids(1), nil))
+			if err := b.e.RetryAudit(1); err != nil {
+				t.Fatal(err)
+			}
+			b.drain()
+			if got := passes(b.f.callsOf("auditeur")); got != "fiabilite,usage,tokens,ergonomie,selection,selection,selection" {
+				t.Fatal(got)
+			}
+			if titles(b.proposals(t)) != "seul" {
+				t.Fatal(titles(b.proposals(t)))
+			}
+		})
+	}
+}
+
+// An abandoned audit creates nothing; the findings of its successful passes join the reserve.
+func TestAbandonedAuditFeedsTheReserve(t *testing.T) {
+	b := auditBench(t)
+	b.f.set("auditeur", audited(prop("bug", "gardé")), runner.Result{IsError: true, Text: "x"})
+	b.start(t)
+	b.drain()
+	if err := b.e.AbandonAudit(1); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.proposals(t)) != 0 || candidateTitles(b.candidates(t)) != "gardé" {
+		t.Fatal(candidateTitles(b.candidates(t)))
+	}
+	b.thenSelect(nil, selection(ids(1), nil))
+	b.start(t)
+	b.drain()
+	if titles(b.proposals(t)) != "gardé" {
+		t.Fatal(titles(b.proposals(t)))
+	}
+}
+
+func TestSelectionQuotaAndStopAreNotFailures(t *testing.T) {
+	b := auditBench(t)
+	cut := runner.Result{SessionID: "s", IsError: true, Text: "You've hit your session limit",
+		Quota: &runner.Quota{Status: "rejected", ResetsAt: b.clock().Unix() + 600}}
+	b.f.set("auditeur", audited(prop("bug", "un")), audited(), audited(), audited(), cut, selection(ids(1), nil))
+	b.start(t)
+	b.drain()
+	if a := b.lastAudit(t); a.State != store.AuditIdle || a.Tries != 0 || a.Pass != store.PassSelection || len(b.proposals(t)) != 0 {
+		t.Fatalf("%+v", a)
+	}
+	b.advance(11 * time.Minute)
+
+	// Newton stops during the selection.
+	b.f.hold()
+	ctx, cancel := context.WithCancel(context.Background())
+	b.e.Tick(ctx)
+	for deadline := time.Now().Add(5 * time.Second); len(b.f.all()) < 6; sleepShort() {
+		if time.Now().After(deadline) {
+			t.Fatal("sélection non lancée")
+		}
+	}
+	cancel()
+	b.e.Wait()
+	if a := b.lastAudit(t); a.State != store.AuditIdle || a.Tries != 0 || len(b.proposals(t)) != 0 || len(b.candidates(t)) != 1 ||
+		len(eventsOf(t, b.s, store.EventEchec)) != 0 {
+		t.Fatalf("%+v", a)
+	}
+	b.f.block = nil
+	b.f.set("auditeur", selection(ids(1), nil))
+	d := b.deps()
+	d.NoAutoAudit = true
+	b.e = engine.New(d)
+	if err := b.e.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	if titles(b.proposals(t)) != "un" || len(b.candidates(t)) != 0 || b.lastAudit(t).State != store.AuditDone {
+		t.Fatal(titles(b.proposals(t)))
+	}
+}
+
+// The copy is opened for the selection only if the reserve holds an ergonomics candidate, whose capture stays intact.
+func TestSelectionOpensTheCopyForReservedCaptures(t *testing.T) {
+	b := auditBench(t)
+	b.toErgonomie(t)
+	img := pngBytes(t)
+	b.shoots(t, map[string][]byte{"a.png": img})
+	b.f.set("auditeur", audited(seen("feature", "Vu à l'écran", "a.png")))
+	b.step(context.Background())
+	// The ergonomics candidate of the current audit needs no copy.
+	b.f.set("auditeur", selection(nil, nil))
+	b.step(context.Background())
+	if opened, _ := b.copies.counts(); opened != 1 || b.lastAudit(t).State != store.AuditDone || len(b.candidates(t)) != 1 {
+		t.Fatal(opened, b.lastAudit(t))
+	}
+
+	b.thenSelect(nil, selection(ids(1), nil))
+	b.passesOnly(t)
+	b.step(context.Background())
+	if opened, _ := b.copies.counts(); opened != 3 { // the ergonomics pass of this audit, then its selection
+		t.Fatal(opened)
+	}
+	c := b.f.callsOf("auditeur")
+	if last := c[len(c)-1]; envOf(last, "NEWTON_COPIE") == "" || !strings.Contains(last.Prompt, "## Copie isolée à parcourir") {
+		t.Fatal(last.Env)
+	}
+	b.cleanedUp(t)
+	got := b.proposals(t)
+	if len(got) != 1 {
+		t.Fatal(titles(got))
+	}
+	content, err := os.ReadFile(b.capture(got[0].ID))
+	if got[0].Capture != store.CaptureName || got[0].Origin != (store.Origin{Audit: "1", Pass: "ergonomie"}) || err != nil || !bytes.Equal(content, img) {
+		t.Fatalf("%+v %v", got[0], err)
+	}
+}
+
+// An audit still open at the update, with proposals already created, only creates what is left of the five.
+func TestSelectionCountsProposalsAlreadyCreated(t *testing.T) {
+	b := auditBench(t)
+	b.thenSelect(props("p", 4), selection(ids(1, 2, 3, 4), nil))
+	b.start(t)
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(b.data, "newton.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE audits SET created = 2`); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	a := b.lastAudit(t)
+	if a.Created != 5 || titles(b.proposals(t)) != "p1,p2,p3" || candidateTitles(b.candidates(t)) != "p4" {
+		t.Fatalf("%+v %s", a, titles(b.proposals(t)))
+	}
+	if !strings.Contains(b.lastPrompt(), "Propositions à retenir au plus : 3") {
+		t.Fatal(b.lastPrompt())
 	}
 }
