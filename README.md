@@ -280,6 +280,27 @@ donne une entrée JSON `{"tool_name":"Bash","tool_input":{"command":"…"}}` à 
 `sh -c` le champ `hookSpecificOutput.updatedInput.command` de sa réponse. La mesure compte dans l'onglet « Mesures » (colonnes
 CPU et RAM max).
 
+### Idle wait warning
+
+An agent can spend its whole run waiting for something that cannot happen in time, then fail at the maximal duration.
+When a running agent has waited **20 minutes in a row** without activity, Newton reports it while the run is still
+going: a « L'agent ne fait qu'attendre » box on the ticket sheet, saying for how long, and one « Attente sans
+activité » event in the technical journal (« Mesures » page and `newton mesures journal`), with the duration and never
+the text of a command. A run without a ticket (Éclaireur, Auditeur) only gets the event. The box stays until the run
+ends; it then says whether the agent is still waiting or has resumed. Newton stops nothing and does not change the
+ticket: you decide.
+
+- An **idle command** is one the agent is waiting for, running for at least 1 minute, with less than 1 s of CPU time.
+  Idle commands running together count once. A short cheap command (`date`, `curl`) does not reset the count.
+- A command with at least 1 s of CPU time (tests, build) resets it.
+- Not counted: the time spent in the command queue; a command the agent does not wait for (`run_in_background`, a
+  server left behind a finished shell, a command moved to the background at the Bash tool delay); a command whose CPU
+  time cannot be read.
+
+**Limits.** The CPU of Docker containers is not part of the command that started them: a long Docker build can be
+reported wrongly. On a machine where no cap can be set (see above), there is no per-command CPU reading, hence no
+warning at all.
+
 ### Poids des commandes et rejeu
 
 Le poids d'une commande est **appris** des mesures de la même commande, sinon **estimé** d'après les commandes proches du
@@ -378,7 +399,7 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés, audit arrêté. La liste à gauche, le détail et la réponse à droite. Pour une spec, le détail donne la spec, le design (s'il existe) avec ses maquettes et fichiers, et l'architecture, en parties repliables ; pour une recette, le verdict du Testeur, le texte et les captures. C'est l'accueil dès qu'il y a quelque chose à traiter. |
 | Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. Dans le bloc « Machine », chaque commande tient sur une ligne coupée par « … » : un clic la déplie. C'est l'accueil quand rien ne t'attend. |
 | Kanban d'un projet | Une colonne par étape (dont « Propositions » sur le projet Newton), une carte par ticket avec son état. La colonne « Terminé » ne montre que les 10 derniers tickets fusionnés, le plus récent en haut ; son compteur donne le total. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. Sur le projet Newton, on y lance un audit et on y lit son état. La marque « sans CI » y apparaît si le projet n'a pas de CI. Le tableau prend toute la largeur de la fenêtre ; si elle est trop petite, il défile horizontalement. |
-| Fiche d'un ticket | The six parts as tabs, opened on the current step. The « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). |
+| Fiche d'un ticket | The six parts as tabs, opened on the current step. The « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A ticket whose agent only waits shows a « L'agent ne fait qu'attendre » box (see « Idle wait warning »). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). |
 | Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 
