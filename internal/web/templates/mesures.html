@@ -110,6 +110,19 @@
 {{end}}</tbody>
 <tfoot><tr><th>Total</th>{{template "accuracycells" .Total}}</tr></tfoot>
 </table></div>
+
+<h2>Actions les plus mal pesées</h2>
+{{if .Actions}}
+<p class="note">Actions ayant au moins une commande sous-estimée ou surestimée, de la plus souvent mal pesée à la moins. Cliquer sur une commande coupée la déplie.</p>
+<div class="scroll"><table class="stats worst">
+<thead><tr><th>Projet</th><th class="act">Action</th><th class="n">Évaluables</th><th class="n">Sous-est.</th><th class="n">Surest.</th><th class="n">% justes</th></tr></thead>
+<tbody>
+{{range .Actions}}<tr><td><a href="{{.Project.URL}}">{{.Project.Name}}</a></td><td class="act"><button type="button" class="cmdline" id="cmd-poids-{{.ID}}" aria-expanded="false"><code>{{.Command}}</code></button></td><td class="n">{{.Evaluable}}</td><td class="n">{{.Under}}</td><td class="n">{{.Over}}</td><td class="n">{{.RightPct}}</td></tr>
+{{end}}</tbody></table></div>
+{{template "pager" $.Pager}}
+{{else}}
+<p class="note">Aucune action mal pesée sur cette période.</p>
+{{end}}
 {{end}}{{end}}
 {{end}}
 

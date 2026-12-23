@@ -1,8 +1,10 @@
 package web_test
 
 import (
+	"fmt"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -237,5 +239,78 @@ func TestWeightsTrend(t *testing.T) {
 	}
 	if body := a.get("/mesures/poids?periode=jour"); strings.Contains(body, "Évolution") || strings.Contains(body, `class="trend"`) {
 		t.Error("today has no trend")
+	}
+}
+
+const worstHeading = "Actions les plus mal pesées"
+
+func TestWeightsWorstActions(t *testing.T) {
+	a := newWeightsApp(t)
+	now := time.Now()
+	a.add(5, "alpha", "go test", 3, 3, "appris", now) // always right: absent
+	a.add(1, "alpha", "make once", 3, 4, "appris", now)
+	a.add(2, "beta", "make <b>twice</b>", 3, 1, "appris", now)
+	a.add(1, "beta", "make <b>twice</b>", 3, 3, "appris", now)
+	a.add(1, "beta", "make <b>twice</b>", 3, 0, "appris", now)
+
+	body := a.get("/mesures/poids")
+	wantRows(t, rows(t, body, worstHeading),
+		"Projet Action Évaluables Sous-est. Surest. % justes",
+		"beta make &lt;b&gt;twice&lt;/b&gt; 3 0 2 33 %",
+		"alpha make once 1 1 0 0 %")
+	if strings.Contains(body, "<b>twice") {
+		t.Error("command not escaped")
+	}
+	wantParts(t, body, `class="cmdline" id="cmd-poids-`, `aria-expanded="false"><code>make once</code></button>`, "Page 1 sur 1")
+	// The text of a command only appears in this list.
+	before, _, _ := strings.Cut(body, "<h2>"+worstHeading)
+	if strings.Contains(before, "make") || strings.Contains(before, "go test") {
+		t.Error("command text outside the list")
+	}
+	// The identifier of a row is stable and says nothing of the command.
+	ids := regexp.MustCompile(`id="cmd-poids-([0-9a-f]{16})"`)
+	first := ids.FindAllString(body, -1)
+	if len(first) != 2 || first[0] == first[1] || strings.Join(first, " ") != strings.Join(ids.FindAllString(a.get("/mesures/poids"), -1), " ") {
+		t.Error("identifiers", first)
+	}
+}
+
+func TestWeightsNoMisweighedAction(t *testing.T) {
+	a := newWeightsApp(t)
+	a.add(1, "alpha", "go test", 3, 3, "appris", time.Now())
+	body := a.get("/mesures/poids")
+	wantParts(t, body, "Aucune action mal pesée sur cette période.")
+	if strings.Contains(body, "go test") || strings.Contains(body, `class="pager"`) {
+		t.Error("no list expected")
+	}
+}
+
+func TestWeightsWorstActionsPages(t *testing.T) {
+	a := newWeightsApp(t)
+	for i := range 51 {
+		a.add(1, "alpha", fmt.Sprintf("make target-%02d", i), 3, 1, "appris", time.Now())
+	}
+	first := a.get("/mesures/poids")
+	wantParts(t, first, "Page 1 sur 2", "target-00", "target-49", `href="/mesures/poids?page=2&amp;periode=7j"`)
+	for _, path := range []string{"/mesures/poids?page=2", "/mesures/poids?page=99"} {
+		body := a.get(path)
+		wantParts(t, body, "Page 2 sur 2", "target-50", `href="/mesures/poids?periode=7j"`)
+		if strings.Contains(body, "target-49") {
+			t.Error(path, "row of page 1")
+		}
+	}
+}
+
+func TestWeightsMaskTokens(t *testing.T) {
+	a := newWeightsApp(t)
+	// The first token is the one of the subscription; the second has been replaced: the database no longer knows it.
+	a.add(1, "alpha", "TOKEN=tok-perso-0123456789 make one", 3, 1, "appris", time.Now())
+	a.add(1, "alpha", "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-AbC_dEf-123 make two", 3, 1, "appris", time.Now())
+	body := a.get("/mesures/poids")
+	wantParts(t, body, "TOKEN="+store.Masque+" make one", "CLAUDE_CODE_OAUTH_TOKEN="+store.Masque+" make two")
+	for _, secret := range []string{"tok-perso", "0123456789 make", "sk-ant-", "AbC_dEf"} {
+		if strings.Contains(body, secret) {
+			t.Error("token shown:", secret)
+		}
 	}
 }

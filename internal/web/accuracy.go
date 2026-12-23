@@ -1,14 +1,18 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
+	"regexp"
 	"time"
 
 	"newton/internal/actweight"
 	"newton/internal/engine"
+	"newton/internal/journal"
 	"newton/internal/store"
 )
 
@@ -18,6 +22,24 @@ type weightsData struct {
 	Origins, Projects []accuracyRow
 	TrendUnit         string // "jour" or "semaine"; empty without a trend
 	Trend             []trendView
+	Actions           []worstView
+}
+
+// worstView is a row of the most misweighed actions, the only place of the tab showing a command text.
+type worstView struct {
+	ID      string // stable and unreadable: an unfolded command stays unfolded after a live update
+	Project projectCell
+	Command string
+	accuracyView
+}
+
+// claudeToken matches a Claude token, even one the database no longer knows because it has been replaced.
+var claudeToken = regexp.MustCompile(`sk-ant-[A-Za-z0-9_-]*`)
+
+func worstViewOf(a actweight.ActionAccuracy, project string, tokens []string) worstView {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%d\x00%s", a.ProjectID, a.Command)))
+	return worstView{ID: hex.EncodeToString(sum[:8]), Project: projectCellOf(a.ProjectID, project),
+		Command: claudeToken.ReplaceAllString(journal.Mask(a.Command, tokens), store.Masque), accuracyView: accuracyViewOf(a.Accuracy)}
 }
 
 // trendBucket is a day or a week of the trend.
@@ -196,6 +218,18 @@ func (s *server) measuresWeights(w http.ResponseWriter, r *http.Request) {
 		}
 		data.Trend = append(data.Trend, v)
 	}
+	// Without the tokens, nothing could be masked: the page fails rather than show the commands.
+	tokens, err := st.SubscriptionTokens()
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	link := func(p int) string { return weightsURL(period.Key, p) }
+	pg, offset := newPager(pageOf(r), len(report.Actions), link)
+	for _, a := range report.Actions[offset:min(offset+pageSize, len(report.Actions))] {
+		data.Actions = append(data.Actions, worstViewOf(a, names[a.ProjectID], tokens))
+	}
+	d.Pager, d.Path = pg, link(pg.Page)
 	d.Weights = data
 	s.render(w, http.StatusOK, "mesures", d)
 }
