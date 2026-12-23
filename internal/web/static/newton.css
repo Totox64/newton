@@ -372,6 +372,8 @@ dialog form{max-width:none;margin:.75rem 0 0}
 dialog .actions{display:flex;gap:.6rem;align-items:center}
 .pj{margin:.5rem 0}
 .pj a{margin-right:1rem}
+.pj .shots{margin:.5rem 0}
+.pj .shots a{margin-right:0}
 
 /* Propositions : une colonne à part du workflow, et deux décisions. */
 .col[data-step="propositions"] { background: var(--accent-bg); outline: 1px dashed var(--accent); outline-offset: -1px; }

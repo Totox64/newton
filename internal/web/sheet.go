@@ -45,7 +45,8 @@ type ticketData struct {
 	Part        string   // partie affichée, vide au Backlog
 	Content     string   // son contenu, en Markdown
 	Working     string   // l'agent qui y travaille, s'il y en a un
-	UserFiles   []string // pièces jointes par l'utilisateur à la création
+	UserFiles   []string // user attachments that are not images
+	UserShots   []string // user attachments that are images, shown as thumbnails
 	Files       []string // pièces qui ne sont pas des images (maquettes), montrées avec le design
 	Shots       []string // images des pièces (captures), montrées avec la recette
 	Verdict     string
@@ -91,6 +92,9 @@ func verdict(v string) (label string, ok bool) {
 
 var imageExt = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".webp": true, ".gif": true}
 
+// isImage reports whether a piece is shown as an image.
+func isImage(name string) bool { return imageExt[strings.ToLower(filepath.Ext(name))] }
+
 // pieces liste les pièces jointes d'un ticket : les images d'un côté, le reste de l'autre.
 func (s *server) pieces(ticketID int64) (files, shots []string) {
 	entries, err := os.ReadDir(s.d.Engine.PiecesDir(ticketID))
@@ -102,7 +106,7 @@ func (s *server) pieces(ticketID int64) (files, shots []string) {
 		if !e.Type().IsRegular() || !safePiece(e.Name()) {
 			continue
 		}
-		if imageExt[strings.ToLower(filepath.Ext(e.Name()))] {
+		if isImage(e.Name()) {
 			shots = append(shots, e.Name())
 		} else {
 			files = append(files, e.Name())
@@ -195,7 +199,13 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	if part != "" && part == working {
 		data.Working = agentName(t.Agent)
 	}
-	data.UserFiles = engine.ListUserPieces(s.userPiecesDir(t.ID))
+	for _, name := range engine.ListUserPieces(s.userPiecesDir(t.ID)) {
+		if isImage(name) {
+			data.UserShots = append(data.UserShots, name)
+		} else {
+			data.UserFiles = append(data.UserFiles, name)
+		}
+	}
 	files, shots := s.pieces(t.ID)
 	switch part {
 	case "design":
