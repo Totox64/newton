@@ -10,7 +10,7 @@ import (
 
 func openUsage(t *testing.T) *Store {
 	t.Helper()
-	s, err := Open(filepath.Join(t.TempDir(), "newton.db"))
+	s, err := OpenSeededForTest(filepath.Join(t.TempDir(), "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

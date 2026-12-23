@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/usage"
 	"newton/internal/web"
 )
@@ -42,7 +43,7 @@ func (m *memSink) all() []store.Usage {
 func usageApp(t *testing.T, sink web.UsageSink) (http.Handler, *store.Store, *fakeEngine) {
 	t.Helper()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

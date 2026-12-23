@@ -9,12 +9,12 @@ import (
 	"testing"
 
 	"newton/internal/engine"
-	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 func TestEngineLogsStoreErrors(t *testing.T) {
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

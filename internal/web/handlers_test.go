@@ -19,6 +19,7 @@ import (
 	"newton/internal/engine"
 	"newton/internal/runner"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 	"newton/internal/workflow"
 )
@@ -94,7 +95,7 @@ func (f *fakeEngine) PiecesDir(id int64) string {
 func app(t *testing.T) (http.Handler, *store.Store, *fakeEngine, string) {
 	t.Helper()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +393,7 @@ func TestSettingsShowsDocker(t *testing.T) {
 
 func TestBarShowsUpdate(t *testing.T) {
 	data := t.TempDir()
-	s, _ := store.Open(filepath.Join(data, "newton.db"))
+	s, _ := storetest.Open(filepath.Join(data, "newton.db"))
 	t.Cleanup(func() { s.Close() })
 	newer := ""
 	h := web.New(web.Deps{Store: s, Engine: &fakeEngine{data: data}, DataDir: data, Version: "1234567abcdef",

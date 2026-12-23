@@ -12,6 +12,7 @@ import (
 
 	"newton/internal/engine"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -40,7 +41,7 @@ func TestIdleWaitCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := t.TempDir()
-	st, err := store.Open(data + "/newton.db")
+	st, err := storetest.Open(data + "/newton.db")
 	if err != nil {
 		t.Fatal(err)
 	}

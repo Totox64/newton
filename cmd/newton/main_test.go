@@ -17,6 +17,7 @@ import (
 
 	"newton/internal/config"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 func buildFake(t *testing.T) string {
@@ -48,9 +49,23 @@ func remote(t *testing.T) string {
 	return bare
 }
 
+// seed puts a migrated database in data, so that Newton does not replay the migrations at startup.
+func seed(t *testing.T, data string) {
+	t.Helper()
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := storetest.Seed(filepath.Join(data, "newton.db")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // start démarre Newton et renvoie son adresse et de quoi l'arrêter en attendant sa fin.
 func start(t *testing.T, cfg config.Config) (base string, stop func()) {
 	t.Helper()
+	if !cfg.TempData {
+		seed(t, cfg.DataDir)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ready, done := make(chan string, 1), make(chan error, 1)
 	go func() { done <- run(ctx, cfg, ready) }()
@@ -253,7 +268,7 @@ func TestRestartResumesWorkflow(t *testing.T) {
 		syscall.Kill(got.Pid, syscall.SIGKILL)
 		t.Fatal("l'agent tourne encore après l'arrêt de Newton")
 	}
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +287,7 @@ func TestRestartResumesWorkflow(t *testing.T) {
 // Un arrêt brutal laisse une exécution « en cours » dans la base : au redémarrage, le ticket repart.
 func TestRecoverAtBoot(t *testing.T) {
 	data := t.TempDir()
-	s, _ := store.Open(filepath.Join(data, "newton.db"))
+	s, _ := storetest.Open(filepath.Join(data, "newton.db"))
 	p, _ := s.CreateProject("p", "u", "main")
 	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
 	sub, _ := s.CreateSubscription("a", "tok")
@@ -335,6 +350,7 @@ func startBinary(t *testing.T, data, rec string) (cmd *exec.Cmd, base string) {
 	}
 	addr := ln.Addr().String()
 	ln.Close()
+	seed(t, data)
 	cmd = exec.Command(buildNewton(t), "serve", "--data", data, "--addr", addr)
 	cmd.Env = append(os.Environ(), "NEWTON_CLAUDE_BIN="+buildFake(t), "FAKECLAUDE_SCRIPT_DIR="+scripts(t),
 		"FAKECLAUDE_SLEEP_MS=60000", "FAKECLAUDE_RECORD="+rec)
@@ -460,7 +476,7 @@ func TestTestInstanceEndToEnd(t *testing.T) {
 // (copie des données réelles, autre instance) : elle pousserait sur de vrais dépôts.
 func TestTestInstanceRefusesForeignProjects(t *testing.T) {
 	data := t.TempDir()
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +523,7 @@ func TestPrepareTestTwoSubscriptions(t *testing.T) {
 	data := t.TempDir()
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
 	t.Setenv("FAKECLAUDE_RECORD_DIR", "")
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

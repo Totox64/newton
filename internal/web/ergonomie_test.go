@@ -11,6 +11,7 @@ import (
 
 	"newton/internal/engine"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -20,7 +21,7 @@ var nowForTest = time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 func auditAppData(t *testing.T) (http.Handler, *store.Store, *memSink, string) {
 	t.Helper()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

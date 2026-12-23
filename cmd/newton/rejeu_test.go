@@ -12,13 +12,14 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 func TestReplayCommand(t *testing.T) {
 	bin := buildNewton(t)
 	data, tmp := t.TempDir(), t.TempDir()
 	path := filepath.Join(data, "newton.db")
-	s, err := store.Open(path)
+	s, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +65,7 @@ func TestReplayCommand(t *testing.T) {
 	if code != 0 || strings.Contains(out, "secret") {
 		t.Fatal(code, out)
 	}
-	s, err = store.Open(path)
+	s, err = storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 
 	"newton/internal/engine"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -20,7 +21,7 @@ import (
 func proposalApp(t *testing.T, sink web.UsageSink) (http.Handler, *store.Store) {
 	t.Helper()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

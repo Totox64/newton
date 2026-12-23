@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/update"
 )
 
@@ -173,7 +174,7 @@ func (e *e2e) result(commit, want string) (page string) {
 // database ouvre la base, le service arrêté.
 func (e *e2e) database() *store.Store {
 	e.t.Helper()
-	st, err := store.Open(filepath.Join(e.data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(e.data, "newton.db"))
 	if err != nil {
 		e.t.Fatal(err)
 	}

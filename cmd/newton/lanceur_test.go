@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/update"
 )
 
@@ -228,7 +228,7 @@ func TestCrashExitsTheLauncher(t *testing.T) {
 	}
 	l.cmd.Process.Signal(syscall.SIGTERM)
 	l.exit(t)
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

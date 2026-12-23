@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"newton/internal/config"
-	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/update"
 )
 
@@ -35,7 +35,7 @@ func TestControlModeUntilConfirmed(t *testing.T) {
 	base, stop := start(t, cfg)
 	setup(t, base)
 	stop()
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"newton/internal/engine"
-	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -78,7 +78,7 @@ func TestStaleTabInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := t.TempDir()
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

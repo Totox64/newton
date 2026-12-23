@@ -16,6 +16,7 @@ import (
 	"newton/internal/engine"
 	"newton/internal/runner"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 func TestFullWorkflowWithGates(t *testing.T) {
@@ -326,7 +327,7 @@ func TestPausedTicketWaits(t *testing.T) {
 
 func TestNoSubscriptionStartsNothing(t *testing.T) {
 	data := t.TempDir()
-	s, _ := store.Open(filepath.Join(data, "newton.db"))
+	s, _ := storetest.Open(filepath.Join(data, "newton.db"))
 	defer s.Close()
 	p, _ := s.CreateProject("p", "u", "main")
 	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")

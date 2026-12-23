@@ -11,12 +11,13 @@ import (
 
 	"newton/internal/quota"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 // Le poids et son origine, avec le vrai calcul : fixés au passage au hook, enregistrés à la fin de la commande.
 func TestCommandWeightOrigin(t *testing.T) {
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +109,7 @@ func TestCommandWeightOrigin(t *testing.T) {
 func TestCommandWeightOriginUnreadable(t *testing.T) {
 	data := t.TempDir()
 	path := filepath.Join(data, "newton.db")
-	s, err := store.Open(path)
+	s, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 
 	"newton/internal/config"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 // cloneOf clone un dépôt nu : le clone a ce dépôt pour origin.
@@ -24,7 +25,7 @@ func cloneOf(t *testing.T, bare string) string {
 // newtonState relit la base d'une instance arrêtée : reconnaissance et propositions de chaque projet, par nom.
 func newtonState(t *testing.T, data string) (known map[string]bool, proposals map[string][]store.Ticket) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,7 @@ func TestTestInstanceRecognizesNewton(t *testing.T) {
 func TestRealInstanceRecognizesNewtonAtStartup(t *testing.T) {
 	bare := remote(t)
 	data := t.TempDir()
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

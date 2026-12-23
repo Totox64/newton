@@ -17,7 +17,7 @@ import (
 
 	"newton/internal/config"
 	"newton/internal/quota"
-	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 // Sans systemd utilisateur (systemctl en échec, comme en CI), Newton démarre et un agent factice s'exécute
@@ -44,7 +44,7 @@ func TestRealCapServerStaysResponsive(t *testing.T) {
 		t.Skipf("plafond impossible sur cette machine : %s", m.Status().Reason)
 	}
 	// Part minimale (10 % du CPU et de la RAM) : la saturation arrive vite.
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

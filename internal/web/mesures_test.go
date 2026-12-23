@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -22,7 +23,7 @@ func mesApp(t *testing.T) (http.Handler, *store.Store, *sql.DB) {
 	t.Helper()
 	data := t.TempDir()
 	path := filepath.Join(data, "newton.db")
-	s, err := store.Open(path)
+	s, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

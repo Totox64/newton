@@ -22,6 +22,7 @@ import (
 
 	"newton/internal/lanceur"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/update"
 	"newton/internal/verrou"
 )
@@ -92,7 +93,7 @@ func fakeNewton(mode, commit string, args []string) int {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	st, err := store.Open(path)
+	st, err := storetest.Open(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -176,7 +177,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	data := t.TempDir()
 	r := &rig{t: t, data: data, d: update.DirOf(data)}
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +389,7 @@ func (r *rig) interrupted(backedUp bool) {
 		}
 		p.Counts = counts
 		// La nouvelle version a déjà écrit dans la base.
-		st, err := store.Open(filepath.Join(r.data, "newton.db"))
+		st, err := storetest.Open(filepath.Join(r.data, "newton.db"))
 		if err != nil {
 			r.t.Fatal(err)
 		}

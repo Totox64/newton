@@ -15,6 +15,7 @@ import (
 	"newton/internal/engine"
 	"newton/internal/quota"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -184,7 +185,7 @@ func TestNarrowInBrowser(t *testing.T) {
 		{"80 « m »", strings.Repeat("m", 80)},
 	} {
 		data := t.TempDir()
-		st, err := store.Open(filepath.Join(data, "newton.db"))
+		st, err := storetest.Open(filepath.Join(data, "newton.db"))
 		if err != nil {
 			t.Fatal(err)
 		}

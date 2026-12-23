@@ -20,6 +20,7 @@ import (
 	"newton/internal/quota"
 	"newton/internal/runner"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 // Ces tests utilisent le vrai systemd utilisateur et les vrais cgroups, avec le faux CLI : ils se sautent
@@ -79,7 +80,7 @@ func firstRun(t *testing.T, b *bench) store.Run {
 	b.e.Tick(context.Background())
 	b.e.Wait()
 	b.s.Close()
-	s, err := store.Open(filepath.Join(b.data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(b.data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
