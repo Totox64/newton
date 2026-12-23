@@ -290,6 +290,27 @@ donne une entrée JSON `{"tool_name":"Bash","tool_input":{"command":"…"}}` à 
 `sh -c` le champ `hookSpecificOutput.updatedInput.command` de sa réponse. La mesure compte dans l'onglet « Mesures » (colonnes
 CPU et RAM max).
 
+### Idle wait warning
+
+An agent can spend its whole run waiting for something that cannot happen in time, then fail at the maximal duration.
+When a running agent has waited **20 minutes in a row** without activity, Newton reports it while the run is still
+going: a « L'agent ne fait qu'attendre » box on the ticket sheet, saying for how long, and one « Attente sans
+activité » event in the technical journal (« Mesures » page and `newton mesures journal`), with the duration and never
+the text of a command. A run without a ticket (Éclaireur, Auditeur) only gets the event. The box stays until the run
+ends; it then says whether the agent is still waiting or has resumed. Newton stops nothing and does not change the
+ticket: you decide.
+
+- An **idle command** is one the agent is waiting for, running for at least 1 minute, with less than 1 s of CPU time.
+  Idle commands running together count once. A short cheap command (`date`, `curl`) does not reset the count.
+- A command with at least 1 s of CPU time (tests, build) resets it.
+- Not counted: the time spent in the command queue; a command the agent does not wait for (`run_in_background`, a
+  server left behind a finished shell, a command moved to the background at the Bash tool delay); a command whose CPU
+  time cannot be read.
+
+**Limits.** The CPU of Docker containers is not part of the command that started them: a long Docker build can be
+reported wrongly. On a machine where no cap can be set (see above), there is no per-command CPU reading, hence no
+warning at all.
+
 ### Poids des commandes et rejeu
 
 Le poids d'une commande est **appris** des mesures de la même commande, sinon **estimé** d'après les commandes proches du
@@ -417,7 +438,7 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés, audit arrêté. La liste à gauche, le détail et la réponse à droite. Pour une spec, le détail donne la spec, le design (s'il existe) avec ses maquettes et fichiers, et l'architecture, en parties repliables ; pour une recette, le verdict du Testeur, le texte et les captures. C'est l'accueil dès qu'il y a quelque chose à traiter. |
 | Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. Dans le bloc « Machine », chaque commande tient sur une ligne coupée par « … » : un clic la déplie. C'est l'accueil quand rien ne t'attend. |
 | Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n ». Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total. Tickets are created there (with an optional parent ticket): the « Autonome » box of the « Nouveau ticket » dialog opens in the project's mode; left as is, the ticket follows the project, and changed, the ticket gets its own mode. The launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. |
-| Fiche d'un ticket | The six parts as tabs, opened on the current step. A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. |
+| Fiche d'un ticket | The six parts as tabs, opened on the current step. A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A ticket whose agent only waits shows a « L'agent ne fait qu'attendre » box (see « Idle wait warning »). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. |
 | Journal d'un ticket | Each run with its duration, tokens and cost, the totals, and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 
