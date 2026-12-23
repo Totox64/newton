@@ -1,8 +1,13 @@
 package engine_test
 
 import (
+	"context"
+	"errors"
+	"slices"
 	"testing"
+	"time"
 
+	"newton/internal/runner"
 	"newton/internal/store"
 )
 
@@ -119,4 +124,139 @@ func TestPrioDoesNotStartWaitingTickets(t *testing.T) {
 		b.setPrio(t, id)
 	}
 	b.tick(t, 0)
+}
+
+func (b *bench) queued() (ids []int64) {
+	for _, c := range b.e.SchedForTest().Queue {
+		ids = append(ids, c.TicketID)
+	}
+	return ids
+}
+
+func (b *bench) prio(t *testing.T, id int64, on bool) {
+	t.Helper()
+	if err := b.e.SetTicketPrio(id, on); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Setting and removing the tag applies to the commands already waiting, and to those sent afterwards by an agent
+// that was already running.
+func TestQueueFollowsPrio(t *testing.T) {
+	var b *bench
+	send := make(chan struct{})   // ticket 4 sends its command
+	finish := make(chan struct{}) // ticket 1 ends, freeing the points
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		switch id := ticketOfSpec(sp); id {
+		case 1:
+			c := h.run("sleep 30 #w9")
+			<-finish
+			if c != nil {
+				c.Process.Kill()
+				c.Wait()
+			}
+		default:
+			waitFor(t, "ticket 1 command", func() bool { return len(b.e.SchedForTest().Running) == 1 })
+			if id == 3 {
+				waitFor(t, "ticket 2 queued", func() bool { return len(b.e.SchedForTest().Queue) >= 1 })
+			}
+			if id == 4 {
+				<-send
+			}
+			if c := h.run("true #w5"); c != nil {
+				c.Wait()
+			}
+		}
+	})
+	for _, title := range []string{"A", "B", "C", "D"} {
+		b.ticket(t, "feature", title)
+	}
+	b.tick(t, 4)
+	want := func(ids ...int64) {
+		t.Helper()
+		waitFor(t, "queue", func() bool { return len(b.queued()) == len(ids) })
+		if got := b.queued(); !slices.Equal(got, ids) {
+			t.Errorf("queue %v, want %v", got, ids)
+		}
+	}
+	want(2, 3)
+	b.prio(t, 3, true)
+	want(3, 2)
+	if q := b.e.SchedForTest().Queue; !q[0].Prio || q[1].Prio {
+		t.Errorf("%+v", q)
+	}
+	b.prio(t, 3, false)
+	want(2, 3)
+	b.prio(t, 4, true) // ticket 4 is running and has not sent its command yet
+	close(send)
+	want(4, 2, 3)
+	close(finish)
+	b.e.Wait()
+}
+
+// Removing the tag frees at once a command that the PRIO one was holding.
+func TestRemovingPrioFreesHeldCommand(t *testing.T) {
+	var b *bench
+	finish := make(chan struct{})
+	passed := make(chan struct{})
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		id := ticketOfSpec(sp)
+		if id > 1 {
+			waitFor(t, "ticket 1 command", func() bool { return len(b.e.SchedForTest().Running) >= 1 })
+		}
+		if id == 3 {
+			waitFor(t, "ticket 2 queued", func() bool { return len(b.e.SchedForTest().Queue) >= 1 })
+		}
+		c := h.run(map[int64]string{1: "sleep 30 #w5", 2: "true #w9", 3: "true #w2"}[id])
+		if id == 3 {
+			close(passed)
+		}
+		if id == 1 {
+			<-finish
+			if c != nil {
+				c.Process.Kill()
+			}
+		}
+		if c != nil {
+			c.Wait()
+		}
+	})
+	for _, title := range []string{"A", "B", "C"} {
+		b.ticket(t, "feature", title)
+	}
+	b.setPrio(t, 2)
+	b.tick(t, 3)
+	waitFor(t, "both commands queued", func() bool { return slices.Equal(b.queued(), []int64{2, 3}) })
+	b.prio(t, 2, false)
+	select {
+	case <-passed:
+	case <-time.After(10 * time.Second):
+		t.Error("the small command is still held")
+	}
+	close(finish)
+	b.e.Wait()
+}
+
+func TestSetTicketPrioRefusals(t *testing.T) {
+	b := newBench(t)
+	done := b.ticket(t, "feature", "done")
+	b.s.UpdateTicket(done.ID, func(x *store.Ticket) { x.Step = "termine" })
+	err := b.e.SetTicketPrio(done.ID, true)
+	if err == nil || err.Error() != "le ticket est terminé : son tag PRIO ne se change plus" || b.reload(t, done.ID).Prio {
+		t.Fatal(err)
+	}
+	gone := b.ticket(t, "feature", "gone")
+	b.s.UpdateTicket(gone.ID, func(x *store.Ticket) { x.Archived = true })
+	for _, id := range []int64{gone.ID, 999} {
+		if err := b.e.SetTicketPrio(id, true); !errors.Is(err, store.ErrNotFound) {
+			t.Fatal(id, err)
+		}
+	}
+	proposal := b.ticket(t, "feature", "proposal")
+	b.s.UpdateTicket(proposal.ID, func(x *store.Ticket) { x.Step = store.StepPropositions })
+	b.prio(t, proposal.ID, true)
+	b.tick(t, 0)
+	if !b.reload(t, proposal.ID).Prio {
+		t.Fatal("tag not set on a proposal")
+	}
 }

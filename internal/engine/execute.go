@@ -200,7 +200,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		runSpec.Waited = func() time.Duration { return e.measure.waited(spec.Mark) }
 		e.logErr("socket de mesure des commandes", e.ensureMeasure())
 		e.measure.register(spec.Mark, run.ID, slice, runInfo{ProjectID: p.ID, ProjectName: p.Name, TicketID: t.ID,
-			Step: t.Step, Position: t.Position, Workdir: wt})
+			Step: t.Step, Position: t.Position, Prio: t.Prio, Workdir: wt})
 		res, runErr = e.d.Run(ctx, runSpec)
 		e.measure.unregister(spec.Mark)
 		stopDocker()
