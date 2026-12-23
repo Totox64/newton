@@ -86,7 +86,7 @@ func mesData(t *testing.T) (http.Handler, *store.Store, *sql.DB) {
 func TestMesuresTabInBar(t *testing.T) {
 	h, _, _ := mesData(t)
 	tab := regexp.MustCompile(`<a class="tab[^"]*" href="/projets">Projets</a>\s*<a class="tab( on)?" href="/mesures">Mesures</a>`)
-	for _, p := range []string{"/a-traiter", "/projets", "/reglages", "/mesures", "/mesures/technique", "/mesures/usage"} {
+	for _, p := range []string{"/a-traiter", "/projets", "/reglages", "/mesures", "/mesures/technique", "/mesures/usage", "/mesures/poids"} {
 		rec := getPage(h, p)
 		if rec.Code != 200 {
 			t.Fatal(p, rec.Code)
@@ -488,7 +488,7 @@ func TestMesuresUnderOneSecond(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	paths := []string{"/mesures/technique?page=20", "/mesures/usage?periode=90j", "/mesures?axe=agent&valeur=developpeur&periode=tout&page=10"}
+	paths := []string{"/mesures/technique?page=20", "/mesures/usage?periode=90j", "/mesures/poids?periode=tout", "/mesures?axe=agent&valeur=developpeur&periode=tout&page=10"}
 	for _, axe := range []string{"projet", "agent", "modele", "abonnement"} {
 		paths = append(paths, "/mesures?axe="+axe+"&periode=tout")
 	}

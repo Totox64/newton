@@ -194,6 +194,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /mesures", s.measuresRuns)
 	mux.HandleFunc("GET /mesures/technique", s.measuresTech)
 	mux.HandleFunc("GET /mesures/usage", s.measuresUsage)
+	mux.HandleFunc("GET /mesures/poids", s.measuresWeights)
 	mux.HandleFunc("POST /usage", s.usageBeacon)
 	mux.HandleFunc("GET /reglages", s.settings)
 	mux.HandleFunc("POST /reglages/maj", s.track(fixedAction(store.ActReglerMajAuto), store.ScreenReglages, s.setAutoUpdate))

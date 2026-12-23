@@ -1,6 +1,7 @@
 package store
 
 import (
+	"slices"
 	"time"
 )
 
@@ -52,8 +53,9 @@ func (s *Store) AddCommandMeasure(m CommandMeasure) error {
 
 const measureCols = `id, run_id, COALESCE(ticket_id, 0), project_id, command, started_at, duration_ms, peak_bytes, cpu_ms, oom_kills, wait_ms, weight, COALESCE(o.origin, '')`
 
-func (s *Store) measures(where string, arg int64) ([]CommandMeasure, error) {
-	rows, err := s.db.Query(`SELECT `+measureCols+` FROM command_measures LEFT JOIN command_weight_origins o ON o.measure_id = command_measures.id WHERE `+where+` = ? ORDER BY started_at, id`, arg)
+// measures reads the measures matching a condition, in chronological order.
+func (s *Store) measures(cond string, args ...any) ([]CommandMeasure, error) {
+	rows, err := s.db.Query(`SELECT `+measureCols+` FROM command_measures LEFT JOIN command_weight_origins o ON o.measure_id = command_measures.id WHERE `+cond+` ORDER BY started_at, id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -73,15 +75,44 @@ func (s *Store) measures(where string, arg int64) ([]CommandMeasure, error) {
 
 // MeasuresByTicket rend les mesures des exécutions d'un ticket, dans l'ordre chronologique des commandes.
 func (s *Store) MeasuresByTicket(ticketID int64) ([]CommandMeasure, error) {
-	return s.measures("ticket_id", ticketID)
+	return s.measures("ticket_id = ?", ticketID)
 }
 
 // MeasuresByRun rend les mesures d'une exécution (Éclaireur compris), dans l'ordre chronologique.
 func (s *Store) MeasuresByRun(runID int64) ([]CommandMeasure, error) {
-	return s.measures("run_id", runID)
+	return s.measures("run_id = ?", runID)
 }
 
 // MeasuresByProject rend les mesures de toutes les exécutions d'un projet (Éclaireur compris), dans l'ordre chronologique.
 func (s *Store) MeasuresByProject(projectID int64) ([]CommandMeasure, error) {
-	return s.measures("project_id", projectID)
+	return s.measures("project_id = ?", projectID)
 }
+
+// WeighedMeasures returns the measures with a counted weight of 1 to 5 whose command started in [from, to), in
+// chronological order. Only the fields needed to judge a weight are read: the history can be long.
+func (s *Store) WeighedMeasures(from, to time.Time) ([]CommandMeasure, error) {
+	cond, args := MesuresFilter{From: from, To: to}.where("started_at", "", "")
+	rows, err := s.db.Query(`SELECT COALESCE(ticket_id, 0), project_id, command, started_at, duration_ms, peak_bytes, cpu_ms, weight, COALESCE(o.origin, '')
+		FROM command_measures LEFT JOIN command_weight_origins o ON o.measure_id = command_measures.id
+		WHERE weight BETWEEN 1 AND 5 AND `+cond, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CommandMeasure
+	for rows.Next() {
+		var m CommandMeasure
+		var started string
+		if err := rows.Scan(&m.TicketID, &m.ProjectID, &m.Command, &started, &m.DurationMS, &m.PeakBytes, &m.CPUMS, &m.Weight, &m.Origin); err != nil {
+			return nil, err
+		}
+		m.StartedAt, _ = time.Parse(time.RFC3339Nano, started)
+		out = append(out, m)
+	}
+	// started_at has optional fractions of a second, so its text order is not quite chronological.
+	slices.SortStableFunc(out, func(a, b CommandMeasure) int { return a.StartedAt.Compare(b.StartedAt) })
+	return out, rows.Err()
+}
+
+// HasMeasures reports whether at least one command has ever been measured.
+func (s *Store) HasMeasures() bool { return s.has("command_measures") }
