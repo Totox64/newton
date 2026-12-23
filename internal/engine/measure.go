@@ -304,6 +304,28 @@ func (m *measurer) pointsLocked() int {
 	return n
 }
 
+// reposition gives the waiting commands of a project the current positions of their tickets, after a move.
+func (m *measurer) reposition(projectID int64) {
+	tickets, err := m.e.d.Store.TicketsByProject(projectID)
+	if err != nil {
+		m.e.logErr("lecture des positions des tickets", err)
+		return
+	}
+	positions := map[int64]int64{}
+	for _, t := range tickets {
+		positions[t.ID] = t.Position
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, w := range m.queue {
+		if p, ok := positions[w.cmd.TicketID]; ok {
+			w.cmd.Position = p
+		}
+	}
+	m.version++
+	m.admitLocked() // a command may no longer be behind a protected one
+}
+
 // admit réexamine la file : les commandes qui rentrent dans les points libres passent.
 func (m *measurer) admit() {
 	m.mu.Lock()
@@ -444,6 +466,17 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 		weight = weigh(run.info, command)
 	}
 
+	// The position may have changed since the agent was launched. Read before taking m.mu: never read the database
+	// under this lock. The launch position is kept if the read fails.
+	position := run.info.Position
+	if run.info.TicketID != 0 {
+		if t, err := m.e.d.Store.Ticket(run.info.TicketID); err != nil {
+			m.e.logErr("lecture de la position d'un ticket", err)
+		} else {
+			position = t.Position
+		}
+	}
+
 	m.mu.Lock()
 	if _, ok := m.runs[run.mark]; !ok { // l'exécution s'est terminée pendant le calcul du poids
 		m.mu.Unlock()
@@ -458,7 +491,7 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 	m.seq++
 	w := &waiter{
 		cmd: workflow.Cmd{Seq: m.seq, Weight: weight, Scout: run.info.TicketID == 0, Step: run.info.Step,
-			ProjectID: run.info.ProjectID, Position: run.info.Position, TicketID: run.info.TicketID},
+			ProjectID: run.info.ProjectID, Position: position, TicketID: run.info.TicketID},
 		run: run, command: command, since: time.Now(), ready: make(chan struct{}), background: background, origin: origin,
 		timeout: time.Duration(req.TimeoutMS) * time.Millisecond,
 	}
