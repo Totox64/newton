@@ -82,6 +82,14 @@ type IdleRun struct {
 	Ongoing bool
 }
 
+// shown is the duration the pages display for a reported run.
+func (t *idleRun) shown() time.Duration {
+	if t.ongoing {
+		return t.current
+	}
+	return t.longest
+}
+
 // runClock is the run clock at now: time since the run was registered, queue time deducted. Under m.mu.
 func runClock(r measuredRun, now time.Time) time.Duration {
 	return now.Sub(r.idle.registered) - r.wait.elapsed(now)
@@ -153,15 +161,14 @@ func (m *measurer) idleCheck() {
 	}
 	for _, r := range m.runs {
 		t := r.idle
+		before := t.shown()
 		t.current = idleStreak(t.cmds, runClock(r, time.Now()), m.idleMin)
 		ongoing := t.current >= m.idleAfter
 		changed := ongoing != t.ongoing
 		t.ongoing = ongoing
-		if t.current > t.longest {
-			// A new whole minute changes what the pages show.
-			changed = changed || t.reported && int(t.current/time.Minute) != int(t.longest/time.Minute)
-			t.longest = t.current
-		}
+		t.longest = max(t.longest, t.current)
+		// A new whole minute of the displayed duration changes what the pages show.
+		changed = changed || t.shown()/time.Minute != before/time.Minute
 		if ongoing && !t.reported {
 			t.reported, changed = true, true
 			// The text of the commands is never written: only the duration.
@@ -183,11 +190,7 @@ func (m *measurer) idleLocked() []IdleRun {
 	var out []IdleRun
 	for _, r := range m.runs {
 		if t := r.idle; t.reported {
-			d := t.longest
-			if t.ongoing {
-				d = t.current
-			}
-			out = append(out, IdleRun{TicketID: r.info.TicketID, For: d, Ongoing: t.ongoing})
+			out = append(out, IdleRun{TicketID: r.info.TicketID, For: t.shown(), Ongoing: t.ongoing})
 		}
 	}
 	slices.SortFunc(out, func(a, b IdleRun) int { return cmp.Compare(a.TicketID, b.TicketID) })

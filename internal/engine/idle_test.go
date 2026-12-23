@@ -44,3 +44,33 @@ func TestIdleStreak(t *testing.T) {
 		}
 	}
 }
+
+// A second wait shorter than the longest one: the pages show it, so each new whole minute must refresh them.
+func TestIdleCheckRefreshesShorterSecondWait(t *testing.T) {
+	const m = time.Minute
+	// An active command ended at 100 min, then an idle one: the current wait is its duration.
+	idle := &idleCmd{start: 100 * m, known: true}
+	run := &idleRun{registered: time.Now().Add(-200 * m), reported: true, longest: 25 * m,
+		cmds: []*idleCmd{{end: 100 * m, cpu: time.Second, known: true}, idle}}
+	ms := &measurer{idleAfter: IdleAfter, idleMin: idleMin,
+		runs: map[string]measuredRun{"run": {wait: &runWait{}, idle: run}}}
+	check := func(wait time.Duration) (refreshed bool) {
+		t.Helper()
+		idle.end = idle.start + wait
+		before := ms.version
+		ms.idleCheck()
+		if l := ms.idleLocked(); len(l) != 1 || !l[0].Ongoing || l[0].For != wait {
+			t.Fatalf("attente de %s : %+v", wait, l)
+		}
+		return ms.version != before
+	}
+	check(21 * m)
+	for wait := 22 * m; wait <= 27*m; wait += m {
+		if !check(wait) {
+			t.Errorf("%s : pages non rafraîchies", wait)
+		}
+		if check(wait + time.Second) {
+			t.Errorf("%s : pages rafraîchies dans la même minute", wait+time.Second)
+		}
+	}
+}
