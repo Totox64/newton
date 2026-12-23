@@ -93,3 +93,19 @@ func TestGroupWaitVanishedAndCanceled(t *testing.T) {
 		t.Fatal("cpu.stat absent : une erreur est attendue")
 	}
 }
+
+// CPU reads the CPU time of a group while its command runs; unreadable is unknown, not zero.
+func TestGroupCPU(t *testing.T) {
+	g, dir := groupOn(t)
+	if _, ok := g.CPU(); ok {
+		t.Fatal("cpu.stat absent : inconnu")
+	}
+	put(dir, "cpu.stat", "nr_periods 0\n")
+	if _, ok := g.CPU(); ok {
+		t.Fatal("sans usage_usec : inconnu")
+	}
+	put(dir, "cpu.stat", "usage_usec 1500000\nuser_usec 1000000\n")
+	if d, ok := g.CPU(); !ok || d != 1500*time.Millisecond {
+		t.Fatal(d, ok)
+	}
+}

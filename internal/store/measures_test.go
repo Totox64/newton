@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -152,5 +153,51 @@ func TestReturnsAndRunQuestions(t *testing.T) {
 	got, _ := s.Returns(tk.ID)
 	if len(got) != 2 || got[0].RunID != r.ID || got[0].Origin != "relecteur" || got[1].RunID != 0 || got[1].At.IsZero() {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestWeighedMeasures(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	s.CreateSubscription("a", "tok")
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	r, _ := s.StartRun(tk.ID, 1, "analyste", "opus")
+	if s.HasMeasures() {
+		t.Fatal("no measure yet")
+	}
+	from := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	to := from.AddDate(0, 0, 1)
+	add := func(cmd string, at time.Time, weight *int, origin string) {
+		t.Helper()
+		if err := s.AddCommandMeasure(store.CommandMeasure{RunID: r.ID, Command: cmd, StartedAt: at, Weight: weight, Origin: origin}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	noon := from.Add(12 * time.Hour)
+	add("no weight", noon, nil, "")
+	if !s.HasMeasures() {
+		t.Fatal("a measure exists")
+	}
+	add("weight 0", noon, ptr(0), "aucune")
+	add("before", from.Add(-500*time.Millisecond), ptr(1), "appris")
+	add("first second", from.Add(500*time.Millisecond), ptr(5), "estimé")
+	add("at start", from, ptr(1), "")
+	add("last", to.Add(-500*time.Millisecond), ptr(3), "départ")
+	add("at end", to, ptr(2), "appris")
+	add("after", to.Add(500*time.Millisecond), ptr(2), "appris")
+
+	got, err := s.WeighedMeasures(from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names, origins []string
+	for _, m := range got {
+		names, origins = append(names, m.Command), append(origins, m.Origin)
+	}
+	if want := "at start|first second|last"; strings.Join(names, "|") != want {
+		t.Fatalf("got %q, want %q", names, want)
+	}
+	if want := "|estimé|départ"; strings.Join(origins, "|") != want {
+		t.Fatalf("origins %q", origins)
 	}
 }

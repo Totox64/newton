@@ -290,6 +290,9 @@
       Array.prototype.forEach.call(s.options, function (o) { o.defaultSelected = false; });
       s.selectedIndex = 0;
     });
+    // The box goes back to the project's mode, carried by the hidden field.
+    var auto = d.querySelector("input[name=autonome]"), shown = d.querySelector("input[name=autonome_defaut]");
+    if (auto && shown) auto.checked = auto.defaultChecked = shown.value === "1";
     var input = d.querySelector("input[type=file]");
     if (input) { input._chosen = []; applyChosen(input); }
     d.querySelectorAll(".msg.error").forEach(function (m) { m.remove(); });

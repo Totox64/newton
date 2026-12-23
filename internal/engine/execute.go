@@ -211,7 +211,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		e.recordQuota(sub.ID, res)
 		outcome = store.RunOutcome{OOMKills: oomKills,
 			SessionID: res.SessionID, DurationMS: res.DurationMS,
-			CostUSD: ownCost(res.CostUSD, before), SessionCostUSD: res.CostUSD,
+			CostUSD: ownCost(res.CostUSD, before), SessionCostUSD: res.CostUSD, CostKind: res.CostKind,
 			InputTokens: res.Usage.Input, OutputTokens: res.Usage.Output,
 			CacheReadTokens: res.Usage.CacheRead, CacheCreationTokens: res.Usage.CacheCreation,
 		}
@@ -397,22 +397,6 @@ func refusedResume(ctx context.Context, res runner.Result, runErr error) bool {
 	return res.IsError && !res.QuotaExhausted()
 }
 
-// timedOutRun returns the latest run of agent that was cut for exceeding its maximum duration, if the agent has not
-// delivered a result since. runs are those of one ticket, oldest first. The test is on the error, not the status:
-// a cut resume under another subscription is recorded as "refused".
-func timedOutRun(runs []store.Run, agent string) *store.Run {
-	for i := len(runs) - 1; i >= 0; i-- {
-		r := runs[i]
-		if r.Agent != agent || r.Status == "done" || r.Status == "question" {
-			return nil
-		}
-		if strings.HasPrefix(r.Error, runner.ErrTimeout.Error()) {
-			return &r
-		}
-	}
-	return nil
-}
-
 // fillPrompt choisit entre reprendre la session précédente de l'agent et partir d'une consigne neuve.
 // Une session coupée par le quota reprend sur l'abonnement choisi : par identifiant si son transcript est dans le
 // dossier de cet abonnement, par le chemin du transcript avec --allow-account-switch s'il est dans celui d'un autre
@@ -454,13 +438,8 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 	if err != nil {
 		return false, err
 	}
-	runs, err := st.RunsByTicket(t.ID)
-	if err != nil {
-		return false, err
-	}
 	b := Brief{Project: p, Ticket: t, Agent: t.Agent, Sections: sections, Passes: passes, QA: qa, PiecesDir: e.PiecesDir(t.ID),
 		LaunchSheet: p.LaunchSheet, UserPiecesDir: e.UserPiecesDir(t.ID), UserPieces: ListUserPieces(e.UserPiecesDir(t.ID))}
-	b.TimedOut = timedOutRun(runs, t.Agent)
 	if t.Agent == "relecteur" {
 		if b.TouchedTests, err = e.touchedTests(ctx, p, t); err != nil {
 			return false, err

@@ -15,7 +15,7 @@ import (
 var funcs = template.FuncMap{
 	"percent":  percent,
 	"duration": duration,
-	"cost":     cost,
+	"runCost":  runCost,
 	"clock":    clock,
 	"step":     func(s string) string { return label(stepLabels, s) },
 	// pathSegment encode un nom de fichier pour un lien : « # », « ? » et « % » restent dans le nom.
@@ -149,6 +149,28 @@ func duration(ms int64) string {
 // cost affiche un coût en dollars à la française : 0.1234 → "0,12 $".
 func cost(usd float64) string {
 	return strings.Replace(fmt.Sprintf("%.2f $", usd), ".", ",", 1)
+}
+
+// runCost writes the cost of one run, according to its kind.
+func runCost(usd float64, kind string) string {
+	switch kind {
+	case store.CostUnknown:
+		return "inconnu"
+	case store.CostMinimum:
+		return "au moins " + cost(usd)
+	}
+	return cost(usd)
+}
+
+// totalCost writes the sum of the costs of runs, of which unknown have no known cost and minimum only a minimum.
+func totalCost(usd float64, runs, unknown, minimum int64) string {
+	if runs > 0 && unknown == runs {
+		return "inconnu"
+	}
+	if n := unknown + minimum; n > 0 {
+		return "au moins " + cost(usd) + " (" + plural(int(n), "coût inconnu", "coûts inconnus") + ")"
+	}
+	return cost(usd)
 }
 
 // tokens affiche les tokens d'une exécution : entrée (cache compris) / sortie.

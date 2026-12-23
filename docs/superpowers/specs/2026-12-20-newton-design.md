@@ -188,10 +188,9 @@ Propositions → Backlog → Spécification → ⏸ → Développement → Revue
 
 ### Échec d'une exécution **[choix de rédaction]**
 
-- Une exécution a une durée maximale (60 minutes par défaut, réglable par
-  agent). Au-delà, elle est arrêtée.
-- Une exécution qui échoue ou dépasse sa durée est relancée une fois. Au second
-  échec, le ticket s'arrête et apparaît dans « À traiter » avec l'erreur.
+- An agent run has no maximum duration.
+- A failed run is retried once. On the second failure, the ticket stops and
+  shows up in « À traiter » with the error.
 - Un échec dû au quota n'est pas un échec : voir section 9.
 
 ### Priorités
@@ -535,10 +534,8 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   commandes qui tiennent des points. Rien n'est ajouté dans « À traiter ».
 - **Redémarrage de Newton** : l'état est en mémoire. Après un redémarrage il n'y
   a plus aucune commande comptée ni en attente.
-- **Attente et durées** : le temps d'attente n'est compté ni dans la durée
-  mesurée de la commande, ni dans la durée maximale d'une exécution (60 minutes) :
-  une exécution dont les commandes ont attendu N minutes n'est arrêtée qu'après
-  60 + N minutes.
+- **Waiting and durations**: waiting time does not count in the measured
+  duration of a command. An agent run has no maximum duration.
 - **Attente très longue** : le délai du hook est de 24 heures. Cinq minutes avant,
   une commande encore en attente passe de force : elle est comptée pour son poids
   et mesurée normalement, les points utilisés peuvent alors dépasser 10 jusqu'à sa
@@ -696,6 +693,9 @@ saisi, cause d'échec, message du journal ni texte de commande.
   `arret_plafond` (un par exécution, avec le nombre d'arrêts) et
   `commande_forcee` (avec la durée d'attente et le poids). Un arrêt voulu (arrêt
   de Newton, annulation du ticket) n'est ni un échec ni une relance.
+  `attente_inactive` (at most one per run, with the duration): the agent has
+  waited 20 minutes in a row for commands that use almost no CPU; nothing is
+  stopped (see « Idle wait warning » in `README.md`).
 - **Aucun texte recopié.** Les messages sont rédigés par Newton. Ils ne
   contiennent ni texte du CLI, de git ou de gh, ni commande, ni fiche de
   lancement, ni journaux de CI : un échec renvoie à son exécution, dont l'erreur
@@ -885,7 +885,7 @@ click counts per action (journey clicks and screen clicks, below); agents read t
   pending proposals, the open tickets and the known candidates, and Newton
   never creates a title identical to a rejection (case and surrounding spaces
   ignored).
-- **Failure**: a pass or selection that fails (error, time exceeded, malformed
+- **Failure**: a pass or selection that fails (error, malformed
   result or question) is retried once. On the second failure the audit stops
   and « À traiter » offers « Relancer » (from the failed step) or
   « Abandonner », which creates nothing and leaves the candidates in reserve.
