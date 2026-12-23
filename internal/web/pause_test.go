@@ -3,6 +3,7 @@ package web_test
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -135,5 +136,21 @@ func TestPauseBoxStaysApartFromWaitBox(t *testing.T) {
 	}
 	if end := pause + strings.Index(b[pause:], "</section>"); end > wait {
 		t.Fatal("les encadrés sont imbriqués", b)
+	}
+}
+
+func TestResumeFromSheetUnpausesTicket(t *testing.T) {
+	h, s := proposalApp(t, nil)
+	tk := sheet(t, s)
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = true })
+	rec := do(h, "POST", "/tickets/1/pause", url.Values{"on": {"0"}})
+	if rec.Code != 303 || rec.Header().Get("Location") != "/tickets/1" {
+		t.Fatal(rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	if got, _ := s.Ticket(tk.ID); got.Paused {
+		t.Fatal("le ticket est resté en pause")
+	}
+	if b := pausedSheet(t, h, ""); strings.Contains(b, `id="pause"`) {
+		t.Fatal("l'encadré de pause reste affiché", b)
 	}
 }
