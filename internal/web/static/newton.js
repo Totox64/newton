@@ -87,6 +87,8 @@
         var top = window.scrollY;
         var orderError = document.getElementById("ordre-erreur");
         var message = orderError ? orderError.innerHTML : "";
+        // The action block reached through its link keeps the focus: Tab would otherwise restart from the top.
+        var onDecision = !!document.activeElement && document.activeElement.id === "decision";
 
         document.querySelector("main").innerHTML = main.innerHTML;
         document.title = doc.title;
@@ -108,6 +110,8 @@
         if (board) board.scrollLeft = left;
         orderError = document.getElementById("ordre-erreur");
         if (orderError) orderError.innerHTML = message;
+        var decision = onDecision && document.getElementById("decision");
+        if (decision) decision.focus({ preventScroll: true });
         window.scrollTo(0, top);
         staleMain = false;
       })
@@ -381,7 +385,8 @@
 
   document.addEventListener("click", function (e) {
     var el = e.target && e.target.closest ? e.target.closest("a[href], button, summary, [type=submit]") : null;
-    if (!el || el.disabled) return;
+    // The link to the action block only moves within the page: it is left out of the measures.
+    if (!el || el.disabled || el.matches(".goto")) return;
     var now = Date.now();
     var s = usageState(now);
     if (!s) return;

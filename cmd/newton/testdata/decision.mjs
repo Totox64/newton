@@ -1,13 +1,14 @@
 // The link to the action block, tried in a real Chrome driven by its debugging protocol. No dependency (Node 22 or
 // later). Started by TestDecisionInBrowser, which serves Newton.
-//   node decision.mjs <Newton URL> <Chrome executable> <tickets as JSON: [{kind, id}]> [screenshot directory]
+//   node decision.mjs <Newton URL> <Chrome executable> <tickets as JSON: [{kind, id}]> <screenshot directory or "">
+//     <control URL> <ticket changed during the visit>
 // Exit code: 0 all is well, 1 a check fails, 77 cannot be tried here.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const [base, chrome, list, shots] = process.argv.slice(2);
+const [base, chrome, list, shots, control, live] = process.argv.slice(2);
 if (typeof WebSocket === "undefined") { console.log("Node sans WebSocket intégré"); process.exit(77); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(what, test, ms = 20000) {
@@ -182,11 +183,72 @@ async function keyboard(page, tickets) {
   }
 }
 
+// The sheet stays open while the ticket starts and stops waiting, then the decision is taken after following the link.
+async function liveUpdate(page, tickets) {
+  const drive = query => fetch(`${control}/?${query}`);
+  const has = selector => page.js(`!!document.querySelector('${selector}')`);
+  const scrolled = () => page.js("window.scrollY");
+  const link = () => has("main .goto");
+  await page.size(sizes[0]);
+  await page.goto(`/tickets/${live}?partie=spec`);
+  check("en direct, sans décision", !(await link()) && !(await has("#decision")));
+  await page.js("window.scrollTo(0, 300)");
+  await drive("do=wait");
+  await until("le lien apparaît", link);
+  check("en direct, le lien apparaît sans rechargement", (await scrolled()) === 300, String(await scrolled()));
+  await drive("do=done");
+  await until("le lien disparaît", async () => !(await link()));
+  check("en direct, le lien disparaît", (await scrolled()) === 300 && !(await has("#decision")), String(await scrolled()));
+
+  await drive("do=wait");
+  await until("le lien revient", link);
+  await page.js(`(() => { document.querySelector('#decision details').open = true; const t = document.querySelector('#decision textarea'); t.value = 'en cours de saisie'; })()`);
+  await drive("do=write&text=Ailleurs");
+  await sleep(5000);
+  check("en direct, saisie conservée", (await page.js("document.querySelector('#decision textarea').value")) === "en cours de saisie" && (await link()));
+
+  await page.goto(`/tickets/${live}`);
+  const clicks = () => page.js("JSON.parse(sessionStorage.getItem('newton-usage')).clicks");
+  const before = await clicks();
+  const at = await page.js("(() => { const r = document.querySelector('.goto').getBoundingClientRect(); return { x: r.left + 10, y: r.top + r.height / 2 }; })()");
+  for (const type of ["mousePressed", "mouseReleased"])
+    await page.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+  await until("le saut", () => page.js("location.hash === '#decision'"));
+  check("clic sur le lien, hors mesures", (await clicks()) === before, `${before} puis ${await clicks()}`);
+
+  await page.goto(`/tickets/${live}`);
+  await page.tabToLink();
+  await page.press("Enter");
+  const top = await scrolled();
+  await drive("do=write&text=Retouche");
+  await until("la mise à jour", () => page.js("document.querySelector('.part').textContent.includes('Retouche')"));
+  check("saut puis mise à jour, défilement inchangé", (await scrolled()) === top, `${top} puis ${await scrolled()}`);
+  await page.press("Tab");
+  check("saut puis mise à jour, Tab dans le bloc", await page.js(inBlock), await page.js("document.activeElement.outerHTML.slice(0, 80)"));
+
+  // Focus is on the first button of the block: Enter validates.
+  await page.goto(`/tickets/${live}`);
+  await page.tabToLink();
+  await page.press("Enter");
+  await page.press("Tab");
+  await page.press("Enter");
+  await until("validation depuis la fiche", () => page.js("document.readyState === 'complete' && !!document.querySelector('#ticket') && !document.querySelector('.goto')"));
+  const spec = tickets.find(t => t.kind === "spec").id;
+  await page.goto(`/a-traiter?ticket=${spec}`);
+  await page.tabToLink();
+  await page.press("Enter");
+  await page.press("Tab");
+  await page.press("Enter");
+  await until("validation depuis « À traiter »", () => page.js(`document.readyState === 'complete' && location.pathname === '/a-traiter' && !document.querySelector('.item[href="/a-traiter?ticket=${spec}"]')`));
+  check("validations après le saut", true);
+}
+
 try {
   const page = await open();
   const tickets = JSON.parse(list);
   await layout(page, tickets);
   await keyboard(page, tickets);
+  await liveUpdate(page, tickets);
 } catch (e) {
   check("déroulement", false, e.message);
 } finally {

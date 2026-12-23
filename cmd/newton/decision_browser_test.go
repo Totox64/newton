@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -99,14 +102,36 @@ func TestDecisionInBrowser(t *testing.T) {
 		{"nocommit", noCommit.ID},
 	}
 
-	srv := httptest.NewServer(web.New(web.Deps{Store: st, Engine: engine.New(engine.Deps{Store: st, DataDir: data}), DataDir: data, Version: "aaa"}))
+	// A ticket whose sheet is open while it starts and stops waiting.
+	live := ticket("En direct", "specification", "running", "spec")
+
+	sink := &dragSink{}
+	srv := httptest.NewServer(web.New(web.Deps{Store: st, Engine: engine.New(engine.Deps{Store: st, DataDir: data}), DataDir: data, Version: "aaa", Usage: sink}))
 	defer srv.Close()
+	// Changes made elsewhere, that the live update must show.
+	drive := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		var err error
+		switch q.Get("do") {
+		case "wait", "done":
+			_, err = st.UpdateTicket(live.ID, func(x *store.Ticket) {
+				x.State = map[string]string{"wait": "validation", "done": "running"}[q.Get("do")]
+			})
+		case "write": // a text that the page shows once updated
+			err = st.PutSection(live.ID, "spec", q.Get("text")+"\n\n"+long)
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		}
+	}))
+	defer drive.Close()
 
 	list, err := json.Marshal(pages)
 	must(err)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/decision.mjs", srv.URL, chrome, string(list), os.Getenv("NEWTON_CAPTURES")).CombinedOutput()
+	out, err := exec.CommandContext(ctx, node, "testdata/decision.mjs", srv.URL, chrome, string(list), os.Getenv("NEWTON_CAPTURES"),
+		drive.URL, strconv.FormatInt(live.ID, 10)).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 77 {
@@ -114,5 +139,18 @@ func TestDecisionInBrowser(t *testing.T) {
 	}
 	if err != nil {
 		t.Fatal("l'accès à l'action ne se comporte pas comme attendu :", err)
+	}
+	// A validation made after following the link is counted as the same action as today.
+	sink.mu.Lock()
+	defer sink.mu.Unlock()
+	var validations []string
+	for _, u := range sink.rows {
+		if u.Action == store.ActValider {
+			validations = append(validations, u.Result+" "+u.Screen)
+		}
+	}
+	want := []string{store.UsageAcceptee + " " + store.ScreenFiche, store.UsageAcceptee + " " + store.ScreenATraiter}
+	if !slices.Equal(validations, want) {
+		t.Errorf("usage : %v, attendu %v", validations, want)
 	}
 }
