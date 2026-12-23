@@ -259,6 +259,11 @@ func TestErgonomieProposalsKeepTheirCapture(t *testing.T) {
 	b.shoots(t, map[string][]byte{"a.png": img, "b.png": img, "c.png": img})
 	b.f.set("auditeur", audited(seen("feature", "Bouton introuvable", "a.png"), seen("bug", " DÉJÀ refusé ", "b.png"), seen("bug", "Contraste faible", "c.png")))
 	b.step(context.Background())
+	if len(b.proposals(t)) != 0 || len(b.candidates(t)) != 3 {
+		t.Fatal(titles(b.proposals(t)))
+	}
+	b.f.set("auditeur", selection(ids(1, 2, 3), nil))
+	b.step(context.Background())
 	a := b.lastAudit(t)
 	if a.State != store.AuditDone || a.Created != 2 || a.Discarded != 1 {
 		t.Fatalf("%+v", a)
@@ -279,8 +284,8 @@ func TestErgonomieProposalsKeepTheirCapture(t *testing.T) {
 		t.Fatal(all)
 	}
 	c := b.f.callsOf("auditeur")
-	if !strings.Contains(c[len(c)-1].Schema, `"capture"`) || strings.Contains(c[0].Schema, "capture") {
-		t.Fatal("schéma", c[len(c)-1].Schema, c[0].Schema)
+	if !strings.Contains(c[3].Schema, `"capture"`) || strings.Contains(c[0].Schema, "capture") {
+		t.Fatal("schéma", c[3].Schema, c[0].Schema)
 	}
 }
 
@@ -309,13 +314,14 @@ func TestErgonomieInvalidCaptureFailsThePass(t *testing.T) {
 			if a.State != store.AuditFailed || a.Pass != store.PassErgonomie || !strings.Contains(a.Error, "capture") || a.Created != 0 {
 				t.Fatalf("%+v", a)
 			}
-			if len(b.proposals(t)) != 0 {
-				t.Fatal(titles(b.proposals(t)))
+			if len(b.proposals(t)) != 0 || len(b.candidates(t)) != 0 {
+				t.Fatal(titles(b.proposals(t)), candidateTitles(b.candidates(t)))
 			}
 		})
 	}
 }
 
+// The cap applies to the selection, ergonomics candidates included.
 func TestErgonomieRespectsTheCap(t *testing.T) {
 	b := auditBench(t)
 	b.f.set("auditeur", audited(prop("bug", "p1"), prop("bug", "p2")), audited(prop("bug", "p3"), prop("bug", "p4")), audited())
@@ -326,7 +332,10 @@ func TestErgonomieRespectsTheCap(t *testing.T) {
 	b.shoots(t, map[string][]byte{"a.png": pngBytes(t)})
 	b.f.set("auditeur", audited(seen("bug", "p5", "a.png"), seen("bug", "p6", "a.png")))
 	b.step(context.Background())
-	if a := b.lastAudit(t); a.State != store.AuditDone || a.Created != 5 || a.Discarded != 1 || titles(b.proposals(t)) != "p1,p2,p3,p4,p5" {
+	b.f.set("auditeur", selection(ids(1, 2, 3, 4, 5, 6), nil))
+	b.step(context.Background())
+	if a := b.lastAudit(t); a.State != store.AuditDone || a.Created != 5 || a.Discarded != 0 || titles(b.proposals(t)) != "p1,p2,p3,p4,p5" ||
+		candidateTitles(b.candidates(t)) != "p6" {
 		t.Fatalf("%+v %s", a, titles(b.proposals(t)))
 	}
 }

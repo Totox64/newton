@@ -458,7 +458,7 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 			for i, r := range data.AuditRuns.Runs {
 				data.AuditRuns.Runs[i].Note = ""
 				if ar, ok := passes[r.ID]; ok {
-					data.AuditRuns.Runs[i].Note = fmt.Sprintf("Audit %d · passe %s", ar.Audit, store.PassName(ar.Pass))
+					data.AuditRuns.Runs[i].Note = fmt.Sprintf("Audit %d · %s", ar.Audit, stepLabel(ar.Pass))
 				}
 			}
 		}

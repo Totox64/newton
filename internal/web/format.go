@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,20 +28,45 @@ var funcs = template.FuncMap{
 		}
 		return sha
 	},
-	"proposals":    func(n int) string { return plural(n, "proposition", "propositions") },
-	"created":      func(n int) string { return plural(n, "proposition créée", "propositions créées") },
-	"discarded":    func(n int) string { return plural(n, "écartée", "écartées") },
-	"runState":     func(s string) string { return label(runLabels, s) },
-	"agent":        agentName,
-	"status":       ticketStatus,
-	"tokens":       tokens,
-	"markdown":     markdown,
-	"pendingLabel": func(kind string) string { return label(pendingLabels, kind) },
-	"agentDe":      agentDe,
-	"articleLe":    articleLe,
-	"when":         when,
-	"day":          day,
-	"hour":         hour,
+	"created":   func(n int) string { return plural(n, "proposition créée", "propositions créées") },
+	"discarded": func(n int) string { return plural(n, "écartée", "écartées") },
+	// Counts of the audit: zero is written « aucun(e) ».
+	"keptCandidates": func(n int) string {
+		return counted(n, "aucun candidat gardé", "candidat gardé", "candidats gardés")
+	},
+	"foundCandidates": func(n int) string {
+		return counted(n, "aucun candidat trouvé", "candidat trouvé", "candidats trouvés")
+	},
+	"keptForNext":  func(n int) string { return counted(n, "aucune gardée", "gardée", "gardées") },
+	"droppedCount": func(n int) string { return counted(n, "aucune écartée", "écartée", "écartées") },
+	"reservedCount": func(n int) string {
+		if n == 0 {
+			return "aucun"
+		}
+		return strconv.Itoa(n)
+	},
+	"alreadyCreated": func(n int) string { return plural(n, "proposition déjà créée", "propositions déjà créées") },
+	"sum":            func(a, b int) int { return a + b },
+	"capitalize":     capitalize,
+	"runState":       func(s string) string { return label(runLabels, s) },
+	"agent":          agentName,
+	"status":         ticketStatus,
+	"tokens":         tokens,
+	"markdown":       markdown,
+	"pendingLabel":   func(kind string) string { return label(pendingLabels, kind) },
+	"agentDe":        agentDe,
+	"articleLe":      articleLe,
+	"when":           when,
+	"day":            day,
+	"hour":           hour,
+}
+
+// counted is plural with a word for zero.
+func counted(n int, zero, one, many string) string {
+	if n == 0 {
+		return zero
+	}
+	return plural(n, one, many)
 }
 
 var runLabels = map[string]string{

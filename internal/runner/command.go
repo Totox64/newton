@@ -75,14 +75,11 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = s.WorkDir
 	cmd.Stdin = strings.NewReader(s.Prompt)
-	cmd.Env = []string{}
+	cmd.Env = CleanEnv(environ)
 	inherited := ""
 	for _, kv := range environ {
 		if v, ok := strings.CutPrefix(kv, "NEWTON_RUN="); ok {
 			inherited = v
-		}
-		if !hasAnyPrefix(kv, removedPrefixes) {
-			cmd.Env = append(cmd.Env, kv)
 		}
 	}
 	cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+s.ConfigDir, "CLAUDE_CODE_OAUTH_TOKEN="+s.Token)
@@ -98,6 +95,18 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 		cmd.Env = append(cmd.Env, "NEWTON_RUN="+inherited)
 	}
 	return cmd
+}
+
+// CleanEnv rend environ sans les tokens, sans la configuration d'un abonnement et sans les réglages de Newton :
+// l'environnement de tout CLI Claude lancé par Newton, avant d'y ajouter ce qui lui est propre.
+func CleanEnv(environ []string) []string {
+	env := []string{}
+	for _, kv := range environ {
+		if !hasAnyPrefix(kv, removedPrefixes) {
+			env = append(env, kv)
+		}
+	}
+	return env
 }
 
 func hasAnyPrefix(s string, prefixes []string) bool {

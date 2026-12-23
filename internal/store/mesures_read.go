@@ -185,13 +185,23 @@ func (s *Store) MesuresCommands(f MesuresFilter) (rows []CommandRow, total int, 
 	return
 }
 
+func floatPtr(v sql.NullFloat64) *float64 {
+	if !v.Valid {
+		return nil
+	}
+	return &v.Float64
+}
+
 // UsageStat résume les actions de l'interface d'un écran et d'une action. Action vide : tout l'écran.
 // ClicksAvg est la moyenne des clics connus (nil s'ils sont tous inconnus), ClicksUnknown le nombre de lignes écartées.
+// ScreenClicksAvg and ScreenClicksUnknown are the same for the screen clicks (see screenClicksCTE).
 type UsageStat struct {
-	Screen, Action string
-	N, Refused     int64
-	ClicksAvg      *float64
-	ClicksUnknown  int64
+	Screen, Action      string
+	N, Refused          int64
+	ClicksAvg           *float64
+	ClicksUnknown       int64
+	ScreenClicksAvg     *float64
+	ScreenClicksUnknown int64
 }
 
 // MesuresUsage rend les totaux par écran, puis les lignes par écran et action, les plus utilisées d'abord.
@@ -207,33 +217,30 @@ func (s *Store) MesuresUsage(f MesuresFilter) (screens, rows []UsageStat, total 
 		var out []UsageStat
 		for rs.Next() {
 			var u UsageStat
-			var avg sql.NullFloat64
-			var known int64
+			var avg, screenAvg sql.NullFloat64
+			var known, screenKnown int64
+			dest := []any{&u.Screen}
 			if withAction {
-				err = rs.Scan(&u.Screen, &u.Action, &u.N, &u.Refused, &avg, &known)
-			} else {
-				err = rs.Scan(&u.Screen, &u.N, &u.Refused, &avg, &known)
+				dest = append(dest, &u.Action)
 			}
-			if err != nil {
+			if err := rs.Scan(append(dest, &u.N, &u.Refused, &avg, &known, &screenAvg, &screenKnown)...); err != nil {
 				return nil, err
 			}
-			if avg.Valid {
-				v := avg.Float64
-				u.ClicksAvg = &v
-			}
-			u.ClicksUnknown = u.N - known
+			u.ClicksAvg, u.ClicksUnknown = floatPtr(avg), u.N-known
+			u.ScreenClicksAvg, u.ScreenClicksUnknown = floatPtr(screenAvg), u.N-screenKnown
 			out = append(out, u)
 		}
 		return out, rs.Err()
 	}
-	const agg = `COUNT(*), COALESCE(SUM(result = 'refusee'), 0), AVG(clicks), COUNT(clicks) FROM usage_actions WHERE `
-	if screens, err = read(`SELECT screen, `+agg+cond+` GROUP BY screen ORDER BY COUNT(*) DESC, screen`, false, args); err != nil {
+	const agg = `COUNT(*), COALESCE(SUM(result = 'refusee'), 0), AVG(clicks), COUNT(clicks), AVG(on_screen), COUNT(on_screen)
+		FROM usage_actions LEFT JOIN screen_clicks ON usage_id = id WHERE `
+	if screens, err = read(screenClicksCTE+`SELECT screen, `+agg+cond+` GROUP BY screen ORDER BY COUNT(*) DESC, screen`, false, args); err != nil {
 		return
 	}
 	if total, err = s.mesuresTotal(`SELECT COUNT(*) FROM (SELECT 1 FROM usage_actions WHERE `+cond+` GROUP BY screen, action)`, args); err != nil {
 		return
 	}
-	rows, err = read(`SELECT screen, action, `+agg+cond+` GROUP BY screen, action ORDER BY COUNT(*) DESC, screen, action LIMIT ?`, true, append(args, f.Limit))
+	rows, err = read(screenClicksCTE+`SELECT screen, action, `+agg+cond+` GROUP BY screen, action ORDER BY COUNT(*) DESC, screen, action LIMIT ?`, true, append(args, f.Limit))
 	return
 }
 

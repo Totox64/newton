@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"newton/internal/engine"
 	"newton/internal/store"
 )
 
@@ -99,10 +98,12 @@ func (s *server) read(t store.Ticket, kind string, sections map[string]string) (
 
 // inboxAudit est le détail d'un audit arrêté.
 type inboxAudit struct {
-	Passes        []passChip
-	Pass, Origin  string
-	Started       time.Time
-	Free, Created int
+	Passes       []passChip
+	Pass, Origin string // Pass: name of the failed pass
+	Selection    bool   // the failed step is the selection
+	Started      time.Time
+	Created      int // proposals already created, by an audit open during the update
+	Found        int // candidates found by this audit
 }
 
 // inbox affiche ce qui bloque sur l'utilisateur : la liste, et le détail d'un élément.
@@ -134,8 +135,13 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 			if a.Auto {
 				origin = "automatiquement"
 			}
-			data.Audit = &inboxAudit{Passes: passChips(*a), Pass: store.PassName(a.Pass), Origin: origin, Started: a.StartedAt,
-				Free: engine.MaxAuditProposals - a.Created, Created: a.Created}
+			found, _, err := s.d.Store.CandidateCounts(a.ID)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			data.Audit = &inboxAudit{Passes: passChips(*a), Pass: store.PassName(a.Pass), Selection: a.Pass == store.PassSelection,
+				Origin: origin, Started: a.StartedAt, Created: a.Created, Found: found}
 		} else {
 			sections, err := s.d.Store.Sections(selected.Ticket.ID)
 			if err != nil {

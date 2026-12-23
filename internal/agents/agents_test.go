@@ -251,3 +251,43 @@ func TestAuditErgonomieSchema(t *testing.T) {
 		t.Fatal(s.Properties.Proposals.Items.Required)
 	}
 }
+
+// The selection returns candidate numbers, both lists required.
+func TestAuditSelectionSchema(t *testing.T) {
+	var s struct {
+		Properties map[string]struct {
+			Type  string `json:"type"`
+			Items struct {
+				Type string `json:"type"`
+			} `json:"items"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal([]byte(agents.AuditSelectionSchema), &s); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"selected", "discarded"} {
+		if p := s.Properties[k]; p.Type != "array" || p.Items.Type != "integer" {
+			t.Errorf("%s : %+v", k, p)
+		}
+	}
+	if !slices.Equal(s.Required, []string{"status", "selected", "discarded"}) {
+		t.Fatal(s.Required)
+	}
+}
+
+func TestAuditeurSelection(t *testing.T) {
+	d, err := agents.Get("auditeur")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Sélection", "`selected`", "`discarded`", "toujours d'actualité", "5 au plus", "doublons",
+		"de la plus intéressante à la moins intéressante", "reste en réserve", "Candidats en réserve"} {
+		if !strings.Contains(d.Prompt, want) {
+			t.Errorf("%q absent des consignes", want)
+		}
+	}
+	if strings.Contains(d.Prompt, "propositions encore permises") {
+		t.Error("les consignes parlent encore d'un nombre permis")
+	}
+}

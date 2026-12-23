@@ -53,6 +53,10 @@ type measurer struct {
 	movedAt    time.Time
 	stallStep  int
 	stallAfter time.Duration
+	// protectedSeen est le nombre de commandes protégées déjà signalées par la version.
+	protectedSeen int
+
+	protectAfter time.Duration // attente au bout de laquelle une commande n'est plus doublée
 
 	// weigh calcule le poids d'une commande ; remplacé dans les tests.
 	weigh func(info runInfo, command string) int
@@ -125,7 +129,8 @@ type cmdState struct {
 
 func newMeasurer(e *Engine) *measurer {
 	return &measurer{e: e, sock: filepath.Join(e.d.RunDir, "hook.sock"), runs: map[string]measuredRun{}, pending: map[string]pendingCmd{},
-		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin, startGrace: startGrace, stallAfter: StallAfter}
+		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin, startGrace: startGrace, stallAfter: StallAfter,
+		protectAfter: ProtectAfter}
 }
 
 // ensureMeasure ouvre le socket de l'instance s'il ne l'est pas.
@@ -306,10 +311,13 @@ func (m *measurer) admit() {
 	m.mu.Unlock()
 }
 
+// queueCmds rend la file telle que workflow la lit. Sous m.mu.
 func (m *measurer) queueCmds() []workflow.Cmd {
 	cmds := make([]workflow.Cmd, len(m.queue))
 	for i, w := range m.queue {
 		cmds[i] = w.cmd
+		cmds[i].Background = w.background
+		cmds[i].Protected = time.Since(w.since) >= m.protectAfter
 	}
 	return cmds
 }
@@ -318,24 +326,13 @@ func (m *measurer) admitLocked() {
 	if len(m.queue) == 0 {
 		return
 	}
-	// Une commande d'arrière-plan admise ne tient pas de points, mais Admit les a comptés pour les suivantes du
-	// même passage : on recommence tant qu'il en est passé une.
-	for again := true; again && len(m.queue) > 0; {
-		again = false
-		for _, c := range workflow.Admit(m.queueCmds(), m.pointsLocked(), m.served) {
-			i := -1
-			for j, w := range m.queue {
-				if w.cmd.Seq == c.Seq {
-					i = j
-				}
+	for _, c := range workflow.Admit(m.queueCmds(), m.pointsLocked(), m.served) {
+		for i, w := range m.queue {
+			if w.cmd.Seq == c.Seq {
+				m.queue = append(m.queue[:i], m.queue[i+1:]...)
+				m.pass(w, false)
+				break
 			}
-			if i < 0 {
-				continue
-			}
-			w := m.queue[i]
-			m.queue = append(m.queue[:i], m.queue[i+1:]...)
-			m.pass(w, false)
-			again = again || w.background
 		}
 	}
 }
@@ -490,6 +487,7 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 			if forced {
 				m.pass(w, true)
 				waited = time.Since(w.since)
+				m.admitLocked() // elle pouvait être celle qui retenait les autres
 			}
 			m.mu.Unlock()
 			if forced {
@@ -622,6 +620,17 @@ func (m *measurer) snapshot() SchedState {
 	cmdPoints := m.pointsLocked()
 	st := SchedState{Capacity: actweight.Capacity, Used: cmdPoints, Free: workflow.Free(cmdPoints), Agents: agents, MaxAgents: limit}
 	st.Stalled = m.stalledLocked()
+	// Devenir protégée ne libère aucune place : aucun minuteur, mais la version change pour les pages ouvertes.
+	cmds, protected := m.queueCmds(), 0
+	for _, c := range cmds {
+		if c.Protected {
+			protected++
+		}
+	}
+	if protected != m.protectedSeen {
+		m.protectedSeen = protected
+		m.version++
+	}
 	st.Version = m.version
 	st.Over = st.Used > st.Capacity
 	for _, c := range m.counted {
@@ -633,9 +642,9 @@ func (m *measurer) snapshot() SchedState {
 	for _, w := range m.queue {
 		bySeq[w.cmd.Seq] = w
 	}
-	for _, c := range workflow.Order(m.queueCmds(), m.served) {
+	for _, c := range workflow.Order(cmds, m.served) {
 		w := bySeq[c.Seq]
-		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Agent: w.run.info.Agent, Command: w.command, Weight: c.Weight, Since: w.since})
+		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Agent: w.run.info.Agent, Command: w.command, Weight: c.Weight, Since: w.since, Protected: c.Protected})
 	}
 	return st
 }

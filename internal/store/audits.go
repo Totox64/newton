@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -14,6 +15,8 @@ const (
 	PassUsage     = "usage"
 	PassTokens    = "tokens"
 	PassErgonomie = "ergonomie"
+	// PassSelection is the step after the passes. It is not one of AuditPasses.
+	PassSelection = "selection"
 )
 
 // AuditPasses liste les passes dans l'ordre.
@@ -21,8 +24,11 @@ var AuditPasses = []string{PassFiabilite, PassUsage, PassTokens, PassErgonomie}
 
 // PassName rend le nom affiché d'une passe.
 func PassName(pass string) string {
-	if pass == PassFiabilite {
+	switch pass {
+	case PassFiabilite:
 		return "fiabilité"
+	case PassSelection:
+		return "sélection"
 	}
 	return pass
 }
@@ -44,6 +50,7 @@ type Audit struct {
 	Tries              int // relances déjà faites de la passe courante
 	Created, Discarded int // propositions créées et écartées
 	StartedAt, EndedAt time.Time
+	WithSelection      bool // false for audits closed before the selection step existed
 }
 
 // Open dit si l'audit interdit d'en lancer un autre.
@@ -51,12 +58,12 @@ func (a Audit) Open() bool {
 	return a.State == AuditIdle || a.State == AuditRunning || a.State == AuditFailed
 }
 
-// NewProposal est une proposition à créer à la fin d'une passe.
-type NewProposal struct {
+// Candidate is a subject found by a pass, neither created nor discarded yet.
+type Candidate struct {
+	ID, Audit                int64
+	Pass                     string // pass that found it
 	Kind, Title, Description string
-	// Attach, s'il est là, range la capture de la proposition créée sous son numéro. Il est appelé dans la
-	// transaction : son erreur annule toute la passe.
-	Attach func(ticketID int64) error
+	Capture                  []byte // PNG of an ergonomics candidate; not read back by Candidates
 }
 
 // AuditRun dit de quel audit et de quelle passe vient une exécution.
@@ -65,14 +72,14 @@ type AuditRun struct {
 	Pass  string
 }
 
-const auditCols = `id, project_id, auto, state, pass, error, tries, created, discarded, started_at, ended_at`
+const auditCols = `id, project_id, auto, state, pass, error, tries, created, discarded, started_at, ended_at, with_selection`
 
 const openAudit = `state IN ('idle','running','failed')`
 
 func scanAudit(row interface{ Scan(...any) error }) (Audit, error) {
 	var a Audit
 	var started, ended int64
-	err := row.Scan(&a.ID, &a.ProjectID, &a.Auto, &a.State, &a.Pass, &a.Error, &a.Tries, &a.Created, &a.Discarded, &started, &ended)
+	err := row.Scan(&a.ID, &a.ProjectID, &a.Auto, &a.State, &a.Pass, &a.Error, &a.Tries, &a.Created, &a.Discarded, &started, &ended, &a.WithSelection)
 	a.StartedAt = time.Unix(0, started)
 	if ended != 0 {
 		a.EndedAt = time.Unix(0, ended)
@@ -125,42 +132,94 @@ func (s *Store) ReleaseAudit(id int64) error {
 	return err
 }
 
-// FinishPass crée les propositions gardées d'une passe réussie et fait avancer l'audit, dans une seule
-// transaction : un arrêt brutal ne crée pas de doublon. L'audit est clos après la dernière passe, ou si capped
-// (plafond atteint) ; il garde alors la dernière passe jouée.
-func (s *Store) FinishPass(id int64, proposals []NewProposal, discarded int, capped bool, at time.Time) error {
+// FinishPass keeps the candidates of a successful pass and moves the audit forward, in a single transaction: a crash
+// leaves no duplicate. After the last pass the audit goes to the selection if its project has any candidate, new or in
+// reserve, and is closed otherwise.
+func (s *Store) FinishPass(id int64, candidates []Candidate, at time.Time) error {
 	return s.inTx(func(tx *sql.Tx) error {
 		a, err := scanAudit(tx.QueryRow(`SELECT `+auditCols+` FROM audits WHERE id = ?`, id))
 		if err != nil {
 			return err
 		}
-		if a.State != AuditRunning {
+		current := slices.Index(AuditPasses, a.Pass)
+		if a.State != AuditRunning || current < 0 {
 			return fmt.Errorf("la passe de l'audit %d n'est pas en cours", id)
 		}
-		origin := Origin{Audit: strconv.FormatInt(a.ID, 10), Pass: PassName(a.Pass)}
-		for _, p := range proposals {
-			ticket, err := insertProposal(tx, a.ProjectID, p.Kind, p.Title, p.Description, origin)
+		for _, c := range candidates {
+			if _, err := tx.Exec(`INSERT INTO audit_candidates (audit_id, pass, kind, title, description, capture)
+				VALUES (?, ?, ?, ?, ?, ?)`, id, a.Pass, c.Kind, c.Title, c.Description, c.Capture); err != nil {
+				return err
+			}
+		}
+		state, pass, ended := AuditIdle, PassSelection, int64(0)
+		if current+1 < len(AuditPasses) {
+			pass = AuditPasses[current+1]
+		} else {
+			var some bool
+			if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM audit_candidates c JOIN audits a ON a.id = c.audit_id
+				WHERE a.project_id = ?)`, a.ProjectID).Scan(&some); err != nil {
+				return err
+			}
+			if !some {
+				state, pass, ended = AuditDone, a.Pass, at.UnixNano()
+			}
+		}
+		_, err = tx.Exec(`UPDATE audits SET state = ?, pass = ?, tries = 0, error = '', ended_at = ? WHERE id = ?`,
+			state, pass, ended, id)
+		return err
+	})
+}
+
+// FinishSelection creates the proposals of the selected candidates, in that order, removes them and the discarded
+// ones, and closes the audit, in a single transaction: a crash leaves no duplicate. The origin of a proposal is that of
+// its candidate. place stores the capture of a created proposal; its error cancels everything.
+func (s *Store) FinishSelection(id int64, selected, discarded []int64, place func(ticketID int64, png []byte) error, at time.Time) error {
+	return s.inTx(func(tx *sql.Tx) error {
+		a, err := scanAudit(tx.QueryRow(`SELECT `+auditCols+` FROM audits WHERE id = ?`, id))
+		if err != nil {
+			return err
+		}
+		if a.State != AuditRunning || a.Pass != PassSelection {
+			return fmt.Errorf("la sélection de l'audit %d n'est pas en cours", id)
+		}
+		// take reads a candidate of the project and removes it.
+		take := func(candidate int64) (c Candidate, err error) {
+			err = tx.QueryRow(`DELETE FROM audit_candidates
+				WHERE id = ? AND audit_id IN (SELECT id FROM audits WHERE project_id = ?)
+				RETURNING audit_id, pass, kind, title, description, capture`, candidate, a.ProjectID).
+				Scan(&c.Audit, &c.Pass, &c.Kind, &c.Title, &c.Description, &c.Capture)
+			if err != nil {
+				return c, fmt.Errorf("candidat %d : %w", candidate, mapErr(err))
+			}
+			return c, nil
+		}
+		for _, candidate := range selected {
+			c, err := take(candidate)
 			if err != nil {
 				return err
 			}
-			if p.Attach == nil {
+			origin := Origin{Audit: strconv.FormatInt(c.Audit, 10), Pass: PassName(c.Pass)}
+			ticket, err := insertProposal(tx, a.ProjectID, c.Kind, c.Title, c.Description, origin)
+			if err != nil {
+				return err
+			}
+			if c.Capture == nil {
 				continue
 			}
 			if _, err := tx.Exec(`UPDATE proposals SET capture = ? WHERE ticket_id = ?`, CaptureName, ticket); err != nil {
 				return err
 			}
-			if err := p.Attach(ticket); err != nil {
-				return fmt.Errorf("capture de la proposition « %s » : %w", p.Title, err)
+			if err := place(ticket, c.Capture); err != nil {
+				return fmt.Errorf("capture de la proposition « %s » : %w", c.Title, err)
 			}
 		}
-		state, pass, ended := AuditDone, a.Pass, at.UnixNano()
-		for i, p := range AuditPasses {
-			if p == a.Pass && i+1 < len(AuditPasses) && !capped {
-				state, pass, ended = AuditIdle, AuditPasses[i+1], 0
+		for _, candidate := range discarded {
+			if _, err := take(candidate); err != nil {
+				return err
 			}
 		}
-		_, err = tx.Exec(`UPDATE audits SET state = ?, pass = ?, tries = 0, error = '', created = created + ?,
-			discarded = discarded + ?, ended_at = ? WHERE id = ?`, state, pass, len(proposals), discarded, ended, id)
+		_, err = tx.Exec(`UPDATE audits SET state = 'done', tries = 0, error = '', created = created + ?,
+			discarded = discarded + ?, ended_at = ? WHERE id = ?`, len(selected), len(discarded), at.UnixNano(), id)
 		return err
 	})
 }
@@ -211,4 +270,32 @@ func (s *Store) AuditRuns(projectID int64) (map[int64]AuditRun, error) {
 		out[id] = r
 	}
 	return out, rows.Err()
+}
+
+// Candidates lists the candidates of a project, oldest first, without their captures.
+func (s *Store) Candidates(projectID int64) ([]Candidate, error) {
+	rows, err := s.db.Query(`SELECT c.id, c.audit_id, c.pass, c.kind, c.title, c.description FROM audit_candidates c
+		JOIN audits a ON a.id = c.audit_id WHERE a.project_id = ? ORDER BY c.id`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Candidate
+	for rows.Next() {
+		var c Candidate
+		if err := rows.Scan(&c.ID, &c.Audit, &c.Pass, &c.Kind, &c.Title, &c.Description); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// CandidateCounts counts the candidates found by an audit, and those left in reserve by the other audits of its
+// project.
+func (s *Store) CandidateCounts(auditID int64) (found, reserved int, err error) {
+	err = s.db.QueryRow(`SELECT COUNT(*) FILTER (WHERE c.audit_id = ?), COUNT(*) FILTER (WHERE c.audit_id != ?)
+		FROM audit_candidates c JOIN audits a ON a.id = c.audit_id
+		WHERE a.project_id = (SELECT project_id FROM audits WHERE id = ?)`, auditID, auditID, auditID).Scan(&found, &reserved)
+	return found, reserved, err
 }

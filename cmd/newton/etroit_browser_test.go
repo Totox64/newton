@@ -107,6 +107,17 @@ func seedNarrow(t *testing.T, st *store.Store, base, label, name string) []narro
 		}
 	}
 
+	// A complete journey, so that an action with a long label shows two known two-digit averages.
+	for i, action := range []string{store.ActOuvrirEcran, store.ActReglerMajAuto} {
+		must(st.AddUsage(store.Usage{Screen: store.ScreenReglages, Action: action, Result: store.UsageAcceptee,
+			Journey: "etroit", Rank: i + 1, Clicks: 45 + 45*i}))
+	}
+
+	// A paused ticket with a run still going: the longest text of the pause box.
+	paused := ticket("En pause", "developpement", "running")
+	_, err = st.UpdateTicket(paused.ID, func(x *store.Ticket) { x.Paused = true })
+	must(err)
+
 	var pages []narrowPage
 	add := func(title, path, expected string, columns int) {
 		pages = append(pages, narrowPage{label + " · " + title, base + path, expected, columns})
@@ -117,6 +128,7 @@ func seedNarrow(t *testing.T, st *store.Store, base, label, name string) []narro
 	}
 	add("À traiter, audit arrêté", "/a-traiter?audit="+id(audit.ID), ".item.on .k.audit-arrete", 0)
 	add("fiche sans partie", "/tickets/"+id(plain.ID), "#ticket details.menu", 0)
+	add("fiche en pause", "/tickets/"+id(paused.ID), "#pause button", 0)
 	add("fiche avec partie", "/tickets/"+id(waiting[0].tk.ID)+"?partie=spec", "#ticket .part", 0)
 	add("journal", "/tickets/"+id(plain.ID)+"/journal", "main .journal", 8)
 	add("journal, titre long", "/tickets/"+id(long.ID)+"/journal", "main .journal", 8)

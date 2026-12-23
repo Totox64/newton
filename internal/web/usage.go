@@ -54,7 +54,7 @@ func fixedAction(name string) func(*http.Request) string {
 	return func(*http.Request) string { return name }
 }
 
-// pauseAction nomme l'action du menu de la fiche : « on=0 » reprend, le reste met en pause.
+// pauseAction names the sheet's pause action: "on=0" (the pause box) resumes, anything else (the menu) pauses.
 func pauseAction(r *http.Request) string {
 	if r.PostForm.Get("on") == "0" {
 		return store.ActReprendre

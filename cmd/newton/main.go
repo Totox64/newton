@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"newton/internal/claudecli"
 	"newton/internal/config"
 	"newton/internal/copie"
 	"newton/internal/engine"
@@ -124,6 +125,7 @@ func main() {
 		}
 	}()
 	cfg.Commit, cfg.SourceDir = commit, sourceDir
+	cfg.KeepClaude = !cfg.Test
 	sup := supervisionFromEnv()
 	if sup != nil {
 		// Si le lanceur meurt, sa sortie se ferme : sans cet abonnement, le premier message écrit tuerait Newton
@@ -287,6 +289,20 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 		cancelRun()
 		<-pilotDone
 	}()
+	// Le gardien tient le CLI Claude à jour. Comme le pilote, il est attendu avant la fermeture de la base.
+	var keeper *claudecli.Keeper // nil : ce Newton ne touche pas au CLI
+	var cli web.ClaudeCLI
+	if cfg.KeepClaude && !cfg.Test {
+		keeper = &claudecli.Keeper{Bin: cfg.ClaudeBin, Tokens: func() ([]string, error) { return tokens(st) },
+			Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
+		cli = keeper
+	}
+	keeperDone := make(chan struct{})
+	close(keeperDone)
+	defer func() {
+		cancelRun()
+		<-keeperDone
+	}()
 	// startWork lance tout ce qui agit. En contrôle, il attend la confirmation.
 	startWork := func() error {
 		// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
@@ -306,6 +322,13 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 			defer close(done)
 			pilot.Run(ctx)
 		}(pilotDone)
+		if keeper != nil {
+			keeperDone = make(chan struct{})
+			go func(done chan struct{}) {
+				defer close(done)
+				keeper.Run(ctx)
+			}(keeperDone)
+		}
 		return nil
 	}
 	if confirmed == nil {
@@ -320,7 +343,7 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 	}
 	srv := &http.Server{
 		Handler: web.New(web.Deps{Store: st, Engine: eng, DataDir: cfg.DataDir, Clone: gitops.Clone, Mirror: gitops.Mirror, DockerSock: cfg.DockerSock,
-			Test: cfg.Test, TempData: cfg.TempData, Control: controlling.Load, Version: cfg.Commit, Update: pilot.Newer, Updates: pilot, Usage: usageRec, IsNewton: isNewton}),
+			Test: cfg.Test, TempData: cfg.TempData, Control: controlling.Load, Version: cfg.Commit, Update: pilot.Newer, Updates: pilot, ClaudeCLI: cli, Usage: usageRec, IsNewton: isNewton}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -348,6 +371,19 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 		return err
 	}
 	return nil
+}
+
+// tokens rend les tokens d'abonnement, à masquer dans ce qui est affiché ou journalisé.
+func tokens(st *store.Store) ([]string, error) {
+	subs, err := st.Subscriptions()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(subs))
+	for i, sub := range subs {
+		out[i] = sub.Token
+	}
+	return out, nil
 }
 
 // markNewton recalcule, pour chaque projet enregistré, s'il est celui de Newton.

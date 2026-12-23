@@ -504,12 +504,14 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   file pleine. Une commande mixte (un arrêt et une commande pesée) garde un poids
   et attend son tour. Pour une commande qui contient un arrêt, le découpage coupe
   aussi sur un retour à la ligne et sur un `&` seul, et ignore les commentaires.
-- **Ordre strict** : les commandes en attente passent dans l'ordre de la
-  section 6 (Éclaireurs d'abord, puis ticket le plus proche de la fin, bugs
-  avant features, projets à tour de rôle, ordre dans la colonne, ordre
-  d'arrivée). Une commande qui rentrerait dans les points libres ne double pas
-  une commande plus prioritaire qui attend. La file est réexaminée à chaque
-  point rendu.
+- **Ordre de priorité et dépassement** (ticket #53) : la file est parcourue dans
+  l'ordre de la section 6 (Éclaireurs d'abord, puis ticket le plus proche de la
+  fin, bugs avant features, projets à tour de rôle, ordre dans la colonne, ordre
+  d'arrivée) et chaque commande qui tient dans les points libres passe, même si
+  une commande plus prioritaire qui n'y tient pas attend devant elle. Une
+  commande qui attend depuis **5 minutes** ne peut plus être doublée : aucune
+  commande pesée classée derrière elle ne passe avant elle. La file est
+  réexaminée à chaque point rendu et après un passage forcé.
 - **Restitution** : les points d'une commande sont rendus à la fin de son shell,
   qu'elle soit terminée, tuée (signal, délai de l'outil Bash, plafond mémoire),
   ou que son exécution soit arrêtée ou annulée, même s'il reste des processus
@@ -670,7 +672,7 @@ poids, au suivi des quotas et à l'auto-amélioration.
 
 | Famille | Ce qui est enregistré |
 |---|---|
-| Usage de l'interface | Chaque action de l'utilisateur, l'écran, le nombre de clics pour y arriver, la fréquence |
+| Usage de l'interface | Each user action, its screen, its journey clicks (everything since the previous action, browsing included), its frequency; the screen clicks are derived when reading |
 | Exécutions et actions | Durée, tokens, coût, CPU, RAM, poids, temps d'attente, résultat, allers-retours, questions posées |
 | Technique | Erreurs du serveur, échecs et relances d'agents, pauses pour quota, arrêts forcés par le plafond |
 
@@ -714,9 +716,9 @@ saisi, cause d'échec, message du journal ni texte de commande.
 ### Usage de l'interface **[choix de rédaction]**
 
 Table `usage_actions` (migration 012), une ligne par action de l'utilisateur. L'onglet
-« Mesures » (vue « Usage de l'interface ») en montre le classement des actions et des écrans,
-avec le nombre moyen de clics ; les agents lisent ces données par la commande
-`newton mesures usage` (voir « Lecture des mesures par les agents » du README).
+The « Mesures » screen (« Usage de l'interface » view) ranks actions and screens, with two average
+click counts per action (journey clicks and screen clicks, below); agents read this data with
+`newton mesures usage` (see « Lecture des mesures par les agents » in the README).
 
 - **Champs.** `at` (date UTC, RFC 3339) ; `screen` : `a_traiter`, `projets`, `kanban`,
   `fiche`, `journal`, `reglages` ou `mesures` (migration 013 ; l'onglet « Mesures » compte
@@ -759,6 +761,20 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
     l'arrivée. Exemple : arrivée sur « Projets » (rang 1, 1 clic), clic sur un projet
     (rang 2, 2 clics), « Nouveau ticket », « Créer le ticket » : `creer_ticket`, rang 3,
     4 clics ; l'action suivante repart de zéro.
+  - **Screen clicks** (second number, `clicks` keeps its meaning of journey clicks): the clicks
+    made since the last screen opening (`ouvrir_ecran`, which includes switching a tab of the
+    ticket or a view of « Mesures ») of the same journey, or since the previous action if no
+    screen was opened in between; the click that triggers the action is included. Opening an
+    attachment or a PR (`ouvrir_piece`, `ouvrir_pr`) does not reset the count. The same rule
+    applies to opening rows. Example: « Réglages » opened at click 45, then the automatic update
+    switch: `regler_maj_auto` has 46 journey clicks and 1 screen click.
+    - It is computed when reading, from the recorded rows (nothing is added to the database, so
+      older rows have it too), over the whole journey, whatever period or project is asked for.
+    - It is **unknown**, never zero, when the journey, rank or clicks of the row are NULL, when
+      a rank is missing between the row and its reference (the screen opening or the previous
+      action: lost beacon, action answered with a 404, purged rows), when the reference has
+      NULL clicks, or when the result is zero or negative. Unknown rows are left out of the
+      average and counted apart.
   - **Limites acceptées.** Plusieurs onglets : chaque onglet a son parcours, et un onglet
     ouvert depuis un autre en commence un neuf, sans reprendre ses clics (un garde sur
     `window.name` écarte le `sessionStorage` recopié). Retour arrière : il compte pour un
@@ -806,8 +822,10 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
   SELECT screen, COUNT(*) AS n FROM usage_actions WHERE at >= ? AND at < ? GROUP BY screen ORDER BY n DESC
   ```
 
-  Les dates sont au format de `at` (par exemple `2026-12-01T00:00:00Z`). Le nombre de
-  clics moyen d'une action se lit de la même façon, sur `clicks` (en écartant les NULL).
+  Les dates sont au format de `at` (par exemple `2026-12-01T00:00:00Z`). The average journey
+  clicks of an action are read the same way, on `clicks` (leaving out NULLs). The average screen
+  clicks need the previous rows of each journey: the command and the screen share one SQL
+  fragment (`screenClicksCTE` in `internal/store/usage.go`), joined on the row `id`.
 
 ## 14. Auto-amélioration (projet Newton seulement)
 
@@ -819,8 +837,8 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
   seulement quand aucun ticket non archivé du projet Newton n'est entre Backlog
   et Intégration (en pause compris, propositions exclues). Sans audit passé, il
   part dès que le tableau est vide. Il n'y a jamais deux audits à la fois.
-- **Passes séparées**, chacune une exécution distincte, jouées l'une après
-  l'autre dans cet ordre :
+- **Separate passes**, each a distinct run, all four always played one after
+  the other in this order, followed by a selection:
   - fiabilité : il lit les erreurs et les échecs d'agents ;
   - usage : il lit les métriques (features les plus utilisées, nombre de clics) ;
   - tokens : il lit la consommation par agent, par étape, par modèle et par
@@ -848,19 +866,29 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
 - **Nettoyage** : à la fin de la passe, quelle qu'elle soit, la copie et le
   navigateur sont arrêtés et le dossier `<données>/audit/` est supprimé ;
   après un arrêt brutal, au démarrage suivant.
-- **Sortie** : des tickets dans la colonne « Propositions ». L'utilisateur
-  valide (le ticket passe au Backlog) ou rejette avec un motif.
-- **Garde-fous** : 5 propositions au plus par audit, toutes passes confondues.
-  Chaque passe reçoit ce qui reste, les premières servies d'abord ; au plafond,
-  les suivantes ne partent pas. Une proposition d'ergonomie sans capture
-  valide est un résultat mal formé. La consigne porte les rejets avec leur motif,
-  les propositions en attente et les tickets ouverts, et Newton écarte un titre
-  identique à un rejet (casse et espaces de début et de fin ignorés).
-- **Échec** : une passe en échec (erreur, durée dépassée, résultat mal formé ou
-  question) est relancée une fois. Au second échec l'audit s'arrête : les passes
-  suivantes ne partent pas, les propositions créées restent, et « À traiter »
-  propose « Relancer » (à la passe en échec) ou « Abandonner ». Une coupure de
-  quota ou un arrêt de Newton n'est pas un échec.
+- **Candidates and reserve**: a pass has no limit and only records
+  *candidates*. Those neither created nor discarded form, after their audit,
+  the reserve: kept without limit, invisible on screen except for its count.
+- **Selection**: a fifth run, on the candidates of the audit and the reserve,
+  skipped when both are empty. The Auditor checks that reserved candidates are
+  still relevant (with the isolated copy when one of them comes from the
+  ergonomics pass), discards outdated ones, duplicates and known subjects, and
+  ranks at most 5. A candidate it does not cite stays in reserve.
+- **Output**: tickets in the « Propositions » column, created in one
+  transaction at the end of the selection, each with the audit and pass that
+  found it. The user accepts (the ticket goes to the Backlog) or rejects with a
+  reason.
+- **Safeguards**: at most 5 proposals per audit. An ergonomics candidate
+  without a valid capture is a malformed result, as is an unknown or repeated
+  candidate number. The prompt carries the rejections with their reason, the
+  pending proposals, the open tickets and the known candidates, and Newton
+  never creates a title identical to a rejection (case and surrounding spaces
+  ignored).
+- **Failure**: a pass or selection that fails (error, time exceeded, malformed
+  result or question) is retried once. On the second failure the audit stops
+  and « À traiter » offers « Relancer » (from the failed step) or
+  « Abandonner », which creates nothing and leaves the candidates in reserve.
+  A quota cut or a stop of Newton is not a failure.
 
 ### Mise à jour de Newton par lui-même
 

@@ -130,6 +130,15 @@ try {
   // 3. Une fiche ouverte suit son ticket sans rechargement complet, puis quitte la page quand il est annulé.
   await page.goto("/tickets/1");
   await page.js("window.__marque = 1");
+  // The pause box follows the ticket too.
+  const pauseBox = "!!document.getElementById('pause')";
+  await post("/tickets/1/pause", { on: "1" });
+  await page.waitFor("encadré de pause", pauseBox, 20000).catch(() => {});
+  check("la fiche fait apparaître l'encadré de pause", await page.js(pauseBox));
+  await post("/tickets/1/pause", { on: "0" });
+  await page.waitFor("encadré de pause retiré", "!" + pauseBox, 20000).catch(() => {});
+  check("la fiche retire l'encadré à la reprise", !(await page.js(pauseBox)));
+  check("sans rechargement complet (pause)", (await page.js("window.__marque")) === 1);
   await post("/tickets/1/valider");
   await page.waitFor("fiche à jour", "document.querySelector('main').innerText.includes('Valider la recette')", 20000).catch(() => {});
   check("la fiche suit son ticket", (await page.js("document.querySelector('main').innerText")).includes("Valider la recette"));

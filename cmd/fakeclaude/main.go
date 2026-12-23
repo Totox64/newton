@@ -1,6 +1,7 @@
 // Commande fakeclaude : faux CLI Claude pour les tests de Newton.
 //
-// Il lit la consigne sur l'entrée standard, puis joue un script.
+// Il lit la consigne sur l'entrée standard, puis joue un script. « --version » et « update » seuls répondent tout de
+// suite, sans rien lire ni enregistrer.
 //
 // Variables d'environnement :
 //
@@ -10,9 +11,14 @@
 //	                       s'il existe, est lancé par sh dans le dossier courant avant d'écrire la sortie
 //	                       Avec NEWTON_PASSE (passe d'audit), <agent>.<passe>.jsonl passe avant <agent>.jsonl,
 //	                       et <agent>.<passe>.sh avant <agent>.sh.
+//	                       The audit selection (NEWTON_PASSE=selection) never uses <agent>.jsonl: without
+//	                       auditeur.selection.jsonl, its answer is computed from the prompt. Candidates whose title
+//	                       is already listed there, or repeated, are discarded; the first ones are kept, up to the
+//	                       number asked.
 //	                       Deux témoins de l'Auditeur, valables tant que le fichier existe :
-//	                       audit-vide   la passe ne propose rien
+//	                       audit-vide   la passe ne propose rien (the selection is not affected)
 //	                       audit-echec  la passe échoue : toutes les passes, ou la seule écrite dans le fichier
+//	                                    (the selection is « selection »)
 //	                       Deux fichiers témoins posés dans ce dossier, consommés à l'usage :
 //	                       coupure  le prochain appel d'un ticket (NEWTON_TICKET, hors Éclaireur) est coupé par le
 //	                                quota : session « essai-<agent>-<ticket>-<n> », événement de quota « rejected »,
@@ -38,6 +44,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -45,6 +52,16 @@ import (
 )
 
 func main() {
+	// Appels de Newton pour mettre le CLI à jour, sans consigne : ni enregistrés ni ralentis.
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "--version":
+			fmt.Println("0.0.0 (faux CLI)")
+			return
+		case "update":
+			return
+		}
+	}
 	stdin, _ := io.ReadAll(os.Stdin)
 	agent := os.Getenv("NEWTON_AGENT")
 	call := 0
@@ -106,6 +123,8 @@ func main() {
 		}
 	}
 	if line, ok := auditWitness(agent); ok {
+		fmt.Println(line)
+	} else if line, ok := auditSelection(agent, call, string(stdin)); ok {
 		fmt.Println(line)
 	} else if path := scriptPath(agent, call); path != "" {
 		b, err := os.ReadFile(path)
@@ -170,10 +189,65 @@ func auditWitness(agent string) (string, bool) {
 			return `{"type":"result","subtype":"success","is_error":true,"result":"échec rejoué par le témoin audit-echec","session_id":"essai-auditeur"}`, true
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "audit-vide")); err == nil {
+	if _, err := os.Stat(filepath.Join(dir, "audit-vide")); err == nil && os.Getenv("NEWTON_PASSE") != "selection" {
 		return `{"type":"result","subtype":"success","is_error":false,"result":"ok","structured_output":{"status":"done","proposals":[]},"session_id":"essai-auditeur","duration_ms":500,"total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0}}`, true
 	}
 	return "", false
+}
+
+// auditSelection computes the answer of the selection from its prompt, when no script gives it.
+func auditSelection(agent string, call int, prompt string) (string, bool) {
+	dir := os.Getenv("FAKECLAUDE_SCRIPT_DIR")
+	if dir == "" || agent != "auditeur" || os.Getenv("NEWTON_PASSE") != "selection" || os.Getenv("FAKECLAUDE_SCRIPT") != "" {
+		return "", false
+	}
+	for _, name := range []string{fmt.Sprintf("%s.%d.jsonl", agent, call), agent + ".selection.jsonl"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return "", false
+		}
+	}
+	selected, discarded := selectCandidates(prompt)
+	line, _ := json.Marshal(map[string]any{"type": "result", "subtype": "success", "is_error": false, "result": "ok",
+		"structured_output": map[string]any{"status": "done", "selected": selected, "discarded": discarded},
+		"session_id":        "essai-auditeur", "duration_ms": 500, "total_cost_usd": 0,
+		"usage": map[string]int{"input_tokens": 0, "output_tokens": 0}})
+	return string(line), true
+}
+
+var candidateHeading = regexp.MustCompile(`^### Candidat (\d+) — (.*)$`)
+
+// selectCandidates reads the selection prompt: the lists of known subjects, the number asked, then the candidates.
+func selectCandidates(prompt string) (selected, discarded []int) {
+	selected, discarded = []int{}, []int{}
+	seen := map[string]bool{}
+	key := func(title string) string { return strings.ToLower(strings.TrimSpace(title)) }
+	limit, section := 0, ""
+	for _, line := range strings.Split(prompt, "\n") {
+		if m := candidateHeading.FindStringSubmatch(line); m != nil {
+			id, _ := strconv.Atoi(m[1])
+			switch title := key(m[2]); {
+			case seen[title]:
+				discarded = append(discarded, id)
+			case len(selected) < limit:
+				selected, seen[title] = append(selected, id), true
+			default:
+				seen[title] = true
+			}
+		} else if n, ok := strings.CutPrefix(line, "Propositions à retenir au plus : "); ok {
+			limit, _ = strconv.Atoi(n)
+		} else if title, ok := strings.CutPrefix(line, "## "); ok {
+			section = title
+		} else if title, ok := strings.CutPrefix(line, "- "); ok {
+			switch section {
+			case "Propositions déjà rejetées":
+				title, _, _ = strings.Cut(title, " (motif : ")
+				seen[key(title)] = true
+			case "Propositions en attente", "Tickets ouverts":
+				seen[key(title)] = true
+			}
+		}
+	}
+	return selected, discarded
 }
 
 // shellPath choisit le script shell à lancer avant la sortie, ou rien.

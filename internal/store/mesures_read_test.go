@@ -187,3 +187,39 @@ func TestMesuresReadsDoNotWrite(t *testing.T) {
 		t.Fatalf("Snapshot incomplet : %v", before)
 	}
 }
+
+// The screen clicks of a row look for the screen opening in the whole journey: outside the period, and outside the
+// requested project (Réglages has no project).
+func TestMesuresUsageScreenClicks(t *testing.T) {
+	s := openUsage(t)
+	p, err := s.CreateProject("p", "u", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	for _, u := range []Usage{
+		{At: from.Add(-time.Hour), Screen: ScreenReglages, Action: ActOuvrirEcran, Journey: "a", Rank: 1, Clicks: 45},
+		{At: from.Add(time.Hour), Screen: ScreenReglages, Action: ActReglerMajAuto, ProjectID: p.ID, Journey: "a", Rank: 2, Clicks: 46},
+		{At: from.Add(2 * time.Hour), Screen: ScreenReglages, Action: ActReglerMajAuto, ProjectID: p.ID, Journey: "b", Rank: 7, Clicks: 8},
+	} {
+		u.Result = UsageAcceptee
+		if err := s.AddUsage(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, f := range map[string]MesuresFilter{
+		"période": {From: from, To: from.Add(24 * time.Hour), Limit: 10},
+		"projet":  {From: from.Add(-24 * time.Hour), To: from.Add(24 * time.Hour), ProjectID: p.ID, Limit: 10},
+	} {
+		screens, rows, _, err := s.MesuresUsage(f)
+		if err != nil || len(screens) != 1 || len(rows) != 1 {
+			t.Fatal(name, screens, rows, err)
+		}
+		for _, u := range []UsageStat{screens[0], rows[0]} {
+			if u.N != 2 || u.ClicksAvg == nil || *u.ClicksAvg != 27 || u.ClicksUnknown != 0 ||
+				u.ScreenClicksAvg == nil || *u.ScreenClicksAvg != 1 || u.ScreenClicksUnknown != 1 {
+				t.Fatalf("%s : %+v", name, u)
+			}
+		}
+	}
+}

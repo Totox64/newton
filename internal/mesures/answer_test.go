@@ -306,3 +306,62 @@ func TestAnswerAuditeurRuns(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+// The usage view gives both click numbers: journey clicks under their current names, screen clicks under
+// "clics_ecran_*". An unknown average is "-" or null, never zero.
+func TestAnswerUsageScreenClicks(t *testing.T) {
+	s := openStore(t)
+	w := world{s: s}
+	w.p1, _ = s.CreateProject("p1", "u1", "main")
+	for _, u := range []store.Usage{
+		{Screen: store.ScreenReglages, Action: store.ActOuvrirEcran, Journey: "a", Rank: 1, Clicks: 45},
+		{Screen: store.ScreenReglages, Action: store.ActReglerMajAuto, Journey: "a", Rank: 2, Clicks: 46},
+		{Screen: store.ScreenKanban, Action: store.ActValider, Journey: "b", Rank: 4, Clicks: 3},
+		{Screen: store.ScreenKanban, Action: store.ActValider, Journey: "c", Rank: 4, Clicks: 5},
+	} {
+		u.Result = store.UsageAcceptee
+		if err := s.AddUsage(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text, _, _ := run(t, w, "usage")
+	for _, want := range []string{
+		"reglages/regler_maj_auto n=1 refusees=0 (0.0 %) clics_moyen=46.00 clics_inconnus=0 clics_ecran_moyen=1.00 clics_ecran_inconnus=0",
+		"kanban/valider n=2 refusees=0 (0.0 %) clics_moyen=4.00 clics_inconnus=0 clics_ecran_moyen=- clics_ecran_inconnus=2",
+		"clics_ecran_inconnus (écartés de la moyenne sur l'écran) : 2\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("absent : %q dans\n%s", want, text)
+		}
+	}
+	out, _, _ := run(t, w, "usage", "--json", "--limite", "1")
+	if r := decode(t, out); r.ClicsEcranInconnus == nil || *r.ClicsEcranInconnus != 2 || len(r.Usage) != 1 {
+		t.Fatal(out)
+	}
+	out, _, _ = run(t, w, "usage", "--json")
+	for _, want := range []string{
+		`"clics_moyen":46,"clics_inconnus":0,"clics_ecran_moyen":1,"clics_ecran_inconnus":0`,
+		`"clics_moyen":4,"clics_inconnus":0,"clics_ecran_moyen":null,"clics_ecran_inconnus":2`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("absent : %q dans %s", want, out)
+		}
+	}
+	// Zero rows left out is still shown, and other views do not gain the field.
+	out, _, _ = run(t, w, "usage", "--json", "--projet", fmt.Sprint(w.p1.ID))
+	if !strings.Contains(out, `"clics_ecran_inconnus":0`) {
+		t.Fatal(out)
+	}
+	if out, _, _ = run(t, w, "journal", "--json"); strings.Contains(out, "clics_ecran") {
+		t.Fatal(out)
+	}
+	help, _, _ := run(t, w, "--aide")
+	for _, want := range []string{
+		"clics_moyen : clics de parcours, tout ce qui a été cliqué depuis l'action précédente.",
+		"clics_ecran_moyen : clics sur l'écran, depuis la dernière ouverture d'écran.",
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("mode d'emploi sans %q", want)
+		}
+	}
+}

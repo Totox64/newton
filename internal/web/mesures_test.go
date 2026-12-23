@@ -624,3 +624,46 @@ func TestMesuresLiveUpdateKeepsView(t *testing.T) {
 		}
 	})
 }
+
+// Each action row shows both averages with their label; each one is "inconnu" independently of the other.
+func TestMesuresUsageScreenClicks(t *testing.T) {
+	h, s, _ := mesApp(t)
+	for _, u := range []store.Usage{
+		{Screen: store.ScreenReglages, Action: store.ActOuvrirEcran, Journey: "a", Rank: 1, Clicks: 45},
+		{Screen: store.ScreenReglages, Action: store.ActReglerMajAuto, Journey: "a", Rank: 2, Clicks: 46},
+		{Screen: store.ScreenKanban, Action: store.ActValider, Journey: "b", Rank: 4, Clicks: 16}, // start of the journey is missing
+	} {
+		u.Result = store.UsageAcceptee
+		if err := s.AddUsage(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := getPage(h, "/mesures/usage").Body.String()
+	row := func(name string) string {
+		t.Helper()
+		m := regexp.MustCompile(`(?s)<li><span>` + name + `</span>.*?</li>`).FindString(body)
+		if m == "" {
+			t.Fatalf("ligne %q absente", name)
+		}
+		return m
+	}
+	for name, wants := range map[string][]string{
+		"Régler la mise à jour automatique": {"Parcours : <b>46,0 clics</b>", "Sur l'écran : <b>1,0 clic</b>"},
+		"Valider une étape":                 {"Parcours : <b>16,0 clics</b>", `Sur l'écran : <span class="unk">inconnu</span>`},
+	} {
+		for _, want := range wants {
+			if !strings.Contains(row(name), want) {
+				t.Errorf("%s : %q absent de %s", name, want, row(name))
+			}
+		}
+	}
+	for _, want := range []string{"Chaque action a deux moyennes de clics.", "« Parcours » compte tout depuis l'action précédente, consultation d'autres écrans comprise.",
+		"« Sur l'écran » compte depuis la dernière ouverture d'écran.", "Les mesures inconnues sont écartées."} {
+		if !strings.Contains(body, want) {
+			t.Errorf("note sans %q", want)
+		}
+	}
+	if strings.Contains(body, "moyenne pour arriver à l'action") {
+		t.Error("ancienne note encore présente")
+	}
+}

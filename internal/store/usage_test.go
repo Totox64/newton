@@ -301,3 +301,94 @@ func TestMigration013KeepsUsage(t *testing.T) {
 		t.Fatal("index manquants", idx)
 	}
 }
+
+// TestUsageScreenClicks checks the clicks made on the screen of an action, one journey per case. The action under
+// test is always `valider`, unless target says otherwise.
+func TestUsageScreenClicks(t *testing.T) {
+	const x = UsageUnknown
+	type row struct {
+		journey, action, result string
+		rank, clicks            int
+	}
+	r := func(action string, rank, clicks int) row { return row{"j", action, UsageAcceptee, rank, clicks} }
+	open := func(rank, clicks int) row { return r(ActOuvrirEcran, rank, clicks) }
+	piece := func(rank, clicks int) row { return r(ActOuvrirPiece, rank, clicks) }
+	act := func(rank, clicks int) row { return r(ActValider, rank, clicks) }
+	for _, c := range []struct {
+		name   string
+		rows   []row
+		target string
+		want   float64 // 0: unknown
+	}{
+		{"écran Réglages", []row{open(1, 45), r(ActReglerMajAuto, 2, 46)}, ActReglerMajAuto, 1},
+		{"pièce intercalée", []row{open(1, 10), piece(2, 12), act(3, 14)}, "", 4},
+		{"PR intercalée", []row{open(1, 10), r(ActOuvrirPR, 2, 12), act(3, 14)}, "", 4},
+		{"ouverture de pièce", []row{open(1, 3), piece(2, 5)}, ActOuvrirPiece, 2},
+		{"après une action acceptée", []row{open(1, 2), r(ActRepondre, 2, 5), act(3, 7)}, "", 7},
+		{"après une action refusée", []row{open(1, 2), {"j", ActRepondre, UsageRefusee, 2, 5}, act(3, 7)}, "", 7},
+		{"rang 1", []row{act(1, 6)}, "", 6},
+		{"deux écrans de suite", []row{open(1, 3), open(2, 8), act(3, 9)}, "", 1},
+		{"parcours commençant par une pièce", []row{piece(1, 2), act(2, 5)}, "", 5},
+		{"même rang en double", []row{open(1, 4), act(2, 6), act(2, 6)}, "", 2},
+		{"parcours NULL", []row{{"", ActValider, UsageAcceptee, 1, 3}}, "", 0},
+		{"rang NULL", []row{act(x, 3)}, "", 0},
+		{"clics NULL", []row{open(1, 3), act(2, x)}, "", 0},
+		{"trou avant l'action", []row{open(1, 3), act(3, 9)}, "", 0},
+		{"trou avant une pièce intercalée", []row{open(1, 3), piece(3, 5), act(4, 9)}, "", 0},
+		{"début purgé", []row{piece(4, 3), act(5, 9)}, "", 0},
+		{"écran de référence aux clics NULL", []row{open(1, x), act(2, 9)}, "", 0},
+		{"action de référence aux clics NULL", []row{r(ActRepondre, 1, x), act(2, 9)}, "", 0},
+		{"résultat nul", []row{open(1, 9), act(2, 9)}, "", 0},
+		{"résultat négatif", []row{open(1, 9), act(2, 4)}, "", 0},
+		{"référence d'un autre parcours", []row{{"k", ActOuvrirEcran, UsageAcceptee, 1, 2}, act(2, 9)}, "", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := openUsage(t)
+			for _, x := range c.rows {
+				if err := s.AddUsage(Usage{Screen: ScreenReglages, Action: x.action, Result: x.result, Journey: x.journey, Rank: x.rank, Clicks: x.clicks}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target := c.target
+			if target == "" {
+				target = ActValider
+			}
+			stats, err := s.UsageActionStats(time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, a := range stats {
+				if a.Name != target {
+					continue
+				}
+				if a.ScreenAvg.Valid != (c.want != 0) || a.ScreenAvg.Float64 != c.want {
+					t.Fatalf("clics sur l'écran : %+v, attendu %v", a.ScreenAvg, c.want)
+				}
+				return
+			}
+			t.Fatal("action absente", stats)
+		})
+	}
+}
+
+// An unknown value is left out of the screen average, it never counts as zero; the journey average is unchanged.
+func TestUsageScreenClicksSkipsUnknown(t *testing.T) {
+	s := openUsage(t)
+	for _, u := range []Usage{
+		{Action: ActOuvrirEcran, Journey: "a", Rank: 1, Clicks: 3},
+		{Action: ActValider, Journey: "a", Rank: 2, Clicks: 7},
+		{Action: ActValider, Journey: "b", Rank: 5, Clicks: 9}, // start of the journey is missing
+	} {
+		u.Screen, u.Result = ScreenFiche, UsageAcceptee
+		if err := s.AddUsage(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats, err := s.UsageActionStats(time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	if err != nil || len(stats) != 2 || stats[0].Name != ActValider {
+		t.Fatal(stats, err)
+	}
+	if a := stats[0]; a.N != 2 || a.Avg.Float64 != 8 || a.ScreenAvg.Float64 != 4 {
+		t.Fatalf("%+v", a)
+	}
+}

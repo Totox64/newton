@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,7 +17,7 @@ import (
 	"newton/internal/workflow"
 )
 
-// MaxAuditProposals est le nombre de propositions qu'un audit peut créer, toutes passes confondues.
+// MaxAuditProposals is the number of proposals an audit can create, at its selection.
 const MaxAuditProposals = 5
 
 // AuditInterval sépare un audit automatique de la fin du dernier audit, automatique ou à la demande.
@@ -56,7 +57,7 @@ func (e *Engine) RetryAudit(projectID int64) error {
 	return e.onFailedAudit(projectID, e.d.Store.RetryAudit)
 }
 
-// AbandonAudit clôt l'audit arrêté du projet ; les propositions déjà créées restent.
+// AbandonAudit closes the stopped audit of the project; its candidates stay in reserve.
 func (e *Engine) AbandonAudit(projectID int64) error {
 	return e.onFailedAudit(projectID, func(id int64) (bool, error) { return e.d.Store.AbandonAudit(id, e.d.Now()) })
 }
@@ -175,15 +176,15 @@ func (e *Engine) audits() int {
 	return e.auditing
 }
 
-// auditPrompt rédige la consigne d'une passe, avec ce qui ne doit pas être proposé de nouveau.
-func (e *Engine) auditPrompt(p store.Project, a store.Audit) (string, error) {
+// knownSubjects writes the lists of what must not be proposed again.
+func (e *Engine) knownSubjects(p store.Project, b *strings.Builder) error {
 	rejections, err := e.d.Store.Rejections(p.ID)
 	if err != nil {
-		return "", err
+		return err
 	}
 	tickets, err := e.d.Store.TicketsByProject(p.ID)
 	if err != nil {
-		return "", err
+		return err
 	}
 	var proposed, open []string
 	for _, t := range tickets {
@@ -199,28 +200,80 @@ func (e *Engine) auditPrompt(p store.Project, a store.Audit) (string, error) {
 	for _, r := range rejections {
 		rejected = append(rejected, r.Title+" (motif : "+r.Reason+")")
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Projet : %s (branche principale : %s)\n\nPasse : %s\nPropositions encore permises : %d\n",
-		p.Name, p.DefaultBranch, store.PassName(a.Pass), MaxAuditProposals-a.Created)
-	list := func(title string, lines []string) {
-		fmt.Fprintf(&b, "\n## %s\n\n", title)
-		if len(lines) == 0 {
-			b.WriteString("Aucun.\n")
-		}
-		for _, l := range lines {
-			fmt.Fprintf(&b, "- %s\n", strings.Join(strings.Fields(l), " "))
+	promptList(b, "Propositions déjà rejetées", rejected)
+	promptList(b, "Propositions en attente", proposed)
+	promptList(b, "Tickets ouverts", open)
+	return nil
+}
+
+func promptList(b *strings.Builder, title string, lines []string) {
+	fmt.Fprintf(b, "\n## %s\n\n", title)
+	if len(lines) == 0 {
+		b.WriteString("Aucun.\n")
+	}
+	for _, l := range lines {
+		fmt.Fprintf(b, "- %s\n", oneLine(l))
+	}
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// auditPrompt rédige la consigne d'une passe, avec ce qui ne doit pas être proposé de nouveau.
+func (e *Engine) auditPrompt(p store.Project, a store.Audit) (string, error) {
+	candidates, err := e.d.Store.Candidates(p.ID)
+	if err != nil {
+		return "", err
+	}
+	var current, reserve []string
+	for _, c := range candidates {
+		if c.Audit == a.ID {
+			current = append(current, c.Title)
+		} else {
+			reserve = append(reserve, c.Title)
 		}
 	}
-	list("Propositions déjà rejetées", rejected)
-	list("Propositions en attente", proposed)
-	list("Tickets ouverts", open)
+	var b strings.Builder
+	fmt.Fprintf(&b, "Projet : %s (branche principale : %s)\n\nPasse : %s\n", p.Name, p.DefaultBranch, store.PassName(a.Pass))
+	if err := e.knownSubjects(p, &b); err != nil {
+		return "", err
+	}
+	promptList(&b, "Candidats déjà trouvés dans cet audit", current)
+	promptList(&b, "Candidats en réserve", reserve)
 	return b.String(), nil
 }
 
-// parseAudit lit le résultat d'une passe. L'Auditeur ne pose pas de question, et une proposition mal formée
-// fait échouer toute la passe. attach, s'il est là (passe ergonomie), lit la capture que chaque proposition doit
-// porter et rend de quoi la ranger.
-func parseAudit(raw json.RawMessage, attach func(name string) (func(ticketID int64) error, error)) ([]store.NewProposal, error) {
+// selectionPrompt writes the prompt of the selection: the known subjects, how many proposals may be created, then the
+// reserve and the candidates of this audit.
+func (e *Engine) selectionPrompt(p store.Project, a store.Audit, candidates []store.Candidate) (string, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Projet : %s (branche principale : %s)\n\nSélection\nPropositions à retenir au plus : %d\n",
+		p.Name, p.DefaultBranch, max(MaxAuditProposals-a.Created, 0))
+	if err := e.knownSubjects(p, &b); err != nil {
+		return "", err
+	}
+	section := func(title string, reserved bool) {
+		fmt.Fprintf(&b, "\n## %s\n", title)
+		none := true
+		for _, c := range candidates {
+			if (c.Audit != a.ID) != reserved {
+				continue
+			}
+			none = false
+			fmt.Fprintf(&b, "\n### Candidat %d — %s\nType : %s · origine : audit %d, passe %s\n\n%s\n",
+				c.ID, oneLine(c.Title), c.Kind, c.Audit, store.PassName(c.Pass), c.Description)
+		}
+		if none {
+			b.WriteString("\nAucun.\n")
+		}
+	}
+	section("Candidats en réserve (à revérifier)", true)
+	section("Candidats de cet audit", false)
+	return b.String(), nil
+}
+
+// parseAudit reads the result of a pass. The Auditor asks no question, and a malformed candidate fails the whole
+// pass. read, when set (ergonomics pass), reads the capture that every candidate must carry.
+func parseAudit(raw json.RawMessage, read func(name string) ([]byte, error)) ([]store.Candidate, error) {
 	var o struct {
 		Status    string `json:"status"`
 		Proposals []struct {
@@ -239,9 +292,9 @@ func parseAudit(raw json.RawMessage, attach func(name string) (func(ticketID int
 	if o.Proposals == nil {
 		return nil, errors.New("liste des propositions absente")
 	}
-	var out []store.NewProposal
+	var out []store.Candidate
 	for _, p := range o.Proposals {
-		n := store.NewProposal{Kind: p.Type, Title: strings.TrimSpace(p.Title), Description: strings.TrimSpace(p.Description)}
+		n := store.Candidate{Kind: p.Type, Title: strings.TrimSpace(p.Title), Description: strings.TrimSpace(p.Description)}
 		switch {
 		case n.Kind != "feature" && n.Kind != "bug":
 			return nil, fmt.Errorf("type de proposition invalide : %q", n.Kind)
@@ -250,9 +303,9 @@ func parseAudit(raw json.RawMessage, attach func(name string) (func(ticketID int
 		case n.Description == "" || utf8.RuneCountInString(n.Description) > store.MaxDescription:
 			return nil, errors.New("description de proposition vide ou trop longue")
 		}
-		if attach != nil {
+		if read != nil {
 			var err error
-			if n.Attach, err = attach(p.Capture); err != nil {
+			if n.Capture, err = read(p.Capture); err != nil {
 				return nil, fmt.Errorf("capture de la proposition « %s » : %w", n.Title, err)
 			}
 		}
@@ -261,35 +314,64 @@ func parseAudit(raw json.RawMessage, attach func(name string) (func(ticketID int
 	return out, nil
 }
 
-// keepProposals écarte les titres déjà rejetés (casse et espaces de début et de fin ignorés), puis garde les
-// premières propositions dans la limite de free.
-func keepProposals(all []store.NewProposal, rejections []store.Rejection, free int) (kept []store.NewProposal, discarded int) {
-next:
-	for _, p := range all {
-		for _, r := range rejections {
-			if strings.EqualFold(strings.TrimSpace(r.Title), p.Title) {
-				discarded++
-				continue next
-			}
-		}
-		if len(kept) >= free {
-			discarded++
-			continue
-		}
-		kept = append(kept, p)
+// parseSelection reads the result of the selection: numbers of candidates, each cited once at most. A candidate that
+// is not cited stays in reserve, so an omission loses nothing.
+func parseSelection(raw json.RawMessage, candidates []store.Candidate) (selected, discarded []int64, err error) {
+	var o struct {
+		Status    string  `json:"status"`
+		Selected  []int64 `json:"selected"`
+		Discarded []int64 `json:"discarded"`
 	}
-	return kept, discarded
+	if err := json.Unmarshal(raw, &o); err != nil {
+		return nil, nil, err
+	}
+	if o.Status != "done" {
+		return nil, nil, fmt.Errorf("statut %q au lieu de done", o.Status)
+	}
+	if o.Selected == nil || o.Discarded == nil {
+		return nil, nil, errors.New("liste des candidats retenus ou écartés absente")
+	}
+	uncited := map[int64]bool{}
+	for _, c := range candidates {
+		uncited[c.ID] = true
+	}
+	for _, id := range slices.Concat(o.Selected, o.Discarded) {
+		if !uncited[id] {
+			return nil, nil, fmt.Errorf("candidat %d inconnu ou cité deux fois", id)
+		}
+		delete(uncited, id)
+	}
+	return o.Selected, o.Discarded, nil
 }
 
-// applyAudit crée les propositions gardées d'une passe réussie et fait avancer l'audit.
-func (e *Engine) applyAudit(a store.Audit, all []store.NewProposal) error {
-	// Relus maintenant : une proposition a pu être rejetée pendant la passe.
+// applySelection creates the proposals of a successful selection and closes the audit. A selected candidate whose title
+// is that of a rejection or of an earlier selected one (case and surrounding spaces ignored) is discarded; those beyond
+// the cap stay in reserve.
+func (e *Engine) applySelection(a store.Audit, candidates []store.Candidate, selected, discarded []int64) error {
+	// Read again now: a proposal may have been rejected during the selection.
 	rejections, err := e.d.Store.Rejections(a.ProjectID)
 	if err != nil {
 		return err
 	}
-	kept, discarded := keepProposals(all, rejections, MaxAuditProposals-a.Created)
-	return e.d.Store.FinishPass(a.ID, kept, discarded, a.Created+len(kept) >= MaxAuditProposals, e.d.Now())
+	var taken []string
+	for _, r := range rejections {
+		taken = append(taken, strings.TrimSpace(r.Title))
+	}
+	titles := map[int64]string{}
+	for _, c := range candidates {
+		titles[c.ID] = strings.TrimSpace(c.Title)
+	}
+	var kept []int64
+	for _, id := range selected {
+		title := titles[id]
+		switch {
+		case slices.ContainsFunc(taken, func(t string) bool { return strings.EqualFold(t, title) }):
+			discarded = append(discarded, id)
+		case len(kept) < MaxAuditProposals-a.Created:
+			kept, taken = append(kept, id), append(taken, title)
+		}
+	}
+	return e.d.Store.FinishSelection(a.ID, kept, discarded, e.placeCapture, e.d.Now())
 }
 
 // auditDir est le dossier de travail de l'Auditeur, distinct de celui de l'Éclaireur.
@@ -297,37 +379,75 @@ func auditDir(dataDir, project string) string {
 	return filepath.Join(dataDir, "worktrees", project, "auditeur")
 }
 
-// auditPass joue la passe courante d'un audit déjà prise.
+// auditStep is the current step of an audit, pass or selection: what to ask the Auditor, and how to record its answer.
+type auditStep struct {
+	spec  projectSpec
+	apply func() error
+}
+
+func (e *Engine) passStep(p store.Project, a store.Audit) (auditStep, error) {
+	prompt, err := e.auditPrompt(p, a)
+	if err != nil {
+		return auditStep{}, err
+	}
+	var found []store.Candidate
+	var read func(string) ([]byte, error) // ergonomics pass only
+	ps := projectSpec{prompt: prompt, schema: agents.AuditSchema}
+	if a.Pass == store.PassErgonomie {
+		ps.schema, ps.prepare, read = agents.AuditErgonomieSchema, e.prepareErgonomie, e.readCapture
+	}
+	ps.check = func(raw json.RawMessage) (err error) {
+		found, err = parseAudit(raw, read)
+		return err
+	}
+	return auditStep{ps, func() error { return e.d.Store.FinishPass(a.ID, found, e.d.Now()) }}, nil
+}
+
+func (e *Engine) selectionStep(p store.Project, a store.Audit) (auditStep, error) {
+	candidates, err := e.d.Store.Candidates(p.ID)
+	if err != nil {
+		return auditStep{}, err
+	}
+	prompt, err := e.selectionPrompt(p, a, candidates)
+	if err != nil {
+		return auditStep{}, err
+	}
+	var selected, discarded []int64
+	ps := projectSpec{prompt: prompt, schema: agents.AuditSelectionSchema}
+	// An interface defect found by an earlier audit is checked in an isolated copy.
+	if slices.ContainsFunc(candidates, func(c store.Candidate) bool { return c.Audit != a.ID && c.Pass == store.PassErgonomie }) {
+		ps.prepare = e.prepareErgonomie
+	}
+	ps.check = func(raw json.RawMessage) (err error) {
+		selected, discarded, err = parseSelection(raw, candidates)
+		return err
+	}
+	return auditStep{ps, func() error { return e.applySelection(a, candidates, selected, discarded) }}, nil
+}
+
+// auditPass plays the current step of an audit, already claimed.
 func (e *Engine) auditPass(ctx context.Context, a store.Audit, p store.Project, sub store.Subscription) {
 	st := e.d.Store
 	var res projectResult
-	var found []store.NewProposal
-	prompt, err := e.auditPrompt(p, a)
+	build := e.passStep
+	if a.Pass == store.PassSelection {
+		build = e.selectionStep
+	}
+	step, err := build(p, a)
 	if err != nil {
 		res = projectResult{status: projectFailed, msg: err.Error()}
 	} else {
-		var attach func(string) (func(int64) error, error) // passe ergonomie seulement
-		ps := projectSpec{
-			agent: "auditeur", dir: auditDir(e.d.DataDir, p.Name), prompt: prompt, schema: agents.AuditSchema,
-			env:     []string{"NEWTON_PASSE=" + a.Pass},
-			started: func(run store.Run) error { return st.AddAuditRun(a.ID, run.ID, a.Pass) },
-			check: func(raw json.RawMessage) (err error) {
-				found, err = parseAudit(raw, attach)
-				return err
-			},
-		}
-		if a.Pass == store.PassErgonomie {
-			ps.schema, ps.prepare = agents.AuditErgonomieSchema, e.prepareErgonomie
-			attach = e.readCapture
-		}
+		ps := step.spec
+		ps.agent, ps.dir, ps.env = "auditeur", auditDir(e.d.DataDir, p.Name), []string{"NEWTON_PASSE=" + a.Pass}
+		ps.started = func(run store.Run) error { return st.AddAuditRun(a.ID, run.ID, a.Pass) }
 		res = e.projectRun(ctx, p, sub, ps)
 	}
 	if res.status == projectDone {
-		err := e.applyAudit(a, found)
+		err := step.apply()
 		if err == nil {
 			return
 		}
-		e.logErr("enregistrement des propositions", err)
+		e.logErr("enregistrement du résultat de l'audit", err)
 		res = projectResult{status: projectFailed, msg: err.Error(), runID: res.runID}
 	}
 	if res.status == projectFailed {

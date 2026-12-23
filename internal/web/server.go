@@ -78,6 +78,8 @@ type Deps struct {
 	Update  func() string
 	// Updates pilote la mise à jour de Newton (nul : indisponible, comme sur la copie de l'audit).
 	Updates Updates
+	// ClaudeCLI est le gardien de la version du CLI Claude (nul : pas de mise à jour, comme en instance de test).
+	ClaudeCLI ClaudeCLI
 	// Control dit si Newton est en contrôle après une mise à jour : toute action est alors refusée (nul : jamais).
 	Control func() bool
 	// IsNewton dit si le dépôt donné à l'ajout d'un projet est celui de Newton (nul : jamais).

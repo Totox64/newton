@@ -62,7 +62,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (de 1 à 5
   points par commande, aucun pour un agent) ; 3 retours au plus du Relecteur ou du Testeur vers le
   Développeur. Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
-  voie : l'ordre est strict (ticket le plus proche de la fin d'abord, bugs avant features, projets à tour de rôle),
+  voie. La file suit un ordre de priorité (Éclaireurs, ticket le plus proche de la fin, bugs avant features, projets à
+  tour de rôle), mais une commande qui tient dans les points libres double celles qui n'y tiennent pas. Après 5 minutes
+  d'attente, une commande ne peut plus être doublée : les points se vident jusqu'à ce qu'elle passe,
   l'attente n'est comptée ni dans la durée de la commande ni dans les 60 minutes d'une exécution, le délai du hook
   est de 24 heures et une commande qui attendrait jusque-là passe de force. Les points sont rendus à la fin du shell de
   la commande, même s'il reste des processus d'arrière-plan ; une commande `run_in_background` attend son tour puis ne
@@ -96,9 +98,11 @@ propositions viennent de l'Auditeur.
 
 ### L'audit (projet Newton seulement)
 
-L'**Auditeur** (Opus) regarde Newton lui-même, à partir de ses mesures et de son interface, et dépose des propositions. Il tourne au niveau du
-projet, sans ticket, dans un dossier de travail temporaire sur la branche principale, supprimé ensuite. Un audit joue
-quatre passes, chacune une exécution distincte, dans cet ordre : **fiabilité**, **usage**, **tokens**, **ergonomie**.
+The **Auditeur** (Opus) looks at Newton itself, from its measures and its interface, and files proposals. It runs at project
+level, without a ticket, in a temporary working directory on the main branch, removed afterwards. An audit always plays its
+four passes, each a separate run, in this order: **fiabilité**, **usage**, **tokens**, **ergonomie**, then a fifth step, the
+**selection**. A pass has no limit on what it finds: each subject is a *candidate*, and nothing appears in « Propositions »
+before the selection ends.
 
 - **Ergonomie.** The Auditor browses the interface in a headless browser and attaches a screenshot to each proposal; it
   is shown under « À traiter » and on the ticket sheet, and the agents of the ticket read it. It does not browse the
@@ -110,17 +114,25 @@ quatre passes, chacune une exécution distincte, dans cet ordre : **fiabilité**
   start after a crash. The browser is the installed Chrome, driven by `newton navigateur` (`newton navigateur --aide`),
   without Node or any download. Without Chrome, the pass fails and says so.
 
-- **Plafond.** 5 propositions au plus par audit, toutes passes confondues, les premières passes servies d'abord. Au
-  plafond, les passes suivantes ne partent pas. Un titre identique à celui d'une proposition rejetée (casse et espaces
-  de début et de fin ignorés) est écarté et ne compte pas.
+- **Selection.** After the fourth pass, the Auditeur chooses among the candidates of this audit and those in reserve: at most
+  5 proposals are created per audit, the most interesting first. A proposal keeps the audit and the pass that found it, and
+  an ergonomics one keeps its screenshot, even after several audits in reserve. The selection first checks that each reserved
+  candidate is still relevant (with an isolated copy when the reserve holds an ergonomics one), and discards those that are
+  not, duplicates, and subjects already rejected, pending or open. A title identical to a rejected proposal (case and
+  surrounding spaces ignored) is never created. Without any candidate, new or reserved, the audit ends without a selection
+  (« Rien à proposer. »).
+- **Reserve.** Every relevant candidate that is not selected is kept for the next audit, without limit of number or age. The
+  reserve is invisible: the « Audit » block only gives counts (created, kept for the next audit, discarded), and no action
+  reads, promotes or removes a candidate.
 - **Lancement.** Le bouton « Lancer un audit » de la page du projet marche même si le tableau n'est pas vide ; il est
   désactivé tant qu'un audit est en cours, en attente ou arrêté.
 - **Automatique.** Au plus un audit par semaine : au plus tôt 7 jours après la fin (ou l'abandon) du dernier audit, quel
   qu'il soit, et seulement quand aucun ticket non archivé du projet n'est entre Backlog et Intégration (en pause compris,
   propositions exclues). S'il n'y a jamais eu d'audit, il part dès que le tableau est vide.
-- **Règles habituelles.** Abonnements, quota, points, plafond de machine ; une coupure de quota ou un arrêt de Newton
-  n'est pas un échec. Une passe en échec est relancée une fois ; au second échec l'audit s'arrête et « À traiter »
-  propose « Relancer » (à la passe en échec) ou « Abandonner ». Les propositions déjà créées restent.
+- **Usual rules.** Subscriptions, quota, points, machine cap; a quota cut or a stop of Newton is not a failure. A failed pass
+  or selection is retried once; on the second failure the audit stops and « À traiter » offers « Relancer » (from the failed
+  step, without replaying the successful passes) or « Abandonner ». An abandoned audit creates no proposal: the candidates of
+  its successful passes join the reserve.
 
 **Comment Newton reconnaît son projet.** Le dépôt du projet est le même que l'`origin` du dossier source inscrit dans
 l'exécutable par `make build`. Les écritures `git@hôte:chemin`, `https://` et `ssh://`, avec ou sans `.git` ou barre
@@ -304,7 +316,7 @@ connaître le chemin d'installation. `newton mesures --aide` donne le mode d'emp
 | `journal` | nombre d'événements techniques par type, puis les événements (date, type, identifiants du projet, du ticket, de l'exécution et de l'abonnement) |
 | `executions` | nombre d'exécutions par état, puis les exécutions : agent, modèle, état, verdict, durée, tokens (entrée, sortie, cache lu, cache créé), coût, arrêts par le plafond, questions |
 | `commandes` | durée, pic de RAM, temps CPU, arrêts par le plafond, attente, poids des commandes et origine de ce poids (`appris`, `estimé`, `départ` ; `aucune` pour une commande non pesée) ; « inconnu » (`null` en JSON) reste distinct de zéro |
-| `usage` | actions de l'interface par écran puis par action, part de refusées, nombre de clics moyen (lignes aux clics inconnus écartées et comptées à part) |
+| `usage` | interface actions by screen, then by action, share of refused ones, and two average click counts: journey clicks (everything since the previous action) and screen clicks (since the last screen opening); rows with an unknown value are left out of each average and counted separately |
 | `tokens` | totaux par `--par agent` (défaut), `etape`, `modele` ou `projet` : exécutions, tokens, part de cache, coût, retours vers le Développeur par origine, relances |
 
 Options : `--depuis` et `--jusqu-a` (date `AAAA-MM-JJ` ou RFC 3339 en UTC, ou durée en arrière comme `24h` ou `7j` ; début
@@ -381,9 +393,9 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés, audit arrêté. La liste à gauche, le détail et la réponse à droite. Pour une spec, le détail donne la spec, le design (s'il existe) avec ses maquettes et fichiers, et l'architecture, en parties repliables ; pour une recette, le verdict du Testeur, le texte et les captures. C'est l'accueil dès qu'il y a quelque chose à traiter. |
 | Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. Dans le bloc « Machine », chaque commande tient sur une ligne coupée par « … » : un clic la déplie. C'est l'accueil quand rien ne t'attend. |
 | Kanban d'un projet | Une colonne par étape (dont « Propositions » sur le projet Newton), une carte par ticket avec son état. La colonne « Terminé » ne montre que les 10 derniers tickets fusionnés, le plus récent en haut ; son compteur donne le total. On y crée les tickets, on y lit la fiche de lancement, et on y règle le mode autonome par défaut et la méthode de fusion. Sur le projet Newton, on y lance un audit et on y lit son état. La marque « sans CI » y apparaît si le projet n'a pas de CI. Le tableau prend toute la largeur de la fenêtre ; si elle est trop petite, il défile horizontalement. |
-| Fiche d'un ticket | Les six parties en onglets, ouverte sur l'étape en cours. L'interrupteur « Autonome », le journal, et le menu « ⋯ » (pause, passer en premier, annuler). |
+| Fiche d'un ticket | The six parts as tabs, opened on the current step. The « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). |
 | Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
-| Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version en service et la mise à jour. |
+| Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 
 La barre du haut porte aussi un lien au nom du dernier projet consulté (kanban, fiche ou journal), qui ouvre son Kanban depuis n'importe quel écran. Tant qu'aucun projet n'a été consulté, il n'apparaît que s'il n'existe qu'un projet.
 
@@ -406,6 +418,22 @@ Tout est dans le dossier de données, lisible par toi seul :
 | `maj/` | Mise à jour de Newton : voir plus bas |
 
 Newton écrit son journal (erreurs du moteur, échecs de `gh` ou de git) sur la sortie d'erreur.
+
+## Mise à jour du CLI Claude
+
+Newton tient à jour le CLI `claude` de la machine : il lance `claude update` à son démarrage puis toutes les 2 heures.
+C'est toujours actif, sans réglage ni interrupteur. Les exécutions en cours finissent sur leur version, les suivantes
+prennent la nouvelle, sans redémarrer Newton.
+
+Les agents sont lancés avec les noms courts des modèles (`fable`, `opus`, `sonnet`, `haiku`), que le CLI traduit vers
+la version la plus récente qu'il connaît : un CLI à jour donne la dernière version de chaque modèle. « Dernière version »
+s'entend pour le canal de mise à jour configuré dans le CLI.
+
+« Réglages » › « Claude CLI » montre la version en service, la date de la dernière vérification et, si elle a échoué,
+son erreur (tokens masqués). Un échec n'arrête rien : les agents tournent avec la version en place, et la vérification
+suivante a lieu 2 heures plus tard.
+
+L'instance de test (`--test`) et la copie isolée de l'audit ne mettent jamais le CLI à jour.
 
 ## Mise à jour
 
@@ -495,7 +523,7 @@ go test -count=1 -v -run 'Cap|Real' ./internal/quota ./internal/engine ./interna
 temporaire effacé à l'arrêt, avec le faux CLI (`bin/fakeclaude`) et deux abonnements, « essai » et « essai 2 ». Tous les agents réussissent
 et le Développeur commite un fichier. Elle refuse les dépôts qui ne sont pas locaux, le dossier de données réel, et tout dossier de données dont un projet
 pointe ailleurs que dans ce dossier. Un dépôt local ajouté est d'abord copié dans ses données : les fusions vont dans
-cette copie, jamais dans le dépôt donné. Elle n'appelle jamais `gh` et ignore `NEWTON_DATA`.
+cette copie, jamais dans le dépôt donné. Elle n'appelle jamais `gh`, ne met pas le CLI Claude à jour et ignore `NEWTON_DATA`.
 Ajouter le projet Newton (le dossier source, ou un dépôt local qui a le même `origin`) y crée une proposition
 d'exemple, une seule fois. Elle ne lance **aucun audit automatique** (l'automatique est couvert par les tests du
 moteur). Un bandeau rayé la distingue de l'instance réelle. Pour recetter un ticket de Newton sans toucher à ton instance.
@@ -516,14 +544,18 @@ Chaque appel du faux CLI est enregistré dans `<données>/scenario/appels/<agent
 configuration, token) : on y lit le chemin du transcript, `--allow-account-switch` et l'abonnement utilisé.
 Sans ces fichiers témoins, tous les agents réussissent.
 
-*Rejouer un audit.* Sur l'instance de test, ajoute le projet Newton puis clique sur « Lancer un audit » : quatre
-exécutions de l'Auditeur se suivent et trois propositions apparaissent, une de la passe fiabilité, une de la passe
-tokens et une de la passe ergonomie, avec sa capture (la passe usage ne propose rien). Chrome doit être installé. Deux fichiers témoins de `<données>/scenario/`, valables tant qu'ils existent :
+*Replaying an audit.* On the test instance, add the Newton project and click « Lancer un audit »: five runs of the Auditeur
+follow each other (four passes, then the selection). The passes find 7 candidates (3 from fiabilité, 3 from tokens, 1 from
+ergonomie with its screenshot; usage finds nothing): 5 proposals are created and the block says « 5 propositions créées, 2
+gardées pour le prochain audit, aucune écartée. » Launch a second audit: the 2 kept candidates are created, the ergonomics
+one with its screenshot and its origin « audit 1 », and the 7 subjects found again are discarded. Chrome must be installed.
+The fake CLI computes the selection from its prompt. Two witness files in `<données>/scenario/`, valid as long as they exist:
 
-- `touch <données>/scenario/audit-vide` : aucune passe ne propose rien (« Rien à proposer »).
-- `touch <données>/scenario/audit-echec` : toutes les passes échouent ; `echo usage > <données>/scenario/audit-echec`
-  ne fait échouer que la passe usage (`fiabilite`, `usage`, `tokens` ou `ergonomie`). Après le second échec, supprime le fichier puis
-  clique sur « Relancer » dans « À traiter ».
+- `touch <données>/scenario/audit-vide`: no pass finds anything (« Rien à proposer » when the reserve is empty; otherwise the
+  selection still runs on the reserve).
+- `touch <données>/scenario/audit-echec`: every step fails; `echo usage > <données>/scenario/audit-echec` fails the usage pass
+  only (`fiabilite`, `usage`, `tokens`, `ergonomie` or `selection`). After the second failure, remove the file and click
+  « Relancer » in « À traiter ».
 La CI du dépôt (GitHub Actions, `.github/workflows/ci.yml`) lance le lint, les tests avec le détecteur de
 concurrence et la construction, à chaque push sur `main` et sur chaque pull request.
 

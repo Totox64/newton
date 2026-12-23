@@ -45,16 +45,86 @@ func TestAdmitTwoHeaviestTogether(t *testing.T) {
 	}
 }
 
-func TestAdmitStrictOrder(t *testing.T) {
-	// Le poids 5 en tête ne rentre pas (3 libres) : le poids 2, moins prioritaire, attend aussi.
+// Une petite commande double une grosse qui ne tient pas, tant que celle-ci n'est pas protégée.
+func TestAdmitSmallOvertakesUnprotected(t *testing.T) {
 	q := []workflow.Cmd{{Seq: 1, Weight: 2, Step: "specification"}, {Seq: 2, Weight: 5, Step: "recette"}}
+	if got := workflow.Admit(q, 7, nil); !slices.Equal(seqs(got), []int64{1}) {
+		t.Errorf("%v", seqs(got))
+	}
+}
+
+// La mieux classée de celles qui tiennent passe d'abord, puis le parcours continue avec les points restants.
+func TestAdmitBestFittingFirst(t *testing.T) {
+	q := []workflow.Cmd{
+		{Seq: 1, Weight: 1, Step: "specification"}, {Seq: 2, Weight: 2, Step: "developpement"},
+		{Seq: 3, Weight: 3, Step: "revue"}, {Seq: 4, Weight: 5, Step: "recette"},
+	}
+	got := workflow.Admit(q, 6, nil) // 4 libres : le 5 ne tient pas, 3 puis 1 passent, pas le 2
+	if !slices.Equal(seqs(got), []int64{3, 1}) {
+		t.Errorf("%v", seqs(got))
+	}
+}
+
+func TestAdmitProtectedHeadBlocksWeighted(t *testing.T) {
+	q := []workflow.Cmd{
+		{Seq: 1, Weight: 5, Step: "recette", Protected: true},
+		{Seq: 2, Weight: 1, Step: "specification"},
+		{Seq: 3, Weight: 0, Step: "specification"},
+	}
+	if got := workflow.Admit(q, 7, nil); !slices.Equal(seqs(got), []int64{3}) {
+		t.Errorf("%v", seqs(got))
+	}
+}
+
+// Une protégée en 3ᵉ position retient celles de derrière, pas celles de devant, même arrivées après elle.
+func TestAdmitProtectedInThirdPosition(t *testing.T) {
+	q := []workflow.Cmd{
+		{Seq: 1, Weight: 5, Step: "revue", Protected: true},
+		{Seq: 2, Weight: 1, Step: "specification"},
+		{Seq: 3, Weight: 4, Step: "recette"},
+		{Seq: 4, Weight: 2, Scout: true},
+	}
+	got := workflow.Admit(q, 7, nil) // 3 libres : l'Éclaireur (2) passe, le 4 attend, la protégée retient le 1
+	if !slices.Equal(seqs(got), []int64{4}) {
+		t.Errorf("%v", seqs(got))
+	}
+}
+
+func TestAdmitProtectedPassesWhenItFits(t *testing.T) {
+	q := []workflow.Cmd{
+		{Seq: 1, Weight: 1, Step: "specification"},
+		{Seq: 2, Weight: 3, Step: "developpement", Protected: true},
+	}
+	if got := workflow.Admit(q, 7, nil); !slices.Equal(seqs(got), []int64{2}) {
+		t.Errorf("%v", seqs(got))
+	}
+	// Une autre protégée qui ne tient pas est devant : elle retient la suivante.
+	q = append(q, workflow.Cmd{Seq: 3, Weight: 5, Step: "recette", Protected: true})
 	if got := workflow.Admit(q, 7, nil); len(got) != 0 {
 		t.Errorf("%v", seqs(got))
 	}
-	// Avec la place, les deux passent dans l'ordre tant qu'elles rentrent.
-	q = []workflow.Cmd{{Seq: 1, Weight: 3, Step: "specification"}, {Seq: 2, Weight: 4, Step: "recette"}, {Seq: 3, Weight: 4, Step: "revue"}}
-	got := workflow.Admit(q, 1, nil) // 9 libres : 4 puis 4, le 3 ne rentre plus
-	if !slices.Equal(seqs(got), []int64{2, 3}) {
+}
+
+// Un dépassement est un passage : le projet qui en profite passe ensuite après les autres.
+func TestAdmitOvertakingCountsForRoundRobin(t *testing.T) {
+	q := []workflow.Cmd{
+		{Seq: 1, Weight: 5, Step: "recette", ProjectID: 3},
+		{Seq: 2, Weight: 1, Step: "revue", ProjectID: 1}, {Seq: 3, Weight: 1, Step: "revue", ProjectID: 1},
+		{Seq: 4, Weight: 1, Step: "revue", ProjectID: 2},
+	}
+	got := workflow.Admit(q, 7, map[int64]int64{1: 1, 2: 2})
+	if !slices.Equal(seqs(got), []int64{2, 4, 3}) {
+		t.Errorf("%v", seqs(got))
+	}
+}
+
+// Une commande d'arrière-plan passe sans consommer de points : la mieux classée qui tenait passe avant la petite.
+func TestAdmitBackgroundHoldsNoPoints(t *testing.T) {
+	q := []workflow.Cmd{
+		{Seq: 1, Weight: 3, Step: "recette", Background: true},
+		{Seq: 2, Weight: 8, Step: "recette"}, {Seq: 3, Weight: 2, Step: "recette"},
+	}
+	if got := workflow.Admit(q, 0, nil); !slices.Equal(seqs(got), []int64{1, 2, 3}) {
 		t.Errorf("%v", seqs(got))
 	}
 }

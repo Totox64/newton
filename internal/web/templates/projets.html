@@ -26,12 +26,12 @@
       {{else}}<p class="muted">Aucune commande pesée en cours.</p>{{end}}
     </div>
     <div class="queue">
-      <h3>En attente · dans l'ordre de passage</h3>
+      <h3>En attente · dans l'ordre de priorité</h3>
       {{if .Queue}}
       <ol>
         {{range .Queue}}
-        <li><span class="what">{{if .TicketID}}<a href="/tickets/{{.TicketID}}">{{.Ticket}}</a>{{else}}<span>{{.Ticket}}</span>{{end}} <button type="button" class="cmdline" id="cmd-attente-{{.Key}}" aria-expanded="false"><code>{{.Command}}</code></button>{{if .Next}} <span class="badge ok next">prochaine</span>{{end}}</span><span><span class="w w{{.Weight}}">{{.Weight}}</span> <span class="since">{{.Since}}</span></span>
-          <span class="why">{{.Why}}</span></li>
+        <li><span class="what">{{if .TicketID}}<a href="/tickets/{{.TicketID}}">{{.Ticket}}</a>{{else}}<span>{{.Ticket}}</span>{{end}} <button type="button" class="cmdline" id="cmd-attente-{{.Key}}" aria-expanded="false"><code>{{.Command}}</code></button>{{if .Next}} <span class="badge ok next">prochaine</span>{{end}}{{if .Protected}} <span class="badge pause next">ne peut plus être doublée</span>{{end}}</span><span><span class="w w{{.Weight}}">{{.Weight}}</span> <span class="since">{{.Since}}</span></span>{{if .Why}}
+          <span class="why">{{.Why}}</span>{{end}}</li>
         {{end}}
       </ol>
       {{else}}<p class="muted">Aucune commande en attente.</p>{{end}}
