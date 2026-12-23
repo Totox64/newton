@@ -179,7 +179,7 @@
   <tr>
     <td>{{when .StartedAt}}</td><td>{{agent .Agent}}</td><td class="sub-col">{{.Sub}}</td><td>{{.Model}}</td>
     <td><span class="s {{.Status}}">{{runState .Status}}</span>{{if eq .Status "refused"}} <span class="badge warn">reprise refusée</span>{{end}}{{if .OOMKills}} <span class="badge stopf" title="{{.OOMKills}} processus tués par le plafond mémoire">mémoire ×{{.OOMKills}}</span>{{end}}{{if .Note}}<div class="muted">{{.Note}}</div>{{end}}{{if .Error}}<div class="err">{{.Error}}</div>{{end}}</td>
-    <td class="n">{{.Duration}}</td><td class="n">{{tokens .Run}}</td><td class="n">{{cost .CostUSD}}</td>
+    <td class="n">{{.Duration}}</td><td class="n">{{tokens .Run}}</td><td class="n">{{runCost .CostUSD .CostKind}}</td>
   </tr>
   {{end}}
   </tbody>

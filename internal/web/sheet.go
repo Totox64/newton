@@ -383,6 +383,7 @@ func runRows(runs []store.Run, subNames map[int64]string) RunTable {
 	var t RunTable
 	var ms, in, out int64
 	var usd float64
+	var unknown, minimum int64
 	prev := map[string]string{} // dernier état de chaque agent
 	for _, run := range runs {
 		d := run.DurationMS
@@ -410,8 +411,14 @@ func runRows(runs []store.Run, subNames map[int64]string) RunTable {
 		in += run.InputTokens + run.CacheReadTokens + run.CacheCreationTokens
 		out += run.OutputTokens
 		usd += run.CostUSD
+		switch run.CostKind {
+		case store.CostUnknown:
+			unknown++
+		case store.CostMinimum:
+			minimum++
+		}
 	}
-	t.TotalDuration, t.TotalTokens, t.TotalCost = duration(ms), fmt.Sprintf("%d / %d", in, out), cost(usd)
+	t.TotalDuration, t.TotalTokens, t.TotalCost = duration(ms), fmt.Sprintf("%d / %d", in, out), totalCost(usd, int64(len(runs)), unknown, minimum)
 	return t
 }
 
