@@ -743,6 +743,7 @@ click counts per action (journey clicks and screen clicks, below); agents read t
   - Réglages : `regler_part_machine`, `regler_limite_agents`, `ajouter_abonnement`,
     `tester_abonnement`, `remplacer_token`.
   - Propositions : `valider_proposition`, `rejeter_proposition`.
+  - Newton update: `reprendre_lancements` (resume the launches suspended while an update waits).
   Une action lancée depuis un autre écran que la fiche (« Valider » depuis « À traiter »)
   porte l'écran d'où elle est partie.
 - **Nombre de clics.**
