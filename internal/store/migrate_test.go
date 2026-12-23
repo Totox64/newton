@@ -476,3 +476,48 @@ func TestMigration022KeepsUsageActions(t *testing.T) {
 		t.Fatalf("schémas différents :\n%v\n%v", a, b)
 	}
 }
+
+// A version 23 database keeps its usage rows, accepts the resume action and still refuses an unknown one.
+func TestMigration024KeepsUsageActions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:23] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Exec(`PRAGMA user_version = 23`)
+	insert := `INSERT INTO usage_actions (at, screen, action, result) VALUES ('2026-12-20T10:00:00Z', 'reglages', ?, 'acceptee')`
+	if _, err := db.Exec(insert, "regler_limite_agents"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var kept int
+	s.db.QueryRow(`SELECT COUNT(*) FROM usage_actions WHERE action = 'regler_limite_agents'`).Scan(&kept)
+	if kept != 1 {
+		t.Fatal("lignes gardées :", kept)
+	}
+	if _, err := s.db.Exec(insert, "reprendre_lancements"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(insert, "inconnue"); err == nil {
+		t.Fatal("action inconnue acceptée")
+	}
+	fresh, err := Open(filepath.Join(t.TempDir(), "neuve.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	if a, b := dumpSchema(t, s.db), dumpSchema(t, fresh.db); fmt.Sprint(a) != fmt.Sprint(b) {
+		t.Fatalf("schémas différents :\n%v\n%v", a, b)
+	}
+}
