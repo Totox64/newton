@@ -314,3 +314,25 @@ func TestWeightsMaskTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestWeightsLiveUpdateAndReadOnly(t *testing.T) {
+	a := newWeightsApp(t)
+	for i := range 51 {
+		a.add(1, "alpha", fmt.Sprintf("make target-%02d", i), 3, 1, "appris", time.Now())
+	}
+	before, err := a.s.Changes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, period := range []string{"jour", "7j", "30j", "90j", "tout"} {
+		path := "/mesures/poids?periode=" + period
+		keepsView(t, a.h, path, path)
+	}
+	keepsView(t, a.h, "/mesures/poids?page=2&periode=30j", "/mesures/poids?page=2&periode=30j")
+	keepsView(t, a.h, "/mesures/poids?page=99&periode=30j", "/mesures/poids?page=2&periode=30j")
+	keepsView(t, a.h, "/mesures/poids", "/mesures/poids?periode=7j")
+	keepsView(t, a.h, "/mesures/poids?periode=zzz&page=abc", "/mesures/poids?periode=7j")
+	if after, _ := a.s.Changes(); after != before {
+		t.Error("opening the tab wrote in the database:", before, after)
+	}
+}
