@@ -92,6 +92,21 @@
   <p class="muted">Pour l'installer (service utilisateur, sans droits administrateur, après <code>sudo apt install uidmap slirp4netns</code>) :
   <code>scripts/docker-agents.sh install</code> depuis le dépôt de Newton.</p>{{end}}
 </section>
+<section id="cli">
+  <h2>Claude CLI</h2>
+  <div class="version-box">
+  {{with .CLI}}
+  <p>En service : {{if .Version}}<code>{{.Version}}</code>{{else}}<span class="muted">inconnue</span>{{end}}</p>
+  {{if .Off}}<p class="muted">{{.Off}}</p>
+  {{else}}
+  <p>Dernière vérification : {{if .At}}{{.At}} {{if .Err}}<span class="badge err">échec</span>{{else}}<span class="badge ok">réussie</span>{{end}}{{else}}<span class="muted">aucune pour l'instant</span> <span class="badge t-info">en cours</span>{{end}}</p>
+  {{if .Err}}<pre>{{.Err}}</pre>
+  <p class="muted">{{if .Version}}Les agents continuent avec la version en service. {{end}}Nouvel essai dans les 2 heures.</p>{{end}}
+  <p class="hint">Vérifiée et installée au démarrage de Newton puis toutes les 2 heures. Les exécutions en cours finissent sur leur version, les suivantes prennent la nouvelle.</p>
+  {{end}}
+  {{end}}
+  </div>
+</section>
 <section id="version">
   <h2>Version</h2>
   <div class="version-box">

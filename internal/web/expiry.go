@@ -98,6 +98,9 @@ func (s *server) changes() (int64, error) {
 	if s.d.Updates != nil {
 		n += s.d.Updates.Revision()
 	}
+	if s.d.ClaudeCLI != nil {
+		n += s.d.ClaudeCLI.Revision()
+	}
 	if s.controlling() {
 		n++ // la fin du contrôle change les pages sans rien écrire
 	}

@@ -1,6 +1,7 @@
 // Commande fakeclaude : faux CLI Claude pour les tests de Newton.
 //
-// Il lit la consigne sur l'entrée standard, puis joue un script.
+// Il lit la consigne sur l'entrée standard, puis joue un script. « --version » et « update » seuls répondent tout de
+// suite, sans rien lire ni enregistrer.
 //
 // Variables d'environnement :
 //
@@ -51,6 +52,16 @@ import (
 )
 
 func main() {
+	// Appels de Newton pour mettre le CLI à jour, sans consigne : ni enregistrés ni ralentis.
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "--version":
+			fmt.Println("0.0.0 (faux CLI)")
+			return
+		case "update":
+			return
+		}
+	}
 	stdin, _ := io.ReadAll(os.Stdin)
 	agent := os.Getenv("NEWTON_AGENT")
 	call := 0

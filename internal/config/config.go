@@ -25,6 +25,10 @@ type Config struct {
 
 	Commit    string // commit de l'exécutable (inscrit à la construction)
 	SourceDir string // dépôt source de Newton (inscrit à la construction)
+
+	// KeepClaude : tenir le CLI Claude à jour. Mis par main() seulement (ni drapeau ni variable) : les tests qui
+	// démarrent Newton ne doivent pas mettre à jour le CLI de la machine.
+	KeepClaude bool
 }
 
 const (
