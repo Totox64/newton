@@ -3,6 +3,14 @@ package store
 import (
 	"errors"
 	"time"
+
+	"newton/internal/runner"
+)
+
+// Kinds of an incomplete cost, "" meaning the cost is known.
+const (
+	CostUnknown = runner.CostUnknown
+	CostMinimum = runner.CostMinimum
 )
 
 // Run est une exécution d'agent sur un ticket.
@@ -13,6 +21,7 @@ type Run struct {
 	Verdict                                                                     string // Relecteur et Testeur : "ok" ou "retour"
 	DurationMS, InputTokens, OutputTokens, CacheReadTokens, CacheCreationTokens int64
 	CostUSD                                                                     float64
+	CostKind                                                                    string    // "", CostUnknown or CostMinimum
 	OOMKills                                                                    int       // processus tués par le plafond mémoire
 	StartedAt, EndedAt                                                          time.Time // EndedAt est nul tant que l'exécution tourne
 }
@@ -23,18 +32,20 @@ type RunOutcome struct {
 	DurationMS, InputTokens, OutputTokens, CacheReadTokens, CacheCreationTokens int64
 	CostUSD                                                                     float64 // coût propre de l'exécution
 	SessionCostUSD                                                              float64 // cumul de la session rendu par le CLI, 0 si inconnu
+	CostKind                                                                    string  // how far CostUSD can be trusted
 	OOMKills                                                                    int
 }
 
 const runCols = `id, COALESCE(ticket_id, 0), project_id, subscription_id, agent, model, session_id, status, error,
-	duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, started_at, ended_at, verdict, oom_kills`
+	duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, started_at, ended_at, verdict, oom_kills,
+	COALESCE((SELECT kind FROM partial_costs WHERE run_id = runs.id), '')`
 
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var r Run
 	var started, ended string
 	err := row.Scan(&r.ID, &r.TicketID, &r.ProjectID, &r.SubscriptionID, &r.Agent, &r.Model, &r.SessionID, &r.Status, &r.Error,
 		&r.DurationMS, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.CostUSD,
-		&started, &ended, &r.Verdict, &r.OOMKills)
+		&started, &ended, &r.Verdict, &r.OOMKills, &r.CostKind)
 	// Une date illisible reste nulle : elle ne doit pas empêcher de lire l'exécution.
 	r.StartedAt, _ = time.Parse(time.RFC3339, started)
 	r.EndedAt, _ = time.Parse(time.RFC3339, ended)
@@ -78,6 +89,11 @@ func (s *Store) FinishRun(id int64, status string, o RunOutcome) error {
 	}
 	if o.SessionCostUSD > 0 {
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO session_costs (run_id, usd) VALUES (?, ?)`, id, o.SessionCostUSD); err != nil {
+			return err
+		}
+	}
+	if o.CostKind != "" {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO partial_costs (run_id, kind) VALUES (?, ?)`, id, o.CostKind); err != nil {
 			return err
 		}
 	}
@@ -154,6 +170,10 @@ func (s *Store) InterruptRunning() (int, error) {
 		return 0, err
 	}
 	if _, err := tx.Exec(`UPDATE audits SET state = 'idle' WHERE state = 'running'`); err != nil {
+		return 0, err
+	}
+	// What those runs consumed is lost with the stream: their cost is unknown, not zero.
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO partial_costs (run_id, kind) SELECT id, ? FROM runs WHERE status = 'running'`, CostUnknown); err != nil {
 		return 0, err
 	}
 	res, err := tx.Exec(`UPDATE runs SET status = 'interrupted', ended_at = ? WHERE status = 'running'`, now())
