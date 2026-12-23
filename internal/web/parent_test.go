@@ -211,3 +211,57 @@ func TestOverviewDoesNotCountBlockedTicketAsWaitingForAgent(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+var waitBox = regexp.MustCompile(`(?s)<section class="callout" id="attente">.*?</section>`)
+
+const backlogTurn = "Ce ticket attend son tour au Backlog. Il partira tout seul."
+
+func TestSheetShowsParent(t *testing.T) {
+	h, s, _, _ := app(t)
+	s.CreateProject("boutique", "u", "main")
+	parent := waiting(t, s, 1, "Un <x>", "backlog", "idle", "")
+	child := childTicket(t, s, parent.ID, "Deux")
+	sheetOf := func() string {
+		t.Helper()
+		rec := do(h, "GET", "/tickets/2", nil)
+		if rec.Code != 200 {
+			t.Fatal(rec.Code)
+		}
+		return strings.ReplaceAll(main(t, rec.Body.String()), "&#39;", "'")
+	}
+	const link = `Ticket parent : <a href="/tickets/1">#1 · Un &lt;x&gt;</a> · `
+	const detail = "Ce ticket reste au Backlog tant que #1 n'est pas terminé ou annulé. Ensuite il partira tout seul, depuis la branche principale."
+
+	body := sheetOf()
+	box := waitBox.FindString(body)
+	if !strings.Contains(body, link+`<span class="s parent">pas encore terminé</span>`) || !strings.Contains(box, "En attente du ticket parent") ||
+		!strings.Contains(box, detail) || strings.Contains(box, "en pause") || strings.Contains(body, backlogTurn) {
+		t.Fatal(body)
+	}
+	s.UpdateTicket(child.ID, func(x *store.Ticket) { x.Paused = true })
+	if box := waitBox.FindString(sheetOf()); !strings.Contains(box, detail+" Il est aussi en pause : il faudra le reprendre.") {
+		t.Fatal(box)
+	}
+	s.UpdateTicket(child.ID, func(x *store.Ticket) { x.Paused = false })
+
+	s.UpdateTicket(parent.ID, func(x *store.Ticket) { x.Step = "termine" })
+	body = sheetOf()
+	if !strings.Contains(body, link+`<span class="s done">terminé</span>`) || waitBox.MatchString(body) || !strings.Contains(body, backlogTurn) {
+		t.Fatal(body)
+	}
+
+	s.UpdateTicket(parent.ID, func(x *store.Ticket) { x.Step, x.Archived = "backlog", true })
+	body = sheetOf()
+	if !strings.Contains(body, "Ticket parent : #1 · Un &lt;x&gt; · annulé, plus attendu") || strings.Contains(body, `href="/tickets/1"`) ||
+		waitBox.MatchString(body) || !strings.Contains(body, backlogTurn) {
+		t.Fatal(body)
+	}
+
+	if body := do(h, "GET", "/tickets/3", nil).Body.String(); strings.Contains(body, "Ticket parent :") {
+		t.Fatal("unexpected parent line")
+	}
+	waiting(t, s, 1, "Seul", "backlog", "idle", "")
+	if body := do(h, "GET", "/tickets/3", nil).Body.String(); strings.Contains(body, "Ticket parent :") {
+		t.Fatal("unexpected parent line")
+	}
+}
