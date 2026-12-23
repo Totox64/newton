@@ -62,7 +62,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (de 1 à 5
   points par commande, aucun pour un agent) ; 3 retours au plus du Relecteur ou du Testeur vers le
   Développeur. Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
-  voie : l'ordre est strict (ticket le plus proche de la fin d'abord, bugs avant features, projets à tour de rôle),
+  voie. La file suit un ordre de priorité (Éclaireurs, ticket le plus proche de la fin, bugs avant features, projets à
+  tour de rôle), mais une commande qui tient dans les points libres double celles qui n'y tiennent pas. Après 5 minutes
+  d'attente, une commande ne peut plus être doublée : les points se vident jusqu'à ce qu'elle passe,
   l'attente n'est comptée ni dans la durée de la commande ni dans les 60 minutes d'une exécution, le délai du hook
   est de 24 heures et une commande qui attendrait jusque-là passe de force. Les points sont rendus à la fin du shell de
   la commande, même s'il reste des processus d'arrière-plan ; une commande `run_in_background` attend son tour puis ne

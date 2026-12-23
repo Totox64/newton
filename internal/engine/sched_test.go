@@ -627,3 +627,164 @@ func TestAbandonedWaitWritesNoMeasure(t *testing.T) {
 		}
 	}
 }
+
+// Une commande qui tient double une commande bloquée devant elle.
+func TestSmallCommandOvertakesBlockedOne(t *testing.T) {
+	var overtook atomic.Bool
+	var b *bench
+	var played sync.Map
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if _, again := played.LoadOrStore(ticketOfSpec(sp), true); again {
+			return // le scénario ne se joue qu'à la première étape de chaque ticket
+		}
+		switch ticketOfSpec(sp) {
+		case 1:
+			a := h.run("sleep 1.5 #w6")
+			a.Wait()
+		case 2:
+			afterRunning(t, b, 1)
+			if c := h.run("true #w5"); c != nil {
+				c.Wait()
+			}
+		case 3:
+			waitFor(t, "grosse en file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
+			if c := h.run("true #w1"); c != nil {
+				s := b.e.SchedForTest()
+				overtook.Store(len(s.Queue) == 1 && s.Queue[0].Weight == 5)
+				c.Wait()
+			}
+		}
+	})
+	b.ticket(t, "feature", "A")
+	b.ticket(t, "feature", "B")
+	b.ticket(t, "feature", "C")
+	b.drain()
+	if !overtook.Load() {
+		t.Fatal("la petite commande n'a pas doublé la grosse")
+	}
+}
+
+// Passé le seuil, la commande n'est plus doublée : la nouvelle petite attend et la grosse passe avant elle.
+func TestProtectedCommandIsNotOvertaken(t *testing.T) {
+	var bigAt, smallAt atomic.Int64
+	var held atomic.Bool
+	var b *bench
+	var played sync.Map
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if _, again := played.LoadOrStore(ticketOfSpec(sp), true); again {
+			return // le scénario ne se joue qu'à la première étape de chaque ticket
+		}
+		switch ticketOfSpec(sp) {
+		case 1:
+			a := h.run("sleep 1.5 #w6")
+			a.Wait()
+		case 2:
+			afterRunning(t, b, 1)
+			if c := h.run("sleep 0.3 #w7"); c != nil {
+				bigAt.Store(time.Now().UnixNano())
+				c.Wait()
+			}
+		case 3:
+			waitFor(t, "grosse en file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
+			time.Sleep(400 * time.Millisecond) // le seuil est franchi
+			go func() {
+				waitFor(t, "petite en file", func() bool { return len(b.e.SchedForTest().Queue) == 2 })
+				held.Store(b.e.SchedForTest().Used == 6)
+			}()
+			// Elle tient dans les 4 points libres, mais plus une fois la grosse (7) passée : elle part donc après elle.
+			if c := h.run("true #w4"); c != nil {
+				smallAt.Store(time.Now().UnixNano())
+				c.Wait()
+			}
+		}
+	})
+	b.e.SetProtectAfterForTest(300 * time.Millisecond)
+	b.ticket(t, "feature", "A")
+	b.ticket(t, "feature", "B")
+	b.ticket(t, "feature", "C")
+	b.drain()
+	if !held.Load() || bigAt.Load() == 0 || smallAt.Load() <= bigAt.Load() {
+		t.Fatalf("retenue : %v, grosse %d, petite %d", held.Load(), bigAt.Load(), smallAt.Load())
+	}
+}
+
+// Une commande protégée passée de force libère aussitôt celles qu'elle retenait, même si elle ne tient pas de points.
+func TestForcedPassReleasesHeldCommands(t *testing.T) {
+	var released atomic.Bool
+	smallDone := make(chan struct{})
+	var b *bench
+	var played sync.Map
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if _, again := played.LoadOrStore(ticketOfSpec(sp), true); again {
+			return // le scénario ne se joue qu'à la première étape de chaque ticket
+		}
+		switch ticketOfSpec(sp) {
+		case 1:
+			a := h.run("sleep 6 #w6")
+			a.Wait()
+		case 2:
+			afterRunning(t, b, 1)
+			h.hookBg("true #w5")
+			<-smallDone // la fin de cet agent ferait aussi réexaminer la file
+		case 3:
+			defer close(smallDone)
+			waitFor(t, "grosse en file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
+			time.Sleep(200 * time.Millisecond) // la grosse est protégée
+			b.e.SetForceAfterForTest(time.Hour)
+			start := time.Now()
+			if c := h.run("true #w1"); c != nil {
+				released.Store(time.Since(start) < 3*time.Second)
+				c.Wait()
+			}
+		}
+	})
+	b.e.SetProtectAfterForTest(100 * time.Millisecond)
+	b.e.SetForceAfterForTest(time.Second)
+	b.ticket(t, "feature", "A")
+	b.ticket(t, "feature", "B")
+	b.ticket(t, "feature", "C")
+	b.drain()
+	if !released.Load() {
+		t.Fatal("la petite commande est restée retenue après le passage forcé")
+	}
+}
+
+// Le franchissement du seuil n'est pas un événement : Sched() le montre et change la version une seule fois.
+func TestSchedShowsProtectedCommand(t *testing.T) {
+	var ok atomic.Bool
+	var b *bench
+	var played sync.Map
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if _, again := played.LoadOrStore(ticketOfSpec(sp), true); again {
+			return
+		}
+		switch ticketOfSpec(sp) {
+		case 1:
+			a := h.run("sleep 1.5 #w6")
+			waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
+			before := b.e.SchedForTest()
+			if before.Queue[0].Protected {
+				t.Errorf("protégée trop tôt : %+v", before.Queue[0])
+			}
+			time.Sleep(600 * time.Millisecond)
+			after, again := b.e.SchedForTest(), b.e.SchedForTest()
+			if !after.Queue[0].Protected || after.Version != before.Version+1 || again.Version != after.Version {
+				t.Errorf("protégée %v, versions %d %d %d", after.Queue[0].Protected, before.Version, after.Version, again.Version)
+			}
+			ok.Store(true)
+			a.Wait()
+		case 2:
+			afterRunning(t, b, 1)
+			if c := h.run("true #w5"); c != nil {
+				c.Wait()
+			}
+		}
+	})
+	b.e.SetProtectAfterForTest(500 * time.Millisecond)
+	b.ticket(t, "feature", "A")
+	b.ticket(t, "feature", "B")
+	b.drain()
+	if !ok.Load() {
+		t.Fatal("scénario incomplet")
+	}
+}

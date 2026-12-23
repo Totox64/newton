@@ -17,6 +17,7 @@ type SchedCmd struct {
 	Weight    int
 	Since     time.Time // début de l'attente (file) ou du passage (en cours)
 	Forced    bool      // passée de force à l'approche du délai du hook
+	Protected bool      // en attente depuis au moins ProtectAfter : elle n'est plus doublée
 }
 
 // SchedState est l'état de l'ordonnancement par points.
@@ -29,7 +30,7 @@ type SchedState struct {
 	Running   []SchedCmd // commandes pesées en cours
 	Queue     []SchedCmd // commandes en attente, dans l'ordre de passage
 	Over      bool       // les points utilisés dépassent la capacité
-	Version   int64      // change à chaque entrée dans la file, passage et fin de commande, et avec Stalled
+	Version   int64      // change à chaque entrée dans la file, passage et fin de commande, avec Stalled et Protected
 	// Stalled est la durée depuis laquelle la file n'avance plus : aucune commande pesée n'est passée depuis au moins
 	// StallAfter alors que des commandes attendent. 0 si la file n'est pas bloquée.
 	Stalled time.Duration
@@ -104,6 +105,9 @@ const forceMargin = 5 * time.Minute
 // startGrace est le délai entre l'admission d'une commande et son démarrage au-delà duquel ses points sont rendus :
 // le CLI peut refuser une commande après la réponse du hook, elle ne démarre alors jamais.
 const startGrace = 30 * time.Second
+
+// ProtectAfter est l'attente au bout de laquelle une commande n'est plus doublée.
+const ProtectAfter = 5 * time.Minute
 
 // StallAfter est la durée sans passage au bout de laquelle une file non vide est dite bloquée.
 const StallAfter = 10 * time.Minute

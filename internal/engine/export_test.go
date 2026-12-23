@@ -118,3 +118,10 @@ func (e *Engine) SetStallAfterForTest(d time.Duration) {
 	defer e.measure.mu.Unlock()
 	e.measure.stallAfter = d
 }
+
+// SetProtectAfterForTest règle l'attente au bout de laquelle une commande n'est plus doublée.
+func (e *Engine) SetProtectAfterForTest(d time.Duration) {
+	e.measure.mu.Lock()
+	defer e.measure.mu.Unlock()
+	e.measure.protectAfter = d
+}
