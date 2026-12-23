@@ -86,8 +86,9 @@ type ticketData struct {
 	Verdict     string
 	VerdictOK   bool
 	Action      actionView
-	PRLink      string // adresse de la PR, seulement si elle est en https
-	Local       bool   // dépôt distant local : intégration sans plateforme
+	PRLink      string        // adresse de la PR, seulement si elle est en https
+	Local       bool          // dépôt distant local : intégration sans plateforme
+	Parent      *store.Ticket // parent ticket, nil if none
 }
 
 // loadTicket renvoie le ticket désigné par la requête, s'il existe et n'est pas annulé.
@@ -201,6 +202,14 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		return
 	}
 	data.Idle = idleWarning(s.d.Engine.Sched(), t.ID)
+	if t.Parent != 0 {
+		parent, err := st.Ticket(t.Parent)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		data.Parent = &parent
+	}
 	data.Status = ticketStatus(t)
 	_, data.StatusClass = cardState(t, data.Wait)
 	switch data.Wait.Reason {

@@ -19,6 +19,8 @@ var (
 	ErrDuplicate = errors.New("ce nom existe déjà")
 	// ErrNotFound signale une ligne absente.
 	ErrNotFound = errors.New("introuvable")
+	// ErrBadParent signale un ticket parent inacceptable : introuvable, d'un autre projet, terminé, annulé ou proposition.
+	ErrBadParent = errors.New("ticket parent non disponible")
 )
 
 //go:embed schema.sql

@@ -47,6 +47,16 @@ type Ticket struct {
 	Origin Origin
 	// Capture : nom de la capture jointe à la proposition, vide s'il n'y en a pas.
 	Capture string
+
+	// Parent is the parent ticket chosen at creation, 0 if none.
+	Parent int64
+	// WaitsParent is computed on each read: in the Backlog, with a parent neither done nor cancelled.
+	WaitsParent bool
+}
+
+// CanBeParent reports whether a new ticket of the same project may wait for t.
+func (t Ticket) CanBeParent() bool {
+	return !t.Archived && t.Step != "termine" && t.Step != StepPropositions
 }
 
 const ticketCols = `id, project_id, kind, title, description, step, state, branch, error,
@@ -55,7 +65,10 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 	COALESCE((SELECT origin_audit FROM proposals WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT origin_pass FROM proposals WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT capture FROM proposals WHERE ticket_id = tickets.id), ''),
-	COALESCE((SELECT at FROM ticket_merges WHERE ticket_id = tickets.id), 0)`
+	COALESCE((SELECT at FROM ticket_merges WHERE ticket_id = tickets.id), 0),
+	COALESCE((SELECT parent_id FROM ticket_parents WHERE ticket_id = tickets.id), 0),
+	step = 'backlog' AND EXISTS (SELECT 1 FROM ticket_parents tp JOIN tickets AS parent ON parent.id = tp.parent_id
+		WHERE tp.ticket_id = tickets.id AND parent.archived = 0 AND parent.step != 'termine')`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -64,7 +77,7 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	)
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
-		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt)
+		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -73,13 +86,38 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 
 // CreateTicket crée un ticket en dernier du Backlog de son projet. kind vaut "feature" ou "bug".
 func (s *Store) CreateTicket(projectID int64, kind, title, description string) (Ticket, error) {
-	res, err := s.db.Exec(`INSERT INTO tickets (project_id, kind, title, description, created_at, position)
-		VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tickets WHERE project_id = ?))`,
-		projectID, kind, title, description, now(), projectID)
+	return s.CreateChildTicket(projectID, 0, kind, title, description)
+}
+
+// CreateChildTicket is CreateTicket with a parent ticket, 0 for none. The parent is checked in the same transaction:
+// if it cannot be one (see CanBeParent) or belongs to another project, nothing is created and ErrBadParent is returned.
+func (s *Store) CreateChildTicket(projectID, parentID int64, kind, title, description string) (Ticket, error) {
+	var id int64
+	err := s.inTx(func(tx *sql.Tx) error {
+		if parentID != 0 {
+			parent, err := scanTicket(tx.QueryRow(`SELECT `+ticketCols+` FROM tickets WHERE id = ?`, parentID))
+			if errors.Is(err, ErrNotFound) || (err == nil && (parent.ProjectID != projectID || !parent.CanBeParent())) {
+				return ErrBadParent
+			}
+			if err != nil {
+				return err
+			}
+		}
+		res, err := tx.Exec(`INSERT INTO tickets (project_id, kind, title, description, created_at, position)
+			VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tickets WHERE project_id = ?))`,
+			projectID, kind, title, description, now(), projectID)
+		if err != nil {
+			return err
+		}
+		id, _ = res.LastInsertId()
+		if parentID != 0 {
+			_, err = tx.Exec(`INSERT INTO ticket_parents (ticket_id, parent_id) VALUES (?, ?)`, id, parentID)
+		}
+		return err
+	})
 	if err != nil {
 		return Ticket{}, fmt.Errorf("création du ticket : %w", mapErr(err))
 	}
-	id, _ := res.LastInsertId()
 	return s.Ticket(id)
 }
 
@@ -178,7 +216,8 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 	frozen := t
 	fn(&t)
 	t.ID, t.ProjectID, t.Kind, t.Title, t.Description = frozen.ID, frozen.ProjectID, frozen.Kind, frozen.Title, frozen.Description
-	t.Origin, t.Capture = frozen.Origin, frozen.Capture
+	t.Origin, t.Capture, t.Parent = frozen.Origin, frozen.Capture, frozen.Parent
+	t.WaitsParent = frozen.WaitsParent
 	var auto any
 	if t.Autonomous != nil {
 		auto = *t.Autonomous
