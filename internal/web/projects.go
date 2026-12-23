@@ -311,6 +311,7 @@ type boardColumn struct {
 type ticketForm struct {
 	Kind, Title, Description, Error string
 	Parent                          int64 // chosen parent ticket, 0 for none
+	Prio                            bool  // PRIO tag asked at creation
 }
 
 // parentOption is a ticket offered as parent in the creation window.
@@ -615,7 +616,7 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 		defer r.MultipartForm.RemoveAll()
 	}
 	form := ticketForm{Kind: r.FormValue("kind"), Title: strings.TrimSpace(r.FormValue("title")),
-		Description: strings.TrimSpace(r.FormValue("description"))}
+		Description: strings.TrimSpace(r.FormValue("description")), Prio: r.FormValue("prio") != ""}
 	// An empty field means no parent; anything else must name an acceptable ticket.
 	badParent := false
 	if raw := r.FormValue("parent"); raw != "" {
@@ -694,7 +695,11 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	t, err := s.d.Store.CreateChildTicket(p.ID, form.Parent, form.Kind, form.Title, form.Description)
+	createTicket := s.d.Store.CreateChildTicket
+	if form.Prio {
+		createTicket = s.d.Store.CreatePrioTicket
+	}
+	t, err := createTicket(p.ID, form.Parent, form.Kind, form.Title, form.Description)
 	if err != nil {
 		if stage != "" {
 			os.RemoveAll(stage)

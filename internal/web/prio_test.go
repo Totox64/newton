@@ -46,7 +46,8 @@ func TestPrioShownOnBoardAndSheet(t *testing.T) {
 	proposal := waiting(t, s, p.ID, "idée", store.StepPropositions, "idle", "")
 	s.UpdateTicket(proposal.ID, func(x *store.Ticket) { x.Prio = true })
 
-	board := do(h, "GET", "/projets/1", nil).Body.String()
+	full := do(h, "GET", "/projets/1", nil).Body.String()
+	board := full[strings.Index(full, `<div class="board">`):] // the creation window has its own mark
 	if n := strings.Count(board, prioBadge); n != 2 {
 		t.Errorf("%d marks on the board", n)
 	}
@@ -56,8 +57,7 @@ func TestPrioShownOnBoardAndSheet(t *testing.T) {
 			t.Errorf("board lacks %q", want)
 		}
 	}
-	cards := board[strings.Index(board, `<div class="board">`):] // the parent list of the modal names them too
-	if strings.Index(cards, "ordinaire") > strings.Index(cards, "urgent") {
+	if strings.Index(board, "ordinaire") > strings.Index(board, "urgent") {
 		t.Error("the tag moved the card in its column")
 	}
 
@@ -76,5 +76,32 @@ func TestPrioShownOnBoardAndSheet(t *testing.T) {
 	body = sheet(urgent.ID)
 	if !strings.Contains(body, prioBadge) || strings.Contains(body, "/prio") {
 		t.Error("done sheet keeps the mark without the switch")
+	}
+}
+
+func TestPrioAtCreation(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	s.SetLaunch(p.ID, "done", "", "")
+	const box = `<input type="checkbox" name="prio" value="1">`
+	if body := do(h, "GET", "/projets/1", nil).Body.String(); !strings.Contains(body, box) || !strings.Contains(body, "Ticket prioritaire") {
+		t.Fatal("unticked box absent from the creation window")
+	}
+	create := func(title string, form url.Values) int {
+		form.Set("kind", "bug")
+		form.Set("title", title)
+		return do(h, "POST", "/projets/1/tickets", form).Code
+	}
+	if create("urgent", url.Values{"prio": {"1"}}) != 303 || create("ordinaire", url.Values{}) != 303 {
+		t.Fatal("creation refused")
+	}
+	for id, want := range map[int64]bool{1: true, 2: false} {
+		if tk, err := s.Ticket(id); err != nil || tk.Prio != want {
+			t.Errorf("ticket %d: %+v %v", id, tk, err)
+		}
+	}
+	rec := do(h, "POST", "/projets/1/tickets", url.Values{"kind": {"bug"}, "title": {""}, "prio": {"1"}})
+	if rec.Code != 422 || !strings.Contains(rec.Body.String(), `<input type="checkbox" name="prio" value="1" checked>`) {
+		t.Errorf("the box is not kept after a refusal: %d", rec.Code)
 	}
 }
