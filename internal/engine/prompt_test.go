@@ -173,3 +173,57 @@ func TestPromptAnnouncesTheCapture(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestBuildPromptGivesEveryPass(t *testing.T) {
+	b := brief("developpeur")
+	b.Sections = map[string]string{"developpement": "DEV-TROIS", "spec": "SPEC-TEXTE"}
+	b.Passes = map[string][]store.Pass{
+		"spec": {{Number: 1, Content: "SPEC-TEXTE", Current: true}},
+		"developpement": {
+			{Number: 1, Content: "DEV-UN"}, {Number: 2, Content: "DEV-DEUX"}, {Number: 3, Content: "DEV-TROIS", Current: true},
+		},
+	}
+	p := engine.BuildPrompt(b)
+	if !strings.Contains(p, "# Fiche — Spec\n\nSPEC-TEXTE\n") {
+		t.Fatal("une partie à passe unique ne doit pas changer :\n", p)
+	}
+	if strings.Count(p, "# Fiche — Développement") != 1 {
+		t.Fatal("un seul titre par partie :\n", p)
+	}
+	last := -1
+	for _, s := range []string{"# Fiche — Développement", "Passe 1 (complète)", "DEV-UN",
+		"Passe 2 (changements depuis la passe 1)", "DEV-DEUX", "Passe 3 (changements depuis la passe 2)", "DEV-TROIS"} {
+		i := strings.Index(p, s)
+		if i <= last {
+			t.Fatalf("%q absent ou mal placé :\n%s", s, p)
+		}
+		last = i
+	}
+	if strings.Count(p, "DEV-TROIS") != 1 || strings.Contains(p, "à refaire") {
+		t.Fatal(p)
+	}
+	if !strings.Contains(p, "Ce sera la passe 4 de ta partie : ne rends que ce qui change depuis la passe 3, et pourquoi.") {
+		t.Fatal("passe à rendre non annoncée :\n", p)
+	}
+}
+
+func TestBuildPromptPassesToRedo(t *testing.T) {
+	b := brief("architecte")
+	b.Sections = map[string]string{"spec": "SPEC-TEXTE"}
+	b.Passes = map[string][]store.Pass{"architecture": {{Number: 1, Content: "ARCHI-UN"}}}
+	p := engine.BuildPrompt(b)
+	for _, s := range []string{"# Fiche — Architecture", "à refaire : ces passes ne sont plus à jour", "Passe 1 (complète)", "ARCHI-UN",
+		"Ce sera la passe 2 de ta partie : ne rends que ce qui change depuis la passe 1, et pourquoi."} {
+		if !strings.Contains(p, s) {
+			t.Errorf("%q absent :\n%s", s, p)
+		}
+	}
+}
+
+func TestBuildPromptFirstPassIsNotAnnounced(t *testing.T) {
+	b := brief("developpeur")
+	b.Passes = map[string][]store.Pass{"spec": {{Number: 1, Content: "SPEC-TEXTE", Current: true}}}
+	if p := engine.BuildPrompt(b); strings.Contains(p, "Ce sera la passe") {
+		t.Fatal(p)
+	}
+}
