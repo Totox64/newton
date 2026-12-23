@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -84,5 +85,55 @@ func TestProposalSheetHasNoPause(t *testing.T) {
 	b := pausedSheet(t, h, "")
 	if strings.Contains(b, `id="pause"`) || strings.Contains(b, "/pause") {
 		t.Fatal("une proposition n'a ni encadré ni entrée de pause", b)
+	}
+}
+
+func TestPauseBoxStaysApartFromDecision(t *testing.T) {
+	for _, c := range []struct{ name, step, state, agent, title, route string }{
+		{"question", "specification", "question", "analyste", "Question de l'Analyste", "/repondre"},
+		{"spec", "specification", "validation", "", "la spécification est prête", "/valider"},
+		{"recette", "recette", "validation", "", "la recette est prête", "/valider"},
+		{"cifiles", "revue", "cifiles", "relecteur", "Fichiers de CI modifiés", "/autoriser-ci"},
+		{"stopped", "developpement", "failed", "developpeur", "Ticket arrêté", "/relancer"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, s, _, _ := app(t)
+			tk := sheet(t, s)
+			if c.state == "question" {
+				sub, _ := s.CreateSubscription("a", "tok")
+				r, _ := s.StartRun(tk.ID, sub.ID, c.agent, "opus")
+				s.AskQuestion(tk.ID, r.ID, "Laquelle ?")
+			}
+			s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent, x.Paused = c.step, c.state, c.agent, true })
+			b := pausedSheet(t, h, "")
+			loc := pauseBox.FindStringIndex(b)
+			if loc == nil {
+				t.Fatal("encadré de pause absent", b)
+			}
+			box, rest := b[loc[0]:loc[1]], b[loc[1]:]
+			if strings.Contains(box, c.route+`"`) || strings.Count(box, "<section") != 1 {
+				t.Fatal("la décision est dans l'encadré de pause", box)
+			}
+			if !strings.Contains(rest, c.title) || !strings.Contains(rest, `action="/tickets/1`+c.route+`"`) {
+				t.Fatal("bloc de décision absent après l'encadré", rest)
+			}
+			if strings.Contains(rest, "Reprendre") || strings.Contains(rest, " disabled") {
+				t.Fatal("bloc de décision modifié par la pause", rest)
+			}
+		})
+	}
+}
+
+func TestPauseBoxStaysApartFromWaitBox(t *testing.T) {
+	h, s, fe, running, _ := schedScene(t)
+	fe.setSched(scheduled(running))
+	s.UpdateTicket(running.ID, func(x *store.Ticket) { x.Paused = true })
+	b := main(t, do(h, "GET", fmt.Sprintf("/tickets/%d", running.ID), nil).Body.String())
+	pause, wait := strings.Index(b, `id="pause"`), strings.Index(b, `id="attente"`)
+	if pause < 0 || wait < pause {
+		t.Fatal("deux encadrés attendus, la pause d'abord", pause, wait, b)
+	}
+	if end := pause + strings.Index(b[pause:], "</section>"); end > wait {
+		t.Fatal("les encadrés sont imbriqués", b)
 	}
 }
