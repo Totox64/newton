@@ -85,3 +85,32 @@ func TestMoveUsage(t *testing.T) {
 		t.Fatalf("%+v", rows[1])
 	}
 }
+
+// Every card of the Kanban can be dragged, except those of the done column; the link of a proposal is never dragged
+// on its own.
+func TestKanbanCardsDraggable(t *testing.T) {
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("newton", "u", "main")
+	s.SetNewton(p.ID, true)
+	ids := map[string]int64{}
+	for _, step := range []string{"backlog", "integration", "termine"} {
+		tk, _ := s.CreateTicket(p.ID, "feature", step, "")
+		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step = step })
+		ids[step] = tk.ID
+	}
+	prop, _ := s.CreateProposal(p.ID, "bug", "idée", "d", store.Origin{Audit: "1", Pass: "Code"})
+
+	body := getPage(h, fmt.Sprintf("/projets/%d", p.ID)).Body.String()
+	for _, want := range []string{
+		fmt.Sprintf(`<a class="card" href="/tickets/%d" draggable="true" data-carte="%d">`, ids["backlog"], ids["backlog"]),
+		fmt.Sprintf(`<a class="card" href="/tickets/%d" draggable="true" data-carte="%d">`, ids["integration"], ids["integration"]),
+		fmt.Sprintf(`<a class="card" href="/tickets/%d" draggable="false">`, ids["termine"]),
+		fmt.Sprintf(`<div class="card proposition" draggable="true" data-carte="%d">`, prop.ID),
+		fmt.Sprintf(`<a class="t" href="/tickets/%d" draggable="false">`, prop.ID),
+		"<div id=\"ordre-erreur\"></div>\n<div class=\"board\">",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
