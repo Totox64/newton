@@ -78,6 +78,7 @@ func reject(t *testing.T, body string, parts ...string) {
 }
 
 func TestProposalInInbox(t *testing.T) {
+	t.Parallel()
 	h, s := proposalApp(t, nil)
 	p, prop := newtonProject(t, s)
 	if rec := do(h, "GET", "/", nil); rec.Header().Get("Location") != "/a-traiter" {
@@ -104,6 +105,7 @@ func TestProposalInInbox(t *testing.T) {
 }
 
 func TestProposalSheet(t *testing.T) {
+	t.Parallel()
 	h, s := proposalApp(t, nil)
 	_, prop := newtonProject(t, s)
 	path := fmt.Sprintf("/tickets/%d", prop.ID)
@@ -152,6 +154,7 @@ func TestProposalSheet(t *testing.T) {
 }
 
 func TestRejectProposalFromPages(t *testing.T) {
+	t.Parallel()
 	h, s := proposalApp(t, nil)
 	p, prop := newtonProject(t, s)
 	path := fmt.Sprintf("/tickets/%d/rejeter-proposition", prop.ID)
@@ -183,6 +186,7 @@ func TestRejectProposalFromPages(t *testing.T) {
 }
 
 func TestDecisionsReturnToInbox(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s := proposalApp(t, sink)
 	p, first := newtonProject(t, s)
@@ -213,6 +217,7 @@ func TestDecisionsReturnToInbox(t *testing.T) {
 }
 
 func TestProposalColumnOnNewtonOnly(t *testing.T) {
+	t.Parallel()
 	h, s := proposalApp(t, nil)
 	// L'ajout d'un projet reconnu le marque ; l'instance réelle ne crée jamais d'exemple.
 	for _, name := range []string{"newton", "autre"} {

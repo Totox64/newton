@@ -20,6 +20,7 @@ import (
 )
 
 func TestCheckAttachments(t *testing.T) {
+	t.Parallel()
 	many := func(n int) []web.AttachSpec {
 		var l []web.AttachSpec
 		for i := 0; i < n; i++ {
@@ -100,6 +101,7 @@ func postMultipart(h http.Handler, path string, fields url.Values, files []part,
 var okForm = url.Values{"kind": {"bug"}, "title": {"Bouton cassé"}, "description": {"Voir la capture."}}
 
 func TestCreateTicketWithAttachments(t *testing.T) {
+	t.Parallel()
 	h, s, fe, data := app(t)
 	s.CreateProject("boutique", "u", "main")
 	png := append([]byte("\x89PNG\r\n\x1a\n"), 0, 1, 2, 255, 254)
@@ -132,6 +134,7 @@ func TestCreateTicketWithAttachments(t *testing.T) {
 }
 
 func TestCreateTicketExactly50MB(t *testing.T) {
+	t.Parallel()
 	h, s, _, data := app(t)
 	s.CreateProject("boutique", "u", "main")
 	big := bytes.Repeat([]byte("a"), 50<<20)
@@ -144,6 +147,7 @@ func TestCreateTicketExactly50MB(t *testing.T) {
 }
 
 func TestCreateTicketRefusals(t *testing.T) {
+	t.Parallel()
 	small := func(n string) part { return part{n, []byte("x")} }
 	var eleven []part
 	for i := 0; i < 11; i++ {
@@ -192,6 +196,7 @@ func TestCreateTicketRefusals(t *testing.T) {
 }
 
 func TestCreateTicketWithoutAttachments(t *testing.T) {
+	t.Parallel()
 	h, s, _, data := app(t)
 	s.CreateProject("boutique", "u", "main")
 	// Multipart sans fichier choisi : le navigateur envoie une partie vide.
@@ -208,6 +213,7 @@ func TestCreateTicketWithoutAttachments(t *testing.T) {
 }
 
 func TestDangerousNameStaysInside(t *testing.T) {
+	t.Parallel()
 	h, s, _, data := app(t)
 	s.CreateProject("boutique", "u", "main")
 	if rec := postMultipart(h, "/projets/1/tickets", okForm, []part{{"../../x.png", []byte("x")}}); rec.Code != 303 {
@@ -225,6 +231,7 @@ func TestDangerousNameStaysInside(t *testing.T) {
 }
 
 func TestKanbanModalMarkup(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.CreateProject("boutique", "u", "main")
 	body := do(h, "GET", "/projets/1", nil).Body.String()
@@ -243,6 +250,7 @@ func TestKanbanModalMarkup(t *testing.T) {
 }
 
 func TestUserPiecesServedAndSeparated(t *testing.T) {
+	t.Parallel()
 	h, s, _, data := app(t)
 	tk := sheet(t, s)
 	root := filepath.Join(data, "pieces", "1")
@@ -285,6 +293,7 @@ func TestUserPiecesServedAndSeparated(t *testing.T) {
 }
 
 func TestAttachmentsCountOnceAndNameNothing(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s, _ := usageApp(t, sink)
 	s.CreateProject("boutique", "u", "main")
@@ -308,6 +317,7 @@ func TestAttachmentsCountOnceAndNameNothing(t *testing.T) {
 
 // Le lien rendu sur la fiche est suivi comme le ferait un navigateur : « # » ouvre un fragment, « ? » une requête.
 func TestUserPieceLinksOpen(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.CreateProject("boutique", "u", "main")
 	names := []string{"bug #12.png", "quoi?.txt", "50%25.txt", "100%.txt", "été a.png", "a&b=c+d;e:f.txt"}
@@ -378,6 +388,7 @@ func withAuto(def, box string) url.Values {
 }
 
 func TestNewTicketDialogShowsProjectMode(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.CreateProject("boutique", "u", "main")
 	for _, on := range []bool{false, true} {
@@ -394,6 +405,7 @@ func TestNewTicketDialogShowsProjectMode(t *testing.T) {
 }
 
 func TestCreateTicketAutonomousMode(t *testing.T) {
+	t.Parallel()
 	yes, no := true, false
 	cases := []struct {
 		def, box string
@@ -440,6 +452,7 @@ func TestCreateTicketAutonomousMode(t *testing.T) {
 }
 
 func TestCreateTicketInvalidAutonomousMode(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		def, box string
 		project  bool
@@ -478,6 +491,7 @@ func TestCreateTicketInvalidAutonomousMode(t *testing.T) {
 }
 
 func TestRefusedCreationKeepsAutonomousChoice(t *testing.T) {
+	t.Parallel()
 	refusals := []struct {
 		name  string
 		edit  func(url.Values)
@@ -511,6 +525,7 @@ func TestRefusedCreationKeepsAutonomousChoice(t *testing.T) {
 }
 
 func TestCreateTicketWithParentAndMode(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.CreateProject("boutique", "u", "main")
 	parent, _ := s.CreateTicket(1, "feature", "parent", "d")

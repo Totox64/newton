@@ -3,6 +3,7 @@ package web
 import "testing"
 
 func TestRunCost(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		usd        float64
 		kind, want string
@@ -19,6 +20,7 @@ func TestRunCost(t *testing.T) {
 }
 
 func TestTotalCost(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		usd                    float64
 		runs, unknown, minimum int64

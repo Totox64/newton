@@ -97,6 +97,7 @@ func TestAllAllowedExhaustedShowsNearestResume(t *testing.T) { // critère 33
 
 // Critère 13 : une session coupée alors qu'un autre abonnement est utilisable n'affiche pas de pause pour quota.
 func TestCutSessionWithUsableSubscriptionShowsNoPause(t *testing.T) {
+	t.Parallel()
 	h, s, p, _ := twoSubs(t)
 	tk := waiting(t, s, p.ID, "coupé", "specification", "idle", "analyste")
 	run, _ := s.StartRun(tk.ID, 1, "analyste", "opus")
@@ -112,6 +113,7 @@ func TestCutSessionWithUsableSubscriptionShowsNoPause(t *testing.T) {
 
 // Critère 12 : sans abonnement libre, la fiche donne l'heure la plus proche et le nom de l'abonnement ; la carte son libellé.
 func TestCutSessionWaitsForNearestResume(t *testing.T) {
+	t.Parallel()
 	h, s, p, _ := twoSubs(t)
 	tk := waiting(t, s, p.ID, "coupé", "specification", "idle", "analyste")
 	run, _ := s.StartRun(tk.ID, 1, "analyste", "opus")

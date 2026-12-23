@@ -73,6 +73,7 @@ func captured(t *testing.T, s *store.Store, data string) (with, without store.Ti
 }
 
 func TestCaptureShownAndServed(t *testing.T) {
+	t.Parallel()
 	h, s, _, data := auditAppData(t)
 	with, without := captured(t, s, data)
 	src := "/tickets/" + itoa(with.ID) + "/auditeur/capture.png"
@@ -117,6 +118,7 @@ func TestCaptureShownAndServed(t *testing.T) {
 }
 
 func TestCaptureStaysWithRejectedProposal(t *testing.T) {
+	t.Parallel()
 	h, s, _, data := auditAppData(t)
 	with, _ := captured(t, s, data)
 	do(h, "POST", "/tickets/"+itoa(with.ID)+"/rejeter-proposition", url.Values{"reason": {"non"}})
@@ -130,6 +132,7 @@ func TestCaptureStaysWithRejectedProposal(t *testing.T) {
 }
 
 func TestFourthPassChip(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := auditAppData(t)
 	do(h, "POST", "/projets/1/audit", nil)
 	a, _, _ := s.OpenAudit()

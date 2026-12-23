@@ -130,6 +130,7 @@ func TestScarceInWeightsPanel(t *testing.T) { // critère 17
 }
 
 func TestScarceBarSignal(t *testing.T) {
+	t.Parallel()
 	h, _, _, _ := scarce(t)
 	body := do(h, "GET", "/projets", nil).Body.String()
 	if !strings.Contains(body, `class="sub scarce"`) || !strings.Contains(plain(body), "perso : rareté") {
@@ -158,6 +159,7 @@ func TestScarceReasonShownWhateverInProgress(t *testing.T) { // aucune limite de
 }
 
 func TestScarceBarSignalWithAllowedWarning(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := scarce(t)
 	s.UpdateQuota(1, store.QuotaUpdate{Status: "allowed_warning", FiveHourUtil: 0.85, FiveHourResetsAt: time.Now().Add(time.Hour).Unix()})
 	text := plain(do(h, "GET", "/projets", nil).Body.String())
@@ -167,6 +169,7 @@ func TestScarceBarSignalWithAllowedWarning(t *testing.T) {
 }
 
 func TestWeightsPanelExhaustedBeforeForbidden(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := scarce(t)
 	s.SetWeights(2, map[int64]int{1: 0})
 	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())

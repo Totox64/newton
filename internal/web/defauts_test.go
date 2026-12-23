@@ -18,6 +18,7 @@ import (
 )
 
 func TestUpdateNoticeSwitchesToMain(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	s, _ := storetest.Open(filepath.Join(data, "newton.db"))
 	t.Cleanup(func() { s.Close() })
@@ -30,6 +31,7 @@ func TestUpdateNoticeSwitchesToMain(t *testing.T) {
 }
 
 func TestTestBannerFollowsTempData(t *testing.T) {
+	t.Parallel()
 	banner := func(temp bool) string {
 		data := t.TempDir()
 		s, _ := storetest.Open(filepath.Join(data, "newton.db"))
@@ -47,6 +49,7 @@ func TestTestBannerFollowsTempData(t *testing.T) {
 }
 
 func TestSettingsCachesDockerPing(t *testing.T) {
+	// Not parallel: SetDockerTTLForTest changes a package variable.
 	sock := filepath.Join(shortDir(t), "d.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
@@ -90,6 +93,7 @@ func shortDir(t *testing.T) string {
 }
 
 func TestBoardListsScoutRuns(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	url := "/projets/" + strconv.FormatInt(p.ID, 10)
