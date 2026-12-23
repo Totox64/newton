@@ -68,7 +68,10 @@ func (f *fakeEngine) RedoLaunchSheet(id int64) error { return f.log("RedoLaunchS
 func (f *fakeEngine) SetMergeMethod(id int64, m string) error {
 	return f.log("SetMergeMethod %d %s", id, m)
 }
-func (f *fakeEngine) MoveFirst(id int64) error                 { return f.log("MoveFirst %d", id) }
+func (f *fakeEngine) MoveFirst(id int64) error { return f.log("MoveFirst %d", id) }
+func (f *fakeEngine) MoveBefore(id, before int64, step string) error {
+	return f.log("MoveBefore %d %d %s", id, before, step)
+}
 func (f *fakeEngine) SendBack(id int64, c string) error        { return f.log("SendBack %d %s", id, c) }
 func (f *fakeEngine) SetPaused(id int64, on bool) error        { return f.log("SetPaused %d %t", id, on) }
 func (f *fakeEngine) Cancel(_ context.Context, id int64) error { return f.log("Cancel %d", id) }

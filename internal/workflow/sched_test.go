@@ -131,17 +131,17 @@ func TestAdmitBackgroundHoldsNoPoints(t *testing.T) {
 
 func TestOrder(t *testing.T) {
 	q := []workflow.Cmd{
-		{Seq: 1, Weight: 1, Step: "recette", Kind: "feature", ProjectID: 1, Position: 1, TicketID: 1},
-		{Seq: 2, Weight: 1, Step: "specification", Kind: "feature", ProjectID: 1, Position: 1, TicketID: 2},
-		{Seq: 3, Weight: 1, Step: "recette", Kind: "bug", ProjectID: 1, Position: 5, TicketID: 3},
-		{Seq: 4, Weight: 1, Step: "recette", Kind: "feature", ProjectID: 2, Position: 1, TicketID: 4},
-		{Seq: 5, Weight: 1, Step: "recette", Kind: "feature", ProjectID: 1, Position: 0, TicketID: 5},
-		{Seq: 6, Weight: 1, Step: "recette", Kind: "feature", ProjectID: 1, Position: 1, TicketID: 1},
+		{Seq: 1, Weight: 1, Step: "recette", ProjectID: 1, Position: 1, TicketID: 1},
+		{Seq: 2, Weight: 1, Step: "specification", ProjectID: 1, Position: 1, TicketID: 2},
+		{Seq: 3, Weight: 1, Step: "recette", ProjectID: 1, Position: 5, TicketID: 3},
+		{Seq: 4, Weight: 1, Step: "recette", ProjectID: 2, Position: 1, TicketID: 4},
+		{Seq: 5, Weight: 1, Step: "recette", ProjectID: 1, Position: 0, TicketID: 5},
+		{Seq: 6, Weight: 1, Step: "recette", ProjectID: 1, Position: 1, TicketID: 1},
 		{Seq: 7, Weight: 1, Scout: true, ProjectID: 1},
 	}
-	// Éclaireur, bug, puis à étape et type égaux le projet servi le moins récemment (2), puis position, puis arrivée.
+	// Scout, then at equal step the least recently served project (2), then position, then arrival.
 	got := workflow.Order(q, map[int64]int64{1: 10, 2: 5})
-	if !slices.Equal(seqs(got), []int64{7, 3, 4, 5, 1, 6, 2}) {
+	if !slices.Equal(seqs(got), []int64{7, 4, 5, 1, 6, 3, 2}) {
 		t.Errorf("%v", seqs(got))
 	}
 	// L'entrée n'est pas modifiée.
