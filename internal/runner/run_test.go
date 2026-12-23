@@ -121,6 +121,21 @@ func TestRunTimeoutWaitedGrowsAndNilWaited(t *testing.T) {
 	}
 }
 
+// A Spec without a Timeout has no limit. Waited simulates two hours already elapsed, which any default limit
+// would exceed.
+func TestRunWithoutTimeoutHasNoLimit(t *testing.T) {
+	script, _ := filepath.Abs("testdata/ok.jsonl")
+	t.Setenv("FAKECLAUDE_SCRIPT", script)
+	t.Setenv("FAKECLAUDE_SLEEP_MS", "500")
+	s := spec
+	s.Binary, s.WorkDir = buildFake(t), t.TempDir()
+	s.Waited = func() time.Duration { return -2 * time.Hour }
+	r, err := runner.Run(context.Background(), s)
+	if err != nil || r.IsError || r.SessionID == "" {
+		t.Fatal(r, err)
+	}
+}
+
 func TestRunMissingBinary(t *testing.T) {
 	s := spec
 	s.Binary, s.WorkDir = "/nexiste/pas", t.TempDir()
