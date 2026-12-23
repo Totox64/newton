@@ -23,12 +23,44 @@ var sheetParts = []struct{ key, title string }{
 	{"developpement", "Développement"}, {"revue", "Revue"}, {"recette", "Recette"},
 }
 
+// passView is a pass of the displayed part.
+type passView struct {
+	Number  int
+	At      time.Time
+	Changes string // what its text holds: everything, or the changes since the previous pass
+	Content string // Markdown, left empty for the current pass
+}
+
+func newPassView(p store.Pass) passView {
+	v := passView{Number: p.Number, At: p.At, Changes: "complète", Content: p.Content}
+	if p.Number > 1 {
+		v.Changes = "changements depuis la passe " + strconv.Itoa(p.Number-1)
+	}
+	return v
+}
+
+// splitPasses separates the current pass, nil unless it follows older ones, from those, listed newest first.
+func splitPasses(passes []store.Pass) (current *passView, old []passView) {
+	for i := len(passes) - 1; i >= 0; i-- {
+		v := newPassView(passes[i])
+		switch {
+		case !passes[i].Current:
+			old = append(old, v)
+		case len(passes) > 1:
+			v.Content = ""
+			current = &v
+		}
+	}
+	return current, old
+}
+
 // tabView est un onglet de la fiche.
 type tabView struct {
 	Key, Title string
 	On         bool   // partie affichée
 	Written    bool   // la partie a un contenu
 	Working    bool   // un agent y travaille en ce moment
+	HasPasses  bool   // the part has passes to read, even if it has to be redone
 	Note       string // précision au survol
 }
 
@@ -42,12 +74,14 @@ type ticketData struct {
 	Autonomous  bool     // mode effectif
 	Mode        string   // "oui", "non" ou "projet"
 	Tabs        []tabView
-	Part        string   // partie affichée, vide au Backlog
-	Content     string   // son contenu, en Markdown
-	Working     string   // l'agent qui y travaille, s'il y en a un
-	UserFiles   []string // pièces jointes par l'utilisateur à la création
-	Files       []string // pièces qui ne sont pas des images (maquettes), montrées avec le design
-	Shots       []string // images des pièces (captures), montrées avec la recette
+	Part        string     // partie affichée, vide au Backlog
+	Content     string     // son contenu, en Markdown
+	Pass        *passView  // current pass of the displayed part, nil when it is its only one
+	OldPasses   []passView // replaced or erased passes, newest first
+	Working     string     // l'agent qui y travaille, s'il y en a un
+	UserFiles   []string   // pièces jointes par l'utilisateur à la création
+	Files       []string   // pièces qui ne sont pas des images (maquettes), montrées avec le design
+	Shots       []string   // images des pièces (captures), montrées avec la recette
 	Verdict     string
 	VerdictOK   bool
 	Action      actionView
@@ -128,6 +162,11 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	passes, err := st.Passes(t.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	subs, err := st.Subscriptions()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -185,13 +224,15 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		data.Path += "?partie=" + part
 	}
 	for _, p := range sheetParts {
-		tab := tabView{Key: p.key, Title: p.title, On: p.key == part, Written: sections[p.key] != "", Working: p.key == working}
+		tab := tabView{Key: p.key, Title: p.title, On: p.key == part, Written: sections[p.key] != "", Working: p.key == working,
+			HasPasses: len(passes[p.key]) > 0}
 		if p.key == "design" && !tab.Written && !tab.Working && !t.TouchesUI && sections["spec"] != "" {
 			tab.Note = "Sans objet : ce ticket ne touche pas l'interface."
 		}
 		data.Tabs = append(data.Tabs, tab)
 	}
 	data.Content = sections[part]
+	data.Pass, data.OldPasses = splitPasses(passes[part])
 	if part != "" && part == working {
 		data.Working = agentName(t.Agent)
 	}
@@ -333,6 +374,7 @@ func runRows(runs []store.Run, subNames map[int64]string) RunTable {
 	var t RunTable
 	var ms, in, out int64
 	var usd float64
+	var unknown, minimum int64
 	prev := map[string]string{} // dernier état de chaque agent
 	for _, run := range runs {
 		d := run.DurationMS
@@ -360,8 +402,14 @@ func runRows(runs []store.Run, subNames map[int64]string) RunTable {
 		in += run.InputTokens + run.CacheReadTokens + run.CacheCreationTokens
 		out += run.OutputTokens
 		usd += run.CostUSD
+		switch run.CostKind {
+		case store.CostUnknown:
+			unknown++
+		case store.CostMinimum:
+			minimum++
+		}
 	}
-	t.TotalDuration, t.TotalTokens, t.TotalCost = duration(ms), fmt.Sprintf("%d / %d", in, out), cost(usd)
+	t.TotalDuration, t.TotalTokens, t.TotalCost = duration(ms), fmt.Sprintf("%d / %d", in, out), totalCost(usd, int64(len(runs)), unknown, minimum)
 	return t
 }
 

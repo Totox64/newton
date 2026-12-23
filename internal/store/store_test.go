@@ -425,3 +425,59 @@ func TestCreateTicketWithMode(t *testing.T) {
 		t.Fatalf("%v %+v", err, tk)
 	}
 }
+
+func TestSectionPassesKeepEveryWriting(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	tk, _ := s.CreateTicket(p.ID, "feature", "t", "d")
+	for _, content := range []string{"un", "deux", "trois"} {
+		if err := s.PutSection(tk.ID, "developpement", content); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := s.Passes(tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := all["developpement"]
+	if len(got) != 3 || len(all) != 1 {
+		t.Fatalf("%+v", all)
+	}
+	for i, want := range []string{"un", "deux", "trois"} {
+		if got[i].Number != i+1 || got[i].Content != want || got[i].Current != (i == 2) || got[i].At.IsZero() {
+			t.Errorf("passe %d : %+v", i+1, got[i])
+		}
+	}
+	if sec, _ := s.Sections(tk.ID); sec["developpement"] != "trois" {
+		t.Fatal(sec)
+	}
+}
+
+func TestDeletedSectionKeepsItsPass(t *testing.T) {
+	s := open(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	tk, _ := s.CreateTicket(p.ID, "feature", "t", "d")
+	s.PutSection(tk.ID, "design", "un")
+	// Deleting a part that was never written archives nothing.
+	if err := s.DeleteSections(tk.ID, "design", "architecture"); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := s.Passes(tk.ID)
+	if got := all["design"]; len(got) != 1 || got[0].Number != 1 || got[0].Content != "un" || got[0].Current {
+		t.Fatalf("%+v", all)
+	}
+	if _, ok := all["architecture"]; ok {
+		t.Fatalf("%+v", all)
+	}
+	if sec, _ := s.Sections(tk.ID); len(sec) != 0 {
+		t.Fatal(sec)
+	}
+	s.PutSection(tk.ID, "design", "deux")
+	all, _ = s.Passes(tk.ID)
+	if got := all["design"]; len(got) != 2 || got[1].Number != 2 || !got[1].Current || got[0].Current {
+		t.Fatalf("%+v", got)
+	}
+	if err := s.PutSection(tk.ID, "inconnue", "x"); err == nil {
+		t.Fatal("partie invalide acceptée")
+	}
+}

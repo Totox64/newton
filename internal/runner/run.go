@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -49,8 +50,12 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("lancement du CLI %q : %w", s.Binary, err)
 	}
-	res, parseErr := ParseStream(stdout)
+	out := &counter{r: stdout}
+	res, parseErr := ParseStream(out)
 	waitErr := cmd.Wait()
+	if out.n == 0 && notExecuted(waitErr) {
+		res.CostKind = "" // the CLI never ran: it cost nothing
+	}
 	res.DurationMS = time.Since(begin).Milliseconds()
 	// Rien de ce que l'agent a lancé ne lui survit : son groupe de processus, puis tout ce qui porte son marqueur.
 	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -99,6 +104,25 @@ func watchDeadline(ctx context.Context, cancel context.CancelCauseFunc, timeout 
 		case <-timer.C:
 		}
 	}
+}
+
+// notExecuted reports the exit codes of a shell that could not run a command: 126 (not executable) and 127 (not
+// found). Behind a wrapper the start succeeds, so this is the only sign that the CLI did not run.
+func notExecuted(err error) bool {
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && (ee.ExitCode() == 126 || ee.ExitCode() == 127)
+}
+
+// counter counts the bytes read from r.
+type counter struct {
+	r io.Reader
+	n int
+}
+
+func (c *counter) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += n
+	return n, err
 }
 
 // killedBySIGKILL dit si le processus s'est terminé sur un signal SIGKILL.

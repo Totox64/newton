@@ -12,7 +12,6 @@ type Cmd struct {
 	Weight    int   // 0 : non pesée
 	Scout     bool  // commande d'un Éclaireur
 	Step      string
-	Kind      string
 	ProjectID int64
 	Position  int64
 	TicketID  int64
@@ -31,9 +30,9 @@ func AgentSlots(agents, limit int) int {
 	return max(0, limit-agents)
 }
 
-// Order rend la file dans l'ordre de passage : Éclaireurs d'abord, puis l'étape la plus proche de la fin, les bugs
-// avant les features, le projet servi le moins récemment, la position dans la colonne, l'ordre d'arrivée.
-// served donne, par projet, l'instant de son dernier passage. q n'est pas modifiée.
+// Order returns the queue in admission order: Scouts first, then the step closest to the end, the least recently
+// served project, the position in the column and the arrival order. The ticket kind does not matter.
+// served gives, per project, the time it was last served. q is not modified.
 func Order(q []Cmd, served map[int64]int64) []Cmd {
 	out := slices.Clone(q)
 	slices.SortStableFunc(out, func(a, b Cmd) int {
@@ -45,12 +44,6 @@ func Order(q []Cmd, served map[int64]int64) []Cmd {
 		}
 		if d := stepRank[b.Step] - stepRank[a.Step]; d != 0 {
 			return d
-		}
-		if a.Kind != b.Kind {
-			if a.Kind == "bug" {
-				return -1
-			}
-			return 1
 		}
 		if d := served[a.ProjectID] - served[b.ProjectID]; d != 0 {
 			return sign(d)
