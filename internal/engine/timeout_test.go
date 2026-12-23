@@ -2,9 +2,11 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"newton/internal/engine"
 	"newton/internal/runner"
@@ -144,4 +146,125 @@ func TestTimeoutForgottenAfterSuccess(t *testing.T) {
 	}
 	wantReason(t, c[1], "60 min")
 	wantNoReason(t, c[2])
+}
+
+// An attempt stopped by Newton itself (clean stop or crash) does not hide the earlier cut.
+func TestTimeoutSurvivesNewtonStop(t *testing.T) {
+	t.Run("arrêt propre", func(t *testing.T) {
+		b := newBench(t)
+		b.happy()
+		b.f.set("analyste", cut(3_611_000), cut(5_000), out(""))
+		b.failing("analyste", runner.ErrTimeout, runner.ErrCanceled)
+		b.ticket(t, "feature", "A")
+		b.drain()
+		c := b.f.callsOf("analyste")
+		if len(c) != 3 {
+			t.Fatalf("%d appels", len(c))
+		}
+		wantReason(t, c[2], "60 min")
+	})
+	t.Run("arrêt brutal", func(t *testing.T) {
+		b := newBench(t)
+		b.happy()
+		b.f.set("analyste", cut(3_611_000), out(""))
+		b.failing("analyste", runner.ErrTimeout)
+		tk := b.ticket(t, "feature", "A")
+		b.tickOnce()
+		// The retry is started, then Newton dies before it ends.
+		b.s.Claim(tk.ID, "idle")
+		b.s.StartRun(tk.ID, 1, "analyste", "opus")
+		if n, err := b.s.InterruptRunning(); err != nil || n != 1 {
+			t.Fatal(n, err)
+		}
+		b.drain()
+		c := b.f.callsOf("analyste")
+		if len(c) != 2 {
+			t.Fatalf("%d appels", len(c))
+		}
+		wantReason(t, c[1], "60 min")
+	})
+}
+
+// A quota cut after a timeout: the session is resumed as usual when its transcript is reachable, else the fresh
+// session on the other subscription is told about the timeout.
+func TestTimeoutThenQuota(t *testing.T) {
+	for _, transcript := range []bool{true, false} {
+		name := map[bool]string{true: "reprise", false: "transcript absent"}[transcript]
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t)
+			b.happy()
+			b.twoSubs(t)
+			b.weights(t, 1, map[int64]int{1: 5, 2: 0})
+			b.f.set("analyste", cut(3_611_000), quotaCut("s-quota", b.clock().Add(time.Hour).Unix()), out(""))
+			b.failing("analyste", runner.ErrTimeout)
+			b.ticket(t, "feature", "A")
+			b.drain()
+			if transcript {
+				b.transcriptOf(t, 1, "s-quota")
+				b.advance(2 * time.Hour)
+			} else {
+				b.weights(t, 1, map[int64]int{1: 5, 2: 3})
+			}
+			b.drain()
+			c := b.f.callsOf("analyste")
+			if len(c) != 3 {
+				t.Fatalf("%d appels", len(c))
+			}
+			if !transcript {
+				wantReason(t, c[2], "60 min")
+			} else if c[2].Resume != "s-quota" || c[2].Prompt != "Reprends là où tu t'es arrêté." {
+				t.Fatalf("%+v", c[2])
+			}
+		})
+	}
+}
+
+// A resume under another subscription that times out is recorded as refused: the fresh session is told anyway.
+func TestTimedOutResumeOnOtherSubscription(t *testing.T) {
+	b, tk, _ := cutOnA(t)
+	b.transcriptOf(t, 1, "s-quota")
+	b.f.set("analyste", cut(3_611_000), out(""))
+	b.failing("analyste", runner.ErrTimeout)
+	b.drain()
+	c := b.f.callsOf("analyste")
+	if len(c) != 3 || c[1].Resume == "" {
+		t.Fatalf("%+v", c)
+	}
+	if runs, _ := b.s.RunsByTicket(tk.ID); runs[1].Status != "refused" {
+		t.Fatalf("%+v", runs)
+	}
+	wantReason(t, c[2], "60 min")
+}
+
+func TestOtherFailureCarriesNoReason(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.f.set("analyste", cut(3_611_000), out(""))
+	b.failing("analyste", errors.New("erreur passagère"))
+	b.ticket(t, "feature", "A")
+	b.drain()
+	c := b.f.callsOf("analyste")
+	if len(c) != 2 {
+		t.Fatalf("%d appels", len(c))
+	}
+	wantNoReason(t, c[1])
+}
+
+// Another failure after the cut does not erase it: the agent still has not delivered anything.
+func TestTimeoutSurvivesOtherFailure(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.f.set("analyste", cut(3_611_000), cut(5_000), out(""))
+	b.failing("analyste", runner.ErrTimeout, errors.New("erreur passagère"))
+	tk := b.ticket(t, "feature", "A")
+	b.drain()
+	if err := b.e.Retry(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	c := b.f.callsOf("analyste")
+	if len(c) != 3 {
+		t.Fatalf("%d appels", len(c))
+	}
+	wantReason(t, c[2], "60 min")
 }
