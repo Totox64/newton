@@ -1,0 +1,150 @@
+// The link to the action block, tried in a real Chrome driven by its debugging protocol. No dependency (Node 22 or
+// later). Started by TestDecisionInBrowser, which serves Newton.
+//   node decision.mjs <Newton URL> <Chrome executable> <tickets as JSON: [{kind, id}]> [screenshot directory]
+// Exit code: 0 all is well, 1 a check fails, 77 cannot be tried here.
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const [base, chrome, list, shots] = process.argv.slice(2);
+if (typeof WebSocket === "undefined") { console.log("Node sans WebSocket intégré"); process.exit(77); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function until(what, test, ms = 20000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await test()) return;
+  throw new Error("attente dépassée : " + what);
+}
+
+const profile = mkdtempSync(join(tmpdir(), "newton-chrome-"));
+const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "about:blank"], { stdio: "ignore" });
+const gone = new Promise(r => proc.once("exit", r));
+async function stop() {
+  proc.kill("SIGKILL");
+  await gone;
+  rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
+
+let failed = 0;
+function check(name, pass, detail = "") {
+  if (!pass) failed++;
+  console.log((pass ? "ok    " : "ÉCHEC ") + name + (detail ? " — " + detail : ""));
+}
+
+const sizes = [{ width: 1280, height: 900 }, { width: 390, height: 844 }];
+
+async function open() {
+  const portFile = join(profile, "DevToolsActivePort");
+  for (let i = 0; i < 150 && !existsSync(portFile); i++) await sleep(100);
+  if (!existsSync(portFile)) { console.log("Chrome n'a pas démarré"); await stop(); process.exit(77); }
+  await sleep(200);
+  const port = readFileSync(portFile, "utf8").split("\n")[0];
+  const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise(r => (ws.onopen = r));
+  let id = 0;
+  const pending = new Map();
+  ws.onmessage = m => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); } };
+  const send = (method, params = {}) => new Promise(r => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  await send("Runtime.enable");
+  await send("Page.enable");
+  const js = async expr => {
+    const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
+    if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || expr);
+    return r.result?.result?.value;
+  };
+  const size = s => send("Emulation.setDeviceMetricsOverride", { ...s, deviceScaleFactor: 1, mobile: false });
+  const goto = async path => {
+    // A blank page first: going to the same address would otherwise only move to the anchor, without loading.
+    await send("Page.navigate", { url: "about:blank" });
+    await until("page vide", () => js(`location.href === 'about:blank'`));
+    await send("Page.navigate", { url: base + path });
+    await until("chargement de " + path, () => js(`document.readyState === 'complete' && location.href === ${JSON.stringify(base + path)}`));
+  };
+  const shot = async name => {
+    if (!shots) return;
+    mkdirSync(shots, { recursive: true });
+    const r = await send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(shots, name + ".png"), Buffer.from(r.result.data, "base64"));
+  };
+  return { send, js, size, goto, shot };
+}
+
+// What the page shows when it opens: the link, its place and the width of the page.
+const opening = `(() => {
+  const link = document.querySelector('main .goto');
+  if (!link) return null;
+  const box = e => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
+  const inbox = document.querySelector('.inbox');
+  return {
+    scrollY: window.scrollY,
+    link: box(link),
+    position: getComputedStyle(link).position,
+    id: getComputedStyle(link.querySelector('.goto-id')).display !== 'none',
+    wide: document.documentElement.scrollWidth, visible: document.documentElement.clientWidth, height: innerHeight,
+    list: inbox && box(inbox.querySelector('.inbox-list')),
+    detail: inbox && box(inbox.querySelector('.inbox-detail')),
+  };
+})()`;
+
+// The last visible text of the page, once scrolled to the bottom: inside the window and covered by nothing.
+const lastLine = `(() => {
+  window.scrollTo(0, document.documentElement.scrollHeight);
+  const walker = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
+  let last = null;
+  while (walker.nextNode()) {
+    const n = walker.currentNode;
+    if (!n.textContent.trim()) continue;
+    const range = document.createRange();
+    range.selectNodeContents(n);
+    const r = range.getClientRects()[0];
+    if (r && r.width > 0 && n.parentElement.checkVisibility()) last = { n, r };
+  }
+  const { n, r } = last;
+  const hit = document.elementFromPoint(r.left + 2, r.top + r.height / 2);
+  return { text: n.textContent.trim(), ok: r.top >= 0 && r.bottom <= innerHeight && !!hit && (hit === n.parentElement || n.parentElement.contains(hit)) };
+})()`;
+
+async function layout(page, tickets) {
+  for (const s of sizes) {
+    await page.size(s);
+    for (const { kind, id } of tickets) {
+      for (const [screen, path] of [["fiche", `/tickets/${id}`], ["a-traiter", `/a-traiter?ticket=${id}`]]) {
+        const name = `${screen} ${kind} ${s.width}`;
+        await page.goto(path);
+        if (screen === "a-traiter") {
+          const items = await page.js("document.querySelectorAll('.inbox-list li').length");
+          check(name + ", au moins cinq éléments", items >= 5, String(items));
+        }
+        const o = await page.js(opening);
+        if (!o) { check(name, false, "lien absent"); continue; }
+        check(name + ", lien visible sans défiler",
+          o.scrollY === 0 && o.link.top >= 0 && o.link.left >= 0 && o.link.bottom <= o.height && o.link.right <= o.visible,
+          JSON.stringify(o.link));
+        check(name + ", pas de défilement horizontal", o.wide <= o.visible, `${o.wide} / ${o.visible}`);
+        check(name + ", lien dans le flux", o.position === "static", o.position);
+        check(name + ", numéro du ticket", o.id === (screen === "a-traiter" && s.width === 390), String(o.id));
+        if (screen === "a-traiter" && s.width === 1280) {
+          check(name + ", liste à gauche, lien au-dessus du détail",
+            o.list.right <= o.detail.left && o.link.left >= o.detail.left - 1 && o.link.bottom <= o.detail.top &&
+            Math.abs(o.list.top - o.link.top) <= 1, JSON.stringify(o));
+        }
+        if (screen === "a-traiter" && s.width === 390) {
+          check(name + ", lien au-dessus de la liste", o.link.bottom <= o.list.top && o.list.bottom <= o.detail.top, JSON.stringify(o));
+        }
+        if (kind === "spec") await page.shot(`${screen}-${s.width}`);
+        const last = await page.js(lastLine);
+        check(name + ", dernière ligne lisible", last.ok, last.text);
+      }
+    }
+  }
+}
+
+try {
+  const page = await open();
+  await layout(page, JSON.parse(list));
+} catch (e) {
+  check("déroulement", false, e.message);
+} finally {
+  await stop();
+}
+process.exit(failed ? 1 : 0);

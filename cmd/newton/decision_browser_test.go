@@ -1,0 +1,118 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"newton/internal/engine"
+	"newton/internal/store"
+	"newton/internal/web"
+	"newton/internal/workflow"
+)
+
+// decisionPage is a ticket waiting for one kind of decision.
+type decisionPage struct {
+	Kind string `json:"kind"`
+	ID   int64  `json:"id"`
+}
+
+// The link to the action block is measured and used in a real Chrome. Skipped where Node or Chrome are missing.
+// NEWTON_CAPTURES=<directory> also keeps screenshots.
+func TestDecisionInBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("essai de navigateur sauté en mode court")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node absent")
+	}
+	chrome := ""
+	for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"} {
+		if path, err := exec.LookPath(name); err == nil {
+			chrome = path
+			break
+		}
+	}
+	if chrome == "" {
+		t.Skip("Chrome absent")
+	}
+	data := t.TempDir()
+	st, err := store.Open(data + "/newton.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := st.CreateProject("newton", "u", "main")
+	must(err)
+	must(st.SetLaunch(p.ID, "done", "", ""))
+	sub, err := st.CreateSubscription("essai", "jeton")
+	must(err)
+
+	// Much longer than two screens of 900 px.
+	long := strings.Repeat("Un paragraphe de la spec, assez long pour occuper de la place à l'écran avant le bloc d'action.\n\n", 60) + "Dernière ligne."
+	ticket := func(title, step, state string, sections ...string) store.Ticket {
+		t.Helper()
+		tk, err := st.CreateTicket(p.ID, "feature", title, "Demande.")
+		must(err)
+		tk, err = st.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State = step, state })
+		must(err)
+		for _, part := range sections {
+			must(st.PutSection(tk.ID, part, long))
+		}
+		return tk
+	}
+
+	question := ticket("Question", "developpement", "question", "developpement")
+	run, err := st.StartRun(question.ID, sub.ID, "developpeur", "sonnet")
+	must(err)
+	must(st.FinishRun(run.ID, "done", store.RunOutcome{}))
+	_, err = st.AskQuestion(question.ID, run.ID, "Laquelle ?")
+	must(err)
+	proposal, err := st.CreateProposal(p.ID, "feature", "Proposition", long, store.Origin{Audit: "1", Pass: "usage"})
+	must(err)
+	stopped := ticket("Arrêté", "revue", "failed", "revue")
+	noCommit := ticket("Sans commit", "integration", "failed", "recette")
+	for id, message := range map[int64]string{stopped.ID: "Échec.", noCommit.ID: workflow.NoCommitPrefix} {
+		_, err = st.UpdateTicket(id, func(x *store.Ticket) { x.Error = message })
+		must(err)
+	}
+	pages := []decisionPage{
+		{"spec", ticket("Spec", "specification", "validation", "spec", "architecture").ID},
+		{"question", question.ID},
+		{"recette", ticket("Recette", "recette", "validation", "spec", "recette").ID},
+		{"proposition", proposal.ID},
+		{"cifiles", ticket("CI", "integration", "cifiles", "recette").ID},
+		{"arrete", stopped.ID},
+		{"nocommit", noCommit.ID},
+	}
+
+	srv := httptest.NewServer(web.New(web.Deps{Store: st, Engine: engine.New(engine.Deps{Store: st, DataDir: data}), DataDir: data, Version: "aaa"}))
+	defer srv.Close()
+
+	list, err := json.Marshal(pages)
+	must(err)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, node, "testdata/decision.mjs", srv.URL, chrome, string(list), os.Getenv("NEWTON_CAPTURES")).CombinedOutput()
+	t.Logf("\n%s", out)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 77 {
+		t.Skip("essai de navigateur impossible ici")
+	}
+	if err != nil {
+		t.Fatal("l'accès à l'action ne se comporte pas comme attendu :", err)
+	}
+}

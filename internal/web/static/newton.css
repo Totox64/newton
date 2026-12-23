@@ -480,3 +480,25 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 .card.drop-before::before { top: calc(-.25rem - 2.5px); }
 .card.drop-after::after { bottom: calc(-.25rem - 2.5px); }
 #ordre-erreur .msg { margin: 1rem 0 0; }
+
+/* Link to the action block, at the top of the sheet and of the inbox. It stays in the flow and covers nothing. */
+.goto { display: inline-flex; align-items: center; gap: .6rem; max-width: 100%; min-height: 2.6rem; margin: .5rem 0 0;
+  padding: .45rem .9rem; font-weight: 600; line-height: 1.3; color: var(--fg); background: var(--warn-bg);
+  border: 1px solid var(--warn); border-radius: 6px; overflow-wrap: anywhere; }
+.goto:hover { text-decoration: none; filter: brightness(.97); }
+.goto.stop { background: var(--error-bg); border-color: var(--error); }
+.goto.proposition { background: var(--accent-bg); border-color: var(--accent); }
+.goto-id { display: none; }
+/* The sticky top bar must not cover the block once the link has led to it. */
+#decision { scroll-margin-top: 7rem; }
+.inbox:has(> .goto) { grid-template-rows: auto 1fr; }
+.inbox:has(> .goto) > .goto { grid-column: 2; grid-row: 1; justify-self: start; margin: 0; }
+.inbox:has(> .goto) > .inbox-list { grid-column: 1; grid-row: 1 / span 2; }
+.inbox:has(> .goto) > .inbox-detail { grid-column: 2; grid-row: 2; }
+/* On a narrow window the link is above the list: it names its ticket. The three children are named so that these
+   rules are as specific as the ones above. */
+@media (max-width: 760px) {
+  .inbox:has(> .goto) { grid-template-rows: none; }
+  .inbox:has(> .goto) > .goto, .inbox:has(> .goto) > .inbox-list, .inbox:has(> .goto) > .inbox-detail { grid-column: 1; grid-row: auto; }
+  .inbox .goto-id { display: inline; }
+}
