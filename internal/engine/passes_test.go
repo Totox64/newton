@@ -48,3 +48,26 @@ func TestRedoneArchitectureReceivesItsOldPass(t *testing.T) {
 		}
 	}
 }
+
+func TestPRBodyCarriesEverySpecPass(t *testing.T) {
+	b := newBench(t)
+	b.happy()
+	b.f.set("analyste", runner_ok("SPEC-UN"), runner_ok("SPEC-DEUX"))
+	b.ff.set(open("pending"))
+	tk := b.ticket(t, "feature", "Filtre")
+	gitIdentity(t)
+	b.f.do("developpeur", func(dir string) { commitFile(t, dir, "filtre.go", "x\n") })
+	b.drain()
+	if err := b.e.RequestChange(tk.ID, "spec", "plus court"); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	b.s.SetProjectAutonomous(1, true)
+	b.drain()
+	if len(b.ff.bodies) != 1 {
+		t.Fatal("PR :", b.ff.calls)
+	}
+	if want := "# Passe 1 (complète)\n\nSPEC-UN\n\n# Passe 2 (changements depuis la passe 1)\n\nSPEC-DEUX"; b.ff.bodies[0] != want {
+		t.Fatalf("%q", b.ff.bodies[0])
+	}
+}
