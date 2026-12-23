@@ -1,0 +1,153 @@
+package web_test
+
+import (
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"newton/internal/engine"
+	"newton/internal/quota"
+	"newton/internal/store"
+	"newton/internal/web"
+)
+
+// weightsApp is an instance whose machine share is 1000 bytes of RAM, with the projects "alpha" and "beta".
+type weightsApp struct {
+	t    *testing.T
+	h    http.Handler
+	s    *store.Store
+	runs map[string]int64
+}
+
+func newWeightsApp(t *testing.T) *weightsApp {
+	t.Helper()
+	data := t.TempDir()
+	s, err := store.Open(filepath.Join(data, "newton.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	fake := &fakeEngine{data: data, qs: engine.QuotaState{Status: quota.Status{MemTotal: 2000, NCPU: 2}}}
+	if err := s.SetMachineShare(50, 50); err != nil {
+		t.Fatal(err)
+	}
+	a := &weightsApp{t: t, h: web.New(web.Deps{Store: s, Engine: fake, DataDir: data}), s: s, runs: map[string]int64{}}
+	sub, err := s.CreateSubscription("perso", "tok-perso-0123456789")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"alpha", "beta"} {
+		p, err := s.CreateProject(name, "u", "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tk, err := s.CreateTicket(p.ID, "bug", "t", "d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := s.StartRun(tk.ID, sub.ID, "developpeur", "opus")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.runs[name] = r.ID
+	}
+	return a
+}
+
+// add records n commands of counted weight counted whose measured load is in the band real (0: unknown load).
+func (a *weightsApp) add(n int, project, command string, counted, real int, origin string, at time.Time) {
+	a.t.Helper()
+	m := store.CommandMeasure{RunID: a.runs[project], Command: command, StartedAt: at, DurationMS: 1, Weight: &counted, Origin: origin}
+	if real > 0 {
+		peak, cpu := int64(real*100-50), int64(0)
+		m.PeakBytes, m.CPUMS = &peak, &cpu
+	}
+	for range n {
+		if err := a.s.AddCommandMeasure(m); err != nil {
+			a.t.Fatal(err)
+		}
+	}
+}
+
+func (a *weightsApp) get(path string) string {
+	a.t.Helper()
+	rec := getPage(a.h, path)
+	if rec.Code != 200 {
+		a.t.Fatal(path, rec.Code, rec.Body.String())
+	}
+	return rec.Body.String()
+}
+
+func (a *weightsApp) text(path string) string {
+	a.t.Helper()
+	body := a.get(path)
+	m := mesuresMain.FindStringSubmatch(body)
+	if m == nil {
+		a.t.Fatal(path, "no content")
+	}
+	return plain(m[1])
+}
+
+func wantParts(t *testing.T, text string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(text, want) {
+			t.Errorf("%q missing: %s", want, text)
+		}
+	}
+}
+
+func TestWeightsTabAndPeriods(t *testing.T) {
+	a := newWeightsApp(t)
+	a.add(1, "alpha", "go test", 3, 3, "appris", time.Now())
+	for _, p := range []string{"/mesures", "/mesures/technique", "/mesures/usage"} {
+		wantParts(t, a.get(p), `href="/mesures/poids">Apprentissage des poids</a>`)
+	}
+	body := a.get("/mesures/poids")
+	wantParts(t, body, `class="on" href="/mesures/poids">Apprentissage des poids</a>`, `class="on" href="/mesures/poids?periode=7j"`,
+		`href="/mesures/poids?periode=jour"`, `href="/mesures/poids?periode=30j"`, `href="/mesures/poids?periode=90j"`, `href="/mesures/poids?periode=tout"`,
+		"Du "+time.Now().AddDate(0, 0, -6).Format("02/01/2006")+" au "+time.Now().Format("02/01/2006")+".")
+	wantParts(t, a.get("/mesures/poids?periode=zzz"), `class="on" href="/mesures/poids?periode=7j"`)
+	wantParts(t, plain(body), "juste", "sous-estimée", "surestimée", "part de machine réglée aujourd'hui")
+}
+
+func TestWeightsScore(t *testing.T) {
+	a := newWeightsApp(t)
+	now := time.Now()
+	a.add(180, "alpha", "go test", 3, 3, "appris", now)
+	a.add(33, "alpha", "go build", 2, 3, "appris", now)
+	a.add(12, "alpha", "make", 3, 5, "départ", now)
+	a.add(25, "alpha", "go vet", 4, 2, "estimé", now)
+	a.add(14, "alpha", "go run", 3, 0, "appris", now)
+	text := a.text("/mesures/poids")
+	wantParts(t, text, "Commandes correctement pondérées 72 %", "180 sur 250 évaluables", "14 commandes pesées à charge inconnue",
+		"Sous-estimées 45 · 18 % dont 12 de poids réel 4 ou 5", "Justes 180 · 72 %", "Surestimées 25 · 10 %")
+}
+
+func TestWeightsUnknownAndEmpty(t *testing.T) {
+	a := newWeightsApp(t)
+	wantParts(t, a.text("/mesures/poids"), "Rien à montrer pour l'instant")
+
+	a.add(3, "alpha", "go test", 3, 0, "appris", time.Now().AddDate(0, 0, -20))
+	body := a.get("/mesures/poids")
+	wantParts(t, plain(body), "Aucune commande pesée sur cette période (7 jours)")
+	wantParts(t, body, `href="/mesures/poids?periode=30j"`, `href="/mesures/poids?periode=tout"`)
+
+	text := a.text("/mesures/poids?periode=30j")
+	wantParts(t, text, "Commandes correctement pondérées inconnu", "0 sur 0 évaluable", "3 commandes pesées à charge inconnue", "Justes 0 · inconnu")
+	if strings.Contains(text, "0 %") {
+		t.Error("unknown shown as 0 %:", text)
+	}
+}
+
+func TestWeightsFollowMachineShare(t *testing.T) {
+	a := newWeightsApp(t)
+	a.add(4, "alpha", "go test", 3, 3, "appris", time.Now())
+	wantParts(t, a.text("/mesures/poids"), "100 %", "4 sur 4 évaluables")
+	if err := a.s.SetMachineShare(50, 100); err != nil {
+		t.Fatal(err)
+	}
+	wantParts(t, a.text("/mesures/poids"), "0 sur 4 évaluables", "Surestimées 4 · 100 %")
+}

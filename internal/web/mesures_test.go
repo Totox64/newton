@@ -86,7 +86,7 @@ func mesData(t *testing.T) (http.Handler, *store.Store, *sql.DB) {
 func TestMesuresTabInBar(t *testing.T) {
 	h, _, _ := mesData(t)
 	tab := regexp.MustCompile(`<a class="tab[^"]*" href="/projets">Projets</a>\s*<a class="tab( on)?" href="/mesures">Mesures</a>`)
-	for _, p := range []string{"/a-traiter", "/projets", "/reglages", "/mesures", "/mesures/technique", "/mesures/usage"} {
+	for _, p := range []string{"/a-traiter", "/projets", "/reglages", "/mesures", "/mesures/technique", "/mesures/usage", "/mesures/poids"} {
 		rec := getPage(h, p)
 		if rec.Code != 200 {
 			t.Fatal(p, rec.Code)

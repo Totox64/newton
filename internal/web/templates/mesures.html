@@ -53,6 +53,38 @@
 {{template "pager" .Pager}}
 {{end}}
 
+{{else if eq .Family "weights"}}
+<h1>Apprentissage des poids</h1>
+{{if eq .Empty "new"}}
+<div class="empty"><h2>Rien à montrer pour l'instant</h2><p class="muted">Aucune commande n'a encore été mesurée. La justesse des poids apparaîtra ici dès que les agents auront travaillé.</p></div>
+{{else}}
+<div class="pick"><div class="grp">Période <span class="pills">{{range .PeriodLinks}}<a{{if .On}} class="on"{{end}} href="{{.URL}}">{{.Label}}</a>{{end}}</span></div></div>
+{{if eq .Empty "period"}}
+<div class="empty" style="padding:2.5rem 1rem"><p>Aucune commande pesée sur cette période ({{.PeriodLabel}}). Choisis une autre période ci-dessus{{range .PeriodLinks}}{{if eq .Label "Tout"}}{{if not .On}} · <a href="{{.URL}}">{{.Label}}</a>{{end}}{{end}}{{end}}.</p></div>
+{{else}}{{with .Weights}}
+<p class="note">{{$.PeriodNote}} Une commande compte par sa date de début.</p>
+<p class="note">Le <b>poids réel</b> est la tranche (1 à 5) de la charge mesurée, calculée avec la part de machine réglée aujourd'hui. Une commande est <b>juste</b> si le poids compté est égal au poids réel, <b>sous-estimée</b> s'il est plus petit, <b>surestimée</b> s'il est plus grand. Seules les commandes <b>évaluables</b> (poids et charge connus) sont jugées.</p>
+{{with .Total}}
+<section class="score" aria-label="Commandes correctement pondérées">
+ <div>
+  <div class="lab">Commandes correctement pondérées</div>
+  <div class="big">{{.RightPct}}</div>
+  <div class="lab">{{.Right}} sur {{.Evaluable}} {{.EvaluableWord}}</div>
+  <div class="lab">+ {{.Unjudged}} {{.UnjudgedWords}} à charge inconnue, non comptées</div>
+ </div>
+ <div>
+  {{if .HasScore}}<div class="split" role="img" aria-label="Sous-estimées, justes, surestimées"><i class="u" style="width:{{.UnderWidth}}%"></i><i class="j" style="width:{{.RightWidth}}%"></i><i class="o" style="width:{{.OverWidth}}%"></i></div>{{end}}
+  <div class="keys">
+   <div class="u">Sous-estimées<b>{{.Under}} · {{.UnderPct}}</b>dont {{.UnderHeavy}} de poids réel 4 ou 5</div>
+   <div class="j">Justes<b>{{.Right}} · {{.RightPct}}</b></div>
+   <div class="o">Surestimées<b>{{.Over}} · {{.OverPct}}</b></div>
+  </div>
+ </div>
+</section>
+{{end}}
+{{end}}{{end}}
+{{end}}
+
 {{else}}
 <h1>Usage de l'interface</h1>
 {{if eq .Empty "new"}}
