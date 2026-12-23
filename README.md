@@ -554,7 +554,7 @@ Le dépôt où tu développes n'est que lu.
 ```bash
 make test   # tests
 make lint   # formatage (gofmt) et analyse statique (go vet)
-make check  # lint, tests, test des scripts et construction : ce que lance la CI
+make check  # lint, tests, test des scripts et construction
 make essai  # instance de test
 ```
 
@@ -604,8 +604,14 @@ The fake CLI computes the selection from its prompt. Two witness files in `<donn
 - `touch <données>/scenario/audit-echec`: every step fails; `echo usage > <données>/scenario/audit-echec` fails the usage pass
   only (`fiabilite`, `usage`, `tokens`, `ergonomie` or `selection`). After the second failure, remove the file and click
   « Relancer » in « À traiter ».
-La CI du dépôt (GitHub Actions, `.github/workflows/ci.yml`) lance le lint, les tests avec le détecteur de
-concurrence et la construction, à chaque push sur `main` et sur chaque pull request.
+The repository CI (GitHub Actions, `.github/workflows/ci.yml`) runs on each push to `main` and on each pull request:
+`make lint`, `make test-scripts`, `make build` and two test steps:
+
+1. `go test -race -short ./...`: race detector, long tests (browser tests among them) skipped;
+2. `go test -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web`: this test checks a response time on a large
+   history, so it skips itself under `-race` and runs here without it.
+
+Unlike the CI, `make check` runs every test, without the race detector.
 
 ## Documentation
 
