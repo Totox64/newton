@@ -291,3 +291,23 @@ func TestAuditeurSelection(t *testing.T) {
 		t.Error("les consignes parlent encore d'un nombre permis")
 	}
 }
+
+func TestSheetAgentsReturnOnlyWhatChanged(t *testing.T) {
+	specific := map[string][]string{
+		"developpeur": {"dernière passe de la revue ou de la recette"},
+		"relecteur":   {"Le verdict porte sur tout le travail", "à chaque passe, même déjà justifiés"},
+		"testeur":     {"Revérifie tous les critères à chaque passe", "Le verdict porte sur tous les critères"},
+	}
+	for _, name := range []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"} {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		must := append([]string{"Si la consigne annonce une passe 2 ou plus", "seulement ce qui a changé", "la plus récente l'emporte"}, specific[name]...)
+		for _, s := range must {
+			if !strings.Contains(d.Prompt, s) {
+				t.Errorf("%s : consigne absente : %s", name, s)
+			}
+		}
+	}
+}

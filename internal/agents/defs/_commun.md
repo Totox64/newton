@@ -12,3 +12,8 @@ Règles communes à tous les agents de Newton
 Résultat à rendre, toujours sous cette forme
 - `status: "done"` avec `section` = ta partie de la fiche, en Markdown.
 - ou `status: "question"` avec `question` = une seule question précise pour l'utilisateur.
+
+Passes de la fiche
+- Une partie réécrite garde ses anciennes passes. La consigne les donne toutes, numérotées, dans l'ordre : lis-les à la suite pour connaître l'état complet, la plus récente l'emporte.
+- Si la consigne annonce une passe 2 ou plus pour ta partie, `section` contient seulement ce qui a changé depuis la passe précédente, et pourquoi. Ne recopie pas ce qui reste valable. La forme demandée pour ta partie ne vaut alors que pour la première passe.
+- Sans cette annonce, rends ta partie complète.
