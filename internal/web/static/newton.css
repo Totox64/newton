@@ -231,6 +231,7 @@ tr.gone td:first-child { box-shadow: inset 3px 0 0 var(--error); }
 .weights tr.zero td:first-child { box-shadow: inset 3px 0 0 var(--error); }
 .state { font-size: .85rem; }
 .hint { font-size: .85rem; color: var(--muted); }
+.hint.field { margin: -.5rem 0 0; }
 .badge.zero { color: var(--error); background: var(--error-bg); }
 .badge.pause { color: var(--warn); background: var(--warn-bg); }
 .sub.quota { color: var(--warn); font-weight: 600; }
