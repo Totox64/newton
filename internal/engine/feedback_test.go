@@ -13,6 +13,7 @@ import (
 )
 
 func TestEngineLogsStoreErrors(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
@@ -42,6 +43,7 @@ func (b *bench) toRecetteGate(t *testing.T, id int64) {
 }
 
 func TestSendBackCommentReachesReviewerAndTester(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "Bouton")
@@ -66,6 +68,7 @@ func TestSendBackCommentReachesReviewerAndTester(t *testing.T) {
 }
 
 func TestRequestChangeCommentReachesFollowingAgents(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "Filtre")
@@ -83,6 +86,7 @@ func TestRequestChangeCommentReachesFollowingAgents(t *testing.T) {
 }
 
 func TestVerdictStored(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.set("testeur", out(`,"verdict":"retour"`), out(`,"verdict":"ok"`))

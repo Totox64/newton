@@ -20,6 +20,7 @@ import (
 )
 
 func TestFullWorkflowWithGates(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "Filtre par date")
@@ -72,6 +73,7 @@ func TestFullWorkflowWithGates(t *testing.T) {
 }
 
 func TestBugUsesOpusForTheAnalyst(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.ticket(t, "bug", "Total faux")
@@ -82,6 +84,7 @@ func TestBugUsesOpusForTheAnalyst(t *testing.T) {
 }
 
 func TestDesignerWhenUI(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.set("analyste", out(`,"touches_ui":true`))
@@ -100,6 +103,7 @@ func TestDesignerWhenUI(t *testing.T) {
 
 // Review Focus 2 : bascule de mode pendant le parcours.
 func TestAutonomousSkipsAndReleasesGates(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "A")
@@ -125,6 +129,7 @@ func TestAutonomousSkipsAndReleasesGates(t *testing.T) {
 
 // Review Focus 4 : boucle revue/recette.
 func TestReviewLoopStopsAtCap(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.s.SetProjectAutonomous(1, true)
@@ -148,6 +153,7 @@ func TestReviewLoopStopsAtCap(t *testing.T) {
 }
 
 func TestRetryOnceThenStop(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.set("analyste", runner.Result{IsError: true, Text: "erreur passagère"})
@@ -180,6 +186,7 @@ func TestRetryOnceThenStop(t *testing.T) {
 }
 
 func TestRunnerErrorFollowsRetryRule(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	e := engine.New(engine.Deps{Store: b.s, DataDir: b.data, Now: b.clock,
 		Run: func(context.Context, runner.Spec) (runner.Result, error) { return runner.Result{}, runner.ErrTimeout }})
@@ -194,6 +201,7 @@ func TestRunnerErrorFollowsRetryRule(t *testing.T) {
 
 // Review Focus 1 : quota atteint pendant une exécution.
 func TestQuotaPauseAndResume(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	reset := b.clock().Add(time.Hour).Unix()
@@ -236,6 +244,7 @@ func TestQuotaPauseAndResume(t *testing.T) {
 }
 
 func TestQuestionStopsTicket(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.set("analyste", runner.Result{SessionID: "s1", Structured: json.RawMessage(`{"status":"question","question":"15 minutes ?"}`)})
@@ -254,6 +263,7 @@ func TestQuestionStopsTicket(t *testing.T) {
 
 // Review Focus 5 : charge.
 func TestSingleProjectFillsAgentLimit(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.s.SetProjectAutonomous(1, true)
@@ -283,6 +293,7 @@ func TestSingleProjectFillsAgentLimit(t *testing.T) {
 
 // Critères 1 et 2 : jusqu'à 5 agents en même temps, jamais un sixième.
 func TestUpToFiveAgentsNeverSix(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.project(t, "second")
@@ -315,6 +326,7 @@ func TestUpToFiveAgentsNeverSix(t *testing.T) {
 }
 
 func TestPausedTicketWaits(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "A")
@@ -326,6 +338,7 @@ func TestPausedTicketWaits(t *testing.T) {
 }
 
 func TestNoSubscriptionStartsNothing(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	s, _ := storetest.Open(filepath.Join(data, "newton.db"))
 	defer s.Close()
@@ -344,6 +357,7 @@ func TestNoSubscriptionStartsNothing(t *testing.T) {
 }
 
 func TestShutdownMakesTicketIdle(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.hold()
@@ -369,6 +383,7 @@ func TestShutdownMakesTicketIdle(t *testing.T) {
 
 // Un arrêt pendant la préparation git du ticket n'est pas un échec : la relance reste disponible.
 func TestShutdownDuringPreparation(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "A")
@@ -385,6 +400,7 @@ func TestShutdownDuringPreparation(t *testing.T) {
 }
 
 func TestPanicIsContained(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	e := engine.New(engine.Deps{Store: b.s, DataDir: b.data, Now: b.clock,
 		Run: func(context.Context, runner.Spec) (runner.Result, error) { panic("boum") }})
@@ -397,6 +413,7 @@ func TestPanicIsContained(t *testing.T) {
 }
 
 func TestGitFailureFollowsRetryRule(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	p, _ := b.s.CreateProject("fantome", "u", "main") // jamais cloné
@@ -412,6 +429,7 @@ func TestGitFailureFollowsRetryRule(t *testing.T) {
 }
 
 func TestRunLoopStopsCleanly(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.ticket(t, "feature", "A")
@@ -437,6 +455,7 @@ func TestRunLoopStopsCleanly(t *testing.T) {
 }
 
 func TestRecoverMakesTicketsIdle(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	tk := b.ticket(t, "feature", "A")
 	b.s.Claim(tk.ID, "idle")
@@ -450,6 +469,7 @@ func TestRecoverMakesTicketsIdle(t *testing.T) {
 }
 
 func TestSubscriptionTrial(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.s.SetExhaustedUntil(1, b.clock().Add(time.Hour).Unix())
 	b.f.set("", runner.Result{Text: "OK", Quota: &runner.Quota{Status: "allowed", SevenDay: runner.Window{Utilization: 0.4, ResetsAt: 1798308000}}})
@@ -479,6 +499,7 @@ func TestSubscriptionTrial(t *testing.T) {
 }
 
 func TestCheckModelAtLaunch(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	d := b.deps()
@@ -494,6 +515,7 @@ func TestCheckModelAtLaunch(t *testing.T) {
 }
 
 func TestAgentGetsUserPieces(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "Avec pièces")
@@ -521,6 +543,7 @@ func TestAgentGetsUserPieces(t *testing.T) {
 
 // The mode chosen at creation is written with the ticket: the gates obey it from the very first launch.
 func TestModeChosenAtCreationRulesTheGates(t *testing.T) {
+	t.Parallel()
 	yes, no := true, false
 	for _, c := range []struct {
 		name        string

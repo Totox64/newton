@@ -16,6 +16,7 @@ import (
 
 // Review Focus 3 : une plage dont un port est déjà pris sur la machine n'est jamais donnée.
 func TestAllocPortsSkipsBusy(t *testing.T) {
+	// Not parallel: fixed ports, and SetListenForTest replaces a package variable.
 	b := newBench(t)
 	tk := b.ticket(t, "bug", "a")
 	// Prend un port de la première plage libre pour la rendre inutilisable.
@@ -39,6 +40,7 @@ func TestAllocPortsSkipsBusy(t *testing.T) {
 }
 
 func TestAllocPortsSkipsOtherTickets(t *testing.T) {
+	// Not parallel: fixed ports, and SetListenForTest replaces a package variable.
 	b := newBench(t)
 	a, c := b.ticket(t, "bug", "a"), b.ticket(t, "bug", "c")
 	pa, _ := b.e.AllocPortsForTest(a.ID)
@@ -49,6 +51,7 @@ func TestAllocPortsSkipsOtherTickets(t *testing.T) {
 }
 
 func TestAllocPortsConcurrent(t *testing.T) {
+	// Not parallel: fixed ports, and SetListenForTest replaces a package variable.
 	b := newBench(t)
 	var ids []int64
 	for i := 0; i < 20; i++ {
@@ -78,6 +81,7 @@ func TestAllocPortsConcurrent(t *testing.T) {
 }
 
 func TestAgentGetsPorts(t *testing.T) {
+	// Not parallel: fixed ports, and SetListenForTest replaces a package variable.
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "Filtre")
@@ -96,6 +100,7 @@ func TestAgentGetsPorts(t *testing.T) {
 }
 
 func TestPortsFreeSeesIPv6AndWildcard(t *testing.T) {
+	// Not parallel: fixed ports, and SetListenForTest replaces a package variable.
 	if !engine.PortsFreeForTest(20000) {
 		t.Skip("plage 20000-20009 occupée par ailleurs")
 	}
@@ -118,6 +123,7 @@ func TestPortsFreeSeesIPv6AndWildcard(t *testing.T) {
 }
 
 func TestPortsFreeWithoutIPv6(t *testing.T) {
+	// Not parallel: SetListenForTest replaces a package variable.
 	if !engine.PortsFreeForTest(20000) {
 		t.Skip("plage 20000-20009 occupée par ailleurs")
 	}

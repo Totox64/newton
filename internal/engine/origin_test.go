@@ -16,6 +16,7 @@ import (
 
 // Le poids et son origine, avec le vrai calcul : fixés au passage au hook, enregistrés à la fin de la commande.
 func TestCommandWeightOrigin(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
@@ -107,6 +108,7 @@ func TestCommandWeightOrigin(t *testing.T) {
 // Mesures illisibles : la commande passe au poids de départ, mais l'origine reste inconnue, car des mesures
 // existent peut-être.
 func TestCommandWeightOriginUnreadable(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	path := filepath.Join(data, "newton.db")
 	s, err := storetest.Open(path)

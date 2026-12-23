@@ -41,6 +41,7 @@ func (b *bench) notStarted(t *testing.T, id int64) {
 func itoa(id int64) string { return strconv.FormatInt(id, 10) }
 
 func TestChildWaitsWhileParentIsNotDone(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	parent := b.ticket(t, "feature", "parent")
@@ -106,6 +107,7 @@ func TestChildStartsWhenParentIsMergedByNewton(t *testing.T) { childStartsAfterM
 func TestChildStartsWhenParentIsMergedByHand(t *testing.T) { childStartsAfterMerge(t, true) }
 
 func TestChildStartsWhenParentIsCancelled(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	parent := b.ticket(t, "feature", "parent")
@@ -123,6 +125,7 @@ func TestChildStartsWhenParentIsCancelled(t *testing.T) {
 }
 
 func TestPausedChildStartsOnlyWhenResumed(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	parent := b.ticket(t, "feature", "parent")

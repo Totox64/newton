@@ -29,6 +29,7 @@ func (b *bench) get(t *testing.T, id int64) store.Ticket {
 }
 
 func TestProposalNeverStarts(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	p := b.proposal(t, "idée")
@@ -51,6 +52,7 @@ func TestProposalNeverStarts(t *testing.T) {
 }
 
 func TestProposalsTakeNoSlot(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	for _, title := range []string{"p1", "p2", "p3", "p4"} {
@@ -67,6 +69,7 @@ func TestProposalsTakeNoSlot(t *testing.T) {
 }
 
 func TestValidateProposalOnce(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	p := b.proposal(t, "idée")
@@ -120,6 +123,7 @@ func TestValidateProposalOnce(t *testing.T) {
 }
 
 func TestProposalRefusesPauseAndCancel(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	first := b.proposal(t, "une")
 	p := b.proposal(t, "deux")
@@ -147,6 +151,7 @@ func TestProposalRefusesPauseAndCancel(t *testing.T) {
 }
 
 func TestRejectProposal(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	p := b.proposal(t, "idée")
 	tk := b.ticket(t, "bug", "ordinaire")

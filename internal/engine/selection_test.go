@@ -54,6 +54,7 @@ func (b *bench) passesOnly(t *testing.T) {
 
 // However many candidates a pass finds, the four passes are played and nothing is proposed before the selection.
 func TestEveryPassIsPlayed(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.f.set("auditeur", audited(props("a", 7)...), audited(props("u", 1)...), audited(), audited())
 	b.passesOnly(t)
@@ -71,6 +72,7 @@ func TestEveryPassIsPlayed(t *testing.T) {
 
 // A pass is told what was already found, in this audit and in the reserve, and no number of proposals.
 func TestPassPromptListsCandidates(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.f.set("auditeur", audited(prop("bug", "Sujet en réserve")), audited(), audited(), audited())
 	b.passesOnly(t)
@@ -107,6 +109,7 @@ func TestPassPromptListsCandidates(t *testing.T) {
 
 // Nothing found and an empty reserve: the audit ends without a selection.
 func TestNoSelectionWithoutCandidates(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.f.set("auditeur", audited())
 	b.start(t)
@@ -141,6 +144,7 @@ func (b *bench) lastPrompt() string {
 // At most 5 proposals, in the order returned; the others are kept and taken up by the next audit, which selects on the
 // reserve alone.
 func TestSelectionCreatesAtMostFive(t *testing.T) {
+	t.Parallel()
 	if engine.MaxAuditProposals != 5 {
 		t.Fatal(engine.MaxAuditProposals)
 	}
@@ -208,6 +212,7 @@ func TestSelectionCreatesAtMostFive(t *testing.T) {
 }
 
 func TestSelectionDiscardsRejectedAndIdenticalTitles(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	rejected := b.proposal(t, "Sujet refusé")
 	b.thenSelect([]string{prop("bug", "  SUJET REFUSÉ "), prop("bug", "Double"), prop("feature", " double"), prop("bug", "Périmé"), prop("bug", "Bon")},
@@ -226,6 +231,7 @@ func TestSelectionDiscardsRejectedAndIdenticalTitles(t *testing.T) {
 }
 
 func TestSelectionFailureRetriesOnceThenStops(t *testing.T) {
+	t.Parallel()
 	raw := func(s string) runner.Result {
 		r := out("")
 		r.Structured = json.RawMessage(s)
@@ -274,6 +280,7 @@ func TestSelectionFailureRetriesOnceThenStops(t *testing.T) {
 
 // An abandoned audit creates nothing; the findings of its successful passes join the reserve.
 func TestAbandonedAuditFeedsTheReserve(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.f.set("auditeur", audited(prop("bug", "gardé")), runner.Result{IsError: true, Text: "x"})
 	b.start(t)
@@ -293,6 +300,7 @@ func TestAbandonedAuditFeedsTheReserve(t *testing.T) {
 }
 
 func TestSelectionQuotaAndStopAreNotFailures(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	cut := runner.Result{SessionID: "s", IsError: true, Text: "You've hit your session limit",
 		Quota: &runner.Quota{Status: "rejected", ResetsAt: b.clock().Unix() + 600}}
@@ -335,6 +343,7 @@ func TestSelectionQuotaAndStopAreNotFailures(t *testing.T) {
 
 // The copy is opened for the selection only if the reserve holds an ergonomics candidate, whose capture stays intact.
 func TestSelectionOpensTheCopyForReservedCaptures(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.toErgonomie(t)
 	img := pngBytes(t)
@@ -371,6 +380,7 @@ func TestSelectionOpensTheCopyForReservedCaptures(t *testing.T) {
 
 // An audit still open at the update, with proposals already created, only creates what is left of the five.
 func TestSelectionCountsProposalsAlreadyCreated(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.thenSelect(props("p", 4), selection(ids(1, 2, 3, 4), nil))
 	b.start(t)
