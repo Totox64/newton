@@ -54,6 +54,12 @@
     </form>
   </section>
   {{end}}
+  {{if .Idle.Text}}
+  <section class="callout" id="attente-inactive" role="status">
+    <h2>L'agent ne fait qu'attendre</h2>
+    <p>{{.Idle.Text}}</p>
+  </section>
+  {{end}}
   {{if .Wait.Reason}}
   <section class="callout{{if eq .Wait.Class "blocked"}} stop{{end}}" id="attente">
     <h2>{{.Wait.Title}}</h2>
