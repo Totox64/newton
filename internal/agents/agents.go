@@ -102,6 +102,10 @@ const AuditSchema = `{"type":"object","properties":{"status":{"type":"string","e
 // AuditErgonomieSchema est celui de la passe ergonomie : chaque proposition porte en plus le nom de sa capture.
 const AuditErgonomieSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"proposals":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["feature","bug"]},"title":{"type":"string"},"description":{"type":"string"},"capture":{"type":"string"}},"required":["type","title","description","capture"]}}},"required":["status","proposals"]}`
 
+// AuditSelectionSchema is the schema of the selection: the numbers of the candidates to propose, most interesting
+// first, and of those to drop.
+const AuditSelectionSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"selected":{"type":"array","items":{"type":"integer"}},"discarded":{"type":"array","items":{"type":"integer"}}},"required":["status","selected","discarded"]}`
+
 // Names liste les agents du workflow, dans l'ordre où ils interviennent.
 func Names() []string {
 	return []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"}
