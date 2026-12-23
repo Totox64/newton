@@ -83,6 +83,8 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 		}
 	}
 	cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+s.ConfigDir, "CLAUDE_CODE_OAUTH_TOKEN="+s.Token)
+	// The ticket sheet is an agent's only memory: no auto memory carried from one run or ticket to another.
+	cmd.Env = append(cmd.Env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
 	cmd.Env = append(cmd.Env, s.Env...)
 	// Le marqueur de l'exécution englobante (instance de test lancée par un agent) reste transmis :
 	// NEWTON_RUN est une liste séparée par des virgules.
