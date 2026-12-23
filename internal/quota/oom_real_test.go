@@ -66,6 +66,37 @@ func killNested(t *testing.T, m *Manager, slice, max string) {
 	}
 }
 
+// killNestedByParentCap starts, in the run slice of a parent instance, a nested instance capped at 1G, one
+// process of which is killed by the parent's lower cap. The test process drives the nested instance from outside
+// the parent's slice: the victim is alone under that cap, so the kernel cannot kill a helper after it.
+func killNestedByParentCap(t *testing.T, slice string) {
+	t.Helper()
+	nested := New(Options{DataDir: t.TempDir(), ProcCgroup: "0::/" + SlicePath(slice) + "\n"})
+	if st := nested.Status(); !st.Applied {
+		t.Fatalf("plafond impossible pour l'instance imbriquée : %s", st.Reason)
+	}
+	if !strings.HasPrefix(nested.Slice(), strings.TrimSuffix(slice, ".slice")+"-") {
+		t.Fatalf("instance %s hors de l'exécution %s", nested.Slice(), slice)
+	}
+	defer nested.Stop() // before the parent's FinishRun, as a real nested instance does
+	if err := nested.Apply(50, 50); err != nil {
+		t.Fatal(err)
+	}
+	setProps(t, nested, "MemoryMax=1G", "MemorySwapMax=0")
+	run, err := nested.StartRun(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := victim(nested, run).CombinedOutput()
+	// Read the counter before FinishRun, which removes the slice.
+	if n := runKills(nested, run); err == nil || n < 1 {
+		t.Fatalf("aucun processus tué dans l'instance imbriquée (%d) : %v\n%s", n, err, out)
+	}
+	if n := nested.FinishRun(run); n != 0 {
+		t.Fatalf("arrêt dû au plafond de l'instance imbriquée, pas à celui de la parente : %d", n)
+	}
+}
+
 // runKills est le compteur brut du noyau pour l'exécution, toutes causes confondues.
 func runKills(m *Manager, slice string) int {
 	b, _ := os.ReadFile(filepath.Join(m.root, SlicePath(slice), "memory.events"))
@@ -89,7 +120,7 @@ func TestCapNestedCapKillNotCounted(t *testing.T) {
 func TestCapParentCapKillInNestedCounted(t *testing.T) {
 	m := capped(t, "200M")
 	slice, _ := m.StartRun(31)
-	killNested(t, m, slice, "1G")
+	killNestedByParentCap(t, slice)
 	if n := m.FinishRun(slice); n < 1 {
 		t.Fatalf("arrêts = %d, attendu au moins 1", n)
 	}
