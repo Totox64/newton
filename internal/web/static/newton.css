@@ -380,7 +380,7 @@ dialog .actions{display:flex;gap:.6rem;align-items:center}
 .card.proposition { border-style: dashed; }
 .card .s.proposition, .s.proposition, .item .k.proposition { color: var(--accent); }
 .callout.proposition { border-left-color: var(--accent); }
-.origin { font-size: .85rem; color: var(--muted); }
+.origin { font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
 /* « Valider » et « Rejeter » sont le même bouton, seule la couleur change. */
 .decide button, .decide summary, .card-actions button, .card-actions summary {
   display: flex; align-items: center; justify-content: center; width: 100%; min-height: 2.4rem; margin: 0; padding: .45rem 1rem;
