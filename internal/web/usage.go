@@ -10,7 +10,8 @@ import (
 )
 
 // Les données d'usage viennent de deux sources, toutes deux faites par un navigateur :
-//   - les actions (formulaires POST, et les « fetch » de newton.js, voir fromInterface), relevées ici par track, côté serveur, qui connaît le résultat ;
+//   - actions (POST forms and the fetch calls of newton.js, see fromInterface), recorded here by track, on the server
+//     side, which knows the result;
 //   - les ouvertures d'écran, de pièce et de PR, signalées par la page elle-même (balise POST /usage, voir beacon).
 //
 // Un appel sans navigateur (curl, script, agent) n'envoie pas « Sec-Fetch-Mode: navigate » et n'exécute aucun

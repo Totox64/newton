@@ -36,8 +36,8 @@
     return false;
   }
 
-  // Vrai si le contenu ne doit pas être remplacé maintenant : une saisie ou un glissement de carte est en cours,
-  // ou la page porte un message ou un formulaire refusé à garder (data-keep).
+  // True if the content must not be replaced now: something is being typed, a card is being dragged or its order
+  // saved, or the page holds a message or a refused form to keep (data-keep).
   function blocked() {
     return !!drag || saving || document.querySelector("main").hasAttribute("data-keep") || !!document.querySelector("dialog[open]") || typing();
   }
@@ -71,8 +71,7 @@
         // La barre du haut ne porte aucune saisie : elle suit toujours.
         document.querySelector("header.bar").innerHTML = bar.innerHTML;
         staleBar = false;
-        // Le contenu attendra : nouvel essai quand la saisie sera finie, ou avec une lecture plus récente que le
-        // dernier glissement.
+        // The content waits: retried when the input is over, or with a read more recent than the last drag.
         if (blocked() || moves !== movesAtStart) return;
 
         // Ce que l'utilisateur a déplié ou fait défiler reste en place.

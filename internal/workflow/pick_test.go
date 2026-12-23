@@ -37,7 +37,7 @@ func TestPickOrder(t *testing.T) {
 	if got := ids(workflow.Pick(mixed, nil, store.DefaultMaxAgents-1)); !slices.Equal(got, []int64{2}) {
 		t.Fatal(got)
 	}
-	// À étape égale, la position choisie par l'utilisateur décide.
+	// At equal step, the position chosen by the user decides.
 	two := []store.Ticket{cand(1, 1, "feature", "backlog", 5), cand(2, 1, "feature", "backlog", -1)}
 	if got := ids(workflow.Pick(two, nil, store.DefaultMaxAgents-1)); !slices.Equal(got, []int64{2}) {
 		t.Fatal(got)
