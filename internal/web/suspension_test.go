@@ -95,3 +95,34 @@ func TestSuspensionBannerOnEveryPage(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionSectionWhenSuspended(t *testing.T) {
+	st := update.Status{Auto: true, Newer: "9e1f7a2bbbb", Phase: update.PhaseWaiting, Target: "9e1f7a2bbbb",
+		Waiting: "2 agents en cours.", Suspended: true}
+	page, _, _ := versionPage(t, func(d *web.Deps) { d.Updates = &fakeUpdates{status: st} })
+	for _, want := range []string{`<span class="badge pause">lancements suspendus</span>`,
+		"Les lancements sont suspendus : la mise à jour attend depuis plus de 10 minutes. Newton attend encore : 2 agents en cours.",
+		`action="/reglages/maj/reprendre"`, `<button class="quiet">Reprendre les lancements</button>`,
+		"Les agents en cours vont à leur terme. Après la reprise, la mise à jour reste en attente ; les lancements seront de nouveau suspendus au bout de 10 minutes sans moment calme.",
+		"disabled>Mise à jour demandée</button>"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("%q absent de\n%s", want, page)
+		}
+	}
+	for _, not := range []string{"en attente d'un moment calme", `<p class="muted">2 agents en cours.</p>`} {
+		if strings.Contains(page, not) {
+			t.Errorf("%q présent dans\n%s", not, page)
+		}
+	}
+
+	st.Waiting = ""
+	page, _, _ = versionPage(t, func(d *web.Deps) { d.Updates = &fakeUpdates{status: st} })
+	if strings.Contains(page, "Newton attend encore") {
+		t.Error("sans compteur", page)
+	}
+	st.Phase = update.PhaseBuilding
+	page, _, _ = versionPage(t, func(d *web.Deps) { d.Updates = &fakeUpdates{status: st} })
+	if strings.Contains(page, "Reprendre les lancements") || strings.Contains(page, "lancements suspendus") {
+		t.Error("construction", page)
+	}
+}
