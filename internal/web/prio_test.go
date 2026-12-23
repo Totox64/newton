@@ -6,7 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"newton/internal/engine"
 	"newton/internal/store"
 )
 
@@ -103,5 +105,73 @@ func TestPrioAtCreation(t *testing.T) {
 	rec := do(h, "POST", "/projets/1/tickets", url.Values{"kind": {"bug"}, "title": {""}, "prio": {"1"}})
 	if rec.Code != 422 || !strings.Contains(rec.Body.String(), `<input type="checkbox" name="prio" value="1" checked>`) {
 		t.Errorf("the box is not kept after a refusal: %d", rec.Code)
+	}
+}
+
+// prioQueue is a queue where the PRIO command of urgent has just arrived and does not fit, and holds the command of
+// other, which would fit.
+func prioQueue(urgent, other store.Ticket) engine.SchedState {
+	return engine.SchedState{Capacity: 10, Used: 8, Free: 2, Agents: 6, MaxAgents: 5,
+		Queue: []engine.SchedCmd{
+			{TicketID: urgent.ID, ProjectID: urgent.ProjectID, Command: "go test -race", Weight: 5, Prio: true, Since: time.Now()},
+			{TicketID: other.ID, ProjectID: other.ProjectID, Command: "go vet", Weight: 2, Since: time.Now().Add(-time.Minute)},
+		}}
+}
+
+func TestPrioCommandInQueue(t *testing.T) {
+	h, _, fe, running, ready := schedScene(t)
+	fe.setSched(prioQueue(running, ready))
+	raw := do(h, "GET", "/projets", nil).Body.String()
+	queue := raw[strings.Index(raw, `<div class="queue">`):]
+	first, second, _ := strings.Cut(queue[strings.Index(queue, "<li>")+len("<li>"):], "<li>")
+	for _, want := range []string{prioBadge + ` <a href="/tickets/` + strconv.FormatInt(running.ID, 10) + `"`, "seules les plus prioritaires passent devant", "Il manque 3 points."} {
+		if !strings.Contains(first, want) {
+			t.Errorf("first command lacks %q: %s", want, first)
+		}
+	}
+	if !strings.Contains(second, "Retenue par la n° 1.") || strings.Contains(second, "PRIO") || strings.Contains(second, "seules les plus prioritaires") {
+		t.Errorf("second command: %s", second)
+	}
+	body := page(h, "/projets")
+	if !strings.Contains(body, "6 agents (max 5)") {
+		t.Error("real number of agents absent")
+	}
+	sheet := sheetOf(h, ready)
+	if !strings.Contains(sheet, "Retenue par la commande d'un ticket PRIO.") || strings.Contains(sheet, "10 min") {
+		t.Errorf("wait reason of the held ticket: %s", sheet)
+	}
+}
+
+// Between PRIO commands, only the usual 10 minute protection holds.
+func TestPrioCommandHeldByProtectedPrio(t *testing.T) {
+	h, _, fe, running, ready := schedScene(t)
+	st := prioQueue(running, ready)
+	st.Queue[1].Prio = true
+	fe.setSched(st)
+	if body := page(h, "/projets"); strings.Contains(body, "Retenue par") {
+		t.Error("a PRIO command does not hold another PRIO command")
+	}
+	st.Queue[0].Protected = true
+	fe.setSched(st)
+	if body := page(h, "/projets"); !strings.Contains(body, "Retenue par la n° 1.") {
+		t.Error("protected PRIO command")
+	}
+	if sheet := sheetOf(h, ready); !strings.Contains(sheet, "Retenue par une commande qui attend depuis plus de 10 min.") {
+		t.Error(sheet)
+	}
+}
+
+// A ready PRIO ticket never waits for a free agent.
+func TestPrioTicketDoesNotWaitForAnAgent(t *testing.T) {
+	h, s, fe, _, ready := schedScene(t)
+	fe.setSched(engine.SchedState{Capacity: 10, Free: 10, Agents: 5, MaxAgents: 5})
+	if sheet := sheetOf(h, ready); !strings.Contains(sheet, "En attente d'un agent libre") {
+		t.Fatal(sheet)
+	}
+	s.UpdateTicket(ready.ID, func(x *store.Ticket) { x.Prio = true })
+	for _, body := range []string{sheetOf(h, ready), page(h, "/projets/2")} {
+		if strings.Contains(body, "agent libre") {
+			t.Error(body)
+		}
 	}
 }

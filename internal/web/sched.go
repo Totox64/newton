@@ -20,6 +20,7 @@ type pointsCmd struct {
 	Forced   bool
 	// Protected : waiting command that only higher-priority commands may still pass.
 	Protected bool
+	Prio      bool   // command of a PRIO ticket
 	Key       string // identifie la commande d'une lecture de la page à l'autre : « <ticket>-<Since en ns> »
 }
 
@@ -68,13 +69,12 @@ func pointsOf(st engine.SchedState, names map[int64]string, now time.Time) point
 			v.Forced = append(v.Forced, m)
 		}
 	}
-	held := protectedRank(st.Queue)
 	for i, c := range st.Queue {
-		m := pointsCmd{Protected: c.Protected, Ticket: label(c), TicketID: c.TicketID, Command: c.Command, Weight: c.Weight, Next: i == 0, Key: key(c),
+		m := pointsCmd{Protected: c.Protected, Prio: c.Prio, Ticket: label(c), TicketID: c.TicketID, Command: c.Command, Weight: c.Weight, Next: i == 0, Key: key(c),
 			Since: "attend " + duration(now.Sub(c.Since).Milliseconds())}
 		if need := c.Weight - st.Free; need > 0 {
 			m.Why = "Il manque " + plural(need, "point", "points") + "."
-		} else if held > 0 && held <= i {
+		} else if held := heldBy(st.Queue, i); held > 0 {
 			m.Why = fmt.Sprintf("Retenue par la n° %d.", held)
 		}
 		v.Queue = append(v.Queue, m)
@@ -82,11 +82,12 @@ func pointsOf(st engine.SchedState, names map[int64]string, now time.Time) point
 	return v
 }
 
-// protectedRank rend le rang (à partir de 1) de la première commande protégée de la file, 0 s'il n'y en a pas.
-func protectedRank(q []engine.SchedCmd) int {
-	for i, c := range q {
-		if c.Protected {
-			return i + 1
+// heldBy returns the rank (from 1) of the command that holds the one at index i of the queue, 0 if none: the first
+// command ahead of it that is protected, or that is PRIO when the held one is not.
+func heldBy(q []engine.SchedCmd, i int) int {
+	for j, c := range q[:i] {
+		if c.Protected || (c.Prio && !q[i].Prio) {
+			return j + 1
 		}
 	}
 	return 0
@@ -142,9 +143,13 @@ func commandWait(st engine.SchedState, ticketID int64, now time.Time) waitView {
 		since := duration(now.Sub(c.Since).Milliseconds())
 		detail := fmt.Sprintf("L'agent a lancé « %s » (poids %d). Il ne reste que %s sur %d : la commande passera quand %s. Elle est la %s de la file, en attente depuis %s. L'agent ne voit qu'une commande plus longue.",
 			c.Command, c.Weight, plural(st.Free, "point libre", "points libres"), st.Capacity, freeNeeded(c.Weight, st.Free), ordinal(i+1), since)
-		if held := protectedRank(st.Queue); c.Weight <= st.Free && held > 0 && held <= i {
-			detail = fmt.Sprintf("L'agent a lancé « %s » (poids %d). Retenue par une commande qui attend depuis plus de %d min. %s de la file, depuis %s.",
-				c.Command, c.Weight, int(engine.ProtectAfter.Minutes()), ordinal(i+1), since)
+		if held := heldBy(st.Queue, i); c.Weight <= st.Free && held > 0 {
+			by := fmt.Sprintf("une commande qui attend depuis plus de %d min", int(engine.ProtectAfter.Minutes()))
+			if st.Queue[held-1].Prio && !c.Prio {
+				by = "la commande d'un ticket PRIO"
+			}
+			detail = fmt.Sprintf("L'agent a lancé « %s » (poids %d). Retenue par %s. %s de la file, depuis %s.",
+				c.Command, c.Weight, by, ordinal(i+1), since)
 		}
 		return waitView{Reason: "cmdwait", Class: "cmdwait", Icon: "queue", Link: "machine", Hint: hint,
 			Title: "Commande en attente", Detail: detail}
