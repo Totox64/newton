@@ -364,3 +364,48 @@ func TestHookPassesRunInBackground(t *testing.T) {
 		})
 	}
 }
+
+type refusingHandler struct {
+	fakeHandler
+	deny            string
+	marker, command string
+}
+
+func (r *refusingHandler) Refuse(marker, command string) string {
+	r.marker, r.command = marker, command
+	return r.deny
+}
+
+func TestHookDeniesRefusedCommand(t *testing.T) {
+	h := &refusingHandler{fakeHandler: fakeHandler{token: "t"}, deny: "Commande non exécutée : refais-la."}
+	sock := serve(t, h)
+	code, out := hook(t, sock, input, "NEWTON_RUN=inst-4")
+	if code != 0 {
+		t.Fatal(code)
+	}
+	var got struct {
+		H map[string]any `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("%v : %q", err, out)
+	}
+	if len(got.H) != 3 || got.H["hookEventName"] != "PreToolUse" || got.H["permissionDecision"] != "deny" ||
+		got.H["permissionDecisionReason"] != h.deny {
+		t.Fatalf("%s", out)
+	}
+	if h.marker != "inst-4" || h.command != "ls -l" {
+		t.Fatalf("%q %q", h.marker, h.command)
+	}
+	if len(h.commands) != 0 {
+		t.Fatal("une commande refusée ne doit pas demander de jeton")
+	}
+}
+
+func TestHookNotRefusedIsUnchanged(t *testing.T) {
+	h := &refusingHandler{fakeHandler: fakeHandler{token: "abc123"}}
+	sock := serve(t, h)
+	_, out := hook(t, sock, input, "NEWTON_RUN=inst-4")
+	if !strings.Contains(out, `"permissionDecision":"allow"`) || !strings.Contains(out, "abc123") || len(h.commands) != 1 {
+		t.Fatalf("%q %v", out, h.commands)
+	}
+}

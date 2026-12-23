@@ -45,6 +45,8 @@ type Request struct {
 // Response est la réponse de Newton. Token est vide quand la commande ne doit pas être mesurée.
 type Response struct {
 	Token string `json:"token,omitempty"`
+	// Deny: reply to « hook », the command must not run; the text is given to the agent.
+	Deny string `json:"deny,omitempty"`
 	// Wait : accusé de réception d'un « hook », envoyé tout de suite ; la décision suit, peut-être bien plus tard.
 	// Un Newton qui n'accuse pas réception dans ReachTimeout est tenu pour injoignable.
 	Wait bool `json:"wait,omitempty"`
@@ -66,6 +68,12 @@ type Handler interface {
 // gestionnaire : Serve l'appelle à la place de Hook quand il l'a.
 type RequestHandler interface {
 	HookRequest(ctx context.Context, req Request) string
+}
+
+// Refuser rejects a command before anything else happens to it: a non-empty result is the message given to the
+// agent, and Hook is not called. Optional interface of the handler. Refuse must not wait.
+type Refuser interface {
+	Refuse(marker, command string) string
 }
 
 // MesuresHandler est la lecture des mesures par un agent. Interface facultative du gestionnaire : un gestionnaire
@@ -112,7 +120,12 @@ func Serve(ln net.Listener, h Handler) {
 					io.Copy(io.Discard, br)
 					cancel()
 				}()
-				if rh, ok := h.(RequestHandler); ok {
+				if rf, ok := h.(Refuser); ok {
+					resp.Deny = rf.Refuse(req.Marker, req.Command)
+				}
+				if resp.Deny != "" {
+					// Refused: no token, no queue, no measure.
+				} else if rh, ok := h.(RequestHandler); ok {
 					resp.Token = rh.HookRequest(ctx, req)
 				} else {
 					resp.Token = h.Hook(ctx, req.Marker, req.Command, req.Background)
