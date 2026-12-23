@@ -47,9 +47,29 @@ type window struct {
 	ResetsAt    int64   `json:"resetsAt"`
 }
 
+// tokenCounts is the "usage" object of a result or of a message.
+type tokenCounts struct {
+	Input         int64 `json:"input_tokens"`
+	Output        int64 `json:"output_tokens"`
+	CacheRead     int64 `json:"cache_read_input_tokens"`
+	CacheCreation int64 `json:"cache_creation_input_tokens"`
+}
+
+// message is a model message, in an "assistant" event or in a "message_start" stream event.
+type message struct {
+	ID    string      `json:"id"`
+	Usage tokenCounts `json:"usage"`
+}
+
 type event struct {
 	Type      string `json:"type"`
+	Subtype   string `json:"subtype"`
 	SessionID string `json:"session_id"`
+
+	// "assistant" and "stream_event" events. Kept raw: other events use the same names with other shapes.
+	Message json.RawMessage `json:"message"`
+	Event   json.RawMessage `json:"event"`
+	Parent  string          `json:"parent_tool_use_id"` // set for a sub-agent's events
 
 	// Événement "result".
 	IsError    bool            `json:"is_error"`
@@ -57,12 +77,7 @@ type event struct {
 	Structured json.RawMessage `json:"structured_output"`
 	DurationMS int64           `json:"duration_ms"`
 	CostUSD    float64         `json:"total_cost_usd"`
-	Usage      struct {
-		Input         int64 `json:"input_tokens"`
-		Output        int64 `json:"output_tokens"`
-		CacheRead     int64 `json:"cache_read_input_tokens"`
-		CacheCreation int64 `json:"cache_creation_input_tokens"`
-	} `json:"usage"`
+	Usage      tokenCounts     `json:"usage"`
 
 	// Événement "rate_limit_event".
 	RateLimit struct {
@@ -76,13 +91,80 @@ type event struct {
 	} `json:"rate_limit_info"`
 }
 
+// currentTurn follows the messages that no result covers yet, so that a cut run keeps what it consumed.
+type currentTurn struct {
+	pending map[string]tokenCounts // highest counters received for each message
+	covered map[string]bool        // messages already counted by a result
+	last    map[string]string      // message being streamed, by parent_tool_use_id: "message_delta" names none
+}
+
+func newTurn() *currentTurn {
+	return &currentTurn{pending: map[string]tokenCounts{}, covered: map[string]bool{}, last: map[string]string{}}
+}
+
+// see records the counters of a message. They only grow: the highest ones win.
+func (c *currentTurn) see(id string, u tokenCounts) {
+	if id == "" || c.covered[id] {
+		return
+	}
+	old := c.pending[id]
+	c.pending[id] = tokenCounts{max(old.Input, u.Input), max(old.Output, u.Output),
+		max(old.CacheRead, u.CacheRead), max(old.CacheCreation, u.CacheCreation)}
+}
+
+// read takes in an "assistant" or "stream_event" event.
+func (c *currentTurn) read(ev event) {
+	var m message
+	if ev.Type == "assistant" {
+		if json.Unmarshal(ev.Message, &m) == nil {
+			c.see(m.ID, m.Usage)
+		}
+		return
+	}
+	var s struct {
+		Type    string      `json:"type"`
+		Message message     `json:"message"`
+		Usage   tokenCounts `json:"usage"`
+	}
+	if json.Unmarshal(ev.Event, &s) != nil {
+		return
+	}
+	switch s.Type {
+	case "message_start":
+		c.last[ev.Parent] = s.Message.ID
+		c.see(s.Message.ID, s.Message.Usage)
+	case "message_delta":
+		c.see(c.last[ev.Parent], s.Usage)
+	}
+}
+
+// close forgets the pending messages: a result has just counted them.
+func (c *currentTurn) close() {
+	for id := range c.pending {
+		c.covered[id] = true
+	}
+	clear(c.pending)
+}
+
+// addTo adds the pending messages to the tokens of the results.
+func (c *currentTurn) addTo(u *Usage) {
+	for _, m := range c.pending {
+		u.Input += m.Input
+		u.Output += m.Output
+		u.CacheRead += m.CacheRead
+		u.CacheCreation += m.CacheCreation
+	}
+}
+
 // ParseStream lit le flux stream-json du CLI jusqu'au bout. Le dernier événement de résultat
 // et le dernier événement de quota font foi. Seuls les tokens s'additionnent d'un événement de résultat à l'autre :
-// chacun ne compte que son tour. Les lignes illisibles ou inconnues sont ignorées.
+// chacun ne compte que son tour. After the last result, the tokens of the messages received are added too, so that
+// a cut stream keeps them. Les lignes illisibles ou inconnues sont ignorées.
 func ParseStream(r io.Reader) (Result, error) {
 	var (
 		res   Result
 		found bool
+		turn  = newTurn()
 	)
 	br := bufio.NewReader(r)
 	for {
@@ -92,6 +174,8 @@ func ParseStream(r io.Reader) (Result, error) {
 			var ev event
 			if json.Unmarshal(line, &ev) == nil {
 				switch ev.Type {
+				case "assistant", "stream_event":
+					turn.read(ev)
 				case "rate_limit_event":
 					res.Quota = &Quota{
 						Status:   ev.RateLimit.Status,
@@ -101,6 +185,7 @@ func ParseStream(r io.Reader) (Result, error) {
 						SevenDay: Window(ev.RateLimit.Windows.SevenDay),
 					}
 				case "result":
+					turn.close()
 					found = true
 					res.IsError = ev.IsError
 					res.Text = ev.Result
@@ -124,9 +209,11 @@ func ParseStream(r io.Reader) (Result, error) {
 			break
 		}
 		if err != nil {
+			turn.addTo(&res.Usage)
 			return res, err
 		}
 	}
+	turn.addTo(&res.Usage)
 	if !found {
 		return res, ErrNoResult
 	}

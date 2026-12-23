@@ -22,7 +22,7 @@ func TestCommandArgs(t *testing.T) {
 	s.Env = []string{"NEWTON_AGENT=analyste", "NEWTON_TICKET=7"}
 	c := runner.Command(context.Background(), s, []string{"PATH=/bin"})
 	want := []string{"claude", "-p", "--model", "fable",
-		"--output-format", "stream-json", "--verbose",
+		"--output-format", "stream-json", "--verbose", "--include-partial-messages",
 		"--setting-sources", "project", "--strict-mcp-config",
 		"--permission-mode", "acceptEdits", "--permission-prompts", "none",
 		"--allowedTools", "Bash", "--tools", "Read,Bash", "--add-dir", "/data/pieces/7",

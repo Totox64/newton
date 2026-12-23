@@ -48,7 +48,7 @@ var removedPrefixes = []string{"ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "C
 // La consigne passe par l'entrée standard : ni sa taille ni son premier caractère ne touchent les arguments.
 func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 	args := []string{"-p", "--model", s.Model,
-		"--output-format", "stream-json", "--verbose",
+		"--output-format", "stream-json", "--verbose", "--include-partial-messages",
 		"--setting-sources", "project", "--strict-mcp-config",
 		"--permission-mode", "acceptEdits", "--permission-prompts", "none",
 		"--allowedTools", "Bash", "--tools", strings.Join(s.Tools, ",")}
