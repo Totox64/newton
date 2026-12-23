@@ -26,34 +26,40 @@ type shellContext struct {
 // stripHeredocs replaces the body and the closing line of every here-document with a ";", so that their text is
 // never read as commands. The rest of the opening line is kept. A here-document without its closing line is left as is.
 func stripHeredocs(cmd string) string {
-	return replaceHeredocs(cmd, func([]heredoc, string) string { return ";" })
+	keep := func(comment string) string { return comment }
+	return replaceHeredocs(cmd, keep, func([]heredoc, string) string { return ";" })
 }
 
-// maskHeredocs hides the words of every here-document body. Blanks, quotes, separators and closing lines are kept:
-// the command is split into the same segments as before.
+// maskHeredocs hides the words of every here-document body and comment. Blanks, quotes, separators and closing lines
+// are kept: the command is split into the same segments as before.
 func maskHeredocs(cmd string) string {
-	return replaceHeredocs(cmd, func(docs []heredoc, text string) string {
+	return replaceHeredocs(cmd, maskWords, func(docs []heredoc, text string) string {
 		lines := strings.Split(text, "\n")
 		for i, line := range lines {
 			if len(docs) > 0 && docs[0].closes(line) {
 				docs = docs[1:]
 				continue
 			}
-			masked := []byte(line)
-			for k, c := range masked {
-				if strings.IndexByte(" \t\r;&|<>()#\"'`\\", c) < 0 {
-					masked[k] = '_'
-				}
-			}
-			lines[i] = string(masked)
+			lines[i] = maskWords(line)
 		}
 		return strings.Join(lines, "\n")
 	})
 }
 
+// maskWords replaces every byte of text which plays no part in splitting a command.
+func maskWords(text string) string {
+	masked := []byte(text)
+	for i, c := range masked {
+		if strings.IndexByte(" \t\r;&|<>()#\"'`\\", c) < 0 {
+			masked[i] = '_'
+		}
+	}
+	return string(masked)
+}
+
 // replaceHeredocs replaces the text of the here-documents opened on a same line, from the newline which ends that
-// line to the last closing line, with what repl returns.
-func replaceHeredocs(cmd string, repl func(docs []heredoc, text string) string) string {
+// line to the last closing line, with what repl returns. Each comment outside them is replaced with what comment returns.
+func replaceHeredocs(cmd string, comment func(string) string, repl func(docs []heredoc, text string) string) string {
 	var out strings.Builder
 	var pending []heredoc
 	stack := []shellContext{{}}
@@ -80,6 +86,9 @@ func replaceHeredocs(cmd string, repl func(docs []heredoc, text string) string) 
 			if n = strings.IndexByte(cmd[i:], '\n'); n < 0 {
 				n = len(cmd) - i
 			}
+			out.WriteString(comment(cmd[i : i+n]))
+			i += n
+			continue
 		case c == '(':
 			ctx.parens++
 		case c == ')':

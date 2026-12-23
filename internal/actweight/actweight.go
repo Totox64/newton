@@ -173,7 +173,8 @@ func dropUnweighed(segs []string) []string {
 	return kept
 }
 
-// outsideHeredocs returns the weighed segments of a command with the words of its here-document bodies hidden.
+// outsideHeredocs returns the weighed segments of a command with the words of its here-document bodies
+// and comments hidden.
 func outsideHeredocs(cmd, workdir string) []string {
 	cmd = replaceDir(cmd, workdir)
 	masked := maskHeredocs(cmd)
@@ -227,7 +228,7 @@ func containsAll(written, revealed []string) bool {
 // Normalize rend la forme normalisée d'une commande lancée dans workdir. ok est faux si la commande
 // n'est composée que de commandes non pesées : elle ne crée alors aucune action.
 // A command keeps its text as written, unless reading it without here-documents reveals a weighed command it lacks.
-// The text of a here-document body does not count: a script quoting a command does not run it.
+// The text of a here-document body or of a comment does not count: quoting a command does not run it.
 func Normalize(cmd, workdir string) (string, bool) {
 	kept := weighed(cmd, workdir)
 	if revealed := withoutHeredocs(cmd, workdir); !containsAll(outsideHeredocs(cmd, workdir), revealed) {
