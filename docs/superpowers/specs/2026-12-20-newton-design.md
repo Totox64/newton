@@ -506,9 +506,9 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   aussi sur un retour à la ligne et sur un `&` seul, et ignore les commentaires.
 - **Ordre de priorité et dépassement** (ticket #53): the queue is read in the order of section 6 (Scouts first,
   then the ticket closest to the end, projects in turn, order in the column, arrival order) and every command that
-  fits in the free points passes, even if a command with a higher priority that does not fit is waiting before it. Une
-  commande qui attend depuis **5 minutes** ne peut plus être doublée : aucune
-  commande pesée classée derrière elle ne passe avant elle. La file est
+  fits in the free points passes, even if a command with a higher priority that does not fit is waiting before it. A
+  command that has been waiting for **10 minutes** is protected: no weighted command ranked behind it passes before
+  it. Higher-priority commands may still pass if they fit in the free points. La file est
   réexaminée à chaque point rendu et après un passage forcé.
 - **Restitution** : les points d'une commande sont rendus à la fin de son shell,
   qu'elle soit terminée, tuée (signal, délai de l'outil Bash, plafond mémoire),
@@ -696,6 +696,9 @@ saisi, cause d'échec, message du journal ni texte de commande.
   `arret_plafond` (un par exécution, avec le nombre d'arrêts) et
   `commande_forcee` (avec la durée d'attente et le poids). Un arrêt voulu (arrêt
   de Newton, annulation du ticket) n'est ni un échec ni une relance.
+  `attente_inactive` (at most one per run, with the duration): the agent has
+  waited 20 minutes in a row for commands that use almost no CPU; nothing is
+  stopped (see « Idle wait warning » in `README.md`).
 - **Aucun texte recopié.** Les messages sont rédigés par Newton. Ils ne
   contiennent ni texte du CLI, de git ou de gh, ni commande, ni fiche de
   lancement, ni journaux de CI : un échec renvoie à son exécution, dont l'erreur

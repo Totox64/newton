@@ -10,6 +10,10 @@
         {{- else if and .Local (or (eq .Ticket.Step "integration") (eq .Ticket.Step "termine"))}} · intégration locale{{end}}</p>
       {{template "goto" .Action}}
       {{template "origine" .Ticket.Origin}}
+      {{with .Parent}}<p class="origin">Ticket parent :{{" "}}
+        {{- if .Archived}}#{{.ID}} · {{.Title}} · annulé, plus attendu
+        {{- else}}<a href="/tickets/{{.ID}}">#{{.ID}} · {{.Title}}</a> · {{if eq .Step "termine"}}<span class="s done">terminé</span>{{else}}<span class="s parent">pas encore terminé</span>{{end}}
+        {{- end}}</p>{{end}}
     </div>
     <span class="grow"></span>
     <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/autonome">
@@ -55,6 +59,12 @@
     </form>
   </section>
   {{end}}
+  {{if .Idle.Text}}
+  <section class="callout" id="attente-inactive" role="status">
+    <h2>L'agent ne fait qu'attendre</h2>
+    <p>{{.Idle.Text}}</p>
+  </section>
+  {{end}}
   {{if .Wait.Reason}}
   <section class="callout{{if eq .Wait.Class "blocked"}} stop{{end}}" id="attente">
     <h2>{{.Wait.Title}}</h2>
@@ -98,7 +108,7 @@
     {{template "fichiers" .}}
     {{template "captures" .}}
   </section>
-  {{else if eq .Ticket.Step "backlog"}}
+  {{else if and (eq .Ticket.Step "backlog") (not .Ticket.WaitsParent)}}
   <p class="muted">Ce ticket attend son tour au Backlog. Il partira tout seul.</p>
   {{end}}
 

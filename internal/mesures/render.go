@@ -39,8 +39,22 @@ type RunLine struct {
 	CacheLu       int64   `json:"cache_lu"`
 	CacheCree     int64   `json:"cache_cree"`
 	CoutUSD       float64 `json:"cout_usd"`
+	CoutMinimum   bool    `json:"cout_minimum,omitempty"` // CoutUSD misses the end of the run
+	CoutInconnu   bool    `json:"-"`                      // written "cout_usd": null
 	ArretsPlafond int     `json:"arrets_plafond"`
 	Questions     int     `json:"questions"`
+}
+
+// MarshalJSON writes an unknown cost as null.
+func (l RunLine) MarshalJSON() ([]byte, error) {
+	type plain RunLine
+	if !l.CoutInconnu {
+		return json.Marshal(plain(l))
+	}
+	return json.Marshal(struct {
+		plain
+		CoutUSD *float64 `json:"cout_usd"`
+	}{plain: plain(l)})
 }
 
 // CommandLine est la mesure d'une commande, sans son texte. null : inconnu.
@@ -74,17 +88,33 @@ type UsageLine struct {
 
 // TokenGroup regroupe des exécutions : tokens, part de cache, retours vers le Développeur par origine, relances.
 type TokenGroup struct {
-	Cle        string           `json:"cle"`
-	Executions int64            `json:"executions"`
-	Entree     int64            `json:"entree"`
-	Sortie     int64            `json:"sortie"`
-	CacheLu    int64            `json:"cache_lu"`
-	CacheCree  int64            `json:"cache_cree"`
-	PartCache  *float64         `json:"part_cache"`
-	CoutUSD    float64          `json:"cout_usd"`
-	Retours    int64            `json:"retours"`
-	ParOrigine map[string]int64 `json:"retours_par_origine"`
-	Relances   int64            `json:"relances"`
+	Cle        string   `json:"cle"`
+	Executions int64    `json:"executions"`
+	Entree     int64    `json:"entree"`
+	Sortie     int64    `json:"sortie"`
+	CacheLu    int64    `json:"cache_lu"`
+	CacheCree  int64    `json:"cache_cree"`
+	PartCache  *float64 `json:"part_cache"`
+	CoutUSD    float64  `json:"cout_usd"`
+	// Runs whose cost is unknown or only a minimum: CoutUSD is then a lower bound.
+	CoutsIncomplets int64            `json:"couts_incomplets,omitempty"`
+	CoutInconnu     bool             `json:"-"` // no run has a known cost: written "cout_usd": null
+	Retours         int64            `json:"retours"`
+	ParOrigine      map[string]int64 `json:"retours_par_origine"`
+	Relances        int64            `json:"relances"`
+	unknownCosts    int64
+}
+
+// MarshalJSON writes an unknown cost as null.
+func (g TokenGroup) MarshalJSON() ([]byte, error) {
+	type plain TokenGroup
+	if !g.CoutInconnu {
+		return json.Marshal(plain(g))
+	}
+	return json.Marshal(struct {
+		plain
+		CoutUSD *float64 `json:"cout_usd"`
+	}{plain: plain(g)})
 }
 
 // Report est le résultat d'une vue : ce que la commande rend, en texte ou en JSON.
@@ -201,8 +231,15 @@ func (r Report) Text() string {
 		if x.Verdict != "" {
 			fmt.Fprintf(&b, " verdict=%s", x.Verdict)
 		}
-		fmt.Fprintf(&b, " duree_ms=%d entree=%d sortie=%d cache_lu=%d cache_cree=%d cout_usd=%g arrets_plafond=%d questions=%d\n",
-			x.DureeMS, x.Entree, x.Sortie, x.CacheLu, x.CacheCree, x.CoutUSD, x.ArretsPlafond, x.Questions)
+		cost := fmt.Sprintf("%g", x.CoutUSD)
+		switch {
+		case x.CoutInconnu:
+			cost = "inconnu"
+		case x.CoutMinimum:
+			cost += " cout_minimum=oui"
+		}
+		fmt.Fprintf(&b, " duree_ms=%d entree=%d sortie=%d cache_lu=%d cache_cree=%d cout_usd=%s arrets_plafond=%d questions=%d\n",
+			x.DureeMS, x.Entree, x.Sortie, x.CacheLu, x.CacheCree, cost, x.ArretsPlafond, x.Questions)
 	}
 	for _, c := range r.Commandes {
 		fmt.Fprintf(&b, "commande execution=%d %s projet=%d duree_ms=%d pic_ram_octets=%s cpu_ms=%s arrets_plafond=%s attente_ms=%s poids=%s origine=%s\n",
@@ -237,7 +274,14 @@ func average(p *float64) string {
 }
 
 func groupText(g TokenGroup) string {
-	s := fmt.Sprintf("executions=%d entree=%d sortie=%d cache_lu=%d cache_cree=%d part_cache=%s cout_usd=%.4f retours=%d", g.Executions, g.Entree, g.Sortie, g.CacheLu, g.CacheCree, pct(g.PartCache), g.CoutUSD, g.Retours)
+	cost := fmt.Sprintf("%.4f", g.CoutUSD)
+	if g.CoutInconnu {
+		cost = "inconnu"
+	}
+	if g.CoutsIncomplets > 0 {
+		cost += fmt.Sprintf(" couts_incomplets=%d", g.CoutsIncomplets)
+	}
+	s := fmt.Sprintf("executions=%d entree=%d sortie=%d cache_lu=%d cache_cree=%d part_cache=%s cout_usd=%s retours=%d", g.Executions, g.Entree, g.Sortie, g.CacheLu, g.CacheCree, pct(g.PartCache), cost, g.Retours)
 	if len(g.ParOrigine) > 0 {
 		keys := make([]string, 0, len(g.ParOrigine))
 		for k := range g.ParOrigine {

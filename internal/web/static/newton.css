@@ -142,13 +142,15 @@ th { color: var(--muted); font-weight: 500; font-size: .82rem; white-space: nowr
 /* Fiche */
 .request > summary { color: var(--muted); }
 .tabs { display: flex; gap: .15rem; margin: 1rem 0 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
-.tabs .tab { padding: .5rem .85rem; margin-bottom: -1px; border-bottom: 2px solid transparent; white-space: nowrap; color: var(--fg); }
+.tabs .tab { padding: .5rem .85rem; border-bottom: 2px solid transparent; white-space: nowrap; color: var(--fg); }
 .tabs a.tab:hover { background: var(--sunk); text-decoration: none; border-radius: 6px 6px 0 0; }
 .tabs .tab.todo { color: var(--muted); }
 .tabs span.tab.todo { opacity: .6; }
 .tabs .tab.done::before { content: "✓ "; color: var(--ok); }
 .tabs .tab.now::before { content: "● "; color: var(--ok); }
 .tabs .tab.on { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; opacity: 1; }
+/* Drawn inside the tab: the row scrolls, so it would clip an outline drawn outside. */
+.tabs .tab:focus-visible { outline-offset: -2px; }
 .part { padding: 1rem 0 .25rem; }
 .verdict { display: inline-block; margin: 0 0 .75rem; padding: .25rem .7rem; border-radius: 999px; font-size: .88rem; font-weight: 550; }
 .verdict.ok { color: var(--ok); background: var(--ok-bg); }
@@ -231,10 +233,12 @@ tr.gone td:first-child { box-shadow: inset 3px 0 0 var(--error); }
 .weights tr.zero td:first-child { box-shadow: inset 3px 0 0 var(--error); }
 .state { font-size: .85rem; }
 .hint { font-size: .85rem; color: var(--muted); }
+.hint.field { margin: -.5rem 0 0; }
 .badge.zero { color: var(--error); background: var(--error-bg); }
 .badge.pause { color: var(--warn); background: var(--warn-bg); }
 .sub.quota { color: var(--warn); font-weight: 600; }
 .s.blocked { color: var(--error); }
+.s.parent { color: var(--warn); }
 
 /* Rareté : un abonnement près de sa limite (80 %) */
 .badge.scarce { color: var(--warn); background: var(--warn-bg); }
@@ -302,7 +306,7 @@ section.points { background: var(--card); border: 1px solid var(--line); border-
 .queue .what .cmdline[aria-expanded=true] { flex-basis: 100%; }
 .queue li::before { counter-increment: q; content: counter(q); color: var(--muted); font-variant-numeric: tabular-nums; }
 .queue .since { color: var(--warn); font-size: .85rem; white-space: nowrap; }
-.queue .next { font-size: .72rem; }
+.queue .next { font-size: .72rem; white-space: normal; border-radius: .8rem; }
 .queue .why { grid-column: 2 / 4; font-size: .82rem; color: var(--muted); }
 .s.points, .s.cmdwait { color: var(--warn); }
 td.points { color: var(--warn); }
@@ -370,6 +374,8 @@ dialog form{max-width:none;margin:.75rem 0 0}
 .files .n{flex:1}
 .files .sz{color:var(--muted);font-size:.85rem;white-space:nowrap}
 dialog .actions{display:flex;gap:.6rem;align-items:center}
+label.check{display:flex;align-items:center;gap:.5rem;color:var(--fg);justify-self:start;cursor:pointer}
+label.check input{width:auto;margin:0;accent-color:var(--accent)}
 .pj{margin:.5rem 0}
 .pj a{margin-right:1rem}
 
@@ -378,7 +384,7 @@ dialog .actions{display:flex;gap:.6rem;align-items:center}
 .card.proposition { border-style: dashed; }
 .card .s.proposition, .s.proposition, .item .k.proposition { color: var(--accent); }
 .callout.proposition { border-left-color: var(--accent); }
-.origin { font-size: .85rem; color: var(--muted); }
+.origin { font-size: .85rem; color: var(--muted); overflow-wrap: anywhere; }
 /* « Valider » et « Rejeter » sont le même bouton, seule la couleur change. */
 .decide button, .decide summary, .card-actions button, .card-actions summary {
   display: flex; align-items: center; justify-content: center; width: 100%; min-height: 2.4rem; margin: 0; padding: .45rem 1rem;
@@ -461,6 +467,36 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
   .bar nav:has(.project) .tab { white-space: nowrap; }
   .bar .tab.project { flex: 0 1 auto; min-width: 4.5rem; }
 }
+
+/* Mesures, weights tab (ticket #48) */
+.score{display:grid;grid-template-columns:auto minmax(0,1fr);gap:1rem 2.5rem;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:1rem 1.35rem}
+.score .big{font-size:3rem;font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums}
+.score .big .unk{font-size:2rem}
+.score .lab{color:var(--muted);font-size:.9rem}
+.split{display:flex;height:1rem;border-radius:4px;overflow:hidden;background:var(--sunk);gap:2px}
+.split i.u{background:var(--error)}.split i.j{background:var(--ok)}.split i.o{background:var(--warn)}
+.keys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.5rem;margin-top:.6rem}
+.keys div{font-size:.85rem;color:var(--muted)}
+.keys b{display:block;font-size:1.2rem;color:var(--fg);font-variant-numeric:tabular-nums}
+.keys div::before{content:"";display:inline-block;width:.7rem;height:.7rem;border-radius:2px;margin-right:.35rem}
+.keys .u::before{background:var(--error)}.keys .j::before{background:var(--ok)}.keys .o::before{background:var(--warn)}
+.trend{display:flex;gap:.4rem;list-style:none;margin:0;padding:.75rem;overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:var(--radius)}
+.trend li{flex:1 0 3.4rem;max-width:7rem;display:grid;gap:.25rem;text-align:center;font-size:.8rem;font-variant-numeric:tabular-nums}
+.trend .col-b{display:flex;align-items:flex-end;height:8rem;background:var(--sunk);border-radius:4px}
+.trend .col-b i{display:block;width:100%;background:var(--ok);border-radius:4px}
+.trend li.none .col-b{background:none;border:1px dashed var(--line)}
+.trend b{font-weight:650}
+.trend span{color:var(--muted);white-space:nowrap}
+.stats{border:1px solid var(--line);border-radius:var(--radius);background:var(--card);border-collapse:separate;border-spacing:0}
+.stats tbody tr:last-child td{border-bottom:0}
+.stats tfoot th,.stats tfoot td{font-weight:600;color:var(--fg);border-top:2px solid var(--line);border-bottom:0}
+.worst{min-width:40rem}
+.worst .act{width:100%;min-width:15rem}
+.worst .act code{overflow-wrap:anywhere}
+.worst td{vertical-align:middle}
+@media (max-width:760px){.score{grid-template-columns:minmax(0,1fr)}.keys{grid-template-columns:minmax(0,1fr)}.trend{min-width:0}}
+.evo,.score>*{min-width:0}
+.pick .grp{flex-wrap:wrap}
 
 /* Passes of a sheet part: the current one, then the older ones, folded. */
 .pass-label { margin: 0 0 .75rem; font-size: .85rem; color: var(--muted); }

@@ -342,3 +342,188 @@ func TestUserPieceLinksOpen(t *testing.T) {
 		t.Errorf("ouverts : %q", got)
 	}
 }
+
+var (
+	autoBox    = regexp.MustCompile(`<input type="checkbox" name="autonome" value="1"( checked)?>`)
+	autoHidden = regexp.MustCompile(`<input type="hidden" name="autonome_defaut" value="([01])">`)
+)
+
+// autoField reads the « Autonome » setting of the creation dialog: box state and the hidden project value.
+func autoField(t *testing.T, body string) (checked bool, def string) {
+	t.Helper()
+	i, j := strings.Index(body, "<dialog"), strings.Index(body, "</dialog>")
+	if i < 0 || j < i {
+		t.Fatal("modale absente")
+	}
+	boxes, hidden := autoBox.FindAllStringSubmatch(body[i:j], -1), autoHidden.FindAllStringSubmatch(body[i:j], -1)
+	if len(boxes) != 1 || len(hidden) != 1 {
+		t.Fatalf("case : %d, champ caché : %d", len(boxes), len(hidden))
+	}
+	return boxes[0][1] != "", hidden[0][1]
+}
+
+// withAuto is okForm plus the two autonomous fields; an empty value leaves the field out.
+func withAuto(def, box string) url.Values {
+	v := url.Values{}
+	for k, vs := range okForm {
+		v[k] = vs
+	}
+	if def != "" {
+		v.Set("autonome_defaut", def)
+	}
+	if box != "" {
+		v.Set("autonome", box)
+	}
+	return v
+}
+
+func TestNewTicketDialogShowsProjectMode(t *testing.T) {
+	h, s, _, _ := app(t)
+	s.CreateProject("boutique", "u", "main")
+	for _, on := range []bool{false, true} {
+		s.SetProjectAutonomous(1, on)
+		body := do(h, "GET", "/projets/1", nil).Body.String()
+		checked, def := autoField(t, body)
+		if want := map[bool]string{false: "0", true: "1"}[on]; checked != on || def != want {
+			t.Errorf("projet autonome %v : case %v, défaut %q", on, checked, def)
+		}
+		if !strings.Contains(body, `value="1"`+map[bool]string{false: "", true: " checked"}[on]+`> Autonome</label>`) {
+			t.Error("libellé « Autonome » absent")
+		}
+	}
+}
+
+func TestCreateTicketAutonomousMode(t *testing.T) {
+	yes, no := true, false
+	cases := []struct {
+		def, box string
+		want     *bool
+	}{
+		{"", "", nil}, {"", "1", nil}, {"0", "", nil}, {"0", "1", &yes}, {"1", "1", nil}, {"1", "", &no},
+	}
+	for _, c := range cases {
+		for _, project := range []bool{false, true} {
+			h, s, _, _ := app(t)
+			s.CreateProject("boutique", "u", "main")
+			s.SetProjectAutonomous(1, project)
+			name := fmt.Sprintf("défaut %q, case %q, projet %v", c.def, c.box, project)
+			if rec := postMultipart(h, "/projets/1/tickets", withAuto(c.def, c.box), nil); rec.Code != 303 || rec.Header().Get("Location") != "/tickets/1" {
+				t.Fatal(name, rec.Code, rec.Body.String())
+			}
+			tk, _ := s.Ticket(1)
+			if (tk.Autonomous == nil) != (c.want == nil) || (c.want != nil && *tk.Autonomous != *c.want) {
+				t.Errorf("%s : mode %v", name, tk.Autonomous)
+				continue
+			}
+			effective := project
+			if c.want != nil {
+				effective = *c.want
+			}
+			page := do(h, "GET", "/tickets/1", nil).Body.String()
+			if !strings.Contains(page, fmt.Sprintf(`role="switch" aria-checked="%v"`, effective)) {
+				t.Errorf("%s : interrupteur de la fiche faux", name)
+			}
+			if strings.Contains(page, "Autonome : suivre le projet") != (c.want != nil) {
+				t.Errorf("%s : entrée « suivre le projet » du menu", name)
+			}
+			// A ticket that follows the project moves with it; one with its own mode does not.
+			s.SetProjectAutonomous(1, !project)
+			if c.want == nil {
+				effective = !project
+			}
+			page = do(h, "GET", "/tickets/1", nil).Body.String()
+			if !strings.Contains(page, fmt.Sprintf(`role="switch" aria-checked="%v"`, effective)) {
+				t.Errorf("%s : après bascule du projet", name)
+			}
+		}
+	}
+}
+
+func TestCreateTicketInvalidAutonomousMode(t *testing.T) {
+	cases := []struct {
+		def, box string
+		project  bool
+	}{
+		{"2", "1", false}, {"oui", "", true}, {"0", "0", false}, {"1", "on", true}, {"", "oui", false},
+	}
+	for _, c := range cases {
+		h, s, fe, _ := app(t)
+		s.CreateProject("boutique", "u", "main")
+		s.SetProjectAutonomous(1, c.project)
+		rec := postMultipart(h, "/projets/1/tickets", withAuto(c.def, c.box), nil)
+		body := rec.Body.String()
+		if rec.Code != 422 || !strings.Contains(body, "Mode autonome invalide.") {
+			t.Errorf("%+v : %d", c, rec.Code)
+			continue
+		}
+		// An invalid value is not shown back: the box takes the valid hidden value, else the project's.
+		checked, def := autoField(t, body)
+		want := c.project
+		if c.def == "0" || c.def == "1" {
+			want = c.def == "1"
+		}
+		if wantDef := map[bool]string{false: "0", true: "1"}[want]; def != wantDef {
+			t.Errorf("%+v : défaut rendu %q", c, def)
+		}
+		if (c.box != "" && c.box != "1") && checked != want {
+			t.Errorf("%+v : case rendue %v", c, checked)
+		}
+		if ts, _ := s.TicketsByProject(1); len(ts) != 0 {
+			t.Errorf("%+v : ticket créé", c)
+		}
+		if slices.Contains(fe.got(), "Wake") {
+			t.Errorf("%+v : Wake", c)
+		}
+	}
+}
+
+func TestRefusedCreationKeepsAutonomousChoice(t *testing.T) {
+	refusals := []struct {
+		name  string
+		edit  func(url.Values)
+		files []part
+	}{
+		{"titre vide", func(v url.Values) { v.Set("title", " ") }, nil},
+		{"titre trop long", func(v url.Values) { v.Set("title", strings.Repeat("é", 201)) }, nil},
+		{"description trop longue", func(v url.Values) { v.Set("description", strings.Repeat("é", 20001)) }, nil},
+		{"type invalide", func(v url.Values) { v.Set("kind", "tache") }, nil},
+		{"fichier refusé", func(url.Values) {}, []part{{"x.zip", []byte("x")}}},
+		{"fichier de plus de 50 Mo", func(url.Values) {}, []part{{"gros.log", bytes.Repeat([]byte("a"), 50<<20+1)}}},
+	}
+	for _, c := range refusals {
+		for _, send := range []struct{ def, box string }{{"0", "1"}, {"1", ""}} {
+			h, s, _, _ := app(t)
+			s.CreateProject("boutique", "u", "main")
+			// The project has been switched since the page was loaded: the value sent is the one kept.
+			s.SetProjectAutonomous(1, send.def == "0")
+			fields := withAuto(send.def, send.box)
+			c.edit(fields)
+			rec := postMultipart(h, "/projets/1/tickets", fields, c.files)
+			if rec.Code != 422 {
+				t.Errorf("%s : %d", c.name, rec.Code)
+				continue
+			}
+			if checked, def := autoField(t, rec.Body.String()); checked != (send.box == "1") || def != send.def {
+				t.Errorf("%s, envoi %+v : case %v, défaut %q", c.name, send, checked, def)
+			}
+		}
+	}
+}
+
+func TestCreateTicketWithParentAndMode(t *testing.T) {
+	h, s, _, _ := app(t)
+	s.CreateProject("boutique", "u", "main")
+	parent, _ := s.CreateTicket(1, "feature", "parent", "d")
+	form := withAuto("0", "1")
+	form.Set("parent", fmt.Sprint(parent.ID))
+	if rec := postMultipart(h, "/projets/1/tickets", form, nil); rec.Code != 303 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	child, _ := s.Ticket(parent.ID + 1)
+	if child.Autonomous == nil || !*child.Autonomous {
+		t.Errorf("mode : %v", child.Autonomous)
+	}
+	if child.Parent != parent.ID {
+		t.Errorf("parent : %d", child.Parent)
+	}
+}

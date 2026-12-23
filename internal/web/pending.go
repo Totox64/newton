@@ -231,7 +231,7 @@ func (s *server) noteProject(projectID int64) {
 
 // waitView est la raison pour laquelle un projet ou un ticket n'a pas d'agent.
 type waitView struct {
-	Reason string // "", "weights", "expired" ou "quota"
+	Reason string // "", "parent", "weights", "expired", "quota"…
 	Label  string // texte court, pour une carte ou une ligne de tableau
 	Class  string // couleur du texte court
 	Title  string // titre de l'encadré de la fiche
@@ -293,6 +293,20 @@ func ticketWait(t store.Ticket, p store.Project, last *store.Run, subs []store.S
 		w.Detail += ", dans la même session"
 	}
 	w.Detail += "."
+	return w
+}
+
+// parentWait says that a ticket waits for its parent ticket.
+func parentWait(t store.Ticket) waitView {
+	parent := "#" + strconv.FormatInt(t.Parent, 10)
+	w := waitView{Reason: "parent", Class: "parent",
+		Label:  "attend le parent " + parent,
+		Title:  "En attente du ticket parent",
+		Detail: "Ce ticket reste au Backlog tant que " + parent + " n'est pas terminé ou annulé. Ensuite il partira tout seul, depuis la branche principale."}
+	if t.Paused {
+		w.Label = "en pause · " + w.Label
+		w.Detail += " Il est aussi en pause : il faudra le reprendre."
+	}
 	return w
 }
 
@@ -369,6 +383,9 @@ func (c waitCtx) project(p store.Project) waitView {
 }
 
 func (c waitCtx) ticket(t store.Ticket, p store.Project) (waitView, error) {
+	if t.WaitsParent {
+		return parentWait(t), nil // whatever the agents and subscriptions say, the parent comes first
+	}
 	if w := commandWait(c.sched, t.ID, c.now); w.blocked() {
 		return w, nil
 	}

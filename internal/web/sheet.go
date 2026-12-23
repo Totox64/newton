@@ -71,6 +71,7 @@ type ticketData struct {
 	Status      string // où en est le ticket, en clair
 	StatusClass string
 	Wait        waitView // pourquoi aucun agent ne prend le ticket, si c'est le cas
+	Idle        idleView // set when the agent of the ticket only waits
 	Autonomous  bool     // mode effectif
 	Mode        string   // "oui", "non" ou "projet"
 	Tabs        []tabView
@@ -85,8 +86,9 @@ type ticketData struct {
 	Verdict     string
 	VerdictOK   bool
 	Action      actionView
-	PRLink      string // adresse de la PR, seulement si elle est en https
-	Local       bool   // dépôt distant local : intégration sans plateforme
+	PRLink      string        // adresse de la PR, seulement si elle est en https
+	Local       bool          // dépôt distant local : intégration sans plateforme
+	Parent      *store.Ticket // parent ticket, nil if none
 }
 
 // loadTicket renvoie le ticket désigné par la requête, s'il existe et n'est pas annulé.
@@ -198,6 +200,15 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	if data.Wait, err = wc.ticket(t, data.Project); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	data.Idle = idleWarning(s.d.Engine.Sched(), t.ID)
+	if t.Parent != 0 {
+		parent, err := st.Ticket(t.Parent)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		data.Parent = &parent
 	}
 	data.Status = ticketStatus(t)
 	_, data.StatusClass = cardState(t, data.Wait)
@@ -374,6 +385,7 @@ func runRows(runs []store.Run, subNames map[int64]string) RunTable {
 	var t RunTable
 	var ms, in, out int64
 	var usd float64
+	var unknown, minimum int64
 	prev := map[string]string{} // dernier état de chaque agent
 	for _, run := range runs {
 		d := run.DurationMS
@@ -401,8 +413,14 @@ func runRows(runs []store.Run, subNames map[int64]string) RunTable {
 		in += run.InputTokens + run.CacheReadTokens + run.CacheCreationTokens
 		out += run.OutputTokens
 		usd += run.CostUSD
+		switch run.CostKind {
+		case store.CostUnknown:
+			unknown++
+		case store.CostMinimum:
+			minimum++
+		}
 	}
-	t.TotalDuration, t.TotalTokens, t.TotalCost = duration(ms), fmt.Sprintf("%d / %d", in, out), cost(usd)
+	t.TotalDuration, t.TotalTokens, t.TotalCost = duration(ms), fmt.Sprintf("%d / %d", in, out), totalCost(usd, int64(len(runs)), unknown, minimum)
 	return t
 }
 
