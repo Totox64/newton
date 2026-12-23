@@ -66,9 +66,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   cards in their Kanban column; bug or feature makes no difference), but a command that fits in the free points
   overtakes those that do not. After 10 minutes of waiting, a command is protected: no weighted command ranked behind
   it passes before it, so free points build up until it fits. Higher-priority commands may still pass first if they fit
-  in the free points. Par ailleurs,
-  l'attente n'est comptée ni dans la durée de la commande ni dans les 60 minutes d'une exécution, le délai du hook
-  est de 24 heures et une commande qui attendrait jusque-là passe de force. Les points sont rendus à la fin du shell de
+  in the free points. Waiting time does not
+  count in the measured duration of a command, and an agent run has no maximum duration. The hook timeout is 24 hours,
+  and a command that would wait that long is forced through. Les points sont rendus à la fin du shell de
   la commande, même s'il reste des processus d'arrière-plan ; une commande `run_in_background` attend son tour puis ne
   tient plus de points (la mesure, elle, attend le groupe vide, et le plafond dur s'applique à l'arrière-plan). La page Projets montre les points et la file.
   Trois règles évitent qu'elle reste bloquée :
@@ -83,9 +83,7 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 
   Si des commandes attendent et qu'aucune n'est passée depuis 10 minutes, la page Projets affiche un avertissement avec
   les commandes qui tiennent des points. Rien n'est ajouté dans « À traiter ».
-- **Failure**: a failed run is retried once. On the second failure, the ticket stops and waits for you to retry it. When
-  a run was cut for exceeding its maximum duration, the next run of the same agent (automatic or manual retry) starts a
-  fresh session and is told so: how long the previous attempt lasted, and not to do the same thing again.
+- **Failure**: a failed run is retried once. On the second failure, the ticket stops and waits for you to retry it.
 - **Quota atteint** : plus rien ne démarre jusqu'à la réinitialisation, puis tout reprend seul.
 - **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
   Après un arrêt brutal, les agents restés seuls sont arrêtés au démarrage suivant.
@@ -184,9 +182,9 @@ ouverts en PR et fusionnés automatiquement. Le CLI `gh` doit donc être install
   le Testeur la reçoivent ; le Testeur la corrige quand elle ne marche plus. L'Éclaireur compte dans la limite des agents.
 - **Ports** : chaque ticket reçoit 10 ports entre 20000 et 29999, libres sur la machine et propres au ticket,
   donnés aux agents (`NEWTON_PORTS=20000-20009` et dans la consigne). Ils sont gardés jusqu'à la fin du ticket.
-- **Rien ne survit à une exécution** : à la fin de chaque agent, réussite, échec ou délai dépassé, Newton arrête
-  son groupe de processus, puis tout processus qui porte son marqueur (`NEWTON_RUN`), même détaché (`setsid`, `nohup`,
-  un navigateur), puis supprime les conteneurs et réseaux Docker qu'il a créés.
+- **Nothing survives a run**: when an agent ends (success, failure or stop), Newton kills its process group, then
+  every process carrying its marker (`NEWTON_RUN`), even detached (`setsid`, `nohup`, a browser), then removes the
+  Docker containers and networks it created.
 
 ### Part de machine : le plafond des agents
 
@@ -289,6 +287,11 @@ CPU et RAM max).
 Le poids d'une commande est **appris** des mesures de la même commande, sinon **estimé** d'après les commandes proches du
 même projet (même programme et même sous-commande, par exemple `go test`), sinon le poids de **départ** 3.
 
+A measured weight depends only on the RAM peak and on the average number of busy cores (CPU time ÷ duration), whichever
+takes the larger share of the machine share. Duration never adds weight: a short, hungry command weighs heavy, a long,
+light one weighs little. A long command that uses the CPU only in bursts has a low CPU average, so its weight then comes
+mostly from its RAM peak.
+
 `./bin/newton rejeu` compare cette règle à l'ancienne (commande identique ou 3) sur les commandes enregistrées : origines
 des poids, commandes sous-estimées et surestimées, répartition des poids 3 enregistrés. Il lit la base de l'instance
 (`--data dossier` pour une autre) sans la modifier, travaille sur une copie temporaire sans secrets et ne donne aucun
@@ -316,7 +319,7 @@ toujours sur toute la période) et `--json` (une ligne JSON compacte). « Par é
 l'agent (spec, design, architecture, développement, revue, recette) ; l'Éclaireur et l'Auditeur sont comptés « hors étape ». Part de
 cache : cache lu sur (entrée + cache lu + cache créé). Une période sans donnée le dit et rend le code 0.
 
-**Incomplete costs.** A run cut before the CLI returns its result (maximum duration, Newton stopping, ticket canceled,
+**Incomplete costs.** A run cut before the CLI returns its result (Newton stopping, ticket canceled,
 CLI killed or crashed) keeps the tokens of the messages received, for ticket and project runs alike. Its cost in dollars
 is not estimated:
 
