@@ -21,6 +21,7 @@ type Calm interface {
 	Activity() engine.Activity
 	Freeze() (engine.Activity, bool)
 	Thaw()
+	Hold(on bool)
 }
 
 // Phases d'une mise à jour vue de Newton. La sauvegarde et le démarrage se font pendant qu'il est arrêté.
@@ -34,6 +35,9 @@ const (
 // stepEvery est l'écart entre deux passages du pilote : c'est lui qui voit venir le moment calme.
 const stepEvery = 2 * time.Second
 
+// SuspendAfter is how long an update may wait for a calm moment before no new agent is launched.
+const SuspendAfter = 10 * time.Minute
+
 // Status est ce que les réglages montrent de la mise à jour.
 type Status struct {
 	Unavailable string // raison pour laquelle Newton ne fait que signaler, "" si la mise à jour est possible
@@ -44,6 +48,7 @@ type Status struct {
 	Target      string // version visée par la mise à jour en attente ou en cours
 	Waiting     string // ce qui empêche le moment calme
 	Postponed   string // pourquoi la construction n'a pas pu être tentée
+	Suspended   bool   // no new agent is launched: the update has waited too long
 	Last        *store.Update
 }
 
@@ -63,6 +68,7 @@ type Pilot struct {
 	Build       func(ctx context.Context, commit string) error
 	Restart     func() // arrête Newton avec ExitUpdate
 	Log         *slog.Logger
+	Now         func() time.Time // nil: time.Now
 
 	notice   Notice
 	revision atomic.Int64
@@ -77,6 +83,15 @@ type Pilot struct {
 	broken    bool   // un résultat n'a pas pu être enregistré : plus de mise à jour, pour ne pas boucler
 	wake      chan struct{}
 	checkNow  bool
+	since     time.Time // when the update started waiting; zero when nothing waits
+	suspended bool      // launches are held (Engine.Hold)
+}
+
+func (p *Pilot) now() time.Time {
+	if p.Now == nil {
+		return time.Now()
+	}
+	return p.Now()
 }
 
 func (p *Pilot) logger() *slog.Logger {
@@ -158,12 +173,25 @@ func (p *Pilot) change(fn func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	view := func() string {
-		return fmt.Sprint(p.notice.Get(), p.requested, p.phase, p.target, p.waiting, p.postponed, p.broken)
+		return fmt.Sprint(p.notice.Get(), p.requested, p.phase, p.target, p.waiting, p.postponed, p.broken, p.suspended)
 	}
 	before := view()
 	fn()
+	// The only way out of a suspension no update is pending any more.
+	if p.phase == "" {
+		p.release()
+	}
 	if view() != before {
 		p.revision.Add(1)
+	}
+}
+
+// release forgets the wait and lets agents start again. Called under p.mu.
+func (p *Pilot) release() {
+	p.since = time.Time{}
+	if p.suspended {
+		p.suspended = false
+		p.Engine.Hold(false)
 	}
 }
 
@@ -188,7 +216,16 @@ func (p *Pilot) idle() {
 }
 
 func (p *Pilot) wait(target string, a engine.Activity) {
-	p.change(func() { p.phase, p.target, p.waiting = PhaseWaiting, target, waitingText(a) })
+	p.change(func() {
+		p.phase, p.target, p.waiting = PhaseWaiting, target, waitingText(a)
+		if p.since.IsZero() {
+			p.since = p.now()
+		}
+		if !p.suspended && p.now().Sub(p.since) >= SuspendAfter {
+			p.suspended = true
+			p.Engine.Hold(true)
+		}
+	})
 }
 
 // Step fait avancer la mise à jour d'un cran. Appelé par Run seulement (et par les tests) : jamais deux à la fois.
@@ -360,6 +397,7 @@ func (p *Pilot) Status() (Status, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st.Phase, st.Target, st.Waiting, st.Postponed = p.phase, p.target, p.waiting, p.postponed
+	st.Suspended = p.suspended
 	return st, nil
 }
 
