@@ -4,10 +4,12 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"newton/internal/engine"
 	"newton/internal/store"
 	"newton/internal/subpick"
 	"newton/internal/workflow"
@@ -153,6 +155,33 @@ func (s *server) ticketAutonomous(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) moveFirst(w http.ResponseWriter, r *http.Request) {
 	s.act(w, r, "", func(t store.Ticket) error { return s.d.Engine.MoveFirst(t.ID) })
+}
+
+// move handles a card dropped on the Kanban. It is called by newton.js only: no redirection and no page, just a
+// status and a short text on refusal.
+func (s *server) move(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.loadTicket(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	before, err := strconv.ParseInt(r.PostFormValue("avant"), 10, 64)
+	step := r.PostFormValue("etape")
+	if err != nil || before < 0 || step == "" {
+		http.Error(w, "déplacement invalide", http.StatusUnprocessableEntity)
+		return
+	}
+	switch err := s.d.Engine.MoveBefore(t.ID, before, step); {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, store.ErrNotFound):
+		http.NotFound(w, r)
+	case errors.Is(err, engine.ErrMoveRefused):
+		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+	default:
+		s.log.Error("déplacement d'un ticket", "erreur", err)
+		http.Error(w, "déplacement non enregistré", http.StatusInternalServerError)
+	}
 }
 
 func (s *server) cancel(w http.ResponseWriter, r *http.Request) {
