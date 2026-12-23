@@ -416,11 +416,13 @@ commandes qui diffèrent par un argument sont deux actions, mais elles peuvent
 **Close commands [choix de rédaction]**: each weighed command has at most one
 **group**, read from its weighed segments, after the text of its heredocs
 (`<<EOF`, `<<'EOF'`, `<<"EOF"`, `<<-EOF`) is removed: that text is never read as
-commands. A heredoc without its closing line is left as is. If a command has no
-weighed segment as written, but has one once that text is removed (newlines then
-separate commands too), it is weighed: its action and group are read from these
-segments (`cat > f <<EOF … EOF` then `go test ./...` is the action
-`go test ./...`). In order:
+commands. A heredoc without its closing line is left as is. Once that text is
+removed, newlines separate commands too. If this reading reveals a weighed
+segment that the command as written lacks, the action is built from it
+(`cat > f <<EOF … EOF` then `go test ./...` and `make lint` is the action
+`go test ./... && make lint`); else the action keeps its text as written,
+heredoc included (`python3 - <<'EOF'`). The group is always read from the text
+without heredocs. In order:
 
 1. Leading `NAME=value` assignments are ignored if the value holds no `$`, quote,
    backquote or parenthesis.

@@ -4,6 +4,7 @@ package actweight
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -172,23 +173,36 @@ func dropUnweighed(segs []string) []string {
 	return kept
 }
 
-// withoutHeredocs returns the weighed segments of a command read without the text of its here-documents. If none is
-// found, newlines separate commands too: a command placed after a here-document is never hidden by the one carrying it.
+// withoutHeredocs returns the weighed segments of a command read without the text of its here-documents. Newlines then
+// separate commands too: a command placed after a here-document is never hidden by the one carrying it.
 func withoutHeredocs(cmd, workdir string) []string {
 	stripped := stripHeredocs(cmd)
-	kept := weighed(stripped, workdir)
-	if len(kept) == 0 && stripped != cmd {
-		kept = dropUnweighed(segments(replaceDir(stripped, workdir), true))
+	if stripped == cmd {
+		return weighed(cmd, workdir)
 	}
-	return kept
+	return dropUnweighed(segments(replaceDir(stripped, workdir), true))
+}
+
+// containsAll reports whether every revealed command appears in one of the written segments, whose here-documents may
+// still hold their text (quoted "$(cat <<EOF)") or not.
+func containsAll(written, revealed []string) bool {
+	pad := func(s string) string { return " " + strings.Join(strings.Fields(s), " ") + " " }
+	var texts []string
+	for _, w := range written {
+		texts = append(texts, pad(w), pad(stripHeredocs(w)))
+	}
+	return !slices.ContainsFunc(revealed, func(r string) bool {
+		return !slices.ContainsFunc(texts, func(t string) bool { return strings.Contains(t, pad(r)) })
+	})
 }
 
 // Normalize rend la forme normalisée d'une commande lancée dans workdir. ok est faux si la commande
 // n'est composée que de commandes non pesées : elle ne crée alors aucune action.
+// A command keeps its text as written, unless reading it without here-documents reveals a weighed command it lacks.
 func Normalize(cmd, workdir string) (string, bool) {
 	kept := weighed(cmd, workdir)
-	if len(kept) == 0 {
-		kept = withoutHeredocs(cmd, workdir)
+	if revealed := withoutHeredocs(cmd, workdir); !containsAll(kept, revealed) {
+		kept = revealed
 	}
 	return joined(kept)
 }

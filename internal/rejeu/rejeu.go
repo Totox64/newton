@@ -61,15 +61,16 @@ type Result struct {
 // replayed est une mesure préparée pour le rejeu.
 type replayed struct {
 	store.CommandMeasure
-	workdir, norm string
-	weighs        bool      // weighed by the current rule
-	compared      bool      // weighed by the previous rule too
-	hook, end     time.Time // passage au hook, fin de la commande
-	old, cur      reading   // previous and current rule
+	workdir   string
+	weighs    bool      // weighed by the current rule
+	compared  bool      // weighed by the previous rule too
+	hook, end time.Time // passage au hook, fin de la commande
+	old, cur  reading   // previous and current rule
 }
 
 // reading is how a rule sees a measure.
 type reading struct {
+	norm  string // action
 	group string // set of close commands, empty if none
 	load  float64
 	known bool // known load
@@ -103,8 +104,8 @@ func Run(st *store.Store, dataDir string, nCPU int, memTotal uint64) (Result, er
 			if m.WaitMS != nil {
 				x.hook = m.StartedAt.Add(-time.Duration(*m.WaitMS) * time.Millisecond)
 			}
-			x.norm, x.weighs = actweight.Normalize(m.Command, x.workdir)
-			_, x.compared = actweight.OldNormalize(m.Command, x.workdir)
+			x.cur.norm, x.weighs = actweight.Normalize(m.Command, x.workdir)
+			x.old.norm, x.compared = actweight.OldNormalize(m.Command, x.workdir)
 			x.old.group, _ = actweight.Family(m.Command, x.workdir)
 			x.old.load, x.old.known = actweight.OldLoad(m, sh)
 			x.cur.group, _ = actweight.Group(m.Command, x.workdir)
@@ -131,10 +132,10 @@ func (r *Result) replay(all []replayed, i int) {
 		if j == i || !m.weighs || m.end.After(x.hook) {
 			continue
 		}
-		if m.norm == x.norm || (x.old.group != "" && m.old.group == x.old.group) {
+		if m.old.norm == x.old.norm || (x.old.group != "" && m.old.group == x.old.group) {
 			oldBook.Add(m.Command, m.workdir, m.old.load, m.old.known)
 		}
-		if m.norm == x.norm || (x.cur.group != "" && m.cur.group == x.cur.group) {
+		if m.cur.norm == x.cur.norm || (x.cur.group != "" && m.cur.group == x.cur.group) {
 			book.Add(m.Command, m.workdir, m.cur.load, m.cur.known)
 		}
 	}

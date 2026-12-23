@@ -68,3 +68,34 @@ func TestWeighCommandAfterHeredoc(t *testing.T) {
 	old.Add("go test ./...", "/w/9", 0.9, true)
 	check(t, old, cmd, 0, actweight.OriginNone)
 }
+
+// A command placed after a heredoc is weighed even when another weighed command follows it.
+func TestWeighCommandAfterHeredocBeforeAnother(t *testing.T) {
+	const head = "cat > f <<EOF\nbonjour\nEOF\ngo test ./..."
+	b := actweight.NewBook()
+	b.Add("go test ./...", "/w/9", 0.9, true)
+	b.Add("make lint", "/w/9", 0.05, true)
+	for _, cmd := range []string{head + " && make lint", head + "; make lint", head + "\nmake lint"} {
+		check(t, b, cmd, 5, actweight.OriginEstimated)
+		if got, _ := actweight.Normalize(cmd, "/w/9"); got != "go test ./... && make lint" {
+			t.Errorf("%q: %q", cmd, got)
+		}
+	}
+}
+
+// The action of a command keeps its text when the reading without heredocs reveals no other command.
+func TestNormalizeKeepsHeredocText(t *testing.T) {
+	for _, cmd := range []string{
+		"python3 - <<'EOF'\nimport x\nEOF",
+		"python3 - <<'EOF'\nimport x; y\nEOF\necho ok",
+		"python3 - <<'EOF' && make lint\nimport x\nEOF",
+		"set -e\npython3 - <<'EOF'\nimport x\nEOF",
+		"git commit -m \"$(cat <<'EOF'\nun message\nEOF\n)\" && git push",
+	} {
+		got, _ := actweight.Normalize(cmd, "/w/9")
+		old, _ := actweight.OldNormalize(cmd, "/w/9")
+		if got != old {
+			t.Errorf("%q: %q, want %q", cmd, got, old)
+		}
+	}
+}

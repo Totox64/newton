@@ -291,12 +291,14 @@ The weight is **appris** (learned) from the measures of the same command, else *
 of the same project, else the **départ** (start) weight 3. Close commands share the same program and subcommand
 (`make lint`). `go` commands are further split by scope: named test (`-run`, even with `./...`), whole project (`./...`),
 and others (a named package, for instance). The text of a heredoc (`<<EOF`, `<<'EOF'`…) is never read to find close
-commands, and a command placed after it is weighed even when the line carrying the heredoc is not (`cat > f <<EOF`).
+commands, and a command placed after it is always weighed, whether or not other weighed commands surround it: the
+command then takes the name read without the heredoc text (`cat > f <<EOF … EOF`, `go test ./...` and `make lint` on the
+following lines is `go test ./... && make lint`).
 
 `./bin/newton rejeu` compares two rules on the recorded commands. The « ancienne » (previous) column estimates by program
 and subcommand only, reads heredoc text and counts CPU whatever the duration; the « nouvelle » (current) column is the rule
-above. Both columns are judged against the same real load (RAM only under 1 s), over the commands both rules weigh: one placed
-after a heredoc that only the current rule weighs is not compared. It gives weight origins, underestimated
+above. Both columns are judged against the same real load (RAM only under 1 s), over the commands both rules weigh: one that
+only the current rule weighs, thanks to its place after a heredoc, is not compared. It gives weight origins, underestimated
 and overestimated commands, commands under 1 s (duration and CPU time) weighing 3 or more, and the split of the recorded
 weights of 3. It reads the database of the instance (`--data dossier` for another one) without changing it, works on a
 temporary copy without secrets and gives no command text. It can run while Newton is serving.
