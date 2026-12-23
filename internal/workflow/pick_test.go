@@ -180,3 +180,16 @@ func TestPendingBacklogWhateverInProgress(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPickSkipsTicketWaitingForItsParent(t *testing.T) {
+	tickets := []store.Ticket{
+		{ID: 1, ProjectID: 1, Kind: "bug", Step: "backlog", State: "idle", Position: -1, Parent: 9, WaitsParent: true},
+		{ID: 2, ProjectID: 1, Kind: "feature", Step: "backlog", State: "idle", Position: 2},
+	}
+	if got := workflow.Pending(tickets); len(got) != 1 || got[0].ID != 2 {
+		t.Fatal(got)
+	}
+	if got := workflow.PickWhere(tickets, nil, 1, nil); len(got) != 1 || got[0].ID != 2 {
+		t.Fatal(got)
+	}
+}
