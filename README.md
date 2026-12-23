@@ -60,7 +60,7 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 - **Mode autonome** : réglable par projet et par ticket, à tout moment. Il saute les deux validations, jamais les questions.
 - **Limites** : un nombre d'agents en même temps réglable dans les Réglages (5 par défaut, de 1 à 20 ; tickets,
   Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (de 1 à 5
-  points par commande, aucun pour un agent) ; 3 tickets en cours par projet au plus, 3 retours au plus du Relecteur ou du Testeur vers le
+  points par commande, aucun pour un agent) ; 3 retours au plus du Relecteur ou du Testeur vers le
   Développeur. Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
   voie : l'ordre est strict (ticket le plus proche de la fin d'abord, bugs avant features, projets à tour de rôle),
   l'attente n'est comptée ni dans la durée de la commande ni dans les 60 minutes d'une exécution, le délai du hook

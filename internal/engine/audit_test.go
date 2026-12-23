@@ -358,7 +358,7 @@ func TestAuditCountsAsAnAgent(t *testing.T) {
 	b := auditBench(t)
 	b.happy()
 	b.f.set("auditeur", audited())
-	// Deux projets : un seul n'a que 3 tickets en cours.
+	// Deux projets de quatre tickets : plus de candidats que de places.
 	if _, err := gitops.Clone(context.Background(), remote(t), filepath.Join(b.data, "repos", "second")); err != nil {
 		t.Fatal(err)
 	}

@@ -121,8 +121,8 @@ Propositions → Backlog → Spécification → ⏸ → Développement → Revue
 
 1. **Backlog.** L'utilisateur crée un ticket : type (feature ou bug), titre,
    description libre. Les tickets du Backlog démarrent tout seuls, dans l'ordre
-   de priorité, tant que le nombre de tickets en cours du projet est sous une
-   limite (3 par défaut). Un ticket peut être mis en pause.
+   de priorité, tant que le nombre d'agents en cours est sous la limite réglée.
+   Un ticket peut être mis en pause.
    **[choix de rédaction]**
 2. **Spécification.** Le worktree est créé. Trois agents se suivent : Analyste,
    puis Designer si la spec déclare que le ticket touche l'interface, puis
@@ -488,8 +488,8 @@ l'Auditeur, pas l'intégration. Le moteur la relit à chaque tour : une hausse
 s'applique sans redémarrage ; une baisse n'arrête aucun agent, et aucun ne
 démarre tant que le nombre en cours n'est pas repassé sous la limite. Les agents
 ne tenant aucun point, une commande de poids 5 au plus passe toujours dès que les
-autres commandes sont finies. La limite de tickets en cours par projet (3) ne
-change pas.
+autres commandes sont finies. Il n'y a pas de limite de tickets en cours par
+projet.
 
 Règles de la file (décidées avec l'utilisateur, ticket #10) :
 

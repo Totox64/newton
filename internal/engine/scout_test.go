@@ -95,7 +95,7 @@ func TestScoutCountsInAgentLimit(t *testing.T) {
 	// Enregistré après les nettoyages de newBench, donc exécuté avant eux : le moteur a fini d'écrire dans le
 	// dossier de données quand celui-ci est supprimé.
 	t.Cleanup(func() { release(); b.e.Wait() })
-	// 3 tickets au plus par projet entrent en cours : 5 candidats pour 4 places derrière l'Éclaireur.
+	// 5 candidats pour 4 places derrière l'Éclaireur.
 	for _, title := range []string{"a", "b", "c"} {
 		b.ticket(t, "feature", title)
 	}
