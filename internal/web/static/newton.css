@@ -236,6 +236,7 @@ tr.gone td:first-child { box-shadow: inset 3px 0 0 var(--error); }
 .badge.pause { color: var(--warn); background: var(--warn-bg); }
 .sub.quota { color: var(--warn); font-weight: 600; }
 .s.blocked { color: var(--error); }
+.s.parent { color: var(--warn); }
 
 /* Rareté : un abonnement près de sa limite (80 %) */
 .badge.scarce { color: var(--warn); background: var(--warn-bg); }

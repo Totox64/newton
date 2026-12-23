@@ -67,7 +67,7 @@ var boardSteps = []string{"backlog", "specification", "developpement", "revue", 
 
 // needsAgent dit si un ticket attend qu'un agent le prenne.
 func needsAgent(t store.Ticket) bool {
-	return t.State == "idle" && !t.Paused && t.Step != store.StepPropositions && stepRank[t.Step] < stepRank["integration"]
+	return t.State == "idle" && !t.Paused && !t.WaitsParent && t.Step != store.StepPropositions && stepRank[t.Step] < stepRank["integration"]
 }
 
 // cardState donne l'état court d'un ticket sur sa carte, et la classe qui le colore.
@@ -89,6 +89,8 @@ func cardState(t store.Ticket, wait waitView) (label, class string) {
 		return "⏸ recette à valider", "wait"
 	case kind == "arrete" || kind == "nocommit":
 		return "✕ arrêté", "stop"
+	case t.WaitsParent:
+		return wait.Label, wait.Class // says « en pause » too
 	case t.Paused:
 		return "en pause", "muted"
 	case wait.blocked() && wait.Label != "":

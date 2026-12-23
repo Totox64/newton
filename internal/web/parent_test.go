@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"newton/internal/store"
 )
@@ -137,4 +138,76 @@ func TestRefusedTicketKeepsChosenParent(t *testing.T) {
 		t.Fatal(rec.Code)
 	}
 	wantOptions(t, rec.Body.String(), "Aucun", "#2 · Deux (Backlog)", "#1 · Un (Backlog)*")
+}
+
+// childTicket creates a child in the Backlog of project 1.
+func childTicket(t *testing.T, s *store.Store, parent int64, title string) store.Ticket {
+	t.Helper()
+	tk, err := s.CreateChildTicket(1, parent, "feature", title, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tk
+}
+
+var card = regexp.MustCompile(`(?s)<a class="card" href="/tickets/2">.*?</a>`)
+
+func childCard(t *testing.T, body string) string {
+	t.Helper()
+	c := card.FindString(body)
+	if c == "" {
+		t.Fatal("card of #2 missing")
+	}
+	return c
+}
+
+func TestKanbanSaysChildWaitsForParent(t *testing.T) {
+	h, s, _, _ := app(t)
+	s.CreateSubscription("a", "tok")
+	p, _ := s.CreateProject("boutique", "u", "main")
+	parent := waiting(t, s, p.ID, "Un", "developpement", "question", "developpeur")
+	child := childTicket(t, s, parent.ID, "Deux")
+
+	check := func(label string) {
+		t.Helper()
+		c := childCard(t, do(h, "GET", "/projets/1", nil).Body.String())
+		if !strings.Contains(c, `<span class="s parent">`+label+`</span>`) || strings.Contains(c, "⏳") {
+			t.Fatal(c)
+		}
+	}
+	check("attend le parent #1")
+	// Neither the agent limit nor an exhausted quota is the reason.
+	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
+	check("attend le parent #1")
+	s.SetExhaustedUntil(1, 0)
+	s.SetMaxAgents(1)
+	waiting(t, s, p.ID, "Occupe", "revue", "running", "relecteur")
+	check("attend le parent #1")
+	s.UpdateTicket(child.ID, func(x *store.Ticket) { x.Paused = true })
+	check("en pause · attend le parent #1")
+
+	s.UpdateTicket(child.ID, func(x *store.Ticket) { x.Paused = false })
+	for _, fn := range []func(*store.Ticket){
+		func(x *store.Ticket) { x.Step, x.State = "termine", "idle" },
+		func(x *store.Ticket) { x.Step, x.Archived = "developpement", true },
+	} {
+		s.UpdateTicket(parent.ID, fn)
+		if c := childCard(t, do(h, "GET", "/projets/1", nil).Body.String()); strings.Contains(c, "parent") {
+			t.Fatal(c)
+		}
+	}
+}
+
+func TestOverviewDoesNotCountBlockedTicketAsWaitingForAgent(t *testing.T) {
+	h, s, _, _ := app(t)
+	s.CreateSubscription("a", "tok")
+	p, _ := s.CreateProject("boutique", "u", "main")
+	parent := waiting(t, s, p.ID, "Un", "developpement", "question", "developpeur")
+	childTicket(t, s, parent.ID, "Deux")
+	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
+	got := row(t, main(t, do(h, "GET", "/projets", nil).Body.String()), "boutique")
+	// Still counted in the Backlog column, but nothing waits for an agent: only the parent's question shows.
+	if !strings.Contains(got, "boutique 1 0 1 0 0 0 1 à traiter") {
+		t.Fatal(got)
+	}
 }
