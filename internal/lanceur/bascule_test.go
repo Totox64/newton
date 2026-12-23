@@ -452,7 +452,7 @@ func TestStopDuringControl(t *testing.T) {
 	r.version("neuf", "hang")
 	r.start(time.Minute)
 	r.wait("prête", func() bool { return responds(r.addr) })
-	os.WriteFile(filepath.Join(r.data, "demande"), []byte("neuf"), 0o600)
+	r.request("neuf")
 	r.wait("contrôle", func() bool { return strings.Contains(r.log(), "neuf start control=true") })
 	r.stop()
 	if s := r.state(); s.Pending == nil || s.Pending.Backup == "" || s.Result != nil {
