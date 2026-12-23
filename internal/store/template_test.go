@@ -30,6 +30,11 @@ var testTemplate = sync.OnceValues(func() ([]byte, error) {
 // OpenSeededForTest is Open with a missing database copied from the template. It is exported for the
 // store_test tests, so that there is one template per test binary.
 func OpenSeededForTest(path string) (*Store, error) {
+	if _, err := os.Stat(path); err == nil {
+		return Open(path)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
 	data, err := testTemplate()
 	if err != nil {
 		return nil, err

@@ -35,6 +35,10 @@ var template = sync.OnceValues(func() ([]byte, error) {
 
 // Seed writes a migrated database at path. An existing file is left untouched.
 func Seed(path string) error {
+	// Checked before building the template: reopening a database must not run the migrations.
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	data, err := template()
 	if err != nil {
 		return fmt.Errorf("base modèle : %w", err)
