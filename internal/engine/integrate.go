@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"newton/internal/forge"
@@ -276,12 +277,12 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 		fail(err.Error())
 		return
 	}
-	sections, err := e.d.Store.Sections(t.ID)
+	passes, err := e.d.Store.Passes(t.ID)
 	if err != nil {
 		fail(err.Error())
 		return
 	}
-	body := sections["spec"]
+	body := prBody(passes["spec"])
 	pr, err := e.forgeOf(p).OpenPR(ctx, repo, t.Branch, p.DefaultBranch, prTitle(t), body)
 	if err != nil {
 		fail(err.Error())
@@ -532,4 +533,16 @@ func (e *Engine) cleanRemote(ctx context.Context, p store.Project, t store.Ticke
 		return fmt.Errorf("suppression de la branche distante : %w", err)
 	}
 	return nil
+}
+
+// prBody is the description of the pull request: every pass of the spec, since a later one only holds what changed.
+func prBody(spec []store.Pass) string {
+	if len(spec) == 1 {
+		return spec[0].Content
+	}
+	blocks := make([]string, len(spec))
+	for i, p := range spec {
+		blocks[i] = "# " + passTitle(p.Number) + "\n\n" + p.Content
+	}
+	return strings.Join(blocks, "\n\n")
 }

@@ -64,8 +64,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   Développeur. Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
   voie. The queue follows a priority order (Scouts, ticket closest to the end, projects in turn, then the order of the
   cards in their Kanban column; bug or feature makes no difference), but a command that fits in the free points
-  overtakes those that do not. Après 5 minutes
-  d'attente, une commande ne peut plus être doublée : les points se vident jusqu'à ce qu'elle passe,
+  overtakes those that do not. After 10 minutes of waiting, a command is protected: no weighted command ranked behind
+  it passes before it, so free points build up until it fits. Higher-priority commands may still pass first if they fit
+  in the free points. Par ailleurs,
   l'attente n'est comptée ni dans la durée de la commande ni dans les 60 minutes d'une exécution, le délai du hook
   est de 24 heures et une commande qui attendrait jusque-là passe de force. Les points sont rendus à la fin du shell de
   la commande, même s'il reste des processus d'arrière-plan ; une commande `run_in_background` attend son tour puis ne
@@ -302,10 +303,10 @@ connaître le chemin d'installation. `newton mesures --aide` donne le mode d'emp
 | Vue | Ce qu'elle rend |
 |---|---|
 | `journal` | nombre d'événements techniques par type, puis les événements (date, type, identifiants du projet, du ticket, de l'exécution et de l'abonnement) |
-| `executions` | nombre d'exécutions par état, puis les exécutions : agent, modèle, état, verdict, durée, tokens (entrée, sortie, cache lu, cache créé), coût, arrêts par le plafond, questions |
+| `executions` | number of runs by state, then the runs: agent, model, state, verdict, duration, tokens (input, output, cache read, cache created), cost (possibly unknown or a minimum, see « Incomplete costs »), stops by the cap, questions |
 | `commandes` | durée, pic de RAM, temps CPU, arrêts par le plafond, attente, poids des commandes et origine de ce poids (`appris`, `estimé`, `départ` ; `aucune` pour une commande non pesée) ; « inconnu » (`null` en JSON) reste distinct de zéro |
 | `usage` | interface actions by screen, then by action, share of refused ones, and two average click counts: journey clicks (everything since the previous action) and screen clicks (since the last screen opening); rows with an unknown value are left out of each average and counted separately |
-| `tokens` | totaux par `--par agent` (défaut), `etape`, `modele` ou `projet` : exécutions, tokens, part de cache, coût, retours vers le Développeur par origine, relances |
+| `tokens` | totals by `--par agent` (default), `etape`, `modele` or `projet`: runs, tokens, cache share, cost (with the number of incomplete costs), returns to the Développeur by origin, restarts |
 
 Options : `--depuis` et `--jusqu-a` (date `AAAA-MM-JJ` ou RFC 3339 en UTC, ou durée en arrière comme `24h` ou `7j` ; début
 compris, fin exclue ; **par défaut les 7 derniers jours**, rappelés dans la sortie), `--projet <id|courant>` (`courant` :
@@ -314,6 +315,20 @@ le projet de l'exécution qui appelle), `--agent <nom>` (pas pour `usage`), `--p
 toujours sur toute la période) et `--json` (une ligne JSON compacte). « Par étape » désigne la partie de fiche de
 l'agent (spec, design, architecture, développement, revue, recette) ; l'Éclaireur et l'Auditeur sont comptés « hors étape ». Part de
 cache : cache lu sur (entrée + cache lu + cache créé). Une période sans donnée le dit et rend le code 0.
+
+**Incomplete costs.** A run cut before the CLI returns its result (maximum duration, Newton stopping, ticket canceled,
+CLI killed or crashed) keeps the tokens of the messages received, for ticket and project runs alike. Its cost in dollars
+is not estimated:
+
+| Run | Journal and « Mesures » tab | `executions` |
+|---|---|---|
+| cut before any result: cost unknown | « inconnu » | `cout_usd=inconnu`, `"cout_usd": null` in JSON |
+| cut after a result, during a later turn: cost is a minimum | « au moins 0,35 $ » | the amount in `cout_usd`, then `cout_minimum=oui`, `"cout_minimum": true` in JSON |
+
+A total that includes such runs reads « au moins 3,42 $ (1 coût inconnu) », the number counting both kinds, or
+« inconnu » when none of its runs has a known cost. In the `tokens` view, `couts_incomplets=N` (`"couts_incomplets": N`)
+follows the cost of each group and of the total; `cout_usd` is `inconnu` (`null`) when every cost is unknown. A cost that
+really is zero stays 0. Runs recorded before this distinction keep their values.
 
 **Ce qu'elle ne donne jamais** : un token d'abonnement, un secret de fiche de lancement, un texte saisi (noms et titres :
 projets, tickets et abonnements ne sont désignés que par leur identifiant), la cause d'un échec (`runs.error`), le message
@@ -381,8 +396,8 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés, audit arrêté. La liste à gauche, le détail et la réponse à droite. Pour une spec, le détail donne la spec, le design (s'il existe) avec ses maquettes et fichiers, et l'architecture, en parties repliables ; pour une recette, le verdict du Testeur, le texte et les captures. C'est l'accueil dès qu'il y a quelque chose à traiter. |
 | Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. Dans le bloc « Machine », chaque commande tient sur une ligne coupée par « … » : un clic la déplie. C'est l'accueil quand rien ne t'attend. |
 | Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state. Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total. Tickets are created there, the launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. |
-| Fiche d'un ticket | The six parts as tabs, opened on the current step. The « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). |
-| Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
+| Fiche d'un ticket | The six parts as tabs, opened on the current step. The « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. |
+| Journal d'un ticket | Each run with its duration, tokens and cost, the totals, and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 
 **Images of a ticket.** The images the user attached to a ticket are shown as thumbnails on its page, like the

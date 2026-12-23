@@ -38,6 +38,8 @@ type AxisRow struct {
 	Runs, DurationMS          int64
 	InputTokens, OutputTokens int64 // l'entrée compte le cache
 	CostUSD                   float64
+	CostsUnknown              int64 // runs whose cost is unknown
+	CostsMinimum              int64 // runs whose cost is only a minimum
 	Status                    map[string]int64
 	Questions, Returns        int64
 	CPU, Peak, Weight, Wait   Agg // CPU et attente : sommes (ms) ; pic : maximum (octets) ; poids : somme (diviser par Known)
@@ -58,9 +60,10 @@ func (s *Store) RunSummary(axis string, from, to time.Time) ([]AxisRow, error) {
 		SUM(weight) w, COUNT(weight) w_k, SUM(wait_ms) wait, COUNT(wait_ms) wait_k, COUNT(*) n
 		FROM command_measures WHERE run_id IN (SELECT id FROM rr) GROUP BY run_id)`
 	with := `WITH rr AS (SELECT id, ` + col + ` AS k, status, duration_ms, input_tokens + cache_read_tokens + cache_creation_tokens AS tin,
-		output_tokens, cost_usd FROM runs WHERE started_at >= ? AND started_at < ?)` + per
+		output_tokens, cost_usd, COALESCE((SELECT kind FROM partial_costs WHERE run_id = runs.id), '') AS cost_kind FROM runs WHERE started_at >= ? AND started_at < ?)` + per
 	rows, err := s.db.Query(with+`
 		SELECT CAST(rr.k AS TEXT), `+axisLabels[axis]+`, COUNT(*), SUM(rr.duration_ms), SUM(rr.tin), SUM(rr.output_tokens), SUM(rr.cost_usd),
+			SUM(rr.cost_kind = 'inconnu'), SUM(rr.cost_kind = 'minimum'),
 			COALESCE(SUM(cm.cpu), 0), COALESCE(SUM(cm.cpu_k), 0), COALESCE(MAX(cm.peak), 0), COALESCE(SUM(cm.peak_k), 0),
 			COALESCE(SUM(cm.w), 0), COALESCE(SUM(cm.w_k), 0), COALESCE(SUM(cm.wait), 0), COALESCE(SUM(cm.wait_k), 0), COALESCE(SUM(cm.n), 0)
 		FROM rr LEFT JOIN cm ON cm.run_id = rr.id GROUP BY rr.k ORDER BY COUNT(*) DESC, 2, 1`, f, t)
@@ -73,6 +76,7 @@ func (s *Store) RunSummary(axis string, from, to time.Time) ([]AxisRow, error) {
 		var r AxisRow
 		var n int64
 		if err := rows.Scan(&r.Key, &r.Label, &r.Runs, &r.DurationMS, &r.InputTokens, &r.OutputTokens, &r.CostUSD,
+			&r.CostsUnknown, &r.CostsMinimum,
 			&r.CPU.Value, &r.CPU.Known, &r.Peak.Value, &r.Peak.Known, &r.Weight.Value, &r.Weight.Known, &r.Wait.Value, &r.Wait.Known, &n); err != nil {
 			rows.Close()
 			return nil, err
@@ -135,6 +139,8 @@ func SumRows(rows []AxisRow) AxisRow {
 		t.InputTokens += r.InputTokens
 		t.OutputTokens += r.OutputTokens
 		t.CostUSD += r.CostUSD
+		t.CostsUnknown += r.CostsUnknown
+		t.CostsMinimum += r.CostsMinimum
 		t.Questions += r.Questions
 		t.Returns += r.Returns
 		for k, v := range r.Status {
@@ -167,6 +173,7 @@ type RunLine struct {
 	DurationMS                int64
 	InputTokens, OutputTokens int64 // l'entrée compte le cache
 	CostUSD                   float64
+	CostKind                  string // "", CostUnknown or CostMinimum
 }
 
 // AxisRuns rend une page des exécutions d'une valeur d'axe commencées entre from (compris) et to (exclu), de la plus
@@ -184,7 +191,8 @@ func (s *Store) AxisRuns(axis, key string, from, to time.Time, limit, offset int
 	}
 	rows, err := s.db.Query(`SELECT r.id, r.started_at, r.project_id, p.name, COALESCE(r.ticket_id, 0), COALESCE(t.title, ''), COALESCE(t.archived, 0),
 		r.agent, COALESCE(sb.name, ''), r.model, r.status, r.duration_ms, r.input_tokens + r.cache_read_tokens + r.cache_creation_tokens,
-		r.output_tokens, r.cost_usd
+		r.output_tokens, r.cost_usd,
+		COALESCE((SELECT kind FROM partial_costs WHERE run_id = r.id), '')
 		FROM runs r JOIN projects p ON p.id = r.project_id LEFT JOIN tickets t ON t.id = r.ticket_id
 		LEFT JOIN subscriptions sb ON sb.id = r.subscription_id
 		WHERE `+where+` ORDER BY r.started_at DESC, r.id DESC LIMIT ? OFFSET ?`, append(args, limit, offset)...)
@@ -197,7 +205,7 @@ func (s *Store) AxisRuns(axis, key string, from, to time.Time, limit, offset int
 		var l RunLine
 		var at string
 		if err := rows.Scan(&l.ID, &at, &l.ProjectID, &l.ProjectName, &l.TicketID, &l.TicketTitle, &l.TicketCanceled,
-			&l.Agent, &l.Subscription, &l.Model, &l.Status, &l.DurationMS, &l.InputTokens, &l.OutputTokens, &l.CostUSD); err != nil {
+			&l.Agent, &l.Subscription, &l.Model, &l.Status, &l.DurationMS, &l.InputTokens, &l.OutputTokens, &l.CostUSD, &l.CostKind); err != nil {
 			return nil, 0, err
 		}
 		l.StartedAt, _ = time.Parse(time.RFC3339, at)

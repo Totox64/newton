@@ -101,6 +101,10 @@ func seedNarrow(t *testing.T, st *store.Store, base, label, name string) []narro
 			Journey: "etroit", Rank: i + 1, Clicks: 45 + 45*i}))
 	}
 
+	// A sheet with several passes: a line for the current one and folded blocks for the others.
+	passes := ticket("Passes", "developpement", "idle", "spec", "spec", "spec")
+	must(st.PutSection(passes.ID, "spec", "Un texte à lire."))
+
 	// A paused ticket with a run still going: the longest text of the pause box.
 	paused := ticket("En pause", "developpement", "running")
 	_, err = st.UpdateTicket(paused.ID, func(x *store.Ticket) { x.Paused = true })
@@ -118,6 +122,7 @@ func seedNarrow(t *testing.T, st *store.Store, base, label, name string) []narro
 	add("fiche sans partie", "/tickets/"+id(plain.ID), "#ticket details.menu", 0)
 	add("fiche en pause", "/tickets/"+id(paused.ID), "#pause button", 0)
 	add("fiche avec partie", "/tickets/"+id(waiting[0].tk.ID)+"?partie=spec", "#ticket .part", 0)
+	add("fiche à plusieurs passes", "/tickets/"+id(passes.ID)+"?partie=spec", "#ticket .passes-old", 0)
 	add("journal", "/tickets/"+id(plain.ID)+"/journal", "main .journal", 8)
 	add("journal, titre long", "/tickets/"+id(long.ID)+"/journal", "main .journal", 8)
 	for _, axis := range []string{store.AxisProject, store.AxisAgent, store.AxisModel, store.AxisSubscription} {
