@@ -29,7 +29,8 @@ func parseLines(lines ...string) (runner.Result, error) {
 	return runner.ParseStream(strings.NewReader(strings.Join(lines, "\n") + "\n"))
 }
 
-// partialStream returns the lines of the recorded CLI output (partial messages included).
+// partialStream returns the lines of a sample stream with partial messages, trimmed by hand from the output of
+// the CLI run against a fake API: it is not a recording of the real API.
 func partialStream(t *testing.T) []string {
 	t.Helper()
 	b, err := os.ReadFile("testdata/partial-messages.jsonl")
@@ -56,9 +57,9 @@ func TestParseCutStreamKeepsTokens(t *testing.T) {
 		"covered message again": {[]string{assistant("a", 10, 20, 0, 0), resultLine(0.35, 10, 20, 0, 0), assistant("a", 10, 20, 0, 0)},
 			runner.Usage{Input: 10, Output: 20}},
 		// The final output count only comes with message_delta.
-		"partial messages, cut in the second turn": {all[:8], runner.Usage{Input: 17, Output: 201, CacheRead: 800, CacheCreation: 100}},
-		"partial messages, all deltas":             {all[:9], runner.Usage{Input: 17, Output: 280, CacheRead: 800, CacheCreation: 100}},
-		"only a message_start":                     {all[:2], runner.Usage{Input: 10, Output: 1, CacheRead: 300, CacheCreation: 40}},
+		"partial messages, cut in the second message": {all[:8], runner.Usage{Input: 17, Output: 201, CacheRead: 800, CacheCreation: 100}},
+		"partial messages, all deltas":                {all[:9], runner.Usage{Input: 17, Output: 280, CacheRead: 800, CacheCreation: 100}},
+		"only a message_start":                        {all[:2], runner.Usage{Input: 10, Output: 1, CacheRead: 300, CacheCreation: 40}},
 		// A sub-agent's messages are interleaved with the main one.
 		"delta of a sub-agent": {[]string{
 			`{"type":"stream_event","event":{"type":"message_start","message":{"id":"a","usage":` + usageJSON(1, 1, 0, 0) + `}}}`,

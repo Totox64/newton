@@ -86,3 +86,46 @@ func TestRunNotStartedCostsNothing(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+// Behind a wrapper (systemd-run, then sh), the start succeeds even when the CLI cannot be executed:
+// the shell then exits with 126 or 127 without writing anything.
+func TestRunNotExecutedBehindWrapperCostsNothing(t *testing.T) {
+	dir := t.TempDir()
+	notExecutable := filepath.Join(dir, "claude")
+	if err := os.WriteFile(notExecutable, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, bin := range map[string]string{"absent": filepath.Join(dir, "absent"), "not executable": notExecutable} {
+		s := spec
+		s.Binary, s.WorkDir, s.Wrap = bin, t.TempDir(), []string{"sh", "-c", `exec "$@"`, "newton-agent"}
+		r, err := runner.Run(t.Context(), s)
+		if !errors.Is(err, runner.ErrNoResult) || r.CostKind != "" || r.CostUSD != 0 {
+			t.Errorf("%s: %q %v", name, r.CostKind, err)
+		}
+	}
+}
+
+// A CLI that ran stays of unknown cost, whatever its exit code.
+func TestRunExecutedWithoutResultStaysUnknown(t *testing.T) {
+	for name, c := range map[string]struct {
+		then  string
+		lines []string
+	}{
+		"exit 127 after output": {"exit 127", []string{initLine}},
+		"exit 126 after output": {"exit 126", []string{initLine}},
+		"exit 1, no output":     {"exit 1", nil},
+	} {
+		s := spec
+		s.Binary, s.WorkDir = writingCLI(t, c.then, c.lines...), t.TempDir()
+		if len(c.lines) == 0 {
+			// writingCLI would still write an empty line.
+			if err := os.WriteFile(s.Binary, []byte("#!/bin/sh\n"+c.then+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r, err := runner.Run(t.Context(), s)
+		if !errors.Is(err, runner.ErrNoResult) || r.CostKind != runner.CostUnknown {
+			t.Errorf("%s: %q %v", name, r.CostKind, err)
+		}
+	}
+}
