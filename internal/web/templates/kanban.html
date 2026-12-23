@@ -97,6 +97,7 @@
 </section>
 {{end}}
 {{if not .Total}}<p class="muted">Aucun ticket. Crée le premier : il partira tout seul.</p>{{end}}
+<div id="ordre-erreur"></div>
 <div class="board">
   {{range .Columns}}
   <section class="col" data-step="{{.Step}}">
@@ -104,8 +105,8 @@
     {{range .Cards}}
     {{if eq .Ticket.Step "propositions"}}
     {{/* Un lien ne peut pas contenir de formulaire : la carte d'une proposition est un bloc, son titre un lien. */}}
-    <div class="card proposition">
-      <a class="t" href="/tickets/{{.Ticket.ID}}"><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</a>
+    <div class="card proposition" draggable="true" data-carte="{{.Ticket.ID}}">
+      <a class="t" href="/tickets/{{.Ticket.ID}}" draggable="false"><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</a>
       <span class="s {{.Class}}">{{.State}}</span>
       <div class="card-actions">
         <form method="post" action="/tickets/{{.Ticket.ID}}/valider-proposition">
@@ -123,7 +124,7 @@
       </div>
     </div>
     {{else}}
-    <a class="card" href="/tickets/{{.Ticket.ID}}">
+    <a class="card" href="/tickets/{{.Ticket.ID}}"{{if eq .Ticket.Step "termine"}} draggable="false"{{else}} draggable="true" data-carte="{{.Ticket.ID}}"{{end}}>
       <span class="t"><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</span>
       {{if .Icon}}<span class="ic {{.Icon}}" title="{{.Hint}}" aria-label="{{.Hint}}">⏳</span>{{end}}
       {{if .State}}<span class="s {{.Class}}">{{.State}}</span>{{end}}

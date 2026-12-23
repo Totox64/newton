@@ -51,6 +51,7 @@ const (
 	ActAbandonnerAudit       = "abandonner_audit"
 	ActReglerMajAuto         = "regler_maj_auto"
 	ActLancerMaj             = "lancer_maj"
+	ActReordonner            = "reordonner"
 )
 
 // Résultats d'une action.

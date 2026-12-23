@@ -150,7 +150,7 @@ func childTicket(t *testing.T, s *store.Store, parent int64, title string) store
 	return tk
 }
 
-var card = regexp.MustCompile(`(?s)<a class="card" href="/tickets/2">.*?</a>`)
+var card = regexp.MustCompile(`(?s)<a class="card" href="/tickets/2"[^>]*>.*?</a>`)
 
 func childCard(t *testing.T, body string) string {
 	t.Helper()

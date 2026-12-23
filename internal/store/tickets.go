@@ -247,6 +247,63 @@ func (s *Store) MoveFirst(ticketID int64) error {
 	return err
 }
 
+// MoveBefore places the ticket just before the ticket beforeID in the column step of its project, or at the bottom
+// of that column when beforeID is 0. The relative order of all other tickets is kept: the tickets of the project from
+// the target position on are shifted by one (positions are unique within a project). It returns false, writing nothing,
+// when the move is refused: ticket archived or no longer at this step, done column (sorted by merge date), or target
+// archived, of another project or of another step.
+func (s *Store) MoveBefore(id, beforeID int64, step string) (bool, error) {
+	if step == "termine" {
+		return false, nil
+	}
+	var done bool
+	err := s.inTx(func(tx *sql.Tx) error {
+		// column reads the project and the position of a ticket of the column, false if it is not in it.
+		column := func(ticket int64) (project, position int64, ok bool, err error) {
+			err = tx.QueryRow(`SELECT project_id, position FROM tickets WHERE id = ? AND archived = 0 AND step = ?`,
+				ticket, step).Scan(&project, &position)
+			if errors.Is(err, sql.ErrNoRows) {
+				return 0, 0, false, nil
+			}
+			return project, position, err == nil, err
+		}
+		project, _, ok, err := column(id)
+		if !ok {
+			return err
+		}
+		var target int64
+		if beforeID != 0 {
+			other, position, ok, err := column(beforeID)
+			if !ok || other != project {
+				return err
+			}
+			target = position
+		} else {
+			var last sql.NullInt64
+			if err := tx.QueryRow(`SELECT MAX(position) FROM tickets WHERE project_id = ? AND step = ? AND archived = 0 AND id != ?`,
+				project, step, id).Scan(&last); err != nil {
+				return err
+			}
+			if !last.Valid { // alone in its column
+				done = true
+				return nil
+			}
+			target = last.Int64 + 1
+		}
+		done = true
+		if beforeID == id {
+			return nil
+		}
+		if _, err := tx.Exec(`UPDATE tickets SET position = position + 1 WHERE project_id = ? AND position >= ? AND id != ?`,
+			project, target, id); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE tickets SET position = ? WHERE id = ?`, target, id)
+		return err
+	})
+	return done && err == nil, err
+}
+
 // PutSection écrit ou remplace une partie de la fiche.
 func (s *Store) PutSection(ticketID int64, part, content string) error {
 	_, err := s.db.Exec(`INSERT INTO sections (ticket_id, part, content, updated_at) VALUES (?, ?, ?, ?)

@@ -68,8 +68,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (de 1 à 5
   points par commande, aucun pour un agent) ; 3 retours au plus du Relecteur ou du Testeur vers le
   Développeur. Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
-  voie. La file suit un ordre de priorité (Éclaireurs, ticket le plus proche de la fin, bugs avant features, projets à
-  tour de rôle), mais une commande qui tient dans les points libres double celles qui n'y tiennent pas. Après 5 minutes
+  voie. The queue follows a priority order (Scouts, ticket closest to the end, projects in turn, then the order of the
+  cards in their Kanban column; bug or feature makes no difference), but a command that fits in the free points
+  overtakes those that do not. Après 5 minutes
   d'attente, une commande ne peut plus être doublée : les points se vident jusqu'à ce qu'elle passe,
   l'attente n'est comptée ni dans la durée de la commande ni dans les 60 minutes d'une exécution, le délai du hook
   est de 24 heures et une commande qui attendrait jusque-là passe de force. Les points sont rendus à la fin du shell de
@@ -87,7 +88,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 
   Si des commandes attendent et qu'aucune n'est passée depuis 10 minutes, la page Projets affiche un avertissement avec
   les commandes qui tiennent des points. Rien n'est ajouté dans « À traiter ».
-- **Échec** : une exécution qui échoue est relancée une fois. Au second échec, le ticket s'arrête et attend que tu le relances.
+- **Failure**: a failed run is retried once. On the second failure, the ticket stops and waits for you to retry it. When
+  a run was cut for exceeding its maximum duration, the next run of the same agent (automatic or manual retry) starts a
+  fresh session and is told so: how long the previous attempt lasted, and not to do the same thing again.
 - **Quota atteint** : plus rien ne démarre jusqu'à la réinitialisation, puis tout reprend seul.
 - **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
   Après un arrêt brutal, les agents restés seuls sont arrêtés au démarrage suivant.
@@ -383,7 +386,7 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 |---|---|
 | À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés, audit arrêté. La liste à gauche, le détail et la réponse à droite. Pour une spec, le détail donne la spec, le design (s'il existe) avec ses maquettes et fichiers, et l'architecture, en parties repliables ; pour une recette, le verdict du Testeur, le texte et les captures. C'est l'accueil dès qu'il y a quelque chose à traiter. |
 | Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. Dans le bloc « Machine », chaque commande tient sur une ligne coupée par « … » : un clic la déplie. C'est l'accueil quand rien ne t'attend. |
-| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n ». The « Terminé » column only shows the last 10 merged tickets, most recent first; its counter gives the total. You create tickets here (with an optional parent ticket), read the launch sheet, and set the default autonomous mode and the merge method. On the Newton project, you start an audit and read its state here. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. |
+| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n ». Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total. Tickets are created there (with an optional parent ticket), the launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. |
 | Fiche d'un ticket | The six parts as tabs, opened on the current step. A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). |
 | Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |

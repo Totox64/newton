@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -318,6 +321,22 @@ func realWeigh(command string, ticketID int64) int {
 	return weightOf(command, ticketID)
 }
 
+// waitSleeping waits until the shell of a launched command runs its sleep, so that Newton has received its start:
+// a shell killed before that keeps its points until startGrace. The shell may or may not exec its last command.
+func waitSleeping(t *testing.T, c *exec.Cmd) {
+	t.Helper()
+	waitFor(t, "commande démarrée", func() bool {
+		pid := strconv.Itoa(c.Process.Pid)
+		kids, _ := os.ReadFile("/proc/" + pid + "/task/" + pid + "/children")
+		for _, p := range append(strings.Fields(string(kids)), pid) {
+			if comm, _ := os.ReadFile("/proc/" + p + "/comm"); string(comm) == "sleep\n" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 // Critères 11, 12, 18 : file pleine à cause d'une commande lente, son agent l'arrête, avant comme après son passage en
 // arrière-plan.
 func TestAgentStopsItsSlowCommandWithFullQueue(t *testing.T) {
@@ -347,6 +366,7 @@ func TestAgentStopsItsSlowCommandWithFullQueue(t *testing.T) {
 				go func() { waiting <- h.hook("sleep 0.1 #w5") }()
 				waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
 
+				waitSleeping(t, slow)
 				asked := time.Now()
 				stop := h.hook(fmt.Sprintf("kill %d", slow.Process.Pid))
 				if stop == "" || time.Since(asked) > 2*time.Second || len(b.e.SchedForTest().Queue) != 1 || ended(done) {
@@ -361,6 +381,7 @@ func TestAgentStopsItsSlowCommandWithFullQueue(t *testing.T) {
 					return
 				}
 				if background { // la seconde commande lente tient toujours les points : arrêtée de même
+					waitSleeping(t, second)
 					runShell(t, h.hook(fmt.Sprintf("pkill -x nwt-absent || kill %d", second.Process.Pid)))
 				}
 				select {

@@ -55,12 +55,6 @@ func PickWhere(tickets []store.Ticket, lastServed map[int64]int64, slots int, ok
 			if d := stepRank[b.Step] - stepRank[a.Step]; d != 0 {
 				return d
 			}
-			if a.Kind != b.Kind {
-				if a.Kind == "bug" {
-					return -1
-				}
-				return 1
-			}
 			if d := served[a.ProjectID] - served[b.ProjectID]; d != 0 {
 				return sign(d)
 			}
