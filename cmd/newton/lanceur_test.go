@@ -266,6 +266,9 @@ func TestLauncherInTestModeIsPlainServe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	startMu.Lock()
+	unlock := sync.OnceFunc(startMu.Unlock) // held until the instance answers
+	defer unlock()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -281,4 +284,5 @@ func TestLauncherInTestModeIsPlainServe(t *testing.T) {
 	if addr == "" || !strings.Contains(get(t, addr+"/reglages"), "Instance de test") {
 		t.Fatal(line)
 	}
+	unlock()
 }

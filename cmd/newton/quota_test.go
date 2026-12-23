@@ -41,7 +41,7 @@ func TestStartsAndRunsWithoutSystemd(t *testing.T) {
 // Critère 6 : pendant qu'une commande d'agent sature le CPU et la mémoire du groupe plafonné, le serveur Newton
 // (hors du groupe) répond.
 func TestRealCapServerStaysResponsive(t *testing.T) {
-	// Not parallel: TestRealCap: it loads the machine.
+	// Not parallel: it loads the machine.
 	data := t.TempDir()
 	if m := quota.Detect(data); !m.Status().Applied {
 		t.Skipf("plafond impossible sur cette machine : %s", m.Status().Reason)
@@ -165,7 +165,7 @@ func TestMachineShareWithoutSystemdAndRestart(t *testing.T) {
 // Critère 11, de bout en bout : un changement de part pose les nouvelles limites sur le groupe de l'instance qui
 // tourne, sans redémarrage.
 func TestRealCapShareChangeAppliesLive(t *testing.T) {
-	// Not parallel: TestRealCap: it loads the machine.
+	// Not parallel: it loads the machine.
 	data := t.TempDir()
 	m := quota.Detect(data)
 	if st := m.Status(); !st.Applied {
@@ -238,7 +238,7 @@ func sliceOf(data string) string {
 
 // Un démarrage qui échoue après la pose du plafond (adresse prise) ne laisse pas le groupe de l'instance.
 func TestRealCapFailedStartLeavesNoGroup(t *testing.T) {
-	// Not parallel: TestRealCap: it loads the machine.
+	// Not parallel: it loads the machine.
 	requireRealCap(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -257,7 +257,7 @@ func TestRealCapFailedStartLeavesNoGroup(t *testing.T) {
 // Le groupe d'une instance de test tuée net (SIGKILL) est retiré au démarrage d'une autre instance, même sur un
 // autre dossier de données.
 func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
-	// Not parallel: TestRealCap: it loads the machine.
+	// Not parallel: it loads the machine.
 	requireRealCap(t)
 	cmd := exec.Command(buildNewton(t), "serve", "--test", "--addr", "127.0.0.1:0")
 	stderr, err := cmd.StderrPipe()
@@ -335,7 +335,7 @@ func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
 // Une instance vivante et au repos (groupe vide) garde son groupe et ses limites quand une autre instance
 // démarre puis s'arrête.
 func TestRealCapIdleInstanceKeepsGroup(t *testing.T) {
-	// Not parallel: TestRealCap: it loads the machine.
+	// Not parallel: it loads the machine.
 	requireRealCap(t)
 	dataA := t.TempDir()
 	a := serve(t, config.Config{DataDir: dataA, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})

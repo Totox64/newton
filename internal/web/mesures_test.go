@@ -449,6 +449,9 @@ func TestMesuresUsageCollection(t *testing.T) {
 }
 
 // Avec un gros historique, chaque vue répond en moins d'une seconde.
+//
+// .github/workflows/ci.yml runs this test by name: rename it there too, otherwise that step succeeds without
+// running anything.
 func TestMesuresUnderOneSecond(t *testing.T) {
 	// Not parallel: this test measures a duration.
 	if raceEnabled {

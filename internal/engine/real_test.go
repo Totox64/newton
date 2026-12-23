@@ -95,7 +95,7 @@ func firstRun(t *testing.T, b *bench) store.Run {
 // Critère 16 : une commande de l'agent tuée par le plafond mémoire est comptée sur l'exécution, qui se termine
 // normalement ; le compteur est relu après la réouverture de la base.
 func TestRealCapCommandKilledIsCounted(t *testing.T) {
-	// Not parallel: TestRealCap: it loads the machine.
+	// Not parallel: it loads the machine.
 	b := realBench(t, "head -c 600m /dev/zero | tail -n 1 > /dev/null\n")
 	r := firstRun(t, b)
 	if r.Agent != "analyste" || r.Status != "done" || r.OOMKills < 1 {
@@ -105,7 +105,7 @@ func TestRealCapCommandKilledIsCounted(t *testing.T) {
 
 // Critère 17 : le CLI lui-même tué par le plafond mémoire : l'exécution échoue en nommant le plafond.
 func TestRealCapCLIKilledFailsWithMemoryMessage(t *testing.T) {
-	// Not parallel: TestRealCap: it loads the machine.
+	// Not parallel: it loads the machine.
 	b := realBench(t, "")
 	t.Setenv("FAKECLAUDE_ALLOC_MB", "600")
 	r := firstRun(t, b)
@@ -116,7 +116,7 @@ func TestRealCapCLIKilledFailsWithMemoryMessage(t *testing.T) {
 
 // Critère 19 : une exécution sans arrêt forcé n'en montre aucun.
 func TestRealCapNoKillNoCount(t *testing.T) {
-	// Not parallel: TestRealCap: it loads the machine.
+	// Not parallel: it loads the machine.
 	b := realBench(t, "")
 	r := firstRun(t, b)
 	if r.Status != "done" || r.OOMKills != 0 {
@@ -204,7 +204,7 @@ func dockerRun(t *testing.T, c *http.Client, cmd string) string {
 // Critère 12 (CPU et rattachement) : le conteneur d'un agent tourne dans la slice de l'exécution, même si l'agent
 // demande un autre groupe parent : son CPU et sa mémoire comptent dans la part.
 func TestRealCapDockerContainerIsUnderTheSlice(t *testing.T) {
-	// Not parallel: TestRealCap: it loads the machine.
+	// Not parallel: it loads the machine.
 	_, _, slice, c, stop := dockerReal(t)
 	defer stop()
 	id := dockerRun(t, c, "sleep 30")
@@ -223,7 +223,7 @@ func TestRealCapDockerContainerIsUnderTheSlice(t *testing.T) {
 
 // Critères 12 et 18 : un conteneur qui dépasse le plafond mémoire est tué, et l'arrêt est compté sur l'exécution.
 func TestRealCapDockerContainerKilledByMemoryCap(t *testing.T) {
-	// Not parallel: TestRealCap: it loads the machine.
+	// Not parallel: it loads the machine.
 	_, m, slice, c, stop := dockerReal(t)
 	defer stop()
 	id := dockerRun(t, c, "head -c 600m /dev/zero | tail -n 1 > /dev/null")
@@ -261,7 +261,7 @@ func agentScriptFor(t *testing.T, b *bench, command string) string {
 // Critères 11, 12, 18 : sous le plafond réel, la commande de l'agent est mesurée dans son sous-groupe : pic de RAM,
 // temps CPU et aucun arrêt forcé.
 func TestRealCapCommandIsMeasured(t *testing.T) {
-	// Not parallel: TestRealCap: it loads the machine.
+	// Not parallel: it loads the machine.
 	cmd := `head -c 70m /dev/zero | tr '\0' a | tail -n 1 | wc -c >/dev/null`
 	b := realBench(t, "", true)
 	script := agentScriptFor(t, b, cmd)
@@ -292,7 +292,7 @@ func TestRealCapCommandIsMeasured(t *testing.T) {
 
 // Critère 14 : une commande tuée par le plafond a une mesure avec au moins un arrêt forcé, et l'exécution le compte.
 func TestRealCapCommandKilledIsMeasured(t *testing.T) {
-	// Not parallel: TestRealCap: it loads the machine.
+	// Not parallel: it loads the machine.
 	cmd := `head -c 600m /dev/zero | tr '\0' a | tail -n 1 | wc -c >/dev/null`
 	b := realBench(t, "", true)
 	script := agentScriptFor(t, b, cmd)
