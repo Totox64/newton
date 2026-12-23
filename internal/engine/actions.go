@@ -235,14 +235,41 @@ func (e *Engine) SetMergeMethod(projectID int64, method string) error {
 
 // MoveFirst fait passer un ticket devant les autres tickets de son projet.
 func (e *Engine) MoveFirst(ticketID int64) error {
-	if _, err := e.activeTicket(ticketID); err != nil {
+	t, err := e.activeTicket(ticketID)
+	if err != nil {
 		return err
 	}
 	if err := e.d.Store.MoveFirst(ticketID); err != nil {
 		return err
 	}
-	e.Wake()
+	e.moved(t.ProjectID)
 	return nil
+}
+
+// ErrMoveRefused is returned when the board the user dragged a card on no longer matches the tickets.
+var ErrMoveRefused = errors.New("déplacement impossible : le tableau a changé")
+
+// MoveBefore places a ticket just before another one in the column step, or at the bottom of it when beforeID is 0.
+func (e *Engine) MoveBefore(ticketID, beforeID int64, step string) error {
+	t, err := e.activeTicket(ticketID)
+	if err != nil {
+		return err
+	}
+	ok, err := e.d.Store.MoveBefore(ticketID, beforeID, step)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrMoveRefused
+	}
+	e.moved(t.ProjectID)
+	return nil
+}
+
+// moved applies a change of order to the command queue and to the next launches.
+func (e *Engine) moved(projectID int64) {
+	e.measure.reposition(projectID)
+	e.Wake()
 }
 
 // Cancel annule un ticket : son exécution en cours est arrêtée et il est archivé. ctx borne l'attente de
