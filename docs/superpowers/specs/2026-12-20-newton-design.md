@@ -819,8 +819,8 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
   seulement quand aucun ticket non archivé du projet Newton n'est entre Backlog
   et Intégration (en pause compris, propositions exclues). Sans audit passé, il
   part dès que le tableau est vide. Il n'y a jamais deux audits à la fois.
-- **Passes séparées**, chacune une exécution distincte, jouées l'une après
-  l'autre dans cet ordre :
+- **Separate passes**, each a distinct run, all four always played one after
+  the other in this order, followed by a selection:
   - fiabilité : il lit les erreurs et les échecs d'agents ;
   - usage : il lit les métriques (features les plus utilisées, nombre de clics) ;
   - tokens : il lit la consommation par agent, par étape, par modèle et par
@@ -848,19 +848,29 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
 - **Nettoyage** : à la fin de la passe, quelle qu'elle soit, la copie et le
   navigateur sont arrêtés et le dossier `<données>/audit/` est supprimé ;
   après un arrêt brutal, au démarrage suivant.
-- **Sortie** : des tickets dans la colonne « Propositions ». L'utilisateur
-  valide (le ticket passe au Backlog) ou rejette avec un motif.
-- **Garde-fous** : 5 propositions au plus par audit, toutes passes confondues.
-  Chaque passe reçoit ce qui reste, les premières servies d'abord ; au plafond,
-  les suivantes ne partent pas. Une proposition d'ergonomie sans capture
-  valide est un résultat mal formé. La consigne porte les rejets avec leur motif,
-  les propositions en attente et les tickets ouverts, et Newton écarte un titre
-  identique à un rejet (casse et espaces de début et de fin ignorés).
-- **Échec** : une passe en échec (erreur, durée dépassée, résultat mal formé ou
-  question) est relancée une fois. Au second échec l'audit s'arrête : les passes
-  suivantes ne partent pas, les propositions créées restent, et « À traiter »
-  propose « Relancer » (à la passe en échec) ou « Abandonner ». Une coupure de
-  quota ou un arrêt de Newton n'est pas un échec.
+- **Candidates and reserve**: a pass has no limit and only records
+  *candidates*. Those neither created nor discarded form, after their audit,
+  the reserve: kept without limit, invisible on screen except for its count.
+- **Selection**: a fifth run, on the candidates of the audit and the reserve,
+  skipped when both are empty. The Auditor checks that reserved candidates are
+  still relevant (with the isolated copy when one of them comes from the
+  ergonomics pass), discards outdated ones, duplicates and known subjects, and
+  ranks at most 5. A candidate it does not cite stays in reserve.
+- **Output**: tickets in the « Propositions » column, created in one
+  transaction at the end of the selection, each with the audit and pass that
+  found it. The user accepts (the ticket goes to the Backlog) or rejects with a
+  reason.
+- **Safeguards**: at most 5 proposals per audit. An ergonomics candidate
+  without a valid capture is a malformed result, as is an unknown or repeated
+  candidate number. The prompt carries the rejections with their reason, the
+  pending proposals, the open tickets and the known candidates, and Newton
+  never creates a title identical to a rejection (case and surrounding spaces
+  ignored).
+- **Failure**: a pass or selection that fails (error, time exceeded, malformed
+  result or question) is retried once. On the second failure the audit stops
+  and « À traiter » offers « Relancer » (from the failed step) or
+  « Abandonner », which creates nothing and leaves the candidates in reserve.
+  A quota cut or a stop of Newton is not a failure.
 
 ### Mise à jour de Newton par lui-même
 

@@ -96,9 +96,11 @@ propositions viennent de l'Auditeur.
 
 ### L'audit (projet Newton seulement)
 
-L'**Auditeur** (Opus) regarde Newton lui-même, à partir de ses mesures et de son interface, et dépose des propositions. Il tourne au niveau du
-projet, sans ticket, dans un dossier de travail temporaire sur la branche principale, supprimé ensuite. Un audit joue
-quatre passes, chacune une exécution distincte, dans cet ordre : **fiabilité**, **usage**, **tokens**, **ergonomie**.
+The **Auditeur** (Opus) looks at Newton itself, from its measures and its interface, and files proposals. It runs at project
+level, without a ticket, in a temporary working directory on the main branch, removed afterwards. An audit always plays its
+four passes, each a separate run, in this order: **fiabilité**, **usage**, **tokens**, **ergonomie**, then a fifth step, the
+**selection**. A pass has no limit on what it finds: each subject is a *candidate*, and nothing appears in « Propositions »
+before the selection ends.
 
 - **Ergonomie.** L'Auditeur parcourt l'interface dans un navigateur sans affichage et joint une capture d'écran à chaque
   proposition ; elle s'affiche sous « À traiter » et sur la fiche, et les agents du ticket la lisent. Il ne parcourt pas
@@ -110,17 +112,25 @@ quatre passes, chacune une exécution distincte, dans cet ordre : **fiabilité**
   Le navigateur est le Chrome installé, piloté par `newton navigateur` (`newton navigateur --aide`), sans Node ni
   téléchargement. Sans Chrome, la passe échoue en le disant.
 
-- **Plafond.** 5 propositions au plus par audit, toutes passes confondues, les premières passes servies d'abord. Au
-  plafond, les passes suivantes ne partent pas. Un titre identique à celui d'une proposition rejetée (casse et espaces
-  de début et de fin ignorés) est écarté et ne compte pas.
+- **Selection.** After the fourth pass, the Auditeur chooses among the candidates of this audit and those in reserve: at most
+  5 proposals are created per audit, the most interesting first. A proposal keeps the audit and the pass that found it, and
+  an ergonomics one keeps its screenshot, even after several audits in reserve. The selection first checks that each reserved
+  candidate is still relevant (with an isolated copy when the reserve holds an ergonomics one), and discards those that are
+  not, duplicates, and subjects already rejected, pending or open. A title identical to a rejected proposal (case and
+  surrounding spaces ignored) is never created. Without any candidate, new or reserved, the audit ends without a selection
+  (« Rien à proposer. »).
+- **Reserve.** Every relevant candidate that is not selected is kept for the next audit, without limit of number or age. The
+  reserve is invisible: the « Audit » block only gives counts (created, kept for the next audit, discarded), and no action
+  reads, promotes or removes a candidate.
 - **Lancement.** Le bouton « Lancer un audit » de la page du projet marche même si le tableau n'est pas vide ; il est
   désactivé tant qu'un audit est en cours, en attente ou arrêté.
 - **Automatique.** Au plus un audit par semaine : au plus tôt 7 jours après la fin (ou l'abandon) du dernier audit, quel
   qu'il soit, et seulement quand aucun ticket non archivé du projet n'est entre Backlog et Intégration (en pause compris,
   propositions exclues). S'il n'y a jamais eu d'audit, il part dès que le tableau est vide.
-- **Règles habituelles.** Abonnements, quota, points, plafond de machine ; une coupure de quota ou un arrêt de Newton
-  n'est pas un échec. Une passe en échec est relancée une fois ; au second échec l'audit s'arrête et « À traiter »
-  propose « Relancer » (à la passe en échec) ou « Abandonner ». Les propositions déjà créées restent.
+- **Usual rules.** Subscriptions, quota, points, machine cap; a quota cut or a stop of Newton is not a failure. A failed pass
+  or selection is retried once; on the second failure the audit stops and « À traiter » offers « Relancer » (from the failed
+  step, without replaying the successful passes) or « Abandonner ». An abandoned audit creates no proposal: the candidates of
+  its successful passes join the reserve.
 
 **Comment Newton reconnaît son projet.** Le dépôt du projet est le même que l'`origin` du dossier source inscrit dans
 l'exécutable par `make build`. Les écritures `git@hôte:chemin`, `https://` et `ssh://`, avec ou sans `.git` ou barre
@@ -501,14 +511,18 @@ Chaque appel du faux CLI est enregistré dans `<données>/scenario/appels/<agent
 configuration, token) : on y lit le chemin du transcript, `--allow-account-switch` et l'abonnement utilisé.
 Sans ces fichiers témoins, tous les agents réussissent.
 
-*Rejouer un audit.* Sur l'instance de test, ajoute le projet Newton puis clique sur « Lancer un audit » : quatre
-exécutions de l'Auditeur se suivent et trois propositions apparaissent, une de la passe fiabilité, une de la passe
-tokens et une de la passe ergonomie, avec sa capture (la passe usage ne propose rien). Chrome doit être installé. Deux fichiers témoins de `<données>/scenario/`, valables tant qu'ils existent :
+*Replaying an audit.* On the test instance, add the Newton project and click « Lancer un audit »: five runs of the Auditeur
+follow each other (four passes, then the selection). The passes find 7 candidates (3 from fiabilité, 3 from tokens, 1 from
+ergonomie with its screenshot; usage finds nothing): 5 proposals are created and the block says « 5 propositions créées, 2
+gardées pour le prochain audit, aucune écartée. » Launch a second audit: the 2 kept candidates are created, the ergonomics
+one with its screenshot and its origin « audit 1 », and the 7 subjects found again are discarded. Chrome must be installed.
+The fake CLI computes the selection from its prompt. Two witness files in `<données>/scenario/`, valid as long as they exist:
 
-- `touch <données>/scenario/audit-vide` : aucune passe ne propose rien (« Rien à proposer »).
-- `touch <données>/scenario/audit-echec` : toutes les passes échouent ; `echo usage > <données>/scenario/audit-echec`
-  ne fait échouer que la passe usage (`fiabilite`, `usage`, `tokens` ou `ergonomie`). Après le second échec, supprime le fichier puis
-  clique sur « Relancer » dans « À traiter ».
+- `touch <données>/scenario/audit-vide`: no pass finds anything (« Rien à proposer » when the reserve is empty; otherwise the
+  selection still runs on the reserve).
+- `touch <données>/scenario/audit-echec`: every step fails; `echo usage > <données>/scenario/audit-echec` fails the usage pass
+  only (`fiabilite`, `usage`, `tokens`, `ergonomie` or `selection`). After the second failure, remove the file and click
+  « Relancer » in « À traiter ».
 La CI du dépôt (GitHub Actions, `.github/workflows/ci.yml`) lance le lint, les tests avec le détecteur de
 concurrence et la construction, à chaque push sur `main` et sur chaque pull request.
 
