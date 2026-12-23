@@ -142,7 +142,7 @@ th { color: var(--muted); font-weight: 500; font-size: .82rem; white-space: nowr
 /* Fiche */
 .request > summary { color: var(--muted); }
 .tabs { display: flex; gap: .15rem; margin: 1rem 0 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
-.tabs .tab { padding: .5rem .85rem; margin-bottom: -1px; border-bottom: 2px solid transparent; white-space: nowrap; color: var(--fg); }
+.tabs .tab { padding: .5rem .85rem; border-bottom: 2px solid transparent; white-space: nowrap; color: var(--fg); }
 .tabs a.tab:hover { background: var(--sunk); text-decoration: none; border-radius: 6px 6px 0 0; }
 .tabs .tab.todo { color: var(--muted); }
 .tabs span.tab.todo { opacity: .6; }
