@@ -67,11 +67,15 @@ type launcher struct {
 }
 
 // startLauncher lance exe en mode lanceur et attend que Newton écoute.
-func startLauncher(t *testing.T, exe, data, addr string) launcher {
+// env adds variables ("NAME=value") to the environment of the launcher.
+func startLauncher(t *testing.T, exe, data, addr string, env ...string) launcher {
 	t.Helper()
 	l := launcher{cmd: exec.Command(exe, "lanceur", "--data", data, "--addr", addr), done: make(chan int, 1), out: &syncBuffer{}}
 	l.cmd.Stdout, l.cmd.Stderr = l.out, l.out
 	l.cmd.WaitDelay = 2 * time.Second
+	l.cmd.Env = append(os.Environ(), env...)
+	startMu.Lock()
+	defer startMu.Unlock()
 	if err := l.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -177,11 +181,9 @@ func TestStoppingTheLauncherStopsNewtonAndAgents(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "agent.pid")
 	dir := scripts(t)
 	os.WriteFile(filepath.Join(dir, "analyste.sh"), []byte("echo $$ > "+pidFile+"\nexec sleep 120\n"), 0o644)
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", dir)
-	t.Setenv("NEWTON_CLAUDE_BIN", buildFake(t))
-	t.Setenv("NEWTON_DOCKER_SOCK", filepath.Join(t.TempDir(), "absent.sock"))
 	addr := freeAddr(t)
-	l := startLauncher(t, update.DirOf(data).Link(), data, addr)
+	l := startLauncher(t, update.DirOf(data).Link(), data, addr, "FAKECLAUDE_SCRIPT_DIR="+dir,
+		"NEWTON_CLAUDE_BIN="+buildFake(t), "NEWTON_DOCKER_SOCK="+filepath.Join(t.TempDir(), "absent.sock"))
 	setup(t, "http://"+addr)
 	post(t, "http://"+addr, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"A"}, "description": {"d"}})
 	var agent int

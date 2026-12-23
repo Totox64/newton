@@ -20,9 +20,10 @@ type cliDir struct {
 	fake string
 }
 
-func newCLIDir(t *testing.T) cliDir {
+// newCLIDir takes the environment variables of the fake CLI of the agents.
+func newCLIDir(t *testing.T, env ...string) cliDir {
 	t.Helper()
-	return cliDir{t: t, dir: t.TempDir(), fake: buildFake(t)}
+	return cliDir{t: t, dir: t.TempDir(), fake: buildFake(t, env...)}
 }
 
 func (c cliDir) path(name string) string { return filepath.Join(c.dir, name) }
@@ -40,9 +41,7 @@ echo ` + version + ` >> "$d/agents"
 ` + runBody + `
 exec '` + c.fake + `' "$@"
 `
-	if err := os.WriteFile(c.path(name), []byte(script), 0o755); err != nil {
-		c.t.Fatal(err)
-	}
+	writeExec(c.t, c.path(name), script)
 	return c.path(name)
 }
 
@@ -83,8 +82,7 @@ func TestClaudeIsUpdatedAtStart(t *testing.T) {
 
 // Un échec de mise à jour s'affiche et les agents tournent quand même.
 func TestFailedUpdateDoesNotStopAgents(t *testing.T) {
-	c := newCLIDir(t)
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
+	c := newCLIDir(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t))
 	base := serve(t, cliConfig(t, c.script("claude", "1.0.0", `echo "réseau injoignable" >&2; exit 1`, "")))
 	waitFor(t, "erreur affichée", func() bool {
 		b := get(t, base+"/reglages")
@@ -97,8 +95,7 @@ func TestFailedUpdateDoesNotStopAgents(t *testing.T) {
 
 // Une exécution en cours pendant la mise à jour se termine ; la suivante utilise la nouvelle version.
 func TestUpdateDuringAnAgentRun(t *testing.T) {
-	c := newCLIDir(t)
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
+	c := newCLIDir(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t))
 	// La mise à jour attend le feu vert, et l'agent de la version 1 attend qu'elle soit faite.
 	c.script("v1", "1.0.0", `while [ ! -e "$d/go" ]; do sleep 0.05; done
 ln -sfn "$d/v2" "$d/claude"; touch "$d/fait"`, `while [ ! -e "$d/fait" ]; do sleep 0.05; done`)
@@ -124,6 +121,8 @@ ln -sfn "$d/v2" "$d/claude"; touch "$d/fait"`, `while [ ! -e "$d/fait" ]; do sle
 
 // L'instance de test ne met jamais le CLI à jour, même si on le lui demande.
 func TestTestInstanceNeverUpdatesClaude(t *testing.T) {
+	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
+	t.Setenv("FAKECLAUDE_RECORD_DIR", "")
 	c := newCLIDir(t)
 	cfg := cliConfig(t, c.script("claude", "1.0.0", "", ""))
 	cfg.Test = true
@@ -170,6 +169,8 @@ func TestBinaryKeepsClaudeUpToDate(t *testing.T) {
 	addr := freeAddr(t)
 	cmd := exec.Command(buildNewton(t), "serve", "--data", t.TempDir(), "--addr", addr)
 	cmd.Env = append(os.Environ(), "NEWTON_CLAUDE_BIN="+bin)
+	startMu.Lock()
+	defer startMu.Unlock() // until the instance has called the CLI
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

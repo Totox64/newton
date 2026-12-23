@@ -30,8 +30,7 @@ func postStatus(t *testing.T, base, path string, v url.Values) int {
 // En contrôle : les pages répondent, rien ne part et rien n'est accepté jusqu'à la confirmation.
 func TestControlModeUntilConfirmed(t *testing.T) {
 	data := t.TempDir()
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
-	cfg := config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t), Commit: "abc1234"}
+	cfg := config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t)), Commit: "abc1234"}
 	base, stop := start(t, cfg)
 	setup(t, base)
 	stop()
@@ -48,13 +47,16 @@ func TestControlModeUntilConfirmed(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ready, done := make(chan string, 1), make(chan error, 1)
+	startMu.Lock()
 	go func() { done <- runSupervised(ctx, cfg, ready, &supervision{control: true, lines: lines}) }()
 	select {
 	case addr := <-ready:
 		base = "http://" + addr
 	case <-time.After(10 * time.Second):
+		startMu.Unlock()
 		t.Fatal("Newton n'a pas démarré")
 	}
+	startMu.Unlock()
 
 	var report update.ControlReport
 	if err := json.Unmarshal([]byte(get(t, base+"/controle")), &report); err != nil {

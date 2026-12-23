@@ -70,6 +70,8 @@ func (in *testInstance) start(t *testing.T) {
 	t.Helper()
 	in.cmd = exec.Command(in.bin, "serve", "--test", "--data", in.data, "--addr", in.addr)
 	in.cmd.Env = in.env
+	startMu.Lock()
+	defer startMu.Unlock()
 	if err := in.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -36,7 +37,11 @@ func cutBench(t *testing.T, timeout time.Duration, lines []string) (b *bench, ma
 	marker = filepath.Join(dir, "written")
 	bin := filepath.Join(dir, "claude")
 	script := "#!/bin/sh\ncat <<'FIN'\n" + strings.Join(lines, "\n") + "\nFIN\ntouch " + marker + "\nsleep 30\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+	// ForkLock: a process forked meanwhile by a parallel test would keep the file open ("text file busy").
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(bin, []byte(script), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	d := b.deps()

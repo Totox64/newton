@@ -30,9 +30,8 @@ func TestLiveUpdateInBrowser(t *testing.T) {
 	if chrome == "" {
 		t.Skip("Chrome absent")
 	}
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
 	data := t.TempDir()
-	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
+	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t))})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()

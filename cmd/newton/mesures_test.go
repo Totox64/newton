@@ -31,6 +31,8 @@ func mesuresInstance(t *testing.T, addr, script string, env []string) (cmd *exec
 	}
 	cmd = exec.Command(buildNewton(t), "serve", "--data", t.TempDir(), "--addr", addr)
 	cmd.Env = append(env, "NEWTON_CLAUDE_BIN="+buildFake(t), "FAKECLAUDE_SCRIPT_DIR="+dir)
+	startMu.Lock()
+	defer startMu.Unlock()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

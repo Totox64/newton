@@ -20,13 +20,26 @@ import (
 	"newton/internal/store/storetest"
 )
 
-func buildFake(t *testing.T) string {
+// buildFake returns the fake CLI. With environment variables ("NAME=value"), it returns a script of the test that
+// exports them then runs it: parallel tests cannot change the environment of the process.
+func buildFake(t *testing.T, env ...string) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "fakeclaude")
-	if out, err := exec.Command("go", "build", "-o", bin, "newton/cmd/fakeclaude").CombinedOutput(); err != nil {
-		t.Fatalf("%s", out)
+	bin, err := fakeBinary()
+	if err != nil {
+		t.Fatal(err)
 	}
-	return bin
+	if len(env) == 0 {
+		return bin
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	script := "#!/bin/sh\n"
+	for _, e := range env {
+		name, value, _ := strings.Cut(e, "=")
+		script += "export " + name + "=" + quote(value) + "\n"
+	}
+	path := filepath.Join(t.TempDir(), "fakeclaude")
+	writeExec(t, path, script+"exec "+quote(bin)+" \"$@\"\n")
+	return path
 }
 
 // remote crée un dépôt nu avec un commit sur main et renvoie son chemin.
@@ -66,6 +79,8 @@ func start(t *testing.T, cfg config.Config) (base string, stop func()) {
 	if !cfg.TempData {
 		seed(t, cfg.DataDir)
 	}
+	startMu.Lock()
+	defer startMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	ready, done := make(chan string, 1), make(chan error, 1)
 	go func() { done <- run(ctx, cfg, ready) }()
@@ -171,8 +186,7 @@ func setup(t *testing.T, base string) {
 
 func TestWorkflowEndToEnd(t *testing.T) {
 	data := t.TempDir()
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
-	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
+	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t))})
 	setup(t, base)
 	post(t, base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Filtre"}, "description": {"d"}})
 	waitState(t, base, `"step":"specification","state":"validation"`) // démarré tout seul, arrêté au premier point d'arrêt
@@ -192,8 +206,7 @@ func TestWorkflowEndToEnd(t *testing.T) {
 }
 
 func TestAutonomousEndToEnd(t *testing.T) {
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
-	base := serve(t, config.Config{DataDir: t.TempDir(), Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
+	base := serve(t, config.Config{DataDir: t.TempDir(), Addr: "127.0.0.1:0", ClaudeBin: buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t))})
 	setup(t, base)
 	post(t, base, "/projets/1/autonome", url.Values{"on": {"1"}})
 	post(t, base, "/projets/1/tickets", url.Values{"kind": {"bug"}, "title": {"Total faux"}, "description": {"d"}})
@@ -202,9 +215,8 @@ func TestAutonomousEndToEnd(t *testing.T) {
 
 // Un ticket autonome va jusqu'à la fusion dans le dépôt distant (local : sans plateforme ni CI).
 func TestE2EToTermine(t *testing.T) {
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
 	data, bare := t.TempDir(), remote(t)
-	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t), GhBin: "gh-absent"})
+	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t)), GhBin: "gh-absent"})
 	post(t, base, "/reglages/abonnements", url.Values{"name": {"perso"}, "token": {"tok"}, "expires": {time.Now().AddDate(1, 0, 0).Format("2006-01-02")}})
 	post(t, base, "/projets", url.Values{"name": {"boutique"}, "remote_url": {bare}})
 	post(t, base, "/projets/1/autonome", url.Values{"on": {"1"}})
@@ -242,11 +254,9 @@ func TestE2EToTermine(t *testing.T) {
 // L'arrêt de Newton arrête l'agent en cours ; au redémarrage, le ticket repart tout seul.
 func TestRestartResumesWorkflow(t *testing.T) {
 	data, recDir := t.TempDir(), t.TempDir()
-	fake := buildFake(t)
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
-	t.Setenv("FAKECLAUDE_SLEEP_MS", "60000")
+	env := []string{"FAKECLAUDE_SCRIPT_DIR=" + scripts(t), "FAKECLAUDE_RECORD_DIR=" + recDir}
 	// Un enregistrement par agent : l'Éclaireur du projet tourne en même temps que l'Analyste du ticket.
-	t.Setenv("FAKECLAUDE_RECORD_DIR", recDir)
+	fake := buildFake(t, append(env, "FAKECLAUDE_SLEEP_MS=60000")...)
 	base, stop := start(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: fake})
 	setup(t, base)
 	post(t, base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Filtre"}, "description": {"d"}})
@@ -279,8 +289,7 @@ func TestRestartResumesWorkflow(t *testing.T) {
 		t.Fatalf("%+v %+v", tk, runs)
 	}
 
-	t.Setenv("FAKECLAUDE_SLEEP_MS", "0")
-	base = serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: fake})
+	base = serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t, append(env, "FAKECLAUDE_SLEEP_MS=0")...)})
 	waitState(t, base, `"step":"specification","state":"validation"`)
 }
 
@@ -312,9 +321,7 @@ func TestRunFailsOnBusyAddress(t *testing.T) {
 // Une seconde instance sur le même dossier de données est refusée avant d'avoir touché à quoi que ce soit.
 func TestSecondInstanceIsRefused(t *testing.T) {
 	data := t.TempDir()
-	fake := buildFake(t)
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
-	t.Setenv("FAKECLAUDE_SLEEP_MS", "60000")
+	fake := buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t), "FAKECLAUDE_SLEEP_MS=60000")
 	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: fake})
 	setup(t, base)
 	post(t, base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Filtre"}, "description": {"d"}})
@@ -334,9 +341,9 @@ func TestSecondInstanceIsRefused(t *testing.T) {
 
 func buildNewton(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "newton")
-	if out, err := exec.Command("go", "build", "-o", bin, "newton/cmd/newton").CombinedOutput(); err != nil {
-		t.Fatalf("%s", out)
+	bin, err := newtonBinary()
+	if err != nil {
+		t.Fatal(err)
 	}
 	return bin
 }
@@ -344,6 +351,9 @@ func buildNewton(t *testing.T) string {
 // startBinary lance le vrai exécutable avec un agent factice qui dure, et attend qu'il réponde.
 func startBinary(t *testing.T, data, rec string) (cmd *exec.Cmd, base string) {
 	t.Helper()
+	newton, fake := buildNewton(t), buildFake(t)
+	startMu.Lock()
+	defer startMu.Unlock()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -351,8 +361,8 @@ func startBinary(t *testing.T, data, rec string) (cmd *exec.Cmd, base string) {
 	addr := ln.Addr().String()
 	ln.Close()
 	seed(t, data)
-	cmd = exec.Command(buildNewton(t), "serve", "--data", data, "--addr", addr)
-	cmd.Env = append(os.Environ(), "NEWTON_CLAUDE_BIN="+buildFake(t), "FAKECLAUDE_SCRIPT_DIR="+scripts(t),
+	cmd = exec.Command(newton, "serve", "--data", data, "--addr", addr)
+	cmd.Env = append(os.Environ(), "NEWTON_CLAUDE_BIN="+fake, "FAKECLAUDE_SCRIPT_DIR="+scripts(t),
 		"FAKECLAUDE_SLEEP_MS=60000", "FAKECLAUDE_RECORD="+rec)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -432,8 +442,7 @@ func TestOrphanAgentIsStoppedAtRestart(t *testing.T) {
 	if gone(pid, 300*time.Millisecond) {
 		t.Skip("l'agent n'a pas survécu à l'arrêt brutal : rien à vérifier")
 	}
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
-	base = serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
+	base = serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t))})
 	if !gone(pid, 3*time.Second) {
 		t.Fatal("l'agent orphelin tourne encore après le redémarrage")
 	}
@@ -475,6 +484,8 @@ func TestTestInstanceEndToEnd(t *testing.T) {
 // Revue finale : une instance de test refuse un dossier de données dont un projet pointe hors de ce dossier
 // (copie des données réelles, autre instance) : elle pousserait sur de vrais dépôts.
 func TestTestInstanceRefusesForeignProjects(t *testing.T) {
+	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
+	t.Setenv("FAKECLAUDE_RECORD_DIR", "")
 	data := t.TempDir()
 	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {

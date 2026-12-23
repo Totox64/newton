@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,8 +26,8 @@ import (
 func TestStartsAndRunsWithoutSystemd(t *testing.T) {
 	fake := buildFake(t) // avant de changer le PATH : go doit rester trouvable
 	bin := t.TempDir()
-	os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n"), 0o755)
-	os.WriteFile(filepath.Join(bin, "systemd-run"), []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	writeExec(t, filepath.Join(bin, "systemctl"), "#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n")
+	writeExec(t, filepath.Join(bin, "systemd-run"), "#!/bin/sh\nexit 1\n")
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
 	base := serve(t, config.Config{DataDir: t.TempDir(), Addr: "127.0.0.1:0", ClaudeBin: fake})
@@ -138,7 +139,7 @@ rm -f `+shm+`
 func TestMachineShareWithoutSystemdAndRestart(t *testing.T) {
 	fake := buildFake(t)
 	bin := t.TempDir()
-	os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	writeExec(t, filepath.Join(bin, "systemctl"), "#!/bin/sh\nexit 1\n")
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	data := t.TempDir()
 	cfg := config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: fake}
@@ -261,6 +262,9 @@ func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	startMu.Lock()
+	unlock := sync.OnceFunc(startMu.Unlock)
+	defer unlock()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -295,6 +299,7 @@ func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("l'instance de test ne dit pas son adresse")
 	}
+	unlock()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		if r, err := http.Get(base + "/healthz"); err == nil {
@@ -312,6 +317,8 @@ func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
 	}
 	cmd.Process.Kill()
 	cmd.Wait()
+	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
+	t.Setenv("FAKECLAUDE_RECORD_DIR", "")
 	_, stop := start(t, config.Config{Test: true, TempData: true, DataDir: t.TempDir(), Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
 	stop()
 	if sliceActive(t, slice) {
