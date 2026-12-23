@@ -2,6 +2,7 @@ package update_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -36,6 +37,17 @@ func suspend(t *testing.T) (*pilotBench, *clock) {
 		t.Fatalf("pas suspendu : %+v", st)
 	}
 	return b, c
+}
+
+func released(t *testing.T, b *pilotBench, what string) {
+	t.Helper()
+	st, err := b.p.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Suspended || b.e.isHeld() {
+		t.Fatalf("%s : toujours suspendu %+v", what, st)
+	}
 }
 
 func TestSuspendsAfterTenMinutes(t *testing.T) {
@@ -131,5 +143,157 @@ func TestRevisionFollowsSuspensionAndCounts(t *testing.T) {
 	b.step()
 	if suspended == before || b.p.Revision() == suspended {
 		t.Fatal(before, suspended, b.p.Revision())
+	}
+}
+
+func TestBuildFailureReleases(t *testing.T) {
+	b, _ := suspend(t)
+	b.buildErr = update.BuildError{Output: "x"}
+	b.e.set(engine.Activity{})
+	b.step()
+	released(t, b, "échec de construction")
+}
+
+func TestPostponedReleasesThenWaitsAFullDelay(t *testing.T) {
+	b, c := suspend(t)
+	b.buildErr = update.Postponed{Reason: "Dépôt distant injoignable.", Err: errors.New("x")}
+	b.e.set(engine.Activity{})
+	b.step()
+	released(t, b, "report")
+	b.e.set(engine.Activity{Agents: 1})
+	b.pass() // retried at the next check
+	c.advance(update.SuspendAfter - time.Second)
+	if st := b.step(); st.Suspended {
+		t.Fatal("suspendu avant un nouveau délai complet")
+	}
+	c.advance(time.Second)
+	if st := b.step(); !st.Suspended {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestSwitchingOffWhileWaitingReleasesAtOnce(t *testing.T) {
+	b, _ := suspend(t)
+	if err := b.p.SetAuto(false); err != nil {
+		t.Fatal(err)
+	}
+	released(t, b, "coupure") // before any step
+	if st := b.step(); st.Phase != "" {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestSwitchingOffKeepsARequestedUpdateSuspended(t *testing.T) {
+	b, c := waiting(t)
+	if err := b.p.Request(); err != nil {
+		t.Fatal(err)
+	}
+	b.step()
+	c.advance(update.SuspendAfter)
+	b.step()
+	if err := b.p.SetAuto(false); err != nil {
+		t.Fatal(err)
+	}
+	if st := b.step(); !st.Suspended || !b.e.isHeld() {
+		t.Fatalf("%+v", st)
+	}
+}
+
+// Whether the freeze would succeed or not, nothing is left of the update once switched off during the build.
+func TestSwitchingOffDuringBuildReleases(t *testing.T) {
+	for _, after := range []engine.Activity{{}, {Integrations: 1}} {
+		b, _ := suspend(t)
+		b.during = func() {
+			b.p.SetAuto(false)
+			released(t, b, "coupure pendant la construction")
+			b.e.set(after)
+		}
+		b.e.set(engine.Activity{})
+		if st := b.step(); st.Phase != "" || b.restarts != 0 || b.e.frozen {
+			t.Fatalf("%+v %+v", after, st)
+		}
+		released(t, b, "après la construction")
+	}
+}
+
+func TestVanishedVersionReleases(t *testing.T) {
+	b, _ := suspend(t)
+	b.newer = ""
+	b.pass()
+	released(t, b, "version disparue")
+}
+
+func TestResume(t *testing.T) {
+	b, c := suspend(t)
+	rev := b.p.Revision()
+	b.p.Resume()
+	released(t, b, "reprise")
+	if b.p.Revision() == rev {
+		t.Fatal("compteur immobile")
+	}
+	if st := b.step(); st.Phase != update.PhaseWaiting || st.Suspended {
+		t.Fatalf("%+v", st)
+	}
+	c.advance(update.SuspendAfter - time.Second)
+	if st := b.step(); st.Suspended {
+		t.Fatal("suspension revenue trop tôt")
+	}
+	c.advance(time.Second)
+	if st := b.step(); !st.Suspended || !b.e.isHeld() {
+		t.Fatalf("%+v", st)
+	}
+}
+
+// A stale page: resuming when nothing is suspended does nothing, not even to the delay.
+func TestResumeWithoutSuspensionDoesNothing(t *testing.T) {
+	b, c := waiting(t)
+	b.p.Resume()
+	b.auto()
+	b.step()
+	c.advance(6 * time.Minute)
+	b.p.Resume()
+	c.advance(4 * time.Minute)
+	if st := b.step(); !st.Suspended {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestResumeDuringBuildDoesNothing(t *testing.T) {
+	b, _ := suspend(t)
+	b.during = func() {
+		b.p.Resume()
+		if st, _ := b.p.Status(); !st.Suspended || !b.e.isHeld() {
+			t.Errorf("relâché pendant la construction : %+v", st)
+		}
+	}
+	b.e.set(engine.Activity{})
+	if st := b.step(); st.Phase != update.PhaseStopping || !st.Suspended || !b.e.isHeld() {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestVersionArrivedDuringSuspensionIsBuilt(t *testing.T) {
+	b, _ := suspend(t)
+	b.newer = "ccc"
+	if st := b.pass(); !st.Suspended || st.Target != "ccc" {
+		t.Fatalf("%+v", st)
+	}
+	b.e.set(engine.Activity{})
+	if st := b.step(); st.Phase != update.PhaseStopping || !slices.Equal(b.builds, []string{"ccc"}) || !slices.Equal(b.e.holds, []bool{true}) {
+		t.Fatalf("%+v %v %v", st, b.builds, b.e.holds)
+	}
+}
+
+// Newton stopping during a build: agents must not start only to be cut.
+func TestStopDuringBuildStaysHeld(t *testing.T) {
+	b, _ := suspend(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b.during = cancel
+	b.buildErr = context.Canceled
+	b.e.set(engine.Activity{})
+	b.p.Step(ctx)
+	if !b.e.isHeld() {
+		t.Fatal("relâché à l'arrêt")
 	}
 }

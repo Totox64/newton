@@ -177,7 +177,7 @@ func (p *Pilot) change(fn func()) {
 	}
 	before := view()
 	fn()
-	// The only way out of a suspension no update is pending any more.
+	// The only way out of a suspension besides Resume and SetAuto: no update is pending any more.
 	if p.phase == "" {
 		p.release()
 	}
@@ -193,6 +193,17 @@ func (p *Pilot) release() {
 		p.suspended = false
 		p.Engine.Hold(false)
 	}
+}
+
+// Resume lets agents start again at once. The update stays pending, and suspends them again after SuspendAfter
+// without a calm moment. Without effect when nothing is suspended or the build has started (stale page).
+func (p *Pilot) Resume() {
+	p.change(func() {
+		if p.suspended && p.phase == PhaseWaiting {
+			p.release()
+		}
+	})
+	p.poke()
 }
 
 // wanted dit si la version newer doit être installée : demandée, ou interrupteur activé et jamais en échec.
@@ -263,14 +274,16 @@ func (p *Pilot) Step(ctx context.Context) {
 		}
 	}
 	a, ok := p.Engine.Freeze()
-	if !ok {
-		p.wait(newer, a)
+	// Switched off during the build: nothing leaves, and a refused freeze must not show a wait again.
+	if !p.wanted(newer) {
+		if ok {
+			p.Engine.Thaw()
+		}
+		p.idle()
 		return
 	}
-	// Coupé pendant la construction : rien ne part.
-	if !p.wanted(newer) {
-		p.Engine.Thaw()
-		p.idle()
+	if !ok {
+		p.wait(newer, a)
 		return
 	}
 	s, err := p.Dir.State()
@@ -293,6 +306,7 @@ func (p *Pilot) buildFailed(ctx context.Context, commit string, started time.Tim
 	var failed BuildError
 	switch {
 	case ctx.Err() != nil:
+		return // Newton is stopping: releasing now would start agents only to cut them
 	case errors.As(err, &postponed):
 		p.logger().Warn("mise à jour reportée", "erreur", err)
 		p.change(func() { p.postponed, p.phase, p.target = postponed.Reason, "", "" })
@@ -348,6 +362,14 @@ func (p *Pilot) SetAuto(on bool) error {
 	}
 	if err := p.Store.SetAutoUpdate(on); err != nil {
 		return err
+	}
+	if !on {
+		// This version will not be installed, unless the button asked for it.
+		p.change(func() {
+			if !p.requested {
+				p.release()
+			}
+		})
 	}
 	p.poke()
 	return nil
