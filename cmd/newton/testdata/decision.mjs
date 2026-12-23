@@ -66,7 +66,21 @@ async function open() {
     const r = await send("Page.captureScreenshot", { format: "png" });
     writeFileSync(join(shots, name + ".png"), Buffer.from(r.result.data, "base64"));
   };
-  return { send, js, size, goto, shot };
+  const keys = { Tab: { windowsVirtualKeyCode: 9 }, Enter: { windowsVirtualKeyCode: 13, text: "\r" } };
+  const press = async key => {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, ...keys[key] });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: keys[key].windowsVirtualKeyCode });
+    await sleep(100);
+  };
+  // Tab until the link has the focus.
+  const tabToLink = async () => {
+    for (let i = 0; i < 40; i++) {
+      await press("Tab");
+      if (await js("document.activeElement.matches('.goto')")) return true;
+    }
+    return false;
+  };
+  return { send, js, size, goto, shot, press, tabToLink };
 }
 
 // What the page shows when it opens: the link, its place and the width of the page.
@@ -139,9 +153,40 @@ async function layout(page, tickets) {
   }
 }
 
+const inBlock = `!!document.activeElement.closest('#decision') && document.activeElement.id !== 'decision'`;
+
+// Tab reaches the link, Enter leads to the block, the next Tab goes into it.
+async function keyboard(page, tickets) {
+  for (const s of sizes) {
+    await page.size(s);
+    for (const { kind, id } of tickets) {
+      for (const [screen, path] of [["fiche", `/tickets/${id}`], ["a-traiter", `/a-traiter?ticket=${id}`]]) {
+        const name = `${screen} ${kind} ${s.width}, clavier`;
+        await page.goto(path);
+        if (!(await page.tabToLink())) { check(name, false, "Tab n'atteint pas le lien"); continue; }
+        const outline = await page.js("[getComputedStyle(document.activeElement).outlineStyle, parseFloat(getComputedStyle(document.activeElement).outlineWidth)]");
+        check(name + ", focus visible", outline[0] !== "none" && outline[1] >= 2, JSON.stringify(outline));
+        await page.press("Enter");
+        const at = await page.js(`(() => {
+          const block = document.getElementById('decision').firstElementChild.getBoundingClientRect();
+          const button = document.querySelector('#decision button').getBoundingClientRect();
+          return { bar: document.querySelector('header.bar').getBoundingClientRect().bottom, top: block.top, button: button.bottom, height: innerHeight };
+        })()`);
+        check(name + ", Entrée amène le bloc sous la barre, bouton visible",
+          at.top >= at.bar && at.button > at.bar && at.button <= at.height, JSON.stringify(at));
+        if (kind === "spec") await page.shot(`${screen}-${s.width}-apres-entree`);
+        await page.press("Tab");
+        check(name + ", Tab suivant dans le bloc", await page.js(inBlock), await page.js("document.activeElement.outerHTML.slice(0, 80)"));
+      }
+    }
+  }
+}
+
 try {
   const page = await open();
-  await layout(page, JSON.parse(list));
+  const tickets = JSON.parse(list);
+  await layout(page, tickets);
+  await keyboard(page, tickets);
 } catch (e) {
   check("déroulement", false, e.message);
 } finally {
