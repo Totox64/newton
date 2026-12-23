@@ -483,3 +483,19 @@ func TestInboxPieceLinksAreMarked(t *testing.T) {
 		}
 	}
 }
+
+// Choosing the mode at creation is part of creating: one action, never a mode setting.
+func TestCreationWithModeIsASingleAction(t *testing.T) {
+	sink := &memSink{}
+	h, s, _ := usageApp(t, sink)
+	p, _, _ := seed(t, s)
+	rec := doAs(h, "POST", fmt.Sprintf("/projets/%d/tickets", p.ID),
+		url.Values{"kind": {"bug"}, "title": {"x"}, "autonome_defaut": {"0"}, "autonome": {"1"}}, nav)
+	if tk, _ := s.Ticket(2); rec.Code != 303 || tk.Autonomous == nil || !*tk.Autonomous {
+		t.Fatal(rec.Code, tk.Autonomous)
+	}
+	rows := sink.all()
+	if len(rows) != 1 || rows[0].Action != store.ActCreerTicket || rows[0].Result != store.UsageAcceptee {
+		t.Fatalf("%+v", rows)
+	}
+}
