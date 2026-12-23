@@ -19,11 +19,13 @@ type fakeUpdates struct {
 	requests  int
 	err       error
 	revisions int64
+	resumes   int
 }
 
 func (f *fakeUpdates) Status() (update.Status, error) { return f.status, nil }
 func (f *fakeUpdates) SetAuto(on bool) error          { f.auto = append(f.auto, on); return f.err }
 func (f *fakeUpdates) Request() error                 { f.requests++; return f.err }
+func (f *fakeUpdates) Resume()                        { f.resumes++ }
 func (f *fakeUpdates) Revision() int64                { return f.revisions }
 
 // versionPage rend la section « Version » des réglages avec les dépendances données.
