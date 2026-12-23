@@ -430,11 +430,15 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 	if err != nil {
 		return false, err
 	}
+	passes, err := st.Passes(t.ID)
+	if err != nil {
+		return false, err
+	}
 	qa, err := st.AnsweredQuestions(t.ID)
 	if err != nil {
 		return false, err
 	}
-	b := Brief{Project: p, Ticket: t, Agent: t.Agent, Sections: sections, QA: qa, PiecesDir: e.PiecesDir(t.ID),
+	b := Brief{Project: p, Ticket: t, Agent: t.Agent, Sections: sections, Passes: passes, QA: qa, PiecesDir: e.PiecesDir(t.ID),
 		LaunchSheet: p.LaunchSheet, UserPiecesDir: e.UserPiecesDir(t.ID), UserPieces: ListUserPieces(e.UserPiecesDir(t.ID))}
 	if t.Agent == "relecteur" {
 		if b.TouchedTests, err = e.touchedTests(ctx, p, t); err != nil {
