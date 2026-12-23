@@ -477,8 +477,8 @@ func TestMigration022KeepsUsageActions(t *testing.T) {
 	}
 }
 
-// A section written before passes existed becomes the single, current pass.
-func TestMigration024KeepsSections(t *testing.T) {
+// A version 23 database keeps its usage actions, accepts the new one and still refuses an unknown one.
+func TestMigration024KeepsUsageActions(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
@@ -489,8 +489,53 @@ func TestMigration024KeepsSections(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	db.Exec(`PRAGMA user_version = 23`)
+	insert := `INSERT INTO usage_actions (at, screen, action, result) VALUES ('2026-12-20T10:00:00Z', 'kanban', ?, 'acceptee')`
+	if _, err := db.Exec(insert, "regler_limite_agents"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var kept int
+	s.db.QueryRow(`SELECT COUNT(*) FROM usage_actions WHERE action = 'regler_limite_agents'`).Scan(&kept)
+	if kept != 1 {
+		t.Fatal("kept rows:", kept)
+	}
+	if _, err := s.db.Exec(insert, ActReordonner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(insert, "inconnue"); err == nil {
+		t.Fatal("unknown action accepted")
+	}
+	fresh, err := Open(filepath.Join(t.TempDir(), "neuve.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	if a, b := dumpSchema(t, s.db), dumpSchema(t, fresh.db); fmt.Sprint(a) != fmt.Sprint(b) {
+		t.Fatalf("schemas differ:\n%v\n%v", a, b)
+	}
+}
+
+// A section written before passes existed becomes the single, current pass.
+func TestMigration025KeepsSections(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:24] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, q := range []string{
-		`PRAGMA user_version = 23`,
+		`PRAGMA user_version = 24`,
 		`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`,
 		`INSERT INTO tickets (project_id, kind, title, description, created_at) VALUES (1,'feature','t','d','x')`,
 		`INSERT INTO sections (ticket_id, part, content, updated_at) VALUES (1,'spec','ancienne','2026-12-20T10:00:00Z')`,
