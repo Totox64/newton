@@ -508,9 +508,10 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   l'ordre de la section 6 (Éclaireurs d'abord, puis ticket le plus proche de la
   fin, bugs avant features, projets à tour de rôle, ordre dans la colonne, ordre
   d'arrivée) et chaque commande qui tient dans les points libres passe, même si
-  une commande plus prioritaire qui n'y tient pas attend devant elle. Une
-  commande qui attend depuis **5 minutes** ne peut plus être doublée : aucune
-  commande pesée classée derrière elle ne passe avant elle. La file est
+  une commande plus prioritaire qui n'y tient pas attend devant elle. A command
+  that has been waiting for **10 minutes** is protected: no weighted command
+  ranked behind it passes before it. Higher-priority commands may still pass if
+  they fit in the free points. La file est
   réexaminée à chaque point rendu et après un passage forcé.
 - **Restitution** : les points d'une commande sont rendus à la fin de son shell,
   qu'elle soit terminée, tuée (signal, délai de l'outil Bash, plafond mémoire),
