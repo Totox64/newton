@@ -219,9 +219,9 @@ type waitView struct {
 	Class  string // couleur du texte court
 	Title  string // titre de l'encadré de la fiche
 	Detail string // explication de l'encadré de la fiche
-	Link   string // action à faire : "poids" ou "reglages"
+	Link   string // action à faire : "poids", "machine", "agents" ou "reglages"
 	Until  int64  // heure de reprise pour un quota
-	Icon   string // "queue" : icône ⏳ dans le coin de la carte (attente de points), sans ligne d'état
+	Icon   string // "queue" : icône ⏳ dans le coin de la carte (attente d'une commande ou d'un agent libre)
 	Hint   string // infobulle de l'icône
 }
 
@@ -372,12 +372,12 @@ func (c waitCtx) ticket(t store.Ticket, p store.Project) (waitView, error) {
 		return w, nil
 	}
 	if !c.pending[t.ID] {
-		return waitView{}, nil // retenu par la limite de tickets en cours : la rareté n'est pas la raison
+		return waitView{}, nil // pas candidat à un lancement (archivé, par exemple) : aucun motif d'attente
 	}
 	if w := c.scarceWait(p); w.blocked() {
 		return w, nil
 	}
-	return pointsWait(c.sched), nil
+	return agentsWait(c.sched), nil
 }
 
 // scarceWait dit si un ticket attend parce que l'abonnement qu'il prendrait est en rareté et réservé à un projet de plus gros poids.

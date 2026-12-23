@@ -1,6 +1,7 @@
 package web
 
 import (
+	"database/sql"
 	"fmt"
 	"html"
 	"html/template"
@@ -137,7 +138,7 @@ var actionLabels = map[string]string{
 	store.ActRelancer: "Relancer une exécution", store.ActAutoriserCI: "Autoriser les fichiers de CI", store.ActMettreEnPause: "Mettre un ticket en pause",
 	store.ActReprendre: "Reprendre un ticket", store.ActReglerAutonomeTicket: "Régler l'autonomie d'un ticket", store.ActPasserPremier: "Passer un ticket en premier",
 	store.ActAnnuler: "Annuler un ticket", store.ActReglerAutonomeProjet: "Régler l'autonomie d'un projet", store.ActReglerFusion: "Choisir le mode de fusion",
-	store.ActRefaireFicheLancement: "Refaire la fiche de lancement", store.ActReglerPoids: "Régler les poids", store.ActReglerPartMachine: "Régler la part de machine",
+	store.ActRefaireFicheLancement: "Refaire la fiche de lancement", store.ActReglerPoids: "Régler les poids", store.ActReglerPartMachine: "Régler la part de machine", store.ActReglerLimiteAgents: "Régler le nombre d'agents",
 	store.ActAjouterAbonnement: "Ajouter un abonnement", store.ActTesterAbonnement: "Tester un abonnement", store.ActRemplacerToken: "Remplacer un token",
 	store.ActValiderProposition: "Valider une proposition", store.ActRejeterProposition: "Rejeter une proposition",
 	store.ActLancerAudit: "Lancer un audit", store.ActRelancerAudit: "Relancer un audit", store.ActAbandonnerAudit: "Abandonner un audit",
@@ -207,8 +208,9 @@ type eventView struct {
 
 type rankView struct {
 	Name, Count, Detail string
-	Unknown             bool
-	Width               int
+	// Actions only: the two click averages, formatted; empty when unknown.
+	Journey, OnScreen string
+	Width             int
 }
 
 type mesuresData struct {
@@ -373,7 +375,9 @@ func (s *server) measuresRuns(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d.Family, d.Path = "runs", "/mesures"
+	// La mise à jour en direct relit l'adresse déclarée : elle doit porter tout ce que la vue a retenu.
+	key := q.Get("valeur")
+	d.Family, d.Path = "runs", runsURL(axis.Key, period.Key, key, 1)
 	d.FamLinks = famLinks("runs")
 	d.AxisLabel, d.PeriodLabel, d.PeriodNote = axis.Label, period.Label, period.note(now)
 	for _, a := range axes {
@@ -387,7 +391,7 @@ func (s *server) measuresRuns(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusOK, "mesures", d)
 		return
 	}
-	if key := q.Get("valeur"); key != "" {
+	if key != "" {
 		s.measuresDetail(w, r, d, axis, period, key, from, to)
 		return
 	}
@@ -425,6 +429,7 @@ func (s *server) measuresDetail(w http.ResponseWriter, r *http.Request, d mesure
 		}
 	}
 	d.Detail, d.Pager = true, pg
+	d.Path = runsURL(axis.Key, period.Key, key, pg.Page)
 	d.BackURL = runsURL(axis.Key, period.Key, "", 1)
 	d.DetailTitle = key
 	if len(lines) == 0 {
@@ -487,7 +492,7 @@ func (s *server) measuresTech(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	d.Pager = pg
+	d.Pager, d.Path = pg, link(pg.Page)
 	// Les messages sont masqués à l'affichage : ceux enregistrés avant que le masquage existe sont couverts aussi.
 	tokens, _ := st.SubscriptionTokens()
 	for _, e := range evs {
@@ -516,6 +521,17 @@ func rankViews(counts []store.UsageCount, labels map[string]string, detail func(
 	return out
 }
 
+// clicksText formats an average number of clicks; an unknown one gives an empty string.
+func clicksText(avg sql.NullFloat64) string {
+	switch {
+	case !avg.Valid:
+		return ""
+	case avg.Float64 >= 2:
+		return decimal(avg.Float64) + " clics"
+	}
+	return decimal(avg.Float64) + " clic"
+}
+
 // measuresUsage sert « Usage de l'interface » : actions et écrans classés, avec le nombre moyen de clics.
 func (s *server) measuresUsage(w http.ResponseWriter, r *http.Request) {
 	st := s.d.Store
@@ -527,7 +543,7 @@ func (s *server) measuresUsage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	d.Family, d.Path = "usage", "/mesures/usage"
+	d.Family, d.Path = "usage", usagePeriodURL(period.Key)
 	d.FamLinks = famLinks("usage")
 	d.PeriodLabel, d.PeriodNote = period.Label, period.note(now)
 	for _, p := range periods[:4] {
@@ -562,14 +578,7 @@ func (s *server) measuresUsage(w http.ResponseWriter, r *http.Request) {
 	d.Actions = rankViews(counts, actionLabels, func(c store.UsageCount) string { return "" })
 	for i, c := range counts {
 		a := avg[c.Name]
-		switch {
-		case !a.Avg.Valid:
-			d.Actions[i].Unknown = true
-		case a.Avg.Float64 >= 2:
-			d.Actions[i].Detail = decimal(a.Avg.Float64) + " clics"
-		default:
-			d.Actions[i].Detail = decimal(a.Avg.Float64) + " clic"
-		}
+		d.Actions[i].Journey, d.Actions[i].OnScreen = clicksText(a.Avg), clicksText(a.ScreenAvg)
 	}
 	d.Screens = rankViews(scr, screenLabels, func(store.UsageCount) string { return "ouvertures" })
 	s.render(w, http.StatusOK, "mesures", d)

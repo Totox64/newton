@@ -49,6 +49,8 @@ type Engine interface {
 	PiecesDir(ticketID int64) string
 	// SetShare enregistre la part de machine (pourcentages de CPU et de RAM) et l'applique tout de suite.
 	SetShare(cpu, mem int) error
+	// SetMaxAgents enregistre le nombre d'agents en même temps et l'applique tout de suite.
+	SetMaxAgents(n int) error
 	QuotaStatus() engine.QuotaState
 	// Sched rend l'état des points : commandes en cours, file d'attente, dépassement.
 	Sched() engine.SchedState
@@ -194,6 +196,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /reglages/maj", s.track(fixedAction(store.ActReglerMajAuto), store.ScreenReglages, s.setAutoUpdate))
 	mux.HandleFunc("POST /reglages/maj/lancer", s.track(fixedAction(store.ActLancerMaj), store.ScreenReglages, s.requestUpdate))
 	mux.HandleFunc("POST /reglages/part-machine", s.track(fixedAction(store.ActReglerPartMachine), store.ScreenReglages, s.setMachineShare))
+	mux.HandleFunc("POST /reglages/agents", s.track(fixedAction(store.ActReglerLimiteAgents), store.ScreenReglages, s.setMaxAgents))
 	mux.HandleFunc("POST /reglages/abonnements", s.track(fixedAction(store.ActAjouterAbonnement), store.ScreenReglages, s.addSubscription))
 	mux.HandleFunc("POST /reglages/abonnements/{id}/tester", s.track(fixedAction(store.ActTesterAbonnement), store.ScreenReglages, s.testSubscription))
 	mux.HandleFunc("POST /reglages/abonnements/{id}/token", s.track(fixedAction(store.ActRemplacerToken), store.ScreenReglages, s.replaceToken))

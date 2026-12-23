@@ -16,19 +16,19 @@ type Cmd struct {
 	ProjectID int64
 	Position  int64
 	TicketID  int64
+	Protected bool // attend depuis trop longtemps : plus aucune commande pesée classée derrière elle ne la double
+	// Background : commande run_in_background, elle passe aux mêmes conditions mais ne tient pas de points.
+	Background bool
 }
 
-// Used rend les points utilisés : 1 par agent en cours plus les points des commandes en cours.
-func Used(agents, cmdPoints int) int { return agents*actweight.AgentWeight + cmdPoints }
-
-// Free rend les points libres, jamais en dessous de 0.
-func Free(agents, cmdPoints int) int {
-	return max(0, actweight.Capacity-Used(agents, cmdPoints))
+// Free rend les points libres, jamais en dessous de 0. Seules les commandes en cours tiennent des points.
+func Free(cmdPoints int) int {
+	return max(0, actweight.Capacity-cmdPoints)
 }
 
-// AgentSlots rend le nombre d'agents qui peuvent démarrer : au plus MaxAgents en tout, et un point libre chacun.
-func AgentSlots(agents, cmdPoints int) int {
-	return max(0, min(MaxAgents-agents, Free(agents, cmdPoints)/actweight.AgentWeight))
+// AgentSlots rend le nombre d'agents qui peuvent démarrer sous la limite réglée, 0 si elle est déjà dépassée.
+func AgentSlots(agents, limit int) int {
+	return max(0, limit-agents)
 }
 
 // Order rend la file dans l'ordre de passage : Éclaireurs d'abord, puis l'étape la plus proche de la fin, les bugs
@@ -64,9 +64,10 @@ func Order(q []Cmd, served map[int64]int64) []Cmd {
 }
 
 // Admit rend les commandes de la file qui passent maintenant, dans l'ordre. Une commande non pesée passe toujours.
-// L'ordre est strict : on s'arrête à la première commande pesée qui ne rentre pas dans les points libres.
-// Les projets passent à tour de rôle, y compris dans un même lot.
-func Admit(q []Cmd, agents, cmdPoints int, served map[int64]int64) []Cmd {
+// Une commande pesée passe si elle tient dans les points libres, même derrière une commande qui n'y tient pas
+// (dépassement), sauf si cette dernière est protégée. Les projets passent à tour de rôle, y compris dans un même lot :
+// la file est retriée après chaque passage.
+func Admit(q []Cmd, cmdPoints int, served map[int64]int64) []Cmd {
 	sv := map[int64]int64{}
 	var latest int64
 	for id, at := range served {
@@ -75,25 +76,33 @@ func Admit(q []Cmd, agents, cmdPoints int, served map[int64]int64) []Cmd {
 	}
 	var out []Cmd
 	rest := slices.Clone(q)
-	for len(rest) > 0 {
+	for {
 		rest = Order(rest, sv)
-		c := rest[0]
+		i := nextAdmissible(rest, Free(cmdPoints))
+		if i < 0 {
+			return out
+		}
+		c := rest[i]
 		if c.Weight > 0 {
-			if c.Weight > Free(agents, cmdPoints) {
-				break
+			if !c.Background {
+				cmdPoints += c.Weight
 			}
-			cmdPoints += c.Weight
 			latest++
 			sv[c.ProjectID] = latest
 		}
 		out = append(out, c)
-		rest = rest[1:]
+		rest = slices.Delete(rest, i, i+1)
 	}
-	// Les commandes non pesées derrière une commande bloquée passent quand même.
-	for _, c := range rest {
-		if c.Weight == 0 {
-			out = append(out, c)
+}
+
+// nextAdmissible rend le rang de la première commande de la file triée qui peut passer, -1 s'il n'y en a pas.
+func nextAdmissible(q []Cmd, free int) int {
+	held := false // une commande protégée qui ne tient pas est devant
+	for i, c := range q {
+		if c.Weight == 0 || (!held && c.Weight <= free) {
+			return i
 		}
+		held = held || c.Protected
 	}
-	return out
+	return -1
 }

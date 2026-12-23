@@ -25,10 +25,9 @@
           <input type="hidden" name="mode" value="projet"><button class="quiet">Autonome : suivre le projet</button>
         </form>
         {{end}}
-        {{if ne .Ticket.Step "propositions"}}
+        {{if and (not .Ticket.Paused) (ne .Ticket.Step "propositions")}}
         <form method="post" action="/tickets/{{.Ticket.ID}}/pause">
-          {{if .Ticket.Paused}}<input type="hidden" name="on" value="0"><button class="quiet">Reprendre</button>
-          {{else}}<input type="hidden" name="on" value="1"><button class="quiet" title="L'exécution en cours se termine, puis le ticket n'avance plus.">Mettre en pause</button>{{end}}
+          <input type="hidden" name="on" value="1"><button class="quiet" title="L'exécution en cours se termine, puis le ticket n'avance plus.">Mettre en pause</button>
         </form>
         {{end}}
         <form method="post" action="/tickets/{{.Ticket.ID}}/premier"><button class="quiet" title="Devant les autres tickets de sa colonne.">Passer en premier</button></form>
@@ -45,12 +44,23 @@
     </details>
   </div>
 
+  {{if and .Ticket.Paused (ne .Ticket.Step "propositions")}}
+  <section class="callout paused" id="pause">
+    <h2>⏸ Ticket en pause</h2>
+    {{if eq .Ticket.State "running"}}<p>L'exécution en cours se termine, et la pause prendra effet après elle. Ensuite, le ticket n'avancera plus avant la reprise.</p>
+    {{else}}<p>Ce ticket n'avancera plus avant la reprise.</p>{{end}}
+    <form method="post" action="/tickets/{{.Ticket.ID}}/pause">
+      <input type="hidden" name="on" value="0"><button>Reprendre</button>
+    </form>
+  </section>
+  {{end}}
   {{if .Wait.Reason}}
   <section class="callout{{if eq .Wait.Class "blocked"}} stop{{end}}" id="attente">
     <h2>{{.Wait.Title}}</h2>
     <p>{{.Wait.Detail}}</p>
     {{if eq .Wait.Link "poids"}}<p><a href="/projets/{{.Project.ID}}#poids">Régler les poids du projet</a></p>{{end}}
     {{if eq .Wait.Link "machine"}}<p><a href="/projets#machine">Voir les points et la file</a></p>{{end}}
+    {{if eq .Wait.Link "agents"}}<p><a href="/reglages#agents">Changer la limite dans les réglages</a></p>{{end}}
     {{if eq .Wait.Link "reglages"}}<p><a href="/reglages">Remplacer le token dans les réglages</a></p>{{end}}
   </section>
   {{end}}

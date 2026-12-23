@@ -6,6 +6,7 @@ import (
 	"html"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -305,7 +306,7 @@ func TestMesuresTechniqueOrderAndPages(t *testing.T) {
 var allActions = []string{store.ActOuvrirEcran, store.ActOuvrirPiece, store.ActOuvrirPR, store.ActCreerProjet, store.ActCreerTicket, store.ActRepondre,
 	store.ActValider, store.ActDemanderModification, store.ActRenvoyer, store.ActRelancer, store.ActAutoriserCI, store.ActMettreEnPause,
 	store.ActReprendre, store.ActReglerAutonomeTicket, store.ActPasserPremier, store.ActAnnuler, store.ActReglerAutonomeProjet, store.ActReglerFusion,
-	store.ActRefaireFicheLancement, store.ActReglerPoids, store.ActReglerPartMachine, store.ActAjouterAbonnement, store.ActTesterAbonnement, store.ActRemplacerToken,
+	store.ActRefaireFicheLancement, store.ActReglerPoids, store.ActReglerPartMachine, store.ActReglerLimiteAgents, store.ActAjouterAbonnement, store.ActTesterAbonnement, store.ActRemplacerToken,
 	store.ActValiderProposition, store.ActRejeterProposition,
 	store.ActLancerAudit, store.ActRelancerAudit, store.ActAbandonnerAudit}
 
@@ -503,5 +504,166 @@ func TestMesuresUnderOneSecond(t *testing.T) {
 		if rec.Code != 200 || d > budget {
 			t.Fatalf("%s : %d en %s", p, rec.Code, d)
 		}
+	}
+}
+
+var mesuresMain = regexp.MustCompile(`(?s)<main[^>]*>(.*)</main>`)
+
+// keepsView ouvre une page puis la relit deux fois, comme la mise à jour en direct, par l'adresse qu'elle déclare.
+// La vue ne change pas et l'adresse déclarée reste celle attendue.
+func keepsView(t *testing.T, h http.Handler, path, want string) {
+	t.Helper()
+	view := func(p string) (string, string) {
+		rec := getPage(h, p)
+		if rec.Code != 200 {
+			t.Fatal(p, rec.Code)
+		}
+		m := mesuresMain.FindStringSubmatch(rec.Body.String())
+		if m == nil {
+			t.Fatalf("%s : contenu absent", p)
+		}
+		return m[1], refreshPath(t, rec.Body.String())
+	}
+	first, declared := view(path)
+	for turn := 1; turn <= 2; turn++ {
+		if declared != want {
+			t.Errorf("%s, mise à jour %d : adresse déclarée %q, attendue %q", path, turn, declared, want)
+			return
+		}
+		var again string
+		again, declared = view(declared)
+		if again != first {
+			t.Errorf("%s, mise à jour %d : la vue a changé", path, turn)
+			return
+		}
+	}
+	if declared != want {
+		t.Errorf("%s : adresse déclarée après deux mises à jour %q, attendue %q", path, declared, want)
+	}
+}
+
+func TestMesuresLiveUpdateKeepsView(t *testing.T) {
+	const model = "modèle & co ? #1 100%+"
+	// filled ajoute à mesData de quoi remplir trois pages de liste et des actions d'usage d'âges différents.
+	filled := func(t *testing.T) (http.Handler, *sql.DB) {
+		h, s, db := mesData(t)
+		now := time.Now()
+		for i := 0; i < 120; i++ {
+			mustExec(t, db, `INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, duration_ms, started_at) VALUES (1,1,1,'testeur',?,'done',?,?)`,
+				model, i*1000, stamp(now))
+			if err := s.AddEvent(store.Event{Kind: store.EventEchec, Message: fmt.Sprintf("evt-%03d", i), At: now.Add(-time.Duration(120-i) * time.Minute)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, days := range []int{0, 3, 20, 60} {
+			if err := s.AddUsage(store.Usage{At: now.AddDate(0, 0, -days), Screen: store.ScreenKanban, Action: store.ActCreerTicket, Result: store.UsageAcceptee, Rank: 1, Clicks: 2}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return h, db
+	}
+
+	t.Run("exécutions", func(t *testing.T) {
+		h, _ := filled(t)
+		for _, axe := range []string{"projet", "agent", "modele", "abonnement"} {
+			for _, period := range []string{"jour", "7j", "30j", "90j", "tout"} {
+				path := "/mesures?axe=" + axe + "&periode=" + period
+				keepsView(t, h, path, path)
+			}
+		}
+	})
+
+	t.Run("détail", func(t *testing.T) {
+		h, _ := filled(t)
+		keepsView(t, h, "/mesures?axe=agent&periode=30j&valeur=testeur&page=2", "/mesures?axe=agent&page=2&periode=30j&valeur=testeur")
+		special := "/mesures?" + url.Values{"axe": {"modele"}, "periode": {"30j"}, "valeur": {model}}.Encode()
+		keepsView(t, h, special, special)
+		keepsView(t, h, "/mesures?axe=agent&periode=jour&valeur=personne", "/mesures?axe=agent&periode=jour&valeur=personne")
+	})
+
+	t.Run("technique", func(t *testing.T) {
+		h, _ := filled(t)
+		keepsView(t, h, "/mesures/technique?page=2", "/mesures/technique?page=2")
+		keepsView(t, h, "/mesures/technique?page=99", "/mesures/technique?page=3")
+		keepsView(t, h, "/mesures/technique", "/mesures/technique")
+		keepsView(t, h, "/mesures/technique?page=abc", "/mesures/technique")
+	})
+
+	t.Run("usage", func(t *testing.T) {
+		h, _ := filled(t)
+		for _, period := range []string{"jour", "7j", "30j", "90j"} {
+			path := "/mesures/usage?periode=" + period
+			keepsView(t, h, path, path)
+		}
+		keepsView(t, h, "/mesures/usage", "/mesures/usage?periode=7j")
+		keepsView(t, h, "/mesures/usage?periode=tout", "/mesures/usage?periode=7j")
+	})
+
+	t.Run("valeurs par défaut", func(t *testing.T) {
+		h, _ := filled(t)
+		keepsView(t, h, "/mesures", "/mesures?axe=projet&periode=7j")
+		keepsView(t, h, "/mesures?axe=zzz&periode=1000j&page=abc", "/mesures?axe=projet&periode=7j")
+	})
+
+	t.Run("base vide", func(t *testing.T) {
+		h, _, _ := mesApp(t)
+		keepsView(t, h, "/mesures?axe=agent&periode=30j", "/mesures?axe=agent&periode=30j")
+		keepsView(t, h, "/mesures?axe=agent&periode=30j&valeur=testeur", "/mesures?axe=agent&periode=30j&valeur=testeur")
+		keepsView(t, h, "/mesures/usage?periode=30j", "/mesures/usage?periode=30j")
+	})
+
+	t.Run("donnée neuve", func(t *testing.T) {
+		h, db := filled(t)
+		declared := refreshPath(t, getPage(h, "/mesures?axe=agent&periode=30j").Body.String())
+		if strings.Contains(getPage(h, declared).Body.String(), "Architecte") {
+			t.Fatal("aucune exécution d'architecte au départ")
+		}
+		mustExec(t, db, `INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at) VALUES (1,1,1,'architecte','opus','done',?)`, stamp(time.Now()))
+		if !strings.Contains(getPage(h, declared).Body.String(), "Architecte") {
+			t.Fatalf("%s : la nouvelle exécution n'apparaît pas", declared)
+		}
+	})
+}
+
+// Each action row shows both averages with their label; each one is "inconnu" independently of the other.
+func TestMesuresUsageScreenClicks(t *testing.T) {
+	h, s, _ := mesApp(t)
+	for _, u := range []store.Usage{
+		{Screen: store.ScreenReglages, Action: store.ActOuvrirEcran, Journey: "a", Rank: 1, Clicks: 45},
+		{Screen: store.ScreenReglages, Action: store.ActReglerMajAuto, Journey: "a", Rank: 2, Clicks: 46},
+		{Screen: store.ScreenKanban, Action: store.ActValider, Journey: "b", Rank: 4, Clicks: 16}, // start of the journey is missing
+	} {
+		u.Result = store.UsageAcceptee
+		if err := s.AddUsage(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := getPage(h, "/mesures/usage").Body.String()
+	row := func(name string) string {
+		t.Helper()
+		m := regexp.MustCompile(`(?s)<li><span>` + name + `</span>.*?</li>`).FindString(body)
+		if m == "" {
+			t.Fatalf("ligne %q absente", name)
+		}
+		return m
+	}
+	for name, wants := range map[string][]string{
+		"Régler la mise à jour automatique": {"Parcours : <b>46,0 clics</b>", "Sur l'écran : <b>1,0 clic</b>"},
+		"Valider une étape":                 {"Parcours : <b>16,0 clics</b>", `Sur l'écran : <span class="unk">inconnu</span>`},
+	} {
+		for _, want := range wants {
+			if !strings.Contains(row(name), want) {
+				t.Errorf("%s : %q absent de %s", name, want, row(name))
+			}
+		}
+	}
+	for _, want := range []string{"Chaque action a deux moyennes de clics.", "« Parcours » compte tout depuis l'action précédente, consultation d'autres écrans comprise.",
+		"« Sur l'écran » compte depuis la dernière ouverture d'écran.", "Les mesures inconnues sont écartées."} {
+		if !strings.Contains(body, want) {
+			t.Errorf("note sans %q", want)
+		}
+	}
+	if strings.Contains(body, "moyenne pour arriver à l'action") {
+		t.Error("ancienne note encore présente")
 	}
 }

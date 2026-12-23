@@ -121,8 +121,8 @@ Propositions → Backlog → Spécification → ⏸ → Développement → Revue
 
 1. **Backlog.** L'utilisateur crée un ticket : type (feature ou bug), titre,
    description libre. Les tickets du Backlog démarrent tout seuls, dans l'ordre
-   de priorité, tant que le nombre de tickets en cours du projet est sous une
-   limite (3 par défaut). Un ticket peut être mis en pause.
+   de priorité, tant que le nombre d'agents en cours est sous la limite réglée.
+   Un ticket peut être mis en pause.
    **[choix de rédaction]**
 2. **Spécification.** Le worktree est créé. Trois agents se suivent : Analyste,
    puis Designer si la spec déclare que le ticket touche l'interface, puis
@@ -444,8 +444,8 @@ tranche du plus grand de deux nombres : le 9e décile par rang de ces mesures, e
 la charge de la plus récente (c'est ce qui fait remonter le poids dès la fois
 suivante). Une valeur au-dessus de 50 % donne 5 et le signalement « trop
 lourde ». Sur l'écran d'un projet, une action sans mesure exploitable est affichée
-« 3 ? ». Poids fixe d'un agent : 1. Constantes : `Capacity = 10`,
-`StartWeight = 3`, `AgentWeight = 1`, `History = 10`, `HeavyLoad = 0,50`.
+« 3 ? ». Un agent n'a pas de poids. Constantes : `Capacity = 10`,
+`StartWeight = 3`, `History = 10`, `HeavyLoad = 0,50`.
 
 **Poids d'une commande et origine [choix de rédaction]**, dans cet ordre de
 priorité :
@@ -473,22 +473,23 @@ secrets, supprimée à la fin, et ne donne aucun texte de commande.
 
 ### Ordonnancement
 
-Newton prend deux décisions, à partir d'une capacité de 10 points. Les points
-utilisés sont 1 par agent en cours (Éclaireurs compris, intégration exclue) plus
-le poids de chaque commande pesée en cours.
+Newton prend deux décisions, indépendantes l'une de l'autre (ticket #38).
 
-1. **Démarrer une exécution d'agent**, s'il reste au moins 1 point libre (et du
-   quota).
-2. **Laisser passer une commande**, si son poids rentre dans les points libres.
-   Sinon la commande attend son tour, dans l'ordre des priorités. L'agent ne
-   voit qu'une commande plus longue.
+1. **Démarrer une exécution d'agent**, si le nombre d'agents en cours est sous la
+   limite réglée (et s'il y a du quota). Les points ne comptent pas.
+2. **Laisser passer une commande**, si son poids rentre dans les points libres
+   d'une capacité de 10 points. Les points utilisés sont le poids des commandes
+   pesées en cours, et rien d'autre. Sinon la commande attend son tour, dans
+   l'ordre des priorités. L'agent ne voit qu'une commande plus longue.
 
-Le nombre d'agents simultanés est limité de façon à laisser toujours assez de
-points libres pour qu'une action de poids 5 puisse passer : **au plus 5 agents à
-la fois**, Éclaireurs compris (`(10 − 5) / 1`). Sans cela, des agents
-pourraient tous attendre une commande qu'aucun ne peut lancer. La limite fixe de
-deux agents disparaît ; la limite de tickets en cours par projet (3) ne change
-pas. **[choix de rédaction]**
+La limite d'agents est un réglage global : **5 par défaut, de 1 à 20**, modifiable
+dans les Réglages. Elle compte les exécutions de tickets, les Éclaireurs et
+l'Auditeur, pas l'intégration. Le moteur la relit à chaque tour : une hausse
+s'applique sans redémarrage ; une baisse n'arrête aucun agent, et aucun ne
+démarre tant que le nombre en cours n'est pas repassé sous la limite. Les agents
+ne tenant aucun point, une commande de poids 5 au plus passe toujours dès que les
+autres commandes sont finies. Il n'y a pas de limite de tickets en cours par
+projet.
 
 Règles de la file (décidées avec l'utilisateur, ticket #10) :
 
@@ -503,12 +504,14 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   file pleine. Une commande mixte (un arrêt et une commande pesée) garde un poids
   et attend son tour. Pour une commande qui contient un arrêt, le découpage coupe
   aussi sur un retour à la ligne et sur un `&` seul, et ignore les commentaires.
-- **Ordre strict** : les commandes en attente passent dans l'ordre de la
-  section 6 (Éclaireurs d'abord, puis ticket le plus proche de la fin, bugs
-  avant features, projets à tour de rôle, ordre dans la colonne, ordre
-  d'arrivée). Une commande qui rentrerait dans les points libres ne double pas
-  une commande plus prioritaire qui attend. La file est réexaminée à chaque
-  point rendu.
+- **Ordre de priorité et dépassement** (ticket #53) : la file est parcourue dans
+  l'ordre de la section 6 (Éclaireurs d'abord, puis ticket le plus proche de la
+  fin, bugs avant features, projets à tour de rôle, ordre dans la colonne, ordre
+  d'arrivée) et chaque commande qui tient dans les points libres passe, même si
+  une commande plus prioritaire qui n'y tient pas attend devant elle. Une
+  commande qui attend depuis **5 minutes** ne peut plus être doublée : aucune
+  commande pesée classée derrière elle ne passe avant elle. La file est
+  réexaminée à chaque point rendu et après un passage forcé.
 - **Restitution** : les points d'une commande sont rendus à la fin de son shell,
   qu'elle soit terminée, tuée (signal, délai de l'outil Bash, plafond mémoire),
   ou que son exécution soit arrêtée ou annulée, même s'il reste des processus
@@ -516,8 +519,7 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   s'arrête sort de la file sans passer. Une commande `run_in_background` attend
   son tour comme les autres, puis ne tient plus de points. La mesure attend
   toujours le groupe vide (arrière-plan compris) et le plafond dur s'applique
-  toujours à l'arrière-plan. Ce qu'un agent laisse en arrière-plan ne compte donc
-  pas dans la garantie « 5 agents, poids 5 ».
+  toujours à l'arrière-plan.
 - **Commande jamais démarrée** (ticket #32) : le CLI peut refuser une commande
   après la réponse du hook. Une commande admise qui n'a pas démarré au bout de
   **30 s** rend ses points. Son jeton reste : si elle démarre plus tard, elle est
@@ -648,6 +650,9 @@ avec l'heure de reprise, CI en cours.
 Le tableau prend toute la largeur de la fenêtre. Les colonnes sont égales et ne descendent pas sous 220 px : au-delà,
 le tableau défile horizontalement.
 
+La colonne « Terminé » ne montre que les 10 derniers tickets fusionnés, le plus
+récent en haut ; son compteur donne le nombre total de tickets terminés.
+
 ### Fiche d'un ticket
 
 - Les six parties sont des onglets. La fiche s'ouvre sur l'étape en cours.
@@ -667,7 +672,7 @@ poids, au suivi des quotas et à l'auto-amélioration.
 
 | Famille | Ce qui est enregistré |
 |---|---|
-| Usage de l'interface | Chaque action de l'utilisateur, l'écran, le nombre de clics pour y arriver, la fréquence |
+| Usage de l'interface | Each user action, its screen, its journey clicks (everything since the previous action, browsing included), its frequency; the screen clicks are derived when reading |
 | Exécutions et actions | Durée, tokens, coût, CPU, RAM, poids, temps d'attente, résultat, allers-retours, questions posées |
 | Technique | Erreurs du serveur, échecs et relances d'agents, pauses pour quota, arrêts forcés par le plafond |
 
@@ -711,9 +716,9 @@ saisi, cause d'échec, message du journal ni texte de commande.
 ### Usage de l'interface **[choix de rédaction]**
 
 Table `usage_actions` (migration 012), une ligne par action de l'utilisateur. L'onglet
-« Mesures » (vue « Usage de l'interface ») en montre le classement des actions et des écrans,
-avec le nombre moyen de clics ; les agents lisent ces données par la commande
-`newton mesures usage` (voir « Lecture des mesures par les agents » du README).
+The « Mesures » screen (« Usage de l'interface » view) ranks actions and screens, with two average
+click counts per action (journey clicks and screen clicks, below); agents read this data with
+`newton mesures usage` (see « Lecture des mesures par les agents » in the README).
 
 - **Champs.** `at` (date UTC, RFC 3339) ; `screen` : `a_traiter`, `projets`, `kanban`,
   `fiche`, `journal`, `reglages` ou `mesures` (migration 013 ; l'onglet « Mesures » compte
@@ -735,8 +740,8 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
     `passer_premier`, `annuler`.
   - Page du projet : `regler_autonome_projet`, `regler_fusion`,
     `refaire_fiche_lancement`, `regler_poids`.
-  - Réglages : `regler_part_machine`, `ajouter_abonnement`, `tester_abonnement`,
-    `remplacer_token`.
+  - Réglages : `regler_part_machine`, `regler_limite_agents`, `ajouter_abonnement`,
+    `tester_abonnement`, `remplacer_token`.
   - Propositions : `valider_proposition`, `rejeter_proposition`.
   Une action lancée depuis un autre écran que la fiche (« Valider » depuis « À traiter »)
   porte l'écran d'où elle est partie.
@@ -756,6 +761,20 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
     l'arrivée. Exemple : arrivée sur « Projets » (rang 1, 1 clic), clic sur un projet
     (rang 2, 2 clics), « Nouveau ticket », « Créer le ticket » : `creer_ticket`, rang 3,
     4 clics ; l'action suivante repart de zéro.
+  - **Screen clicks** (second number, `clicks` keeps its meaning of journey clicks): the clicks
+    made since the last screen opening (`ouvrir_ecran`, which includes switching a tab of the
+    ticket or a view of « Mesures ») of the same journey, or since the previous action if no
+    screen was opened in between; the click that triggers the action is included. Opening an
+    attachment or a PR (`ouvrir_piece`, `ouvrir_pr`) does not reset the count. The same rule
+    applies to opening rows. Example: « Réglages » opened at click 45, then the automatic update
+    switch: `regler_maj_auto` has 46 journey clicks and 1 screen click.
+    - It is computed when reading, from the recorded rows (nothing is added to the database, so
+      older rows have it too), over the whole journey, whatever period or project is asked for.
+    - It is **unknown**, never zero, when the journey, rank or clicks of the row are NULL, when
+      a rank is missing between the row and its reference (the screen opening or the previous
+      action: lost beacon, action answered with a 404, purged rows), when the reference has
+      NULL clicks, or when the result is zero or negative. Unknown rows are left out of the
+      average and counted apart.
   - **Limites acceptées.** Plusieurs onglets : chaque onglet a son parcours, et un onglet
     ouvert depuis un autre en commence un neuf, sans reprendre ses clics (un garde sur
     `window.name` écarte le `sessionStorage` recopié). Retour arrière : il compte pour un
@@ -803,8 +822,10 @@ avec le nombre moyen de clics ; les agents lisent ces données par la commande
   SELECT screen, COUNT(*) AS n FROM usage_actions WHERE at >= ? AND at < ? GROUP BY screen ORDER BY n DESC
   ```
 
-  Les dates sont au format de `at` (par exemple `2026-12-01T00:00:00Z`). Le nombre de
-  clics moyen d'une action se lit de la même façon, sur `clicks` (en écartant les NULL).
+  Les dates sont au format de `at` (par exemple `2026-12-01T00:00:00Z`). The average journey
+  clicks of an action are read the same way, on `clicks` (leaving out NULLs). The average screen
+  clicks need the previous rows of each journey: the command and the screen share one SQL
+  fragment (`screenClicksCTE` in `internal/store/usage.go`), joined on the row `id`.
 
 ## 14. Auto-amélioration (projet Newton seulement)
 

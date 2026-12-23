@@ -11,6 +11,7 @@ import (
 )
 
 func (f *fakeEngine) SetShare(cpu, mem int) error { return f.log("SetShare %d %d", cpu, mem) }
+func (f *fakeEngine) SetMaxAgents(n int) error    { return f.log("SetMaxAgents %d", n) }
 func (f *fakeEngine) QuotaStatus() engine.QuotaState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -20,7 +21,11 @@ func (f *fakeEngine) QuotaStatus() engine.QuotaState {
 func (f *fakeEngine) Sched() engine.SchedState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.sched
+	st := f.sched
+	if st.MaxAgents == 0 { // un état vide vaut le réglage par défaut, sinon tout ticket prêt paraîtrait retenu
+		st.MaxAgents = store.DefaultMaxAgents
+	}
+	return st
 }
 
 // capped : une machine de 8 cœurs et 16 Go où le plafond est posable.
@@ -181,6 +186,71 @@ func TestRunLineShowsMemoryKills(t *testing.T) {
 	for _, want := range []string{"mémoire ×2", "mémoire ×1", "processus tués par le plafond mémoire", "CLI tué : plafond mémoire atteint (RAM 50 % = 7,8 Go)"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("manque %q", want)
+		}
+	}
+}
+
+// Critère 8 : le champ, sa valeur et ses bornes sont à côté de la part de machine.
+func TestAgentLimitShownInSettings(t *testing.T) {
+	h, s, _, _ := app(t)
+	for _, want := range []string{"5", "12"} {
+		if want == "12" {
+			s.SetMaxAgents(12)
+		}
+		raw := do(h, "GET", "/reglages", nil).Body.String()
+		for _, w := range []string{`<section id="agents">`, `action="/reglages/agents"`,
+			`name="agents" type="number" min="1" max="20" step="1" required value="` + want + `"`, "(1 à 20)"} {
+			if !strings.Contains(raw, w) {
+				t.Errorf("manque %q", w)
+			}
+		}
+		if strings.Index(raw, `id="part-de-machine"`) > strings.Index(raw, `<section id="agents">`) {
+			t.Error("la section doit suivre la part de machine")
+		}
+	}
+	body := page(h, "/reglages")
+	if strings.Contains(body, "1 point par agent") || !strings.Contains(body, "réservés aux commandes") {
+		t.Error("aide des points")
+	}
+}
+
+// Critère 9 : une valeur valide est transmise au moteur et confirmée.
+func TestAgentLimitSaved(t *testing.T) {
+	h, _, fe, _ := app(t)
+	rec := do(h, "POST", "/reglages/agents", url.Values{"agents": {" 8 "}})
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Enregistré : 8 agents en même temps. Appliqué tout de suite.") {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	if got := fe.got(); len(got) == 0 || got[len(got)-1] != "SetMaxAgents 8" {
+		t.Fatalf("%v", got)
+	}
+}
+
+// Critère 10 : hors bornes, non entière ou vide, la valeur est refusée et l'ancienne conservée.
+func TestAgentLimitRefused(t *testing.T) {
+	for _, in := range []string{"", "0", "25", "2.5", "abc"} {
+		h, s, fe, _ := app(t)
+		s.SetMaxAgents(7)
+		fe.reset()
+		rec := do(h, "POST", "/reglages/agents", url.Values{"agents": {in}})
+		raw := rec.Body.String()
+		for _, want := range []string{`value="` + in + `" inputmode="numeric" aria-invalid="true" aria-describedby="agents-err"`,
+			`id="agents-err">un nombre entier de 1 à 20 est attendu`,
+			"Nombre d&#39;agents refusé : un nombre entier de 1 à 20 est attendu. Le réglage précédent (7) reste en place."} {
+			if !strings.Contains(raw, want) {
+				t.Errorf("%q : manque %q", in, want)
+			}
+		}
+		if rec.Code != 422 {
+			t.Errorf("%q : %d", in, rec.Code)
+		}
+		for _, call := range fe.got() {
+			if strings.HasPrefix(call, "SetMaxAgents") {
+				t.Errorf("%q : appliqué malgré le refus", in)
+			}
+		}
+		if n, _ := s.MaxAgents(); n != 7 {
+			t.Errorf("%q : base modifiée %d", in, n)
 		}
 	}
 }

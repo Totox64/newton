@@ -40,6 +40,7 @@ const (
 	ActRefaireFicheLancement = "refaire_fiche_lancement"
 	ActReglerPoids           = "regler_poids"
 	ActReglerPartMachine     = "regler_part_machine"
+	ActReglerLimiteAgents    = "regler_limite_agents"
 	ActAjouterAbonnement     = "ajouter_abonnement"
 	ActTesterAbonnement      = "tester_abonnement"
 	ActRemplacerToken        = "remplacer_token"
@@ -189,18 +190,48 @@ func (s *Store) UsageRows() ([]Usage, error) {
 	return out, rows.Err()
 }
 
+// screenClicksCTE computes, at read time, the "screen clicks" of each usage row: the clicks made since the last
+// screen opening of the same journey, or since the previous action if no screen was opened in between (opening an
+// attachment or a PR does not reset the count). It exposes screen_clicks(usage_id, on_screen), to be joined on
+// usage_actions.id; on_screen is NULL when the value cannot be computed: unknown journey, rank or clicks, a rank
+// missing between the row and its reference, a reference with unknown clicks, or a result that is not positive.
+// It has no filter on purpose: period and project apply to the outer query only, so the reference row is found in
+// the whole recorded journey.
+const screenClicksCTE = `WITH steps AS (
+	SELECT journey, rank, action, clicks,
+		rank - ROW_NUMBER() OVER w AS gap, -- constant as long as no rank is missing
+		MAX(CASE WHEN action NOT IN ('ouvrir_piece', 'ouvrir_pr') THEN rank END)
+			OVER (w ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS ref
+	FROM (SELECT journey, rank, MIN(action) AS action, MIN(clicks) AS clicks FROM usage_actions
+		WHERE journey IS NOT NULL AND rank IS NOT NULL GROUP BY journey, rank)
+	WINDOW w AS (PARTITION BY journey ORDER BY rank)
+), base AS (
+	SELECT s.journey, s.rank, CASE
+		WHEN s.ref IS NULL AND s.gap = 0 THEN 0 -- only attachments or PRs since the start of the journey
+		WHEN s.gap = r.gap AND r.action = 'ouvrir_ecran' THEN r.clicks
+		WHEN s.gap = r.gap AND r.clicks IS NOT NULL THEN 0 END AS start
+	FROM steps s LEFT JOIN steps r ON r.journey = s.journey AND r.rank = s.ref
+), screen_clicks AS (
+	SELECT u.id AS usage_id, CASE WHEN u.clicks > b.start THEN u.clicks - b.start END AS on_screen
+	FROM usage_actions u JOIN base b ON b.journey = u.journey AND b.rank = u.rank
+)
+`
+
 // ActionStat est une action avec son nombre d'occurrences et son nombre moyen de clics. Avg n'est pas valide quand
 // tous les clics sont inconnus : « inconnu », pas zéro.
+// ScreenAvg is the average of the known screen clicks (see screenClicksCTE), not valid when they are all unknown.
 type ActionStat struct {
-	Name string
-	N    int64
-	Avg  sql.NullFloat64
+	Name      string
+	N         int64
+	Avg       sql.NullFloat64
+	ScreenAvg sql.NullFloat64
 }
 
 // UsageActionStats rend, par action, le nombre d'occurrences et la moyenne des clics connus entre deux dates
 // (from compris, to exclu), la plus fréquente d'abord.
 func (s *Store) UsageActionStats(from, to time.Time) ([]ActionStat, error) {
-	rows, err := s.db.Query(`SELECT action, COUNT(*) AS n, AVG(clicks) FROM usage_actions WHERE at >= ? AND at < ?
+	rows, err := s.db.Query(screenClicksCTE+`SELECT action, COUNT(*) AS n, AVG(clicks), AVG(on_screen)
+		FROM usage_actions LEFT JOIN screen_clicks ON usage_id = id WHERE at >= ? AND at < ?
 		GROUP BY action ORDER BY n DESC, action`, utc(from), utc(to))
 	if err != nil {
 		return nil, err
@@ -209,7 +240,7 @@ func (s *Store) UsageActionStats(from, to time.Time) ([]ActionStat, error) {
 	var out []ActionStat
 	for rows.Next() {
 		var a ActionStat
-		if err := rows.Scan(&a.Name, &a.N, &a.Avg); err != nil {
+		if err := rows.Scan(&a.Name, &a.N, &a.Avg, &a.ScreenAvg); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

@@ -9,9 +9,9 @@
   <div class="gauge{{if .Over}} wide{{end}}" role="img" aria-label="{{.Used}} points utilisés sur {{.Capacity}}" style="grid-template-columns: repeat({{len .Cells}}, 1fr)">
     {{range .Cells}}<i{{if .}} class="{{.}}"{{end}}></i>{{end}}
   </div>
-  <div class="legend"><span class="a">agents (1 point chacun)</span><span class="c">commandes en cours</span><span class="f">libres</span></div>
+  <div class="legend"><span class="c">commandes en cours</span><span class="f">libres</span></div>
   {{if .Stalled}}<p class="msg warn over-msg" role="status">La file n'avance plus : aucune commande pesée n'est passée depuis {{.Stalled}}.
-    {{if .Running}}Points tenus par : {{range $i, $c := .Running}}{{if $i}} ; {{end}}<button type="button" class="cmdline" id="cmd-bloquee-{{$c.Key}}" aria-expanded="false"><code>{{$c.Command}}</code></button> (poids {{$c.Weight}}, {{if $c.TicketID}}ticket <a href="/tickets/{{$c.TicketID}}">{{$c.Ticket}}</a>{{else}}{{$c.Ticket}}{{end}}){{end}}.{{else}}Seuls les agents en cours tiennent des points.{{end}}</p>{{end}}
+    {{if .Running}}Points tenus par : {{range $i, $c := .Running}}{{if $i}} ; {{end}}<button type="button" class="cmdline" id="cmd-bloquee-{{$c.Key}}" aria-expanded="false"><code>{{$c.Command}}</code></button> (poids {{$c.Weight}}, {{if $c.TicketID}}ticket <a href="/tickets/{{$c.TicketID}}">{{$c.Ticket}}</a>{{else}}{{$c.Ticket}}{{end}}){{end}}.{{else}}Aucune commande en cours ne tient de points.{{end}}</p>{{end}}
   {{if .Forced}}{{range .Forced}}<p class="msg warn over-msg" role="status">Une commande a attendu près de 24 h : Newton l'a laissée passer de force (<button type="button" class="cmdline" id="cmd-forcee-{{.Key}}" aria-expanded="false"><code>{{.Command}}</code></button>, poids {{.Weight}}, {{if .TicketID}}ticket <a href="/tickets/{{.TicketID}}">{{.Ticket}}</a>{{else}}{{.Ticket}}{{end}}). Aucune autre commande pesée ne passe tant que les points ne sont pas redescendus.</p>{{end}}{{end}}
   <div class="pts-grid">
     <div>
@@ -26,12 +26,12 @@
       {{else}}<p class="muted">Aucune commande pesée en cours.</p>{{end}}
     </div>
     <div class="queue">
-      <h3>En attente · dans l'ordre de passage</h3>
+      <h3>En attente · dans l'ordre de priorité</h3>
       {{if .Queue}}
       <ol>
         {{range .Queue}}
-        <li><span class="what">{{if .TicketID}}<a href="/tickets/{{.TicketID}}">{{.Ticket}}</a>{{else}}<span>{{.Ticket}}</span>{{end}} <button type="button" class="cmdline" id="cmd-attente-{{.Key}}" aria-expanded="false"><code>{{.Command}}</code></button>{{if .Next}} <span class="badge ok next">prochaine</span>{{end}}</span><span><span class="w w{{.Weight}}">{{.Weight}}</span> <span class="since">{{.Since}}</span></span>
-          <span class="why">{{.Why}}</span></li>
+        <li><span class="what">{{if .TicketID}}<a href="/tickets/{{.TicketID}}">{{.Ticket}}</a>{{else}}<span>{{.Ticket}}</span>{{end}} <button type="button" class="cmdline" id="cmd-attente-{{.Key}}" aria-expanded="false"><code>{{.Command}}</code></button>{{if .Next}} <span class="badge ok next">prochaine</span>{{end}}{{if .Protected}} <span class="badge pause next">ne peut plus être doublée</span>{{end}}</span><span><span class="w w{{.Weight}}">{{.Weight}}</span> <span class="since">{{.Since}}</span></span>{{if .Why}}
+          <span class="why">{{.Why}}</span>{{end}}</li>
         {{end}}
       </ol>
       {{else}}<p class="muted">Aucune commande en attente.</p>{{end}}

@@ -160,7 +160,6 @@ func (e *Engine) auditJobs(ctx context.Context, projects []store.Project, choose
 				e.mu.Lock()
 				e.auditing--
 				e.mu.Unlock()
-				e.measure.admit()
 			}()
 			e.auditPass(ctx, a, p, sub)
 		}()

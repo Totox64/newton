@@ -106,7 +106,7 @@ func (c waitCtx) auditWait(p store.Project) (why, class string) {
 	if len(c.subs) == 0 {
 		return "aucun abonnement configuré", "blocked"
 	}
-	for _, w := range []waitView{c.project(p), c.scarceWait(p), pointsWait(c.sched)} {
+	for _, w := range []waitView{c.project(p), c.scarceWait(p), agentsWait(c.sched)} {
 		if !w.blocked() {
 			continue
 		}

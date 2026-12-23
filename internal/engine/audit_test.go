@@ -16,7 +16,6 @@ import (
 	"newton/internal/gitops"
 	"newton/internal/runner"
 	"newton/internal/store"
-	"newton/internal/workflow"
 )
 
 // auditBench : le projet du banc est celui de Newton, sans audit automatique.
@@ -359,7 +358,7 @@ func TestAuditCountsAsAnAgent(t *testing.T) {
 	b := auditBench(t)
 	b.happy()
 	b.f.set("auditeur", audited())
-	// Deux projets : un seul n'a que 3 tickets en cours.
+	// Deux projets de quatre tickets : plus de candidats que de places.
 	if _, err := gitops.Clone(context.Background(), remote(t), filepath.Join(b.data, "repos", "second")); err != nil {
 		t.Fatal(err)
 	}
@@ -372,16 +371,16 @@ func TestAuditCountsAsAnAgent(t *testing.T) {
 	b.start(t)
 	release := b.f.hold()
 	b.e.Tick(context.Background())
-	for deadline := time.Now().Add(5 * time.Second); len(b.f.all()) < workflow.MaxAgents; sleepShort() {
+	for deadline := time.Now().Add(5 * time.Second); len(b.f.all()) < store.DefaultMaxAgents; sleepShort() {
 		if time.Now().After(deadline) {
 			t.Fatal(len(b.f.all()))
 		}
 	}
-	if st := b.e.SchedForTest(); st.Agents != workflow.MaxAgents {
+	if st := b.e.SchedForTest(); st.Agents != store.DefaultMaxAgents {
 		t.Fatal(st.Agents)
 	}
 	b.e.Tick(context.Background())
-	if n := len(b.f.all()); n != workflow.MaxAgents || len(b.f.callsOf("auditeur")) != 1 {
+	if n := len(b.f.all()); n != store.DefaultMaxAgents || len(b.f.callsOf("auditeur")) != 1 {
 		t.Fatal(n)
 	}
 	release()

@@ -110,6 +110,7 @@ func TestEveryActionIsRecordedOnce(t *testing.T) {
 		{store.ActRefaireFicheLancement, "kanban", "/projets/" + pid + "/fiche", nil, p.ID, 0},
 		{store.ActReglerPoids, "kanban", "/projets/" + pid + "/poids", url.Values{"w-" + sid: {"3"}}, p.ID, 0},
 		{store.ActReglerPartMachine, "reglages", "/reglages/part-machine", url.Values{"cpu": {"50"}, "ram": {"50"}}, 0, 0},
+		{store.ActReglerLimiteAgents, "reglages", "/reglages/agents", url.Values{"agents": {"5"}}, 0, 0},
 		{store.ActAjouterAbonnement, "reglages", "/reglages/abonnements", url.Values{"name": {"b"}, "token": {"tok-2"}, "expires": {"2099-01-01"}}, 0, 0},
 		{store.ActTesterAbonnement, "reglages", "/reglages/abonnements/" + sid + "/tester", nil, 0, 0},
 		{store.ActRemplacerToken, "reglages", "/reglages/abonnements/" + sid + "/token", url.Values{"token": {"tok-3"}, "expires": {"2099-01-01"}}, 0, 0},
