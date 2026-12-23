@@ -12,12 +12,12 @@ const [base, chrome, list, shots, control, live] = process.argv.slice(2);
 if (typeof WebSocket === "undefined") { console.log("Node sans WebSocket intégré"); process.exit(77); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(what, test, ms = 20000) {
-  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await test()) return;
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) if (await test()) return;
   throw new Error("attente dépassée : " + what);
 }
 
 const profile = mkdtempSync(join(tmpdir(), "newton-chrome-"));
-const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "about:blank"], { stdio: "ignore" });
+const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--password-store=basic", "about:blank"], { stdio: "ignore" });
 const gone = new Promise(r => proc.once("exit", r));
 async function stop() {
   proc.kill("SIGKILL");
@@ -71,7 +71,7 @@ async function open() {
   const press = async key => {
     await send("Input.dispatchKeyEvent", { type: "keyDown", key, code: key, ...keys[key] });
     await send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: keys[key].windowsVirtualKeyCode });
-    await sleep(100);
+    await sleep(10);
   };
   // Tab until the link has the focus.
   const tabToLink = async () => {
@@ -275,13 +275,15 @@ async function liveUpdate(page, tickets) {
   check("validations après le saut", true);
 }
 
+const started = Date.now();
+const timed = async (name, part) => { const t = Date.now(); await part; console.log(`durée ${name} : ${Date.now() - t} ms`); };
 try {
   const page = await open();
   const tickets = JSON.parse(list);
-  await layout(page, tickets);
-  await keyboard(page, tickets);
-  await themes(page, tickets);
-  await liveUpdate(page, tickets);
+  await timed('layout', layout(page, tickets));
+  await timed('keyboard', keyboard(page, tickets));
+  await timed('themes', themes(page, tickets));
+  await timed('liveUpdate', liveUpdate(page, tickets));
 } catch (e) {
   check("déroulement", false, e.message);
 } finally {
