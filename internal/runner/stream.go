@@ -30,6 +30,12 @@ type Quota struct {
 // Usage compte les tokens d'une exécution, tous tours confondus.
 type Usage struct{ Input, Output, CacheRead, CacheCreation int64 }
 
+// Kinds of cost. "" means the cost is known.
+const (
+	CostUnknown = "inconnu" // cut before any result: CostUSD is 0 but the run was not free
+	CostMinimum = "minimum" // cut during a later turn: CostUSD misses what followed the last result
+)
+
 // Result est ce qu'une exécution du CLI a rendu.
 type Result struct {
 	SessionID  string
@@ -39,6 +45,7 @@ type Result struct {
 	DurationMS int64           // lue par ParseStream sur le dernier tour ; Run la remplace par la durée qu'il mesure
 	CostUSD    float64         // cumulé par le CLI sur tous les tours et, sur une reprise, sur toute la session ; Usage ne couvre que cette exécution
 	Usage      Usage
+	CostKind   string // how far CostUSD can be trusted: "", CostUnknown or CostMinimum
 	Quota      *Quota // nil si aucun événement de quota
 }
 
@@ -96,6 +103,7 @@ type currentTurn struct {
 	pending map[string]tokenCounts // highest counters received for each message
 	covered map[string]bool        // messages already counted by a result
 	last    map[string]string      // message being streamed, by parent_tool_use_id: "message_delta" names none
+	open    bool                   // a turn started after the last result
 }
 
 func newTurn() *currentTurn {
@@ -107,6 +115,7 @@ func (c *currentTurn) see(id string, u tokenCounts) {
 	if id == "" || c.covered[id] {
 		return
 	}
+	c.open = true
 	old := c.pending[id]
 	c.pending[id] = tokenCounts{max(old.Input, u.Input), max(old.Output, u.Output),
 		max(old.CacheRead, u.CacheRead), max(old.CacheCreation, u.CacheCreation)}
@@ -144,10 +153,18 @@ func (c *currentTurn) close() {
 		c.covered[id] = true
 	}
 	clear(c.pending)
+	c.open = false
 }
 
-// addTo adds the pending messages to the tokens of the results.
-func (c *currentTurn) addTo(u *Usage) {
+// settle adds the pending messages to the tokens of the results and says how far the cost can be trusted.
+func (c *currentTurn) settle(res *Result, found bool) {
+	switch {
+	case !found:
+		res.CostKind = CostUnknown
+	case c.open:
+		res.CostKind = CostMinimum
+	}
+	u := &res.Usage
 	for _, m := range c.pending {
 		u.Input += m.Input
 		u.Output += m.Output
@@ -174,6 +191,8 @@ func ParseStream(r io.Reader) (Result, error) {
 			var ev event
 			if json.Unmarshal(line, &ev) == nil {
 				switch ev.Type {
+				case "system":
+					turn.open = turn.open || ev.Subtype == "init"
 				case "assistant", "stream_event":
 					turn.read(ev)
 				case "rate_limit_event":
@@ -209,11 +228,11 @@ func ParseStream(r io.Reader) (Result, error) {
 			break
 		}
 		if err != nil {
-			turn.addTo(&res.Usage)
+			turn.settle(&res, found)
 			return res, err
 		}
 	}
-	turn.addTo(&res.Usage)
+	turn.settle(&res, found)
 	if !found {
 		return res, ErrNoResult
 	}
