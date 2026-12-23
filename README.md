@@ -385,6 +385,13 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | Journal d'un ticket | Chaque exécution avec sa durée, ses tokens et son coût, les totaux, et les questions avec leurs réponses. |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 
+**Images of a ticket.** The images the user attached to a ticket are shown as thumbnails on its page, like the
+agents' screenshots and the Auditor's capture; the other attached files stay links that open in a new tab. A click on
+a thumbnail shows the image full window, without leaving the page, on the ticket page as in « À traiter ». Each block
+of images (user attachments, screenshots, Auditor's capture) is browsed on its own: « Précédente » and « Suivante »,
+or the left and right arrow keys, loop through it. « Fermer », Escape or a click outside the image closes the view.
+While it is open, the page content is not updated. Ctrl, Cmd or Shift + click still opens the image in a new tab.
+
 La barre du haut porte aussi un lien au nom du dernier projet consulté (kanban, fiche ou journal), qui ouvre son Kanban depuis n'importe quel écran. Tant qu'aucun projet n'a été consulté, il n'apparaît que s'il n'existe qu'un projet.
 
 Les pages se mettent à jour seules, environ toutes les 2 secondes, sans jamais écraser un texte en cours de saisie.
