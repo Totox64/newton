@@ -294,7 +294,7 @@ func TestQueueReasonsAndProtectedBadge(t *testing.T) {
 			if w.why == "" && strings.Contains(got, `class="why"`) || w.why != "" && !strings.Contains(got, `<span class="why">`+w.why+`</span>`) {
 				t.Errorf("%s, ligne %d : raison attendue %q dans %s", name, i+1, w.why, got)
 			}
-			if strings.Contains(got, `<span class="badge pause next">ne peut plus être doublée</span>`) != w.protected {
+			if strings.Contains(got, `<span class="badge pause next">seules les plus prioritaires passent devant</span>`) != w.protected {
 				t.Errorf("%s, ligne %d : badge attendu %v dans %s", name, i+1, w.protected, got)
 			}
 		}
