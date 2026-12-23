@@ -23,6 +23,37 @@ var sheetParts = []struct{ key, title string }{
 	{"developpement", "Développement"}, {"revue", "Revue"}, {"recette", "Recette"},
 }
 
+// passView is a pass of the displayed part.
+type passView struct {
+	Number  int
+	At      time.Time
+	Changes string // what its text holds: everything, or the changes since the previous pass
+	Content string // Markdown, left empty for the current pass
+}
+
+func newPassView(p store.Pass) passView {
+	v := passView{Number: p.Number, At: p.At, Changes: "complète", Content: p.Content}
+	if p.Number > 1 {
+		v.Changes = "changements depuis la passe " + strconv.Itoa(p.Number-1)
+	}
+	return v
+}
+
+// splitPasses separates the current pass, nil unless it follows older ones, from those, listed newest first.
+func splitPasses(passes []store.Pass) (current *passView, old []passView) {
+	for i := len(passes) - 1; i >= 0; i-- {
+		v := newPassView(passes[i])
+		switch {
+		case !passes[i].Current:
+			old = append(old, v)
+		case len(passes) > 1:
+			v.Content = ""
+			current = &v
+		}
+	}
+	return current, old
+}
+
 // tabView est un onglet de la fiche.
 type tabView struct {
 	Key, Title string
@@ -42,12 +73,14 @@ type ticketData struct {
 	Autonomous  bool     // mode effectif
 	Mode        string   // "oui", "non" ou "projet"
 	Tabs        []tabView
-	Part        string   // partie affichée, vide au Backlog
-	Content     string   // son contenu, en Markdown
-	Working     string   // l'agent qui y travaille, s'il y en a un
-	UserFiles   []string // pièces jointes par l'utilisateur à la création
-	Files       []string // pièces qui ne sont pas des images (maquettes), montrées avec le design
-	Shots       []string // images des pièces (captures), montrées avec la recette
+	Part        string     // partie affichée, vide au Backlog
+	Content     string     // son contenu, en Markdown
+	Pass        *passView  // current pass of the displayed part, nil when it is its only one
+	OldPasses   []passView // replaced or erased passes, newest first
+	Working     string     // l'agent qui y travaille, s'il y en a un
+	UserFiles   []string   // pièces jointes par l'utilisateur à la création
+	Files       []string   // pièces qui ne sont pas des images (maquettes), montrées avec le design
+	Shots       []string   // images des pièces (captures), montrées avec la recette
 	Verdict     string
 	VerdictOK   bool
 	Action      actionView
@@ -128,6 +161,11 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	passes, err := st.Passes(t.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	subs, err := st.Subscriptions()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -192,6 +230,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		data.Tabs = append(data.Tabs, tab)
 	}
 	data.Content = sections[part]
+	data.Pass, data.OldPasses = splitPasses(passes[part])
 	if part != "" && part == working {
 		data.Working = agentName(t.Agent)
 	}
