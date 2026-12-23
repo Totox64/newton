@@ -68,7 +68,7 @@ type runInfo struct {
 	ProjectName string
 	Agent       string // agent d'une exécution de projet (Éclaireur, Auditeur)
 	TicketID    int64  // 0 : exécution de projet
-	Step, Kind  string
+	Step        string
 	Position    int64
 	Workdir     string
 }
@@ -457,7 +457,7 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 	}
 	m.seq++
 	w := &waiter{
-		cmd: workflow.Cmd{Seq: m.seq, Weight: weight, Scout: run.info.TicketID == 0, Step: run.info.Step, Kind: run.info.Kind,
+		cmd: workflow.Cmd{Seq: m.seq, Weight: weight, Scout: run.info.TicketID == 0, Step: run.info.Step,
 			ProjectID: run.info.ProjectID, Position: run.info.Position, TicketID: run.info.TicketID},
 		run: run, command: command, since: time.Now(), ready: make(chan struct{}), background: background, origin: origin,
 		timeout: time.Duration(req.TimeoutMS) * time.Millisecond,

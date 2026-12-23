@@ -25,14 +25,19 @@ func TestPickOrder(t *testing.T) {
 		cand(1, 1, "feature", "backlog", 1), cand(2, 1, "feature", "revue", 2), cand(3, 1, "bug", "specification", 3),
 		cand(4, 1, "feature", "specification", 0), cand(5, 1, "feature", "recette", 9),
 	}
-	// Plus proche de la fin d'abord ; à étape égale, les bugs ; puis la position.
-	if got := ids(workflow.Pick(all, nil, 0)); !slices.Equal(got, []int64{5, 2, 3, 4, 1}) {
+	// Closest to the end first, then the position in the column: the ticket kind does not matter.
+	if got := ids(workflow.Pick(all, nil, 0)); !slices.Equal(got, []int64{5, 2, 4, 3, 1}) {
 		t.Fatal(got)
 	}
-	if got := ids(workflow.Pick(all[2:4], nil, 0)); !slices.Equal(got, []int64{3, 4}) {
+	if got := ids(workflow.Pick(all[2:4], nil, 0)); !slices.Equal(got, []int64{4, 3}) {
 		t.Fatal(got)
 	}
-	// À étape et type égaux, la position choisie par l'utilisateur décide.
+	// A feature placed above a bug in the Backlog starts first when a single agent slot is free.
+	mixed := []store.Ticket{cand(1, 1, "bug", "backlog", 2), cand(2, 1, "feature", "backlog", 1)}
+	if got := ids(workflow.Pick(mixed, nil, store.DefaultMaxAgents-1)); !slices.Equal(got, []int64{2}) {
+		t.Fatal(got)
+	}
+	// À étape égale, la position choisie par l'utilisateur décide.
 	two := []store.Ticket{cand(1, 1, "feature", "backlog", 5), cand(2, 1, "feature", "backlog", -1)}
 	if got := ids(workflow.Pick(two, nil, store.DefaultMaxAgents-1)); !slices.Equal(got, []int64{2}) {
 		t.Fatal(got)
