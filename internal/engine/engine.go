@@ -376,7 +376,7 @@ func (e *Engine) Tick(ctx context.Context) int {
 		return s, ok
 	}
 
-	// Les Éclaireurs passent avant les tickets : les Testeurs partiront de leur fiche. Ils comptent comme agents.
+	// Les Éclaireurs passent avant les tickets non PRIO : les Testeurs partiront de leur fiche. Ils comptent comme agents.
 	running += e.scouts() + e.audits()
 	// La limite est relue à chaque tour : un réglage s'applique sans redémarrer. Illisible, aucun agent ne part.
 	limit, err := st.MaxAgents()
@@ -384,13 +384,6 @@ func (e *Engine) Tick(ctx context.Context) int {
 		e.logErr("lecture de la limite d'agents", err)
 		return launched
 	}
-	n := e.scoutJobs(ctx, projects, choose, workflow.AgentSlots(running, limit))
-	running += n
-	launched += n
-	// La passe d'audit part après les Éclaireurs et avant les tickets. Elle compte comme un agent.
-	n = e.auditJobs(ctx, projects, choose, workflow.AgentSlots(running, limit))
-	running += n
-	launched += n
 	// Chaque ticket candidat reçoit son abonnement. Un ticket sans abonnement utilisable n'est pas candidat :
 	// il ne prend pas de place dans la limite d'agents. Une exécution coupée par le quota suit la règle d'un
 	// lancement : elle reprend sa session sur l'abonnement choisi (le sien ou un autre), et attend sinon.
@@ -402,15 +395,32 @@ func (e *Engine) Tick(ctx context.Context) int {
 		}
 		return ok
 	}
-	for _, t := range workflow.PickWhere(tickets, lastServed, workflow.AgentSlots(running, limit), usable) {
-		if ok, err := st.Claim(t.ID, "idle"); err != nil || !ok {
-			e.logErr("prise d'un ticket", err)
-			continue
+	// start lance les tickets candidats acceptés par want, dans la limite de slots.
+	start := func(slots int, want func(store.Ticket) bool) {
+		ok := func(t store.Ticket) bool { return want(t) && usable(t) }
+		for _, t := range workflow.PickWhere(tickets, lastServed, slots, ok) {
+			if claimed, err := st.Claim(t.ID, "idle"); err != nil || !claimed {
+				e.logErr("prise d'un ticket", err)
+				continue
+			}
+			// Le tour de rôle du passage suivant tient compte de ce lancement.
+			lastServed[t.ProjectID] = e.nextStamp()
+			e.logErr("tour de rôle des projets", st.TouchProject(t.ProjectID, lastServed[t.ProjectID]))
+			e.launch(ctx, t.ID, assigned[t.ID])
+			running++
+			launched++
 		}
-		e.logErr("tour de rôle des projets", st.TouchProject(t.ProjectID, e.nextStamp()))
-		e.launch(ctx, t.ID, assigned[t.ID])
-		launched++
 	}
+	// Les tickets PRIO partent d'abord, avant les Éclaireurs et l'audit, sans plafond de places.
+	start(len(tickets), func(t store.Ticket) bool { return t.Prio })
+	n := e.scoutJobs(ctx, projects, choose, workflow.AgentSlots(running, limit))
+	running += n
+	launched += n
+	// La passe d'audit part après les Éclaireurs et avant les autres tickets. Elle compte comme un agent.
+	n = e.auditJobs(ctx, projects, choose, workflow.AgentSlots(running, limit))
+	running += n
+	launched += n
+	start(workflow.AgentSlots(running, limit), func(t store.Ticket) bool { return !t.Prio })
 	return launched
 }
 
