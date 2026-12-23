@@ -129,6 +129,7 @@ var eventLabels = map[string]eventLabel{
 	store.EventMajReussie:        {"Mise à jour réussie", "info"},
 	store.EventMajEchec:          {"Mise à jour en échec", "err"},
 	store.EventRetourArriere:     {"Retour arrière", "warn"},
+	store.EventAttenteInactive:   {"Attente sans activité", "warn"},
 }
 
 var actionLabels = map[string]string{

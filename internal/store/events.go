@@ -19,6 +19,7 @@ const (
 	EventMajReussie        = "maj_reussie"
 	EventMajEchec          = "maj_echec"
 	EventRetourArriere     = "retour_arriere"
+	EventAttenteInactive   = "attente_inactive"
 )
 
 // EventRetention est la durée de conservation des événements du journal technique.
