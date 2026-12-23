@@ -17,21 +17,39 @@ import (
 // passChip est une passe affichée en pastille.
 type passChip struct{ Name, Class, State string }
 
-// passChips rend les passes d'un audit : faites, courante, à venir ou non lancées.
+// stepLabel names a step of an audit: « passe tokens » or « sélection ».
+func stepLabel(pass string) string {
+	if pass == store.PassSelection {
+		return store.PassName(pass)
+	}
+	return "passe " + store.PassName(pass)
+}
+
+// passChips rend les étapes d'un audit : faites, courante (en cours, en attente ou en échec), à venir ou non lancées.
+// An audit closed before the selection existed only shows its passes.
 func passChips(a store.Audit) []passChip {
-	current := slices.Index(store.AuditPasses, a.Pass)
-	out := make([]passChip, len(store.AuditPasses))
-	for i, pass := range store.AuditPasses {
+	steps := store.AuditPasses
+	if a.WithSelection {
+		steps = append(slices.Clone(steps), store.PassSelection)
+	}
+	current := slices.Index(steps, a.Pass)
+	out := make([]passChip, len(steps))
+	for i, pass := range steps {
 		c := passChip{Name: capitalize(store.PassName(pass)), State: "à venir"}
 		switch {
 		case i < current || (i == current && a.State == store.AuditDone):
 			c.Class, c.State = "done", "faite"
 		case i == current && a.State == store.AuditRunning:
 			c.Class, c.State = "now", "en cours"
-		case i == current && (a.State == store.AuditFailed || a.State == store.AuditAbandoned):
+		case i == current && a.State == store.AuditIdle:
+			c.Class, c.State = "wait", "en attente"
+		case i == current:
 			c.Class, c.State = "fail", "en échec"
-		case i > current && !a.Open(), i > current && a.State == store.AuditFailed:
+		case !a.Open() || a.State == store.AuditFailed:
 			c.Class, c.State = "skip", "non lancée"
+		}
+		if pass == store.PassSelection {
+			c.Class = strings.TrimSpace(c.Class + " sel")
 		}
 		out[i] = c
 	}
@@ -53,16 +71,18 @@ type auditView struct {
 	BadgeClass string
 	When       string
 	Pass       string // nom de la passe courante
+	Selection  bool   // the current step is the selection
 	Passes     []passChip
 	Why        string // ce que la passe attend
 	WhyClass   string
-	Capped     bool
-	Max        int
+	Capped     bool // audits closed before the selection existed only
+	Found      int  // candidates found by this audit
+	Reserved   int  // candidates left in reserve by earlier audits
 }
 
 // auditBlock prépare le bloc « Audit » du projet Newton.
 func (s *server) auditBlock(p store.Project, wc waitCtx) (*auditView, error) {
-	v := &auditView{Max: engine.MaxAuditProposals}
+	v := &auditView{}
 	open, ok, err := s.d.Store.OpenAudit()
 	if err != nil {
 		return nil, err
@@ -82,6 +102,10 @@ func (s *server) auditBlock(p store.Project, wc waitCtx) (*auditView, error) {
 		return v, err
 	}
 	v.Audit, v.Pass, v.Passes = &a, store.PassName(a.Pass), passChips(a)
+	v.Selection = a.Pass == store.PassSelection
+	if v.Found, v.Reserved, err = s.d.Store.CandidateCounts(a.ID); err != nil {
+		return nil, err
+	}
 	date := func(verb string, t time.Time) string { return verb + " le " + t.Local().Format("02/01 à 15:04") }
 	switch a.State {
 	case store.AuditRunning:
@@ -91,7 +115,7 @@ func (s *server) auditBlock(p store.Project, wc waitCtx) (*auditView, error) {
 		v.Why, v.WhyClass = wc.auditWait(p)
 	case store.AuditDone:
 		v.Kind, v.Badge, v.BadgeClass, v.When = "done", "terminé", "ok", date("terminé", a.EndedAt)
-		v.Capped = a.Created >= engine.MaxAuditProposals && a.Pass != store.AuditPasses[len(store.AuditPasses)-1]
+		v.Capped = !a.WithSelection && a.Created >= engine.MaxAuditProposals && a.Pass != store.AuditPasses[len(store.AuditPasses)-1]
 	case store.AuditFailed:
 		v.Kind, v.Badge, v.BadgeClass, v.When = "failed", "arrêté", "stopf", date("arrêté", a.EndedAt)
 	default:
