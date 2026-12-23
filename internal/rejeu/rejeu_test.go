@@ -55,19 +55,37 @@ func TestReplay(t *testing.T) {
 	// démarrage à t=900, elle hériterait de la mesure lourde et serait surestimée.
 	add(r1.ID, "go test ./secret-k", 900, 1, -1, "", 850*time.Second)
 
+	// Third project: measures on which the two rules differ.
+	p3, _ := s.CreateProject("p3", "u3", "main")
+	r3, _ := s.StartProjectRun(p3.ID, 1, "eclaireur", "haiku")
+	// Under 1 s on 3 of the 4 cores of the share, with little RAM: band 1, but band 5 for the previous rule.
+	short := func(cmd string, at int) {
+		t.Helper()
+		peak, cpu := int64(1), int64(900)
+		if err := s.AddCommandMeasure(store.CommandMeasure{RunID: r3.ID, Command: cmd, StartedAt: t0.Add(time.Duration(at) * time.Second),
+			DurationMS: 300, PeakBytes: &peak, CPUMS: &cpu}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	short("python3 secret-a.py", 1000)
+	short("python3 secret-b.py", 1100) // previous rule: estimated 5 from the first one
+	add(r3.ID, "go test ./...", 1200, 5, -1, "", 0)
+	add(r3.ID, "go test ./secret-one", 1300, 1, -1, "", 0) // previous rule: estimated from "./..."
+	add(r3.ID, "go test ./secret-two", 1400, 1, -1, "", 0)
+
 	got, err := rejeu.Run(s, "/data", 8, 16<<30)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := rejeu.Result{CPU: 50, Mem: 50, NCPU: 8, MemTotal: 16 << 30, Commands: 10,
-		Old:    rejeu.Counts{Learned: 1, Start: 9, Under: 4, UnderHeavy: 4, Over: 3},
-		New:    rejeu.Counts{Learned: 1, Estimated: 4, Start: 5, Under: 4, UnderHeavy: 4, Over: 1},
+	want := rejeu.Result{CPU: 50, Mem: 50, NCPU: 8, MemTotal: 16 << 30, Commands: 15,
+		Old:    rejeu.Counts{Learned: 1, Estimated: 7, Start: 7, Under: 5, UnderHeavy: 5, Over: 5, ShortHigh: 2},
+		New:    rejeu.Counts{Learned: 1, Estimated: 6, Start: 8, Under: 5, UnderHeavy: 5, Over: 3, ShortHigh: 1},
 		Threes: rejeu.Threes{Total: 4, Start: 2, Learned: 1, Estimated: 1}}
 	if got != want {
 		t.Errorf("%+v\nattendu %+v", got, want)
 	}
 	text := got.Text()
-	for _, s := range []string{"CPU 50 % de 8 cœurs", "RAM 50 % de 16 Go", "commandes pesées à charge connue : 10", "poids 3 enregistrés : 4 (départ 2, appris 1, estimé 1)"} {
+	for _, s := range []string{"CPU 50 % de 8 cœurs", "RAM 50 % de 16 Go", "commandes pesées à charge connue : 15", "même charge réelle (RAM seule sous 1 s)", "moins de 1 s à 3 ou plus", "poids 3 enregistrés : 4 (départ 2, appris 1, estimé 1)"} {
 		if !strings.Contains(text, s) {
 			t.Errorf("il manque %q :\n%s", s, text)
 		}
