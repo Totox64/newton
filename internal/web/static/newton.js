@@ -392,7 +392,7 @@
   // Images of a ticket seen full window: a native modal <dialog>, created at the first click and kept outside <main>.
   // While it is open, the live update waits (dialog[open]). Each block of thumbnails is browsed on its own.
   var lightbox = null;
-  var gallery = []; // thumbnail links of the block that was clicked
+  var gallery = []; // thumbnail links of the block that was clicked, or the single link clicked in a text
   var current = 0;
   var thumbnail = null; // the link that opened the view, where the focus returns
 
@@ -404,7 +404,8 @@
     img.src = url;
     img.alt = name;
     lightbox.querySelector(".lb-name").textContent = name;
-    lightbox.querySelector(".lb-pos").textContent = (current + 1) + " / " + gallery.length;
+    // An image named in a text is shown alone, without a position.
+    lightbox.querySelector(".lb-pos").textContent = thumbnail.matches("a.piece") ? "" : (current + 1) + " / " + gallery.length;
   }
 
   function createLightbox() {
@@ -436,13 +437,14 @@
     return d;
   }
 
-  // A plain click on a thumbnail opens the view; with Ctrl, Cmd, Shift or Alt the link opens as usual.
+  // A plain click on a thumbnail, or on the name of an image in a text, opens the view; with Ctrl, Cmd, Shift or Alt the link opens as usual.
   document.addEventListener("click", function (e) {
-    var a = e.target && e.target.closest ? e.target.closest(".shots a, .proof a") : null;
+    var a = e.target && e.target.closest ? e.target.closest(".shots a, .proof a, .prose a.piece[data-image]") : null;
     if (!a || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     if (!lightbox) lightbox = createLightbox();
-    gallery = Array.prototype.slice.call(a.closest(".shots, .proof").querySelectorAll("a"));
+    var block = a.closest(".shots, .proof");
+    gallery = block ? Array.prototype.slice.call(block.querySelectorAll("a")) : [a];
     thumbnail = a;
     lightbox.querySelectorAll(".lb-nav button").forEach(function (b) { b.hidden = gallery.length < 2; });
     show(gallery.indexOf(a));

@@ -125,7 +125,8 @@ func TestImagesInBrowser(t *testing.T) {
 	// The second one waits for the validation of its recette, with the three blocks of images.
 	st.UpdateTicket(full.ID, func(x *store.Ticket) { x.Step, x.State = "recette", "validation" })
 	st.PutSection(full.ID, "spec", "Spec.")
-	st.PutSection(full.ID, "recette", "Recette.")
+	// The recette names pieces of the agents in code: two images and a file that is not one.
+	st.PutSection(full.ID, "recette", "Recette.\n\n| Critère | Preuve |\n|---|---|\n| 1 | `04-petite.png` |\n| 2 | `bug #12.png` |\n| 3 | `cahier.txt` |\n")
 	root := filepath.Join(data, "pieces", fmt.Sprint(full.ID))
 	long := "une-capture-au-nom-" + strings.Repeat("vraiment-", 14) + "long.png"
 	blue, green := color.RGBA{30, 90, 200, 255}, color.RGBA{30, 140, 70, 255}
@@ -138,16 +139,20 @@ func TestImagesInBrowser(t *testing.T) {
 	writePNG(t, filepath.Join(root, "03-"+long), 1000, 700, green)
 	writePNG(t, filepath.Join(root, "04-petite.png"), 80, 60, blue)
 	writePNG(t, filepath.Join(root, "05-ecran.png"), 1400, 900, green)
+	writePNG(t, filepath.Join(root, "bug #12.png"), 40, 30, green)
+	os.WriteFile(filepath.Join(root, "cahier.txt"), []byte("cahier"), 0o644)
 
 	// The server counts the openings the page reports.
 	var mu sync.Mutex
-	var opened []string
+	var opened []string // the screen of each opening
 	app := web.New(web.Deps{Store: st, Engine: engine.New(engine.Deps{Store: st, DataDir: data}), DataDir: data, Version: "aaa"})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/usage" {
 			if r.ParseForm() == nil && r.PostForm.Get("a") == store.ActOuvrirPiece {
 				mu.Lock()
-				opened = append(opened, r.PostForm.Get("a"))
+				// The journey « u » ends with the screen.
+				u := r.PostForm.Get("u")
+				opened = append(opened, u[strings.LastIndex(u, ".")+1:])
 				mu.Unlock()
 			}
 			w.WriteHeader(http.StatusNoContent)
@@ -163,6 +168,10 @@ func TestImagesInBrowser(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
+		if r.URL.Path == "/screens" {
+			fmt.Fprint(w, strings.Join(opened, " "))
+			return
+		}
 		fmt.Fprint(w, len(opened))
 	}))
 	defer drive.Close()
