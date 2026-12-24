@@ -57,6 +57,8 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 | Terminé | | La PR est fusionnée, la branche et le worktree sont supprimés |
 
 - Un agent qui a un doute pose une question : le ticket attend ta réponse, puis l'agent reprend.
+- **Memory**: agents are launched without Claude Code's auto memory, so the ticket sheet is their only memory from one
+  ticket to another. The project's `CLAUDE.md` is still read.
 - **Parent ticket**: the « Nouveau ticket » window has an optional « Ticket parent (facultatif) » list with every ticket
   of the project between Backlog and Intégration. The parent is chosen at creation only. While the parent is not in
   « Terminé », the child stays in the Backlog: no agent, no branch, no agent slot, even after « Passer en premier ». Its

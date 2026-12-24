@@ -89,7 +89,7 @@ func TestCommandEnv(t *testing.T) {
 		"CLAUDECODE=1", "CLAUDE_CODE_ENTRYPOINT=cli", "CLAUDE_CONFIG_DIR=/perso", "CLAUDE_CODE_OAUTH_TOKEN=ancien"}
 	env := runner.Command(context.Background(), spec, in).Env
 	slices.Sort(env)
-	want := []string{"CLAUDE_CODE_OAUTH_TOKEN=tok", "CLAUDE_CONFIG_DIR=/data/subs/1", "HOME=/h", "PATH=/bin"}
+	want := []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1", "CLAUDE_CODE_OAUTH_TOKEN=tok", "CLAUDE_CONFIG_DIR=/data/subs/1", "HOME=/h", "PATH=/bin"}
 	if !slices.Equal(env, want) {
 		t.Fatalf("%q", env)
 	}
@@ -170,5 +170,29 @@ func TestCommandWrap(t *testing.T) {
 	s.Wrap = []string{}
 	if !slices.Equal(runner.Command(context.Background(), s, nil).Args, plain.Args) {
 		t.Fatal("préfixe vide")
+	}
+}
+
+// The ticket sheet is an agent's only memory: every launch disables the CLI auto memory, whatever is inherited.
+func TestCommandDisablesAutoMemory(t *testing.T) {
+	resume := spec
+	resume.Resume = "sess-1"
+	for name, s := range map[string]runner.Spec{
+		"new session": spec,
+		"resume":      resume,
+		// Subscription trial: neither Env nor Settings.
+		"trial": {Binary: "claude", WorkDir: "/wt", ConfigDir: "/c", Token: "tok", Model: "haiku", Prompt: "OK"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var got []string
+			for _, kv := range runner.Command(context.Background(), s, []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY=0"}).Env {
+				if strings.HasPrefix(kv, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=") {
+					got = append(got, kv)
+				}
+			}
+			if !slices.Equal(got, []string{"CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"}) {
+				t.Fatalf("%q", got)
+			}
+		})
 	}
 }
