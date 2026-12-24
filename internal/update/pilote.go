@@ -164,17 +164,38 @@ func (p *Pilot) Notify() {
 	p.poke()
 }
 
-// Run regarde main au démarrage puis toutes les Interval, et fait avancer la mise à jour.
+// recheckRunning is how often the CI is read again while a candidate is running.
+const recheckRunning = time.Minute
+
+// NextCheck is how long after a reading of main the next one is due.
+func (p *Pilot) NextCheck() time.Duration {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ci.err == "" && anyRunning(p.ci.commits) {
+		return recheckRunning
+	}
+	return Interval
+}
+
+// Recheck reads main and its CI again between two full checks: a postponed build stays so for the same target.
+func (p *Pilot) Recheck(ctx context.Context) { p.read(ctx, false) }
+
+// Run regarde main au démarrage puis toutes les Interval, plus souvent tant qu'une CI est en cours, et fait avancer
+// la mise à jour.
 func (p *Pilot) Run(ctx context.Context) {
 	wake := p.channel()
-	var last time.Time
+	var full, last time.Time
 	for ctx.Err() == nil {
 		p.mu.Lock()
-		due := p.checkNow || time.Since(last) >= Interval
+		due := p.checkNow || time.Since(full) >= Interval
 		p.checkNow = false
 		p.mu.Unlock()
-		if due {
+		switch {
+		case due:
 			p.CheckNow(ctx)
+			full, last = time.Now(), time.Now()
+		case time.Since(last) >= p.NextCheck():
+			p.Recheck(ctx)
 			last = time.Now()
 		}
 		p.Step(ctx)
