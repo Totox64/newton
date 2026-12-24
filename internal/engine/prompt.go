@@ -175,6 +175,23 @@ func writeReviewAfterFix(s *strings.Builder, b Brief) {
 		"Le verdict porte sur tout le travail : une remarque bloquante non corrigée est rappelée et donne « retour ».\n")
 }
 
+// writeStepGroup writes the section that limits a Développeur run to a group of steps of the architecture.
+func writeStepGroup(s *strings.Builder, t store.Ticket, first, last int) {
+	s.WriteString("\n# Étapes de cette exécution\n\n")
+	fmt.Fprintf(s, "Cette réalisation est répartie en plusieurs exécutions. Réalise seulement les étapes %d à %d sur %d "+
+		"de l'architecture.\n\n", first, last, t.StepsTotal)
+	if first == 1 {
+		s.WriteString("- Étapes déjà faites : aucune.\n")
+	} else {
+		fmt.Fprintf(s, "- Étapes déjà faites : étapes 1 à %d, décrites dans la partie « Développement » de la fiche.\n", first-1)
+	}
+	if last < t.StepsTotal {
+		fmt.Fprintf(s, "- Laissées aux exécutions suivantes : étapes %d à %d.\n", last+1, t.StepsTotal)
+	}
+	fmt.Fprintf(s, "\nRends la partie « Développement » complète des étapes 1 à %d. Elle remplace le texte précédent : "+
+		"reprends ses étapes et ses commits, et donne les tests de cette exécution.\n", last)
+}
+
 // writeRecetteAfterFix writes the section that limits a recette to the criteria the fix can have changed.
 func writeRecetteAfterFix(s *strings.Builder, b Brief) {
 	s.WriteString("\n# Recette après correction\n\n")
@@ -252,6 +269,10 @@ func BuildPrompt(b Brief) string {
 	if b.ReviewBase != "" {
 		writeReviewAfterFix(&s, b)
 	}
+	first, last, split := workflow.StepGroup(t)
+	if split = split && b.Agent == "developpeur"; split {
+		writeStepGroup(&s, t, first, last)
+	}
 	if b.RecetteBase != "" {
 		writeRecetteAfterFix(&s, b)
 	}
@@ -261,7 +282,8 @@ func BuildPrompt(b Brief) string {
 	fmt.Fprintf(&s, "\nDossier des pièces du ticket (maquettes, captures) : %s\n", b.PiecesDir)
 	part := workflow.PartOf(b.Agent)
 	fmt.Fprintf(&s, "Ta partie à rendre : « %s »\n", part)
-	if n := len(b.Passes[part]); n > 0 {
+	// A split realisation returns its whole part each time, which replaces the current pass.
+	if n := len(b.Passes[part]); n > 0 && !split {
 		fmt.Fprintf(&s, "Ce sera la passe %d de ta partie : ne rends que ce qui change depuis la passe %d, et pourquoi.\n", n+1, n)
 	}
 	return s.String()
@@ -277,6 +299,7 @@ func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
 		Verdict   string `json:"verdict"`
 		Launch    string `json:"launch_sheet"`
 		PRTitle   string `json:"pr_title"`
+		Steps     int    `json:"steps"`
 	}
 	if len(raw) == 0 || string(raw) == "null" {
 		return workflow.Outcome{}, errors.New("aucun résultat structuré")
@@ -284,5 +307,5 @@ func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
 	if err := json.Unmarshal(raw, &o); err != nil {
 		return workflow.Outcome{}, errors.New("résultat structuré illisible")
 	}
-	return workflow.Outcome{Status: o.Status, Section: o.Section, Question: o.Question, TouchesUI: o.TouchesUI, Verdict: o.Verdict, LaunchSheet: o.Launch, PRTitle: o.PRTitle}, nil
+	return workflow.Outcome{Status: o.Status, Section: o.Section, Question: o.Question, TouchesUI: o.TouchesUI, Verdict: o.Verdict, LaunchSheet: o.Launch, PRTitle: o.PRTitle, Steps: o.Steps}, nil
 }
