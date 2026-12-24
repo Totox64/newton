@@ -69,8 +69,9 @@ type Candidate struct {
 
 // AuditRun dit de quel audit et de quelle passe vient une exécution.
 type AuditRun struct {
-	Audit int64
-	Pass  string
+	Audit         int64
+	Pass          string
+	SelectionOnly bool
 }
 
 const auditCols = `id, project_id, auto, state, pass, error, tries, created, discarded, started_at, ended_at, with_selection, selection_only`
@@ -101,6 +102,22 @@ func (s *Store) CreateAudit(projectID int64, auto bool, at time.Time) (a Audit, 
 	return a, err == nil, err
 }
 
+// CreateSelection creates a selection on the reserve alone: a row of audits already at the selection step. ok is false
+// if an audit is open on the instance or if the project has no candidate. A single query: two concurrent calls cannot
+// both succeed.
+func (s *Store) CreateSelection(projectID int64, at time.Time) (a Audit, ok bool, err error) {
+	res, err := s.db.Exec(`INSERT INTO audits (project_id, auto, pass, selection_only, started_at)
+		SELECT ?, 0, ?, 1, ? WHERE NOT EXISTS (SELECT 1 FROM audits WHERE `+openAudit+`)
+		AND EXISTS (SELECT 1 FROM audit_candidates c JOIN audits a ON a.id = c.audit_id WHERE a.project_id = ?)`,
+		projectID, PassSelection, at.UnixNano(), projectID)
+	if ok, err = changedOne(res, err); err != nil || !ok {
+		return Audit{}, false, mapErr(err)
+	}
+	id, _ := res.LastInsertId()
+	a, err = s.Audit(id)
+	return a, err == nil, err
+}
+
 // Audit renvoie un audit.
 func (s *Store) Audit(id int64) (Audit, error) {
 	return scanAudit(s.db.QueryRow(`SELECT `+auditCols+` FROM audits WHERE id = ?`, id))
@@ -120,6 +137,18 @@ func (s *Store) OpenAudit() (Audit, bool, error) { return s.findAudit(openAudit)
 // LastAudit renvoie le dernier audit d'un projet, s'il y en a un.
 func (s *Store) LastAudit(projectID int64) (Audit, bool, error) {
 	return s.findAudit(`project_id = ?`, projectID)
+}
+
+// LastFullAudit returns the last audit of a project that played its passes, ignoring selections alone.
+func (s *Store) LastFullAudit(projectID int64) (Audit, bool, error) {
+	return s.findAudit(`project_id = ? AND selection_only = 0`, projectID)
+}
+
+// ReserveCount counts the candidates of a project.
+func (s *Store) ReserveCount(projectID int64) (n int, err error) {
+	err = s.db.QueryRow(`SELECT COUNT(*) FROM audit_candidates c JOIN audits a ON a.id = c.audit_id
+		WHERE a.project_id = ?`, projectID).Scan(&n)
+	return n, err
 }
 
 // ClaimAudit réserve la passe en attente.
@@ -255,7 +284,7 @@ func (s *Store) AddAuditRun(auditID, runID int64, pass string) error {
 
 // AuditRuns donne, pour chaque exécution d'audit d'un projet, son audit et sa passe.
 func (s *Store) AuditRuns(projectID int64) (map[int64]AuditRun, error) {
-	rows, err := s.db.Query(`SELECT ar.run_id, ar.audit_id, ar.pass FROM audit_runs ar JOIN audits a ON a.id = ar.audit_id
+	rows, err := s.db.Query(`SELECT ar.run_id, ar.audit_id, ar.pass, a.selection_only FROM audit_runs ar JOIN audits a ON a.id = ar.audit_id
 		WHERE a.project_id = ?`, projectID)
 	if err != nil {
 		return nil, err
@@ -265,7 +294,7 @@ func (s *Store) AuditRuns(projectID int64) (map[int64]AuditRun, error) {
 	for rows.Next() {
 		var id int64
 		var r AuditRun
-		if err := rows.Scan(&id, &r.Audit, &r.Pass); err != nil {
+		if err := rows.Scan(&id, &r.Audit, &r.Pass, &r.SelectionOnly); err != nil {
 			return nil, err
 		}
 		out[id] = r
