@@ -70,7 +70,11 @@
         if (version > seen) seen = version;
 
         // La barre du haut ne porte aucune saisie : elle suit toujours.
+        // The machine summary keeps the keyboard focus it had: the bar is rebuilt around it.
+        var onMachine = !!document.activeElement && document.activeElement.id === "machine-resume";
         document.querySelector("header.bar").innerHTML = bar.innerHTML;
+        var summary = onMachine && document.getElementById("machine-resume");
+        if (summary) summary.focus({ preventScroll: true });
         staleBar = false;
         // The content waits: retried when the input is over, or with a read more recent than the last drag.
         if (blocked() || moves !== movesAtStart) return;

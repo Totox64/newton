@@ -120,8 +120,8 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
     sans poids comme `echo` ou `ls`) passe aussitôt, même file pleine. Une commande mixte, comme
     « `pkill … ; timeout 50 python3 …` », garde un poids et attend son tour.
 
-  Si des commandes attendent et qu'aucune n'est passée depuis 10 minutes, la page Projets affiche un avertissement avec
-  les commandes qui tiennent des points. Rien n'est ajouté dans « À traiter ».
+  If commands are waiting and none has passed for 10 minutes, the top bar says so on every screen (« file bloquée »)
+  and the « Projets » page shows a warning with the commands that hold points. Rien n'est ajouté dans « À traiter ».
 - **`sleep`**: waiting uses almost nothing, so it holds no points. A Bash call that only runs `sleep` (`sleep 60`,
   `sleep 1m 30s`, comments aside) passes at once, even when the queue is full. A call that runs `sleep` and anything
   else, waiting loops included (`until …; do sleep 1; done`), is not executed: it is sent back to the agent, which is
@@ -541,6 +541,12 @@ or the left and right arrow keys, loop through it. « Fermer », Escape or a cli
 While it is open, the page content is not updated. Ctrl, Cmd or Shift + click still opens the image in a new tab.
 
 La barre du haut porte aussi un lien au nom du dernier projet consulté (kanban, fiche ou journal), qui ouvre son Kanban depuis n'importe quel écran. Tant qu'aucun projet n'a été consulté, il n'apparaît que s'il n'existe qu'un projet.
+
+On every screen the top bar also gives a short summary of the machine: the points used out of the capacity, and the
+number of waiting commands when there are any (« Machine 8 sur 10 points · 2 en attente »). It says so in words, and
+changes colour, when the capacity is exceeded (« capacité dépassée ») or the queue has stopped moving (« file
+bloquée »). It follows the live update. A click opens the « Machine » block of the « Projets » screen, which gives
+the detail.
 
 Les pages se mettent à jour seules, environ toutes les 2 secondes, sans jamais écraser un texte en cours de saisie.
 Les parties écrites par les agents sont du Markdown : Newton l'affiche sans exécuter de HTML ni charger d'image extérieure.

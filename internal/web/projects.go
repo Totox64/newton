@@ -152,6 +152,8 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 		return
 	}
 	data.Machine = pointsOf(wc.sched, wc.names, time.Now())
+	// One read for both: the bar and the block of this page never disagree.
+	data.Points = data.Machine
 	cmdWaiting := map[int64]int{}
 	for _, c := range wc.sched.Queue {
 		cmdWaiting[c.ProjectID]++
