@@ -1,0 +1,666 @@
+
+@@@@@ analyste
+Projet : boutique (branche principale : main)
+Ticket #7 (feature) : Total faux
+Branche du ticket : newton/7-total-faux
+
+# Demande de l'utilisateur
+
+La TVA est doublée.
+
+# Pièces jointes par l'utilisateur
+
+Fichiers fournis par l'utilisateur avec sa demande ; lis-les, ils font partie de la demande. Ils sont dans /data/pieces/7/utilisateur :
+- erreur.log
+
+# Capture jointe à la demande
+
+Capture d'écran du défaut constaté par l'Auditeur ; lis-la : /data/pieces/7/auditeur/capture.png
+
+# Questions déjà posées à l'utilisateur, avec ses réponses
+
+- Question : Arrondi au centime ?
+  Réponse : Oui, au centime.
+
+# Fiche — Spec
+
+=== Passe 1 (complète) ===
+
+SPEC-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+SPEC-P2
+
+# Fiche — Design
+
+DESIGN-P1
+
+# Fiche — Architecture
+
+=== Passe 1 (complète) ===
+
+ARCHI-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+ARCHI-P2
+
+# Fiche — Développement
+
+=== Passe 1 (complète) ===
+
+DEV-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+DEV-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+DEV-P3
+
+# Fiche — Revue
+
+=== Passe 1 (complète) ===
+
+REVUE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+REVUE-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+REVUE-P3
+
+# Fiche — Recette
+
+=== Passe 1 (complète) ===
+
+RECETTE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+RECETTE-P2
+
+Ports réservés à ce ticket : 20000 à 20009. N'en utilise pas d'autres.
+
+Dossier des pièces du ticket (maquettes, captures) : /data/pieces/7
+Ta partie à rendre : « spec »
+Ce sera la passe 3 de ta partie : ne rends que ce qui change depuis la passe 2, et pourquoi.
+
+@@@@@ designer
+Projet : boutique (branche principale : main)
+Ticket #7 (feature) : Total faux
+Branche du ticket : newton/7-total-faux
+
+# Demande de l'utilisateur
+
+La TVA est doublée.
+
+# Pièces jointes par l'utilisateur
+
+Fichiers fournis par l'utilisateur avec sa demande ; lis-les, ils font partie de la demande. Ils sont dans /data/pieces/7/utilisateur :
+- erreur.log
+
+# Capture jointe à la demande
+
+Capture d'écran du défaut constaté par l'Auditeur ; lis-la : /data/pieces/7/auditeur/capture.png
+
+# Questions déjà posées à l'utilisateur, avec ses réponses
+
+- Question : Arrondi au centime ?
+  Réponse : Oui, au centime.
+
+# Fiche — Spec
+
+=== Passe 1 (complète) ===
+
+SPEC-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+SPEC-P2
+
+# Fiche — Design
+
+DESIGN-P1
+
+# Fiche — Architecture
+
+=== Passe 1 (complète) ===
+
+ARCHI-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+ARCHI-P2
+
+# Fiche — Développement
+
+=== Passe 1 (complète) ===
+
+DEV-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+DEV-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+DEV-P3
+
+# Fiche — Revue
+
+=== Passe 1 (complète) ===
+
+REVUE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+REVUE-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+REVUE-P3
+
+# Fiche — Recette
+
+=== Passe 1 (complète) ===
+
+RECETTE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+RECETTE-P2
+
+Ports réservés à ce ticket : 20000 à 20009. N'en utilise pas d'autres.
+
+Dossier des pièces du ticket (maquettes, captures) : /data/pieces/7
+Ta partie à rendre : « design »
+Ce sera la passe 2 de ta partie : ne rends que ce qui change depuis la passe 1, et pourquoi.
+
+@@@@@ architecte
+Projet : boutique (branche principale : main)
+Ticket #7 (feature) : Total faux
+Branche du ticket : newton/7-total-faux
+
+# Demande de l'utilisateur
+
+La TVA est doublée.
+
+# Pièces jointes par l'utilisateur
+
+Fichiers fournis par l'utilisateur avec sa demande ; lis-les, ils font partie de la demande. Ils sont dans /data/pieces/7/utilisateur :
+- erreur.log
+
+# Capture jointe à la demande
+
+Capture d'écran du défaut constaté par l'Auditeur ; lis-la : /data/pieces/7/auditeur/capture.png
+
+# Questions déjà posées à l'utilisateur, avec ses réponses
+
+- Question : Arrondi au centime ?
+  Réponse : Oui, au centime.
+
+# Fiche — Spec
+
+=== Passe 1 (complète) ===
+
+SPEC-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+SPEC-P2
+
+# Fiche — Design
+
+DESIGN-P1
+
+# Fiche — Architecture
+
+=== Passe 1 (complète) ===
+
+ARCHI-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+ARCHI-P2
+
+# Fiche — Développement
+
+=== Passe 1 (complète) ===
+
+DEV-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+DEV-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+DEV-P3
+
+# Fiche — Revue
+
+=== Passe 1 (complète) ===
+
+REVUE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+REVUE-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+REVUE-P3
+
+# Fiche — Recette
+
+=== Passe 1 (complète) ===
+
+RECETTE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+RECETTE-P2
+
+Ports réservés à ce ticket : 20000 à 20009. N'en utilise pas d'autres.
+
+Dossier des pièces du ticket (maquettes, captures) : /data/pieces/7
+Ta partie à rendre : « architecture »
+Ce sera la passe 3 de ta partie : ne rends que ce qui change depuis la passe 2, et pourquoi.
+
+@@@@@ developpeur
+Projet : boutique (branche principale : main)
+Ticket #7 (feature) : Total faux
+Branche du ticket : newton/7-total-faux
+
+# Demande de l'utilisateur
+
+La TVA est doublée.
+
+# Pièces jointes par l'utilisateur
+
+Fichiers fournis par l'utilisateur avec sa demande ; lis-les, ils font partie de la demande. Ils sont dans /data/pieces/7/utilisateur :
+- erreur.log
+
+# Capture jointe à la demande
+
+Capture d'écran du défaut constaté par l'Auditeur ; lis-la : /data/pieces/7/auditeur/capture.png
+
+# Questions déjà posées à l'utilisateur, avec ses réponses
+
+- Question : Arrondi au centime ?
+  Réponse : Oui, au centime.
+
+# Fiche — Spec
+
+=== Passe 1 (complète) ===
+
+SPEC-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+SPEC-P2
+
+# Fiche — Design
+
+DESIGN-P1
+
+# Fiche — Architecture
+
+=== Passe 1 (complète) ===
+
+ARCHI-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+ARCHI-P2
+
+# Fiche — Développement
+
+=== Passe 1 (complète) ===
+
+DEV-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+DEV-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+DEV-P3
+
+# Fiche — Revue
+
+=== Passe 1 (complète) ===
+
+REVUE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+REVUE-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+REVUE-P3
+
+# Fiche — Recette
+
+=== Passe 1 (complète) ===
+
+RECETTE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+RECETTE-P2
+
+# Fiche de lancement du projet
+
+LANCEMENT-TEXTE
+
+Ports réservés à ce ticket : 20000 à 20009. N'en utilise pas d'autres.
+
+Dossier des pièces du ticket (maquettes, captures) : /data/pieces/7
+Ta partie à rendre : « developpement »
+Ce sera la passe 4 de ta partie : ne rends que ce qui change depuis la passe 3, et pourquoi.
+
+@@@@@ relecteur
+Projet : boutique (branche principale : main)
+Ticket #7 (feature) : Total faux
+Branche du ticket : newton/7-total-faux
+
+# Demande de l'utilisateur
+
+La TVA est doublée.
+
+# Pièces jointes par l'utilisateur
+
+Fichiers fournis par l'utilisateur avec sa demande ; lis-les, ils font partie de la demande. Ils sont dans /data/pieces/7/utilisateur :
+- erreur.log
+
+# Capture jointe à la demande
+
+Capture d'écran du défaut constaté par l'Auditeur ; lis-la : /data/pieces/7/auditeur/capture.png
+
+# Questions déjà posées à l'utilisateur, avec ses réponses
+
+- Question : Arrondi au centime ?
+  Réponse : Oui, au centime.
+
+# Fiche — Spec
+
+=== Passe 1 (complète) ===
+
+SPEC-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+SPEC-P2
+
+# Fiche — Design
+
+DESIGN-P1
+
+# Fiche — Architecture
+
+=== Passe 1 (complète) ===
+
+ARCHI-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+ARCHI-P2
+
+# Fiche — Développement
+
+=== Passe 1 (complète) ===
+
+DEV-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+DEV-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+DEV-P3
+
+# Fiche — Revue
+
+=== Passe 1 (complète) ===
+
+REVUE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+REVUE-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+REVUE-P3
+
+# Fiche — Recette
+
+=== Passe 1 (complète) ===
+
+RECETTE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+RECETTE-P2
+
+# Tests existants modifiés ou supprimés — justifie chacun par la spec
+
+Cite chaque chemin ci-dessous dans ta revue avec sa justification. Un cas sans justification est une remarque bloquante.
+
+- total_test.go
+
+Ports réservés à ce ticket : 20000 à 20009. N'en utilise pas d'autres.
+
+Dossier des pièces du ticket (maquettes, captures) : /data/pieces/7
+Ta partie à rendre : « revue »
+Ce sera la passe 4 de ta partie : ne rends que ce qui change depuis la passe 3, et pourquoi.
+
+@@@@@ testeur
+Projet : boutique (branche principale : main)
+Ticket #7 (feature) : Total faux
+Branche du ticket : newton/7-total-faux
+
+# Demande de l'utilisateur
+
+La TVA est doublée.
+
+# Pièces jointes par l'utilisateur
+
+Fichiers fournis par l'utilisateur avec sa demande ; lis-les, ils font partie de la demande. Ils sont dans /data/pieces/7/utilisateur :
+- erreur.log
+
+# Capture jointe à la demande
+
+Capture d'écran du défaut constaté par l'Auditeur ; lis-la : /data/pieces/7/auditeur/capture.png
+
+# Questions déjà posées à l'utilisateur, avec ses réponses
+
+- Question : Arrondi au centime ?
+  Réponse : Oui, au centime.
+
+# Fiche — Spec
+
+=== Passe 1 (complète) ===
+
+SPEC-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+SPEC-P2
+
+# Fiche — Design
+
+DESIGN-P1
+
+# Fiche — Architecture
+
+=== Passe 1 (complète) ===
+
+ARCHI-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+ARCHI-P2
+
+# Fiche — Développement
+
+=== Passe 1 (complète) ===
+
+DEV-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+DEV-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+DEV-P3
+
+# Fiche — Revue
+
+=== Passe 1 (complète) ===
+
+REVUE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+REVUE-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+REVUE-P3
+
+# Fiche — Recette
+
+=== Passe 1 (complète) ===
+
+RECETTE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+RECETTE-P2
+
+# Fiche de lancement du projet
+
+LANCEMENT-TEXTE
+
+Ports réservés à ce ticket : 20000 à 20009. N'en utilise pas d'autres.
+
+Dossier des pièces du ticket (maquettes, captures) : /data/pieces/7
+Ta partie à rendre : « recette »
+Ce sera la passe 3 de ta partie : ne rends que ce qui change depuis la passe 2, et pourquoi.
+
+@@@@@ revue après correction
+Projet : boutique (branche principale : main)
+Ticket #7 (feature) : Total faux
+Branche du ticket : newton/7-total-faux
+
+# Demande de l'utilisateur
+
+La TVA est doublée.
+
+# Pièces jointes par l'utilisateur
+
+Fichiers fournis par l'utilisateur avec sa demande ; lis-les, ils font partie de la demande. Ils sont dans /data/pieces/7/utilisateur :
+- erreur.log
+
+# Capture jointe à la demande
+
+Capture d'écran du défaut constaté par l'Auditeur ; lis-la : /data/pieces/7/auditeur/capture.png
+
+# Questions déjà posées à l'utilisateur, avec ses réponses
+
+- Question : Arrondi au centime ?
+  Réponse : Oui, au centime.
+
+# Fiche — Spec
+
+=== Passe 1 (complète) ===
+
+SPEC-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+SPEC-P2
+
+# Fiche — Design
+
+DESIGN-P1
+
+# Fiche — Architecture
+
+=== Passe 1 (complète) ===
+
+ARCHI-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+ARCHI-P2
+
+# Fiche — Développement
+
+=== Passe 1 (complète) ===
+
+DEV-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+DEV-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+DEV-P3
+
+# Fiche — Revue
+
+=== Passe 1 (complète) ===
+
+REVUE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+REVUE-P2
+
+=== Passe 3 (changements depuis la passe 2) ===
+
+REVUE-P3
+
+# Fiche — Recette
+
+=== Passe 1 (complète) ===
+
+RECETTE-P1
+
+=== Passe 2 (changements depuis la passe 1) ===
+
+RECETTE-P2
+
+# Tests existants modifiés ou supprimés — justifie chacun par la spec
+
+Cite chaque chemin ci-dessous dans ta revue avec sa justification. Un cas sans justification est une remarque bloquante.
+
+- total_test.go
+
+# Revue après correction
+
+Commit relu à la passe précédente : abc123.
+
+1. Vérifie d'abord que chaque remarque bloquante de la passe de revue précédente est corrigé.
+2. Relis ensuite la correction : `git log --cc --reverse abc123..HEAD --not origin/main`. Les changements venus de origin/main n'en font pas partie.
+
+Ne relis pas tout le diff du ticket, mais lis le reste du code si la correction le touche. Le verdict porte sur tout le travail : une remarque bloquante non corrigée est rappelée et donne « retour ».
+
+Ports réservés à ce ticket : 20000 à 20009. N'en utilise pas d'autres.
+
+Dossier des pièces du ticket (maquettes, captures) : /data/pieces/7
+Ta partie à rendre : « revue »
+Ce sera la passe 4 de ta partie : ne rends que ce qui change depuis la passe 3, et pourquoi.
