@@ -44,8 +44,8 @@ type RunOutcome struct {
 const runCols = `id, COALESCE(ticket_id, 0), project_id, subscription_id, agent, model, session_id, status, error,
 	duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, started_at, ended_at, verdict, oom_kills,
 	COALESCE((SELECT kind FROM partial_costs WHERE run_id = runs.id), ''),
-	COALESCE((SELECT cause FROM run_launches WHERE run_id = runs.id), '`+CauseUnknown+`'),
-	COALESCE((SELECT motive FROM run_launches WHERE run_id = runs.id), '`+MotiveUnknown+`')`
+	COALESCE((SELECT cause FROM run_launches WHERE run_id = runs.id), '` + CauseUnknown + `'),
+	COALESCE((SELECT motive FROM run_launches WHERE run_id = runs.id), '` + MotiveUnknown + `')`
 
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var r Run
@@ -80,8 +80,32 @@ func (s *Store) StartProjectRun(projectID, subscriptionID int64, agent, model st
 		return tx.Exec(`INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at)
 			VALUES (NULL, ?, ?, ?, ?, 'running', ?)`, projectID, subscriptionID, agent, model, now())
 	}, func(tx *sql.Tx, runID int64) error {
-		return addLaunch(tx, runID, CauseNoTicket, MotiveNormal)
+		motive, err := projectMotive(tx, projectID, runID, agent)
+		if err != nil {
+			return err
+		}
+		return addLaunch(tx, runID, CauseNoTicket, motive)
 	})
+}
+
+// projectMotive is the motive of a run of a project, from how the previous run of the same agent ended. The run of an
+// abandoned audit does not count.
+func projectMotive(tx *sql.Tx, projectID, runID int64, agent string) (string, error) {
+	var status string
+	err := tx.QueryRow(`SELECT CASE WHEN EXISTS (SELECT 1 FROM audit_runs ar JOIN audits a ON a.id = ar.audit_id
+			WHERE ar.run_id = runs.id AND a.state = 'abandoned') THEN '' ELSE status END
+		FROM runs WHERE ticket_id IS NULL AND project_id = ? AND agent = ? AND id < ? ORDER BY id DESC LIMIT 1`,
+		projectID, agent, runID).Scan(&status)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	switch status {
+	case "failed":
+		return MotiveRetry, nil
+	case "quota", "interrupted":
+		return MotiveResume, nil
+	}
+	return MotiveNormal, nil
 }
 
 // startRun inserts a run and what launched it in a single transaction.
@@ -202,6 +226,12 @@ func (s *Store) InterruptRunning() (int, error) {
 		return 0, err
 	}
 	if _, err := tx.Exec(`UPDATE audits SET state = 'idle' WHERE state = 'running'`); err != nil {
+		return 0, err
+	}
+	// A ticket whose agent was cut restarts with the resume motive; a ticket in integration has no run to resume.
+	if _, err := tx.Exec(`INSERT INTO ticket_launches (ticket_id, cause, motive)
+		SELECT ticket_id, '', ? FROM runs WHERE status = 'running' AND ticket_id IS NOT NULL
+		ON CONFLICT (ticket_id) DO UPDATE SET motive = excluded.motive`, MotiveResume); err != nil {
 		return 0, err
 	}
 	// What those runs consumed is lost with the stream: their cost is unknown, not zero.
