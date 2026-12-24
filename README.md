@@ -88,6 +88,15 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   the whole diff again if that commit is no longer in the branch (rebase), if the spec, design or architecture changed
   since, after a return you decided (recette, CI files, no commit), or when no commit was recorded (ticket already in
   progress at update time). CI and conflict fixes keep their own limited review.
+- **Recette after a fix**: Newton records the branch commit covered by each recette pass. When the Tester runs again
+  after its own return, it checks again each failed criterion, then each criterion the fix can touch according to the
+  diff since that commit (what comes from merging the main branch is included, since the tested application contains
+  it), and any criterion it has a doubt about. For each criterion not checked again, the recette cites the pass which
+  actually proved it and says why the fix does not touch it. The verdict still covers every criterion. The first
+  recette is unchanged, and every criterion is checked again if that commit is no longer in the branch (rebase), if the
+  spec, design or architecture changed since, after a return you decided (recette, CI files, no commit), or when no
+  commit was recorded (ticket already in progress at update time). Retrying a ticket stopped at the cap of returns
+  keeps the recette limited.
 - **Limites** : un nombre d'agents en même temps réglable dans les Réglages (5 par défaut, de 1 à 20 ; tickets,
   Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (0 to 5 points per
   command, see « Poids des commandes et rejeu », aucun pour un agent) ; 3 retours au plus du Relecteur ou du Testeur vers le
