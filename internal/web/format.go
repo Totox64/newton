@@ -56,7 +56,6 @@ var funcs = template.FuncMap{
 	"status":         ticketStatus,
 	"tokens":         tokens,
 	"markdown":       markdown,
-	"pendingLabel":   func(kind string) string { return label(pendingLabels, kind) },
 	"agentDe":        agentDe,
 	"articleLe":      articleLe,
 	"when":           when,

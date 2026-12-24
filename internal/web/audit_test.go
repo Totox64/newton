@@ -678,3 +678,46 @@ func TestSelectionRunNote(t *testing.T) {
 		t.Fatal("numéro d'audit affiché")
 	}
 }
+
+func TestSelectionFailedAloneInInbox(t *testing.T) {
+	t.Parallel()
+	h, s, _ := auditApp(t)
+	fillReserve(t, s, found("a", "b"))
+	at := time.Date(2026, 12, 24, 10, 5, 0, 0, time.Local)
+	stop := func() store.Audit {
+		t.Helper()
+		a := startSelection(t, s, at)
+		s.ClaimAudit(a.ID)
+		if err := s.FailPass(a.ID, "réponse illisible", false, at); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	a := stop()
+	body := proposalPage(t, h, "/a-traiter")
+	wantAll(t, body, "Sélection arrêtée · newton", "<b>Sélection dans la réserve</b>", "<h1>Sélection dans la réserve</h1>",
+		"newton · lancée à la main le 24/12 à 10:05 · Auditeur", "<h2>Sélection arrêtée</h2>", "Sélection : réponse illisible",
+		"« Relancer » rejoue la sélection. « Abandonner » la clôt sans créer de proposition : la réserve reste intacte. Tant qu'elle est arrêtée, aucun audit ni autre sélection ne peut partir.",
+		chip("Sélection", "fail", "en échec"), ">Relancer</button>", ">Abandonner</button>",
+		`action="/projets/1/audit/relancer"`, `action="/projets/1/audit/abandonner"`, fmt.Sprintf(`data-path="/a-traiter?audit=%d"`, a.ID))
+	noPasses(t, body)
+	if strings.Contains(body, "Audit arrêté") || strings.Contains(body, fmt.Sprintf("Audit %d", a.ID)) {
+		t.Fatal(body)
+	}
+
+	back := url.Values{"retour": {"/a-traiter"}}
+	if rec := doAs(h, "POST", "/projets/1/audit/relancer", back, nav); rec.Code != 303 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	if got, _ := s.Audit(a.ID); got.State != store.AuditIdle {
+		t.Fatalf("%+v", got)
+	}
+	s.ClaimAudit(a.ID)
+	s.FailPass(a.ID, "x", false, at)
+	if rec := doAs(h, "POST", "/projets/1/audit/abandonner", back, nav); rec.Code != 303 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	if n, _ := s.ReserveCount(1); n != 2 || strings.Contains(proposalPage(t, h, "/a-traiter"), "Sélection arrêtée") {
+		t.Fatal(n)
+	}
+}

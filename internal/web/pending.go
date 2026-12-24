@@ -61,10 +61,21 @@ type pendingItem struct {
 
 // Title est le titre de la ligne.
 func (i pendingItem) Title() string {
+	if i.Audit != nil && i.Audit.SelectionOnly {
+		return "Sélection dans la réserve"
+	}
 	if i.Audit != nil {
 		return fmt.Sprintf("Audit %d : %s en échec", i.Audit.ID, stepLabel(i.Audit.Pass))
 	}
 	return i.Ticket.Title
+}
+
+// Label says what the item waits for.
+func (i pendingItem) Label() string {
+	if i.Audit != nil && i.Audit.SelectionOnly {
+		return "Sélection arrêtée"
+	}
+	return label(pendingLabels, i.Kind)
 }
 
 // URL est l'adresse qui affiche l'élément dans « À traiter ».
