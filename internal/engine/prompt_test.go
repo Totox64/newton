@@ -241,3 +241,34 @@ func TestBuildPromptFirstPassIsNotAnnounced(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestBuildPromptReviewAfterFix(t *testing.T) {
+	t.Parallel()
+	const command = "git log --cc --reverse abc123..HEAD --not origin/main"
+	for _, c := range []struct{ after, check, other string }{
+		{"relecteur", "chaque remarque bloquante de la passe de revue précédente", "échec de la recette"},
+		{"testeur", "chaque échec de la recette", "remarque bloquante de la passe de revue précédente"},
+	} {
+		b := brief("relecteur")
+		b.ReviewBase, b.ReviewAfter, b.TouchedTests = "abc123", c.after, []string{"total_test.go"}
+		p := engine.BuildPrompt(b)
+		for _, s := range []string{"# Revue après correction", "abc123", c.check, command, "n'en font pas partie",
+			"Ne relis pas tout le diff", "reste du code", "Le verdict porte sur tout le travail", "« retour »", "total_test.go"} {
+			if !strings.Contains(p, s) {
+				t.Errorf("%s : %q absent :\n%s", c.after, s, p)
+			}
+		}
+		if strings.Contains(p, c.other) || strings.Contains(p, "Rien n'a changé") {
+			t.Errorf("%s : texte en trop :\n%s", c.after, p)
+		}
+		b.ReviewUnchanged = true
+		p = engine.BuildPrompt(b)
+		if strings.Contains(p, "git log") || !strings.Contains(p, "Rien n'a changé depuis ce commit") ||
+			!strings.Contains(p, "rappelle les remarques bloquantes non corrigées") {
+			t.Errorf("%s, sans changement :\n%s", c.after, p)
+		}
+	}
+	if p := engine.BuildPrompt(brief("relecteur")); strings.Contains(p, "Revue après correction") {
+		t.Fatal(p)
+	}
+}

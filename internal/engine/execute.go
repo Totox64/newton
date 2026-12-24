@@ -298,6 +298,7 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	} else {
 		err = workflow.Check(agent, o)
 	}
+	var reviewed string // commit covered by this review pass
 	if err == nil && agent == "relecteur" && o.Status == "done" {
 		// Chaque test existant modifié ou supprimé doit être justifié dans la revue.
 		var tests []string
@@ -305,6 +306,9 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 			if missing := unjustified(tests, o.Section); len(missing) > 0 {
 				err = fmt.Errorf("%w : la revue ne justifie pas la modification de : %s", workflow.ErrBadOutcome, strings.Join(missing, ", "))
 			}
+		}
+		if err == nil {
+			reviewed, err = gitops.Head(ctx, e.worktreeDir(p, t.ID))
 		}
 	}
 	// Après le Développeur : des fichiers de CI modifiés arrêtent le ticket, même en autonome,
@@ -349,6 +353,9 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	}
 	after := update(func(t store.Ticket) store.Ticket {
 		t = workflow.Done(t, o, workflow.Autonomous(t, p))
+		if reviewed != "" {
+			t.ReviewedSHA = reviewed
+		}
 		if ciFiles != "" && ciHash != t.CIApproved {
 			t = workflow.StopForCIFiles(t, ciHash, ciFiles)
 		}
@@ -457,10 +464,37 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 					b.FixFiles = append(b.FixFiles, c.OldPath)
 				}
 			}
+		} else if t.ReviewedSHA != "" {
+			if err := e.limitReview(ctx, &b, p, t); err != nil {
+				return false, err
+			}
 		}
 	}
 	spec.Prompt = BuildPrompt(b)
 	return false, nil
+}
+
+// limitReview limits the review to what changed since the previous pass, if the reviewed commit is still in the
+// branch; otherwise it leaves the brief asking for the whole diff.
+func (e *Engine) limitReview(ctx context.Context, b *Brief, p store.Project, t store.Ticket) error {
+	wt := e.worktreeDir(p, t.ID)
+	if ok, err := gitops.IsAncestor(ctx, wt, t.ReviewedSHA); err != nil || !ok {
+		return err
+	}
+	// A "retour" verdict comes from the Reviewer itself; after "ok" the ticket went to the Tester, who returned it.
+	verdict, err := e.d.Store.LastVerdict(t.ID, "relecteur")
+	if err != nil {
+		return err
+	}
+	changed, err := gitops.ChangedSince(ctx, wt, t.ReviewedSHA, "origin/"+p.DefaultBranch)
+	if err != nil {
+		return err
+	}
+	b.ReviewBase, b.ReviewUnchanged, b.ReviewAfter = t.ReviewedSHA, !changed, "relecteur"
+	if verdict == "ok" {
+		b.ReviewAfter = "testeur"
+	}
+	return nil
 }
 
 // removeWorkspace supprime le worktree et la branche d'un ticket, s'il en a.

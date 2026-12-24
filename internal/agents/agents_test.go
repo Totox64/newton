@@ -365,3 +365,16 @@ func TestCacheTTL(t *testing.T) {
 		}
 	}
 }
+
+// The Reviewer's instructions describe the review after a fix.
+func TestReviewerAfterFix(t *testing.T) {
+	d, err := agents.Get("relecteur")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"revue après correction", "échec de la recette", "reste du code"} {
+		if !strings.Contains(d.Prompt, s) {
+			t.Errorf("consigne absente : %s", s)
+		}
+	}
+}

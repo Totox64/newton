@@ -30,6 +30,12 @@ type Brief struct {
 	TouchedTests []string // Relecteur : tests existants modifiés ou supprimés par le ticket
 	FixBase      string   // Relecteur d'un correctif de CI : commit à partir duquel relire
 	FixFiles     []string // Relecteur d'un correctif de CI : fichiers du ticket, seuls à relire
+
+	// Reviewer only, after a return: the commit of the previous pass (empty for a full review), the agent that
+	// returned the ticket ("relecteur" or "testeur") and whether nothing changed since that commit.
+	ReviewBase      string
+	ReviewAfter     string
+	ReviewUnchanged bool
 }
 
 // parts donne l'ordre des parties de la fiche, avec leur titre.
@@ -94,6 +100,25 @@ func quoteAll(paths []string) []string {
 	return out
 }
 
+// writeReviewAfterFix writes the section that limits a review to what changed since the previous pass.
+func writeReviewAfterFix(s *strings.Builder, b Brief) {
+	check := "chaque remarque bloquante de la passe de revue précédente"
+	if b.ReviewAfter == "testeur" {
+		check = "chaque échec de la recette"
+	}
+	s.WriteString("\n# Revue après correction\n\n")
+	fmt.Fprintf(s, "Commit relu à la passe précédente : %s.\n\n", b.ReviewBase)
+	fmt.Fprintf(s, "1. Vérifie d'abord que %s est corrigé.\n", check)
+	if b.ReviewUnchanged {
+		s.WriteString("2. Rien n'a changé depuis ce commit : rappelle les remarques bloquantes non corrigées.\n")
+	} else {
+		fmt.Fprintf(s, "2. Relis ensuite la correction : `git log --cc --reverse %s..HEAD --not origin/%s`. "+
+			"Les changements venus de origin/%s n'en font pas partie.\n", b.ReviewBase, b.Project.DefaultBranch, b.Project.DefaultBranch)
+	}
+	s.WriteString("\nNe relis pas tout le diff du ticket, mais lis le reste du code si la correction le touche. " +
+		"Le verdict porte sur tout le travail : une remarque bloquante non corrigée est rappelée et donne « retour ».\n")
+}
+
 // BuildPrompt rédige la consigne d'une exécution à partir de la fiche du ticket.
 func BuildPrompt(b Brief) string {
 	var s strings.Builder
@@ -149,6 +174,9 @@ func BuildPrompt(b Brief) string {
 				"Les changements arrivés par l'intégration de origin/%s n'en font pas partie.", b.FixBase, strings.Join(quoteAll(b.FixFiles), " "), b.Project.DefaultBranch)
 		}
 		s.WriteString(" La recette n'est pas refaite.\n")
+	}
+	if b.ReviewBase != "" {
+		writeReviewAfterFix(&s, b)
 	}
 	if t.PortBase != 0 {
 		fmt.Fprintf(&s, "\nPorts réservés à ce ticket : %d à %d. N'en utilise pas d'autres.\n", t.PortBase, t.PortBase+9)
