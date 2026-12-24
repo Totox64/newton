@@ -20,7 +20,7 @@ import (
 // MaxAuditProposals is the number of proposals an audit can create, at its selection.
 const MaxAuditProposals = 5
 
-// AuditInterval sépare un audit automatique de la fin du dernier audit, automatique ou à la demande.
+// AuditInterval separates an automatic audit from the end of the last full audit, automatic or on demand.
 const AuditInterval = 7 * 24 * time.Hour
 
 var (
@@ -121,9 +121,9 @@ func (e *Engine) onFailedAudit(projectID int64, act func(auditID int64) (bool, e
 	return nil
 }
 
-// autoAudit crée l'audit automatique quand il est dû : aucun audit ouvert, le dernier fini depuis AuditInterval
-// (ou aucun), le tableau du projet Newton vide et un abonnement utilisable à cet instant — sinon il attendrait en
-// base et partirait plus tard sur un tableau qui n'est plus vide.
+// autoAudit creates the automatic audit when it is due: nothing open, the last full audit (selections alone ignored)
+// finished for AuditInterval or absent, the board of the Newton project empty and a subscription usable right now.
+// Otherwise it would wait in the database and start later on a board that is no longer empty.
 func (e *Engine) autoAudit(projects []store.Project, subs []store.Subscription, weights map[int64]map[int64]int, now time.Time) {
 	if e.d.NoAutoAudit {
 		return
@@ -141,7 +141,7 @@ next:
 		if _, ok := subpick.Choose(subs, weights[p.ID], now); !ok {
 			continue
 		}
-		last, ok, err := st.LastAudit(p.ID)
+		last, ok, err := st.LastFullAudit(p.ID)
 		if err != nil {
 			e.logErr("lecture de l'audit", err)
 			continue

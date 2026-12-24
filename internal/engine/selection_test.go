@@ -586,3 +586,66 @@ func TestSelectionAloneQuotaAndStopAreNotFailures(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 }
+
+// A selection alone, finished or abandoned, does not push back the automatic audit.
+func TestSelectionAloneDoesNotDelayAutomaticAudit(t *testing.T) {
+	t.Parallel()
+	for _, abandoned := range []bool{false, true} {
+		t.Run(fmt.Sprint("abandonnée=", abandoned), func(t *testing.T) {
+			b := autoBench(t)
+			b.f.set("auditeur", audited(prop("bug", "un")), audited(), audited(), audited(), selection(nil, nil))
+			b.drain()
+			if a := b.lastAudit(t); !a.Auto || a.State != store.AuditDone {
+				t.Fatalf("%+v", a)
+			}
+			b.advance(3 * 24 * time.Hour)
+			b.f.set("auditeur", selection(nil, nil))
+			if abandoned {
+				b.f.set("auditeur", runner.Result{IsError: true, Text: "x"})
+			}
+			b.startSelection(t)
+			b.drain()
+			if abandoned {
+				if err := b.e.AbandonAudit(1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b.f.set("auditeur", audited(), audited(), audited(), audited(), selection(nil, nil))
+			b.advance(engine.AuditInterval - 3*24*time.Hour - time.Second)
+			b.drain()
+			if a := b.lastAudit(t); !a.SelectionOnly {
+				t.Fatal("parti avant 7 jours")
+			}
+			b.advance(time.Second)
+			b.drain()
+			if a := b.lastAudit(t); a.SelectionOnly || !a.Auto {
+				t.Fatalf("pas parti à 7 jours : %+v", a)
+			}
+		})
+	}
+}
+
+// While a selection alone is stopped, no automatic audit starts.
+func TestStoppedSelectionAloneBlocksAutomaticAudit(t *testing.T) {
+	t.Parallel()
+	b := autoBench(t)
+	b.f.set("auditeur", audited(prop("bug", "un")), audited(), audited(), audited(), selection(nil, nil))
+	b.drain()
+	b.advance(3 * 24 * time.Hour)
+	b.f.set("auditeur", runner.Result{IsError: true, Text: "x"})
+	b.startSelection(t)
+	b.drain()
+	b.f.set("auditeur", audited(), audited(), audited(), audited(), selection(nil, nil))
+	b.advance(engine.AuditInterval)
+	b.drain()
+	if a := b.lastAudit(t); !a.SelectionOnly || a.State != store.AuditFailed {
+		t.Fatalf("%+v", a)
+	}
+	if err := b.e.AbandonAudit(1); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	if a := b.lastAudit(t); a.SelectionOnly || !a.Auto {
+		t.Fatalf("%+v", a)
+	}
+}
