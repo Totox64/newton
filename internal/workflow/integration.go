@@ -103,6 +103,17 @@ func waitOrStuck(sinceOpen time.Duration) Decision {
 
 func failed(c forge.Check) bool { return c.Bucket == "fail" || c.Bucket == "cancel" }
 
+// RerunChecks is what a ticket remembers of the checks a rerun was asked for: the failed ones.
+func RerunChecks(checks []forge.Check) store.CIRerunChecks {
+	var out []store.CIRerunCheck
+	for _, c := range checks {
+		if failed(c) {
+			out = append(out, store.CIRerunCheck{Name: c.Name, Link: c.Link})
+		}
+	}
+	return store.NewCIRerunChecks(out)
+}
+
 // CISignature résume un échec de CI : les noms des contrôles en échec, triés.
 func CISignature(checks []forge.Check) string {
 	var names []string

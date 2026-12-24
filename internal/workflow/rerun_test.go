@@ -14,7 +14,9 @@ func rerunStatus(sha string, checks ...forge.Check) forge.Status {
 }
 
 func TestDecideRerun(t *testing.T) {
-	chk := func(name, bucket, link string) forge.Check { return forge.Check{Name: name, Bucket: bucket, Link: link} }
+	chk := func(name, bucket, link string) forge.Check {
+		return forge.Check{Name: name, Bucket: bucket, Link: link}
+	}
 	asked := store.Ticket{CIRerunSHA: "a", CIRerunChecks: store.NewCIRerunChecks([]store.CIRerunCheck{{Name: "test", Link: "old1"}, {Name: "lint", Link: "old2"}})}
 	done := store.Ticket{CIRerunSHA: "a"}
 	conflict := rerunStatus("a", chk("test", "fail", "old1"))
