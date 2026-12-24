@@ -105,6 +105,10 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 
   Si des commandes attendent et qu'aucune n'est passée depuis 10 minutes, la page Projets affiche un avertissement avec
   les commandes qui tiennent des points. Rien n'est ajouté dans « À traiter ».
+- **`sleep`**: waiting uses almost nothing, so it holds no points. A Bash call that only runs `sleep` (`sleep 60`,
+  `sleep 1m 30s`, comments aside) passes at once, even when the queue is full. A call that runs `sleep` and anything
+  else, waiting loops included (`until …; do sleep 1; done`), is not executed: it is sent back to the agent, which is
+  told to redo it in several calls with the `sleep` alone in its own (see « Mesure des commandes des agents »).
 - **Prompt cache**: Newton sets the cache duration of each ticket agent. The Analyste, Designer, Architecte and
   Relecteur get 5 minutes, the Développeur and Testeur one hour. Writing a 5 minute cache is cheaper (1.25 times the
   input price instead of 2), but the Développeur and Testeur often run commands longer than 5 minutes: the cache
@@ -281,6 +285,14 @@ la commande démarre et quel shell l'exécute. Newton place alors ce shell dans 
 `cpu.stat` et `memory.events`. Newton est hors du groupe : la mesure survit à une commande tuée par un signal, par le
 délai de l'outil Bash ou par le plafond mémoire. Le temps passé dans le hook n'est pas compté. Les points de la file sont rendus à la fin du shell ; la mesure, elle,
 attend le sous-groupe vide.
+
+**Refused commands.** Before anything else, the hook may answer « deny » with a message in French instead: the command
+of a known run that mixes `sleep` and other commands does not run, does not enter the queue and leaves no measure, in
+the foreground as with `run_in_background`. The run goes on. Only what the command text shows is detected, including
+subshells, substitutions, `sh -c`, `eval` and launchers such as `timeout` or `nohup`. A wait hidden in a script, a
+`make` target or another language, or behind `xargs`, `find -exec`, `docker exec`, `ssh` or a heredoc fed to a shell
+(`bash <<EOF`) is not seen, and a command with incomplete syntax is let through. Nothing is refused when Newton is
+unreachable or does not know the run.
 
 **Sans plafond posable** (pas de systemd utilisateur, ou contrôleurs non délégués, comme sur la CI) : la commande est
 enregistrée avec sa durée seule ; pic de RAM, temps CPU et arrêts forcés sont « inconnus » (jamais zéro).

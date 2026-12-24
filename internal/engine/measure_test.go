@@ -108,7 +108,7 @@ func waitMeasures(t *testing.T, s *store.Store, run int64, n int) []store.Comman
 // Critères 17, 18 : sans plafond, la mesure est enregistrée avec la commande d'origine, la durée seule.
 func TestMeasureRecordedWithoutCap(t *testing.T) {
 	t.Parallel()
-	b := measuring(t, map[string]string{"analyste": "echo bonjour; sleep 0.3"}, 0)
+	b := measuring(t, map[string]string{"analyste": "sleep 0.3 # bonjour"}, 0)
 	b.happy()
 	tk := b.ticket(t, "feature", "Filtre")
 	b.drain()
@@ -118,7 +118,7 @@ func TestMeasureRecordedWithoutCap(t *testing.T) {
 	}
 	got := waitMeasures(t, b.s, runs[0].ID, 1)
 	m := got[0]
-	if m.Command != "echo bonjour; sleep 0.3" || m.RunID != runs[0].ID || m.TicketID != tk.ID || m.ProjectID != 1 {
+	if m.Command != "sleep 0.3 # bonjour" || m.RunID != runs[0].ID || m.TicketID != tk.ID || m.ProjectID != 1 {
 		t.Fatalf("%+v", m)
 	}
 	if m.DurationMS < 300 || m.DurationMS > 3000 {

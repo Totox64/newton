@@ -70,6 +70,7 @@ func Rewrite(toolInput json.RawMessage, command string) (json.RawMessage, error)
 
 // Hook est le programme appelé par le CLI avant chaque commande Bash : il lit l'entrée JSON, demande à Newton
 // (socket sock) un jeton, et répond « allow » avec la commande précédée de la ligne qui annonce son début.
+// When Newton refuses the command, it answers « deny » with Newton's message instead, and the command does not run.
 // Dans tous les cas d'échec (entrée illisible, Newton injoignable, exécution inconnue) il ne rend rien et le
 // CLI exécute la commande d'origine. Il rend toujours 0 : le code 2 bloquerait la commande.
 func Hook(stdin io.Reader, stdout io.Writer, sock string, environ []string, self string) int {
@@ -98,24 +99,32 @@ func Hook(stdin io.Reader, stdout io.Writer, sock string, environ []string, self
 	resp, err := call(sock, Request{Op: "hook", Marker: marker, Command: *ti.Command,
 		Background: ti.RunInBackground != nil && *ti.RunInBackground,
 		TimeoutMS:  bashTimeout(ev.ToolInput, environ).Milliseconds()})
-	if err != nil || resp.Token == "" {
+	if err != nil {
+		return 0
+	}
+	if resp.Deny != "" {
+		decide(stdout, map[string]any{"permissionDecision": "deny", "permissionDecisionReason": resp.Deny})
+		return 0
+	}
+	if resp.Token == "" {
 		return 0
 	}
 	updated, err := Rewrite(ev.ToolInput, Prefix(self, sock, resp.Token)+*ti.Command)
 	if err != nil {
 		return 0
 	}
-	out := map[string]any{"hookSpecificOutput": map[string]any{
-		"hookEventName":      "PreToolUse",
-		"permissionDecision": "allow",
-		"updatedInput":       updated,
-	}}
-	b, err := json.Marshal(out)
+	decide(stdout, map[string]any{"permissionDecision": "allow", "updatedInput": updated})
+	return 0
+}
+
+// decide writes the answer of the PreToolUse hook.
+func decide(stdout io.Writer, decision map[string]any) {
+	decision["hookEventName"] = "PreToolUse"
+	b, err := json.Marshal(map[string]any{"hookSpecificOutput": decision})
 	if err != nil {
-		return 0
+		return
 	}
 	stdout.Write(b)
-	return 0
 }
 
 // Self rend le chemin de l'exécutable courant, pour la ligne ajoutée.

@@ -320,9 +320,10 @@ func TestQuotaBashTimeoutMeasure(t *testing.T) {
 	}
 }
 
-// realWeigh pèse comme Newton (commandes sans poids comprises) avec le poids « #wN » des commandes pesées.
+// realWeigh pèse comme Newton (commandes sans poids comprises) avec le poids « #wN » des commandes pesées. A lone
+// « sleep » stands here for a slow command: it keeps its imposed weight, although Newton gives it none.
 func realWeigh(command string, ticketID int64) int {
-	if _, ok := actweight.Normalize(command, ""); !ok {
+	if _, ok := actweight.Normalize(command, ""); !ok && actweight.SleepUse(command) != actweight.SleepAlone {
 		return 0
 	}
 	return weightOf(command, ticketID)
