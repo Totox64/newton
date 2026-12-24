@@ -34,8 +34,8 @@ func onOff(v string) (on, valid bool) {
 	return false, false
 }
 
-// apply charge le ticket et lui applique une action du moteur. Une action refusée réaffiche la fiche avec le motif ;
-// apply a alors répondu, comme pour un ticket introuvable, et rend faux.
+// apply loads the ticket and applies an engine action to it. A refused action shows the sheet again with the reason;
+// apply has then answered, as for a ticket not found, and returns false.
 func (s *server) apply(w http.ResponseWriter, r *http.Request, action func(t store.Ticket) error) (store.Ticket, bool) {
 	t, ok := s.loadTicket(r)
 	if !ok {
@@ -60,7 +60,7 @@ func (s *server) apply(w http.ResponseWriter, r *http.Request, action func(t sto
 	return t, false
 }
 
-// redirectAfter redirige après une action acceptée. Une action lancée depuis une autre page y ramène.
+// redirectAfter redirects after an accepted action. An action started from another page goes back to it.
 func redirectAfter(w http.ResponseWriter, r *http.Request, to string) {
 	if back := safeReturn(r.FormValue("retour")); back != "" {
 		to = back
@@ -68,7 +68,7 @@ func redirectAfter(w http.ResponseWriter, r *http.Request, to string) {
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-// act applique un réglage, un rejet ou une annulation. Sans destination, on reste sur la fiche, qui garde son origine.
+// act applies a setting, a rejection or a cancellation. With no destination, the sheet stays and keeps its origin.
 func (s *server) act(w http.ResponseWriter, r *http.Request, to string, action func(t store.Ticket) error) {
 	t, ok := s.apply(w, r, action)
 	if !ok {
@@ -80,8 +80,8 @@ func (s *server) act(w http.ResponseWriter, r *http.Request, to string, action f
 	redirectAfter(w, r, to)
 }
 
-// decide applique une décision. Prise sur une fiche ouverte depuis le Kanban, elle y ramène ; key, lu sur le ticket
-// d'avant la décision, dit au Kanban laquelle c'était.
+// decide applies a decision. Taken on a sheet opened from the board, it goes back there; key, read from the ticket
+// as it was before the decision, tells the board which one it was.
 func (s *server) decide(w http.ResponseWriter, r *http.Request, key func(t store.Ticket) string, action func(t store.Ticket) error) {
 	t, ok := s.apply(w, r, action)
 	if !ok {
