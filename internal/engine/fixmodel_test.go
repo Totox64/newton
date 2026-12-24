@@ -91,3 +91,33 @@ func TestFixReviewUsesSonnet(t *testing.T) {
 		}
 	}
 }
+
+func TestFixReviewAfterCIFilesSendBackUsesSonnet(t *testing.T) {
+	// Not parallel: gitIdentity changes the environment of the process.
+	b, _ := reviewBench(t)
+	b.ff.set(redCI, open("pending"))
+	runs := 0
+	b.f.do("developpeur", func(dir string) {
+		switch runs++; runs {
+		case 1:
+			commitFile(t, dir, "code.txt", "x\n")
+		case 2:
+			commitFile(t, dir, ".github/workflows/ci.yml", "v1\n")
+		default:
+			git(t, dir, "rm", ".github/workflows/ci.yml")
+			git(t, dir, "commit", "-m", "retire la CI")
+		}
+	})
+	tk := b.ticket(t, "feature", "Filtre")
+	b.drain()
+	b.poll()
+	if got, _ := b.s.Ticket(tk.ID); got.State != "cifiles" || !got.CIFix {
+		t.Fatalf("%+v", got)
+	}
+	wantReviewModels(t, b, "opus")
+	if err := b.e.SendBack(tk.ID, "retire ce fichier"); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	wantReviewModels(t, b, "opus", "sonnet")
+}
