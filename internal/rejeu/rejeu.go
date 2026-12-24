@@ -13,16 +13,16 @@ import (
 	"newton/internal/store"
 )
 
-// Counts résume une règle sur les commandes pesées à charge connue. Sous-estimée : poids inférieur à la tranche
-// de la charge mesurée ; surestimée : poids supérieur.
+// Counts résume une règle sur les commandes pesées à charge connue. Under-estimated: weight below the real weight
+// (see actweight.RealWeight); over-estimated: weight above it.
 type Counts struct {
 	Learned, Estimated, Start int // par origine du poids
 	Under                     int
-	UnderHeavy                int // sous-estimées de tranche réelle 4 ou 5
+	UnderHeavy                int // under-estimated with a real weight of 4 or 5
 	Over                      int
 }
 
-func (c *Counts) add(weight int, origin actweight.Origin, band int) {
+func (c *Counts) add(weight int, origin actweight.Origin, real int) {
 	switch origin {
 	case actweight.OriginLearned:
 		c.Learned++
@@ -32,12 +32,12 @@ func (c *Counts) add(weight int, origin actweight.Origin, band int) {
 		c.Start++
 	}
 	switch {
-	case weight < band:
+	case weight < real:
 		c.Under++
-		if band >= 4 {
+		if real >= 4 {
 			c.UnderHeavy++
 		}
-	case weight > band:
+	case weight > real:
 		c.Over++
 	}
 }
@@ -60,7 +60,7 @@ type replayed struct {
 	workdir, norm, family string
 	weighs                bool
 	hook, end             time.Time // passage au hook, fin de la commande
-	load                  float64
+	real                  int
 	known                 bool // charge connue
 }
 
@@ -94,18 +94,18 @@ func Run(st *store.Store, dataDir string, nCPU int, memTotal uint64) (Result, er
 			}
 			x.norm, x.weighs = actweight.Normalize(m.Command, x.workdir)
 			x.family, _ = actweight.Family(m.Command, x.workdir)
-			x.load, x.known = actweight.Load(m, sh)
+			x.real, x.known = actweight.RealWeight(m, sh)
 			all[i] = x
 		}
 		for i := range all {
-			r.replay(all, i)
+			r.replay(all, i, sh)
 		}
 	}
 	return r, nil
 }
 
 // replay pèse la commande all[i] avec les deux règles. all est dans l'ordre chronologique des commandes.
-func (r *Result) replay(all []replayed, i int) {
+func (r *Result) replay(all []replayed, i int, sh actweight.Share) {
 	x := all[i]
 	three := x.Weight != nil && *x.Weight == actweight.StartWeight
 	if !three && !(x.weighs && x.known) {
@@ -115,7 +115,7 @@ func (r *Result) replay(all []replayed, i int) {
 	book := actweight.NewBook()
 	for j, m := range all {
 		if j != i && m.weighs && !m.end.After(x.hook) && (m.norm == x.norm || (x.family != "" && m.family == x.family)) {
-			book.Add(m.Command, m.workdir, m.load, m.known)
+			book.AddMeasure(m.CommandMeasure, m.workdir, sh)
 		}
 	}
 	exact := book.Exact(x.Command, x.workdir)
@@ -141,11 +141,10 @@ func (r *Result) replay(all []replayed, i int) {
 	if !x.weighs || !x.known {
 		return
 	}
-	band := actweight.Band(x.load)
 	r.Commands++
-	r.Old.add(actweight.Weigh(exact, x.Command, x.workdir), oldOrigin, band)
+	r.Old.add(actweight.Weigh(exact, x.Command, x.workdir), oldOrigin, x.real)
 	weight, origin := book.Weigh(x.Command, x.workdir)
-	r.New.add(weight, origin, band)
+	r.New.add(weight, origin, x.real)
 }
 
 // Text rend le résultat en texte.
