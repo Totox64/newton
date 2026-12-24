@@ -464,10 +464,37 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 					b.FixFiles = append(b.FixFiles, c.OldPath)
 				}
 			}
+		} else if t.ReviewedSHA != "" {
+			if err := e.limitReview(ctx, &b, p, t); err != nil {
+				return false, err
+			}
 		}
 	}
 	spec.Prompt = BuildPrompt(b)
 	return false, nil
+}
+
+// limitReview limits the review to what changed since the previous pass, if the reviewed commit is still in the
+// branch; otherwise it leaves the brief asking for the whole diff.
+func (e *Engine) limitReview(ctx context.Context, b *Brief, p store.Project, t store.Ticket) error {
+	wt := e.worktreeDir(p, t.ID)
+	if ok, err := gitops.IsAncestor(ctx, wt, t.ReviewedSHA); err != nil || !ok {
+		return err
+	}
+	// A "retour" verdict comes from the Reviewer itself; after "ok" the ticket went to the Tester, who returned it.
+	verdict, err := e.d.Store.LastVerdict(t.ID, "relecteur")
+	if err != nil {
+		return err
+	}
+	changed, err := gitops.ChangedSince(ctx, wt, t.ReviewedSHA, "origin/"+p.DefaultBranch)
+	if err != nil {
+		return err
+	}
+	b.ReviewBase, b.ReviewUnchanged, b.ReviewAfter = t.ReviewedSHA, !changed, "relecteur"
+	if verdict == "ok" {
+		b.ReviewAfter = "testeur"
+	}
+	return nil
 }
 
 // removeWorkspace supprime le worktree et la branche d'un ticket, s'il en a.
