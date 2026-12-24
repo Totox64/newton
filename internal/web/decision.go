@@ -11,6 +11,41 @@ import (
 
 // An accepted decision taken on such a sheet goes back to the board, which names it from the key in its address.
 
+// decisionLabels is what the board says of each decision; its keys are the only ones it accepts.
+var decisionLabels = map[string]string{
+	"valider-spec":          "Spécification validée",
+	"valider-recette":       "Recette validée",
+	"repondre":              "Réponse envoyée",
+	"relancer":              "Ticket relancé",
+	"modifier-spec":         "Modification demandée : Spec",
+	"modifier-design":       "Modification demandée : Design",
+	"modifier-architecture": "Modification demandée : Architecture",
+	"renvoyer":              "Renvoyé au développement",
+	"autoriser-ci":          "Changements de CI autorisés",
+	"valider-proposition":   "Proposition validée, envoyée au Backlog",
+}
+
+// confirmation is the box of the board that follows a decision.
+type confirmation struct {
+	Label  string
+	Ticket store.Ticket
+}
+
+// confirmationOf reads the confirmation asked for by the address of the board of p, nil if there is none to show.
+func (s *server) confirmationOf(r *http.Request, p store.Project) *confirmation {
+	q := r.URL.Query()
+	label, known := decisionLabels[q.Get("fait")]
+	id, err := strconv.ParseInt(q.Get("ticket"), 10, 64)
+	if !known || err != nil {
+		return nil
+	}
+	t, err := s.d.Store.Ticket(id)
+	if err != nil || t.Archived || t.ProjectID != p.ID {
+		return nil
+	}
+	return &confirmation{Label: label, Ticket: t}
+}
+
 // boardOrigin is the only origin a sheet knows.
 const boardOrigin = "kanban"
 

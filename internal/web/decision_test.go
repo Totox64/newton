@@ -144,3 +144,43 @@ func TestAcceptedActionDestination(t *testing.T) {
 		}
 	}
 }
+
+func TestBoardConfirmation(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	p, _ := decidable(t, s, "developpement", "running")
+	labels := map[string]string{
+		"valider-spec":          "Spécification validée",
+		"valider-recette":       "Recette validée",
+		"repondre":              "Réponse envoyée",
+		"relancer":              "Ticket relancé",
+		"modifier-spec":         "Modification demandée : Spec",
+		"modifier-design":       "Modification demandée : Design",
+		"modifier-architecture": "Modification demandée : Architecture",
+		"renvoyer":              "Renvoyé au développement",
+		"autoriser-ci":          "Changements de CI autorisés",
+		"valider-proposition":   "Proposition validée, envoyée au Backlog",
+	}
+	for key, label := range labels {
+		b := seen(t, h, "/projets/1?fait="+key+"&ticket=1")
+		_, after, _ := strings.Cut(b, "</main>")
+		want := `<div class="toast" role="status"><div><b><span aria-hidden="true">✓</span> ` + label + `</b>#1 · Titre &lt;b&gt;</div><a href="/tickets/1">Voir la fiche</a></div>`
+		if !strings.Contains(after, want) {
+			t.Error(key, after)
+		}
+		if !strings.Contains(b, `data-path="/projets/1"`) {
+			t.Error(key, "adresse relue")
+		}
+	}
+
+	other, _ := s.CreateProject("autre", "u", "main")
+	s.CreateTicket(other.ID, "feature", "ailleurs", "d")
+	gone, _ := s.CreateTicket(p.ID, "feature", "annulé", "d")
+	s.UpdateTicket(gone.ID, func(x *store.Ticket) { x.Archived = true })
+	for _, query := range []string{"", "?fait=repondre", "?ticket=1", "?fait=inconnu&ticket=1", "?fait=modifier-revue&ticket=1",
+		"?fait=repondre&ticket=2", "?fait=repondre&ticket=3", "?fait=repondre&ticket=99", "?fait=repondre&ticket=x"} {
+		if b := seen(t, h, "/projets/1"+query); strings.Contains(b, "toast") {
+			t.Error(query, "montre une confirmation")
+		}
+	}
+}

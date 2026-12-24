@@ -28,6 +28,7 @@
 {{if .Error}}<p class="msg error" role="alert">{{.Error}}</p>{{end}}
 {{template "content" .}}
 </main>
+{{with .Done}}<div class="toast" role="status"><div><b><span aria-hidden="true">✓</span> {{.Label}}</b>#{{.Ticket.ID}} · {{.Ticket.Title}}</div><a href="/tickets/{{.Ticket.ID}}">Voir la fiche</a></div>{{end}}
 <script src="/static/newton.js?v={{.Commit}}" defer></script>
 </body>
 </html>
