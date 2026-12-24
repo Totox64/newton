@@ -187,17 +187,24 @@ Makefile, dossier absent ou sans `origin`), aucun projet n'est reconnu.
   et fusionne dès qu'elle est verte, sur le commit exact dont la CI a été lue. Méthode de fusion : squash par défaut,
   réglable par projet sur le Kanban (squash, merge ou rebase). Ensuite la branche distante, le worktree et la branche
   locale sont supprimés.
-- **CI rouge ou conflit** : retour au Développeur avec les journaux des contrôles en échec (ou la consigne d'intégrer
-  la branche principale), puis le Relecteur relit seulement le correctif, puis retour à la CI, sans refaire la recette.
-  Ces retours ne comptent pas dans les 3 allers-retours. Trois échecs de suite sur les mêmes contrôles, ou trois conflits
-  de suite, arrêtent le ticket. Newton attend la fin de tous les contrôles avant de renvoyer une CI rouge.
+- **Red CI: one rerun first.** When all checks are finished and at least one failed, for the first time on the head
+  commit of the PR, Newton asks GitHub to run the failed checks again, and only them, without any agent. The sheet then
+  says « CI relancée » until the outcome. Green, the PR is merged as usual; still red, the ticket goes back to the
+  Developer with the logs of this second failure. There is one rerun per commit, even after a restart of Newton. The
+  first failure does not count in the three failures in a row. When the rerun is impossible (a failed check does not
+  come from GitHub Actions, or GitHub refuses the request), the ticket goes back at once, and that failure counts.
+  Every rerun and its outcome are written to the technical journal, with the check names, to spot flaky tests.
+- **Red CI or conflict**: back to the Developer with the logs of the failed checks (or the instruction to integrate
+  the main branch), then the Reviewer reads only the fix, then back to the CI, without redoing the acceptance tests.
+  These returns do not count in the 3 round trips. Three failures in a row on the same checks, or three conflicts in a
+  row, stop the ticket. Newton waits for all checks to finish before handling a red CI.
 - **Commit étranger** : si quelqu'un a poussé sur la branche du ticket, Newton ne l'écrase pas ; le ticket s'arrête
   avec un message.
 - **Projet sans CI** : si aucun contrôle n'apparaît 3 minutes après l'ouverture de la PR, Newton fusionne quand même
   et le projet porte la marque « sans CI ».
-- **CI en attente trop longtemps** : si la CI reste « en attente » plus de 2 heures après l'ouverture ou la
-  dernière mise à jour de la PR (runner auto-hébergé absent, environnement qui attend une approbation), le ticket
-  s'arrête avec un message, sans relance automatique. « Relancer » rouvre un délai de 2 heures.
+- **CI pending for too long**: if the CI stays pending for more than 2 hours after the PR was opened or last updated,
+  or after a rerun was asked (missing self-hosted runner, environment waiting for an approval), the ticket stops with a
+  message, without automatic retry. « Relancer » opens a new delay of 2 hours.
 - **Ticket sans commit** : il s'arrête à l'intégration, sans PR. « Relancer » reproduit le même arrêt ;
   « Renvoyer au développement » (avec un commentaire) le remet au Développeur, puis il suit le chemin normal.
 - **PR fermée ou fusionnée à la main** sur GitHub : fusionnée, le ticket passe à « Terminé » ; fermée, il s'arrête,
