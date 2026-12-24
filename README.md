@@ -105,6 +105,12 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 
   Si des commandes attendent et qu'aucune n'est passée depuis 10 minutes, la page Projets affiche un avertissement avec
   les commandes qui tiennent des points. Rien n'est ajouté dans « À traiter ».
+- **Prompt cache**: Newton sets the cache duration of each ticket agent. The Analyste, Designer, Architecte and
+  Relecteur get 5 minutes, the Développeur and Testeur one hour. Writing a 5 minute cache is cheaper (1.25 times the
+  input price instead of 2), but the Développeur and Testeur often run commands longer than 5 minutes: the cache
+  would expire and the whole context would be written again. The duration is fixed, a
+  `CLAUDE_CODE_PROMPT_CACHE_TTL` inherited from Newton's environment is ignored, and the Éclaireur and Auditeur
+  keep the CLI default.
 - **Failure**: a failed run is retried once. On the second failure, the ticket stops and waits for you to retry it.
 - **Quota atteint** : plus rien ne démarre jusqu'à la réinitialisation, puis tout reprend seul.
 - **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
@@ -469,6 +475,13 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | Fiche d'un ticket | The six parts as tabs, opened on the current step. A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « PRIO » switch (absent on a finished ticket, which keeps its mark), the « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A ticket whose agent only waits shows a « L'agent ne fait qu'attendre » box (see « Idle wait warning »). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. |
 | Journal d'un ticket | Each run with its duration, tokens and cost, the totals, and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
+
+**Images of a ticket.** The images the user attached to a ticket are shown as thumbnails on its page, like the
+agents' screenshots and the Auditor's capture; the other attached files stay links that open in a new tab. A click on
+a thumbnail shows the image full window, without leaving the page, on the ticket page as in « À traiter ». Each block
+of images (user attachments, screenshots, Auditor's capture) is browsed on its own: « Précédente » and « Suivante »,
+or the left and right arrow keys, loop through it. « Fermer », Escape or a click outside the image closes the view.
+While it is open, the page content is not updated. Ctrl, Cmd or Shift + click still opens the image in a new tab.
 
 La barre du haut porte aussi un lien au nom du dernier projet consulté (kanban, fiche ou journal), qui ouvre son Kanban depuis n'importe quel écran. Tant qu'aucun projet n'a été consulté, il n'apparaît que s'il n'existe qu'un projet.
 
