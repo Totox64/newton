@@ -586,3 +586,21 @@ label.check.prio-field .muted { display: block; font-size: .82rem; }
 /* Text of a form that is no longer shown, kept readable and copyable. */
 .unsent { white-space: pre-wrap; overflow-wrap: anywhere; margin: .4rem 0 0; padding: .6rem .8rem; background: var(--sunk); border-radius: 6px; }
 @media (prefers-reduced-motion: reduce) { .toast, .toast.gone { transition: none; } }
+
+/* Machine summary of the top bar. It wraps, inside too, without cutting a group of words. */
+.bar .machine-sum { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: .45rem; max-width: 100%; min-width: 0;
+  font-size: .85rem; font-variant-numeric: tabular-nums; color: var(--muted); padding: .15rem .6rem;
+  border: 1px solid var(--line); border-radius: 8px; }
+.bar .machine-sum:hover { background: var(--sunk); text-decoration: none; }
+.bar .machine-sum b { color: var(--fg); font-weight: 600; }
+.bar .machine-sum span { white-space: nowrap; }
+.bar .machine-sum .wait-n { color: var(--warn); }
+.bar .machine-sum .alert { font-weight: 650; }
+.bar .machine-sum.stalled { color: var(--warn); background: var(--warn-bg); border-color: var(--warn); }
+.bar .machine-sum.over { color: var(--error); background: var(--error-bg); border-color: var(--error); }
+.bar .machine-sum.over b, .bar .machine-sum.stalled b, .bar .machine-sum.over .wait-n, .bar .machine-sum.stalled .wait-n { color: inherit; }
+/* The sticky top bar must not cover the « Machine » block once the summary has led to it. */
+#machine { scroll-margin-top: 4rem; }
+@media (max-width: 760px) { #machine { scroll-margin-top: 10rem; } }
+/* A long project name without any space must not widen the page. */
+#attente p, .points .queue li { overflow-wrap: anywhere; }
