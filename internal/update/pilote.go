@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,7 @@ type Calm interface {
 // Phases d'une mise à jour vue de Newton. La sauvegarde et le démarrage se font pendant qu'il est arrêté.
 const (
 	PhaseWaiting  = "attente"
+	PhaseCI       = "ci" // requested, and waiting for the CI: nothing is suspended
 	PhaseBuilding = "construction"
 	PhaseStopping = "arret"
 	PhaseControl  = "controle"
@@ -57,6 +59,8 @@ type Status struct {
 	CILink     string // page of the CI of Newer
 	Goal       string // commit that will be installed, "" if none
 	GoalFailed bool   // Goal has already failed
+	Confirm    string // commit whose install needs a confirmation, "" when none is due
+	Dropped    bool   // a request was dropped: the CI is green on no recent commit
 }
 
 // Busy dit qu'une mise à jour est demandée ou en cours : le bouton n'a rien à ajouter.
@@ -99,6 +103,8 @@ type Pilot struct {
 	ci           ciReading
 	seen         map[string]time.Time // when Newton first saw each candidate
 	postponedFor string               // commit whose build was postponed
+	forced       string               // commit to install despite its CI, "" if none
+	dropped      string               // head of main when a request was dropped for lack of a green commit
 }
 
 // ciReading is what the last reading of main said of its CI. Its zero value: nothing read.
@@ -114,6 +120,8 @@ func (p *Pilot) goal(head string) string {
 	switch {
 	case p.CI == nil:
 		return head
+	case p.forced != "":
+		return p.forced
 	case p.ci.head != head || p.ci.err != "":
 		return ""
 	}
@@ -207,6 +215,43 @@ func (p *Pilot) Run(ctx context.Context) {
 	}
 }
 
+// unreadable says the last reading does not tell the state of the CI. Called under p.mu.
+func (p *Pilot) unreadable() bool {
+	return p.ci.err != "" || len(p.ci.commits) > 0 && p.ci.commits[0].State == CIUnreadable
+}
+
+// toConfirm is the head of main when installing it needs a confirmation, "" when none is due: there is no commit to
+// install and none is expected to turn green. Called under p.mu.
+func (p *Pilot) toConfirm() string {
+	head := p.notice.Get()
+	switch {
+	case p.CI == nil || p.Unavailable != "" || head == "" || p.ci.head != head || p.goal(head) != "":
+		return ""
+	case p.phase != "" && p.phase != PhaseCI:
+		return ""
+	case !p.unreadable() && anyRunning(p.ci.commits):
+		return ""
+	}
+	return head
+}
+
+// settle keeps a request consistent with the last reading of the CI. Called under p.mu.
+func (p *Pilot) settle(head string) {
+	if p.CI == nil || p.ci.head != head || p.ci.err != "" {
+		return
+	}
+	if p.forced != "" {
+		// The agreement ends when the commit leaves main or a newer one turns green.
+		i := slices.IndexFunc(p.ci.commits, func(c candidate) bool { return c.SHA == p.forced })
+		if i < 0 || newestGreen(p.ci.commits[:i], true) != "" {
+			p.forced = ""
+		}
+	}
+	if p.requested && p.goal(head) == "" && !p.unreadable() && !anyRunning(p.ci.commits) {
+		p.requested, p.dropped = false, head
+	}
+}
+
 // CheckNow regarde main et sa CI. Sans CI à lire, une erreur (pas de réseau) est journalisée et laisse l'avis
 // tel quel ; avec une CI, elle la rend illisible.
 func (p *Pilot) CheckNow(ctx context.Context) { p.read(ctx, true) }
@@ -275,12 +320,13 @@ func (p *Pilot) change(fn func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	view := func() string {
-		return fmt.Sprint(p.notice.Get(), p.requested, p.phase, p.target, p.waiting, p.postponed, p.broken, p.suspended, p.ci)
+		return fmt.Sprint(p.notice.Get(), p.requested, p.phase, p.target, p.waiting, p.postponed, p.broken, p.suspended, p.ci,
+			p.forced, p.dropped)
 	}
 	before := view()
 	fn()
-	// The only way out of a suspension besides Resume and SetAuto: no update is pending any more.
-	if p.phase == "" {
+	// The only way out of a suspension besides Resume and SetAuto: no update waits for a calm moment any more.
+	if p.phase == "" || p.phase == PhaseCI {
 		p.release()
 	}
 	if view() != before {
@@ -345,17 +391,34 @@ func (p *Pilot) wait(target string, a engine.Activity) {
 func (p *Pilot) Step(ctx context.Context) {
 	newer := p.notice.Get()
 	p.mu.Lock()
-	stopping, postponed, broken := p.phase == PhaseStopping, p.postponed != "", p.broken
-	target := p.goal(newer)
+	stopping := p.phase == PhaseStopping
 	p.mu.Unlock()
 	if stopping {
 		return
 	}
-	if newer == "" {
-		p.change(func() { p.requested = false })
+	var target string
+	var requested, postponed, broken bool
+	p.change(func() {
+		if newer == "" {
+			p.requested, p.forced, p.dropped = false, "", ""
+		}
+		p.settle(newer)
+		target, requested, postponed, broken = p.goal(newer), p.requested, p.postponed != "", p.broken
+	})
+	if p.Unavailable != "" || broken || newer == "" || postponed {
+		p.idle()
+		return
 	}
 	// Without a target, nothing waits for a calm moment: launches are never suspended.
-	if p.Unavailable != "" || broken || newer == "" || postponed || target == "" || !p.wanted(target) {
+	if target == "" {
+		if requested {
+			p.change(func() { p.phase, p.target, p.waiting = PhaseCI, "", "" })
+		} else {
+			p.idle()
+		}
+		return
+	}
+	if !p.wanted(target) {
 		p.idle()
 		return
 	}
@@ -422,7 +485,7 @@ func (p *Pilot) buildFailed(ctx context.Context, commit string, started time.Tim
 		}
 		p.record(store.Update{Attempt: attempt(), Commit: commit, From: p.Commit, Stage: store.StageConstruction,
 			Error: text, Started: started, At: time.Now()})
-		p.change(func() { p.requested = false })
+		p.change(func() { p.requested, p.forced = false, "" })
 	}
 	p.idle()
 }
@@ -491,14 +554,37 @@ func (p *Pilot) Request() error {
 		return errors.New("Newton est à jour.")
 	case st.Busy():
 		return errors.New("Une mise à jour est déjà demandée.")
+	case st.Confirm != "":
+		return errors.New("La CI de main n'est pas verte : confirme l'installation.")
+	}
+	phase, target := PhaseWaiting, st.Newer
+	if p.CI != nil {
+		if target = st.Goal; target == "" {
+			phase = PhaseCI
+		}
 	}
 	p.change(func() {
-		p.requested, p.postponed = true, ""
+		p.requested, p.postponed, p.dropped = true, "", ""
 		// Affichée tout de suite comme demandée, sans attendre le passage du pilote.
-		p.phase, p.target = PhaseWaiting, st.Newer
+		p.phase, p.target = phase, target
 	})
 	p.poke()
 	return nil
+}
+
+// Force asks for commit to be installed despite its CI. It refuses any other commit than the one the warning
+// announced, and everything when no warning is due.
+func (p *Pilot) Force(commit string) error {
+	err := errors.New("Aucune confirmation n'est attendue pour ce commit : recharge la page.")
+	p.change(func() {
+		if commit == "" || p.toConfirm() != commit {
+			return
+		}
+		p.requested, p.forced, p.postponed, p.dropped = true, commit, "", ""
+		p.phase, p.target, err = PhaseWaiting, commit, nil
+	})
+	p.poke()
+	return err
 }
 
 // Status rend l'état affiché par les réglages.
@@ -524,6 +610,8 @@ func (p *Pilot) Status() (Status, error) {
 	st.Phase, st.Target, st.Waiting, st.Postponed = p.phase, p.target, p.waiting, p.postponed
 	st.Suspended = p.suspended
 	p.describeCI(&st)
+	st.Confirm = p.toConfirm()
+	st.Dropped = st.Newer != "" && p.dropped == st.Newer && st.Goal == ""
 	p.mu.Unlock()
 	if st.Goal != "" {
 		if st.GoalFailed, err = p.Store.FailedUpdate(st.Goal); err != nil {
