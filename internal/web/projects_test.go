@@ -485,3 +485,121 @@ func TestKanbanOtherColumnsAreNotLimited(t *testing.T) {
 	wantColumn(t, h, p.ID, "backlog", 12, backlog...)
 	wantColumn(t, h, p.ID, "propositions", 12, proposals...)
 }
+
+// donePage returns the content of the list of finished tickets of a project and the ticket numbers of its rows.
+func donePage(t *testing.T, h http.Handler, projectID int64) (string, []int64) {
+	t.Helper()
+	rec := do(h, "GET", fmt.Sprintf("/projets/%d/termines", projectID), nil)
+	if rec.Code != 200 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	body := main(t, rec.Body.String())
+	var ids []int64
+	for _, m := range regexp.MustCompile(`href="/tickets/(\d+)"`).FindAllStringSubmatch(body, -1) {
+		id, _ := strconv.ParseInt(m[1], 10, 64)
+		ids = append(ids, id)
+	}
+	return body, ids
+}
+
+func TestDoneListShowsEveryFinishedTicket(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	day := time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local)
+	bug, err := s.CreateTicket(p.ID, "bug", "Ticket-01", "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.UpdateTicket(bug.ID, func(x *store.Ticket) {
+		x.Step, x.MergedAt, x.Prio = "termine", day.AddDate(0, 0, 1).Unix(), true
+	})
+	for n := 2; n <= 12; n++ {
+		finished(t, s, p.ID, fmt.Sprintf("Ticket-%02d", n), day.AddDate(0, 0, n).Unix(), 0)
+	}
+	body, ids := donePage(t, h, p.ID)
+	if !slices.Equal(ids, []int64{12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1}) {
+		t.Fatal(ids)
+	}
+	rows := strings.Split(body, "<tr")[2:]
+	if len(rows) != 12 {
+		t.Fatal(len(rows))
+	}
+	text := func(row string) string {
+		row, _, _ = strings.Cut("<tr"+row, "</tr>")
+		return strings.Join(strings.Fields(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(row, " ")), " ")
+	}
+	if got := text(rows[0]); got != "#12 feature Ticket-12 13/12/2026" {
+		t.Fatal(got)
+	}
+	if got := text(rows[11]); got != "#1 bug PRIO Ticket-01 02/12/2026" {
+		t.Fatal(got)
+	}
+	for _, want := range []string{
+		`Tickets terminés <span class="muted total">· 12</span>`,
+		fmt.Sprintf(`<a href="/projets/%d">boutique</a>`, p.ID),
+		"Du plus récemment fusionné au plus ancien.",
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatal(want, body)
+		}
+	}
+}
+
+// The first ten rows are the ten cards of the column; only an unknown merge date is shown as such.
+func TestDoneListOrderMatchesKanban(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	for _, d := range [][2]int64{{0, 0}, {0, 9000}, {100, 0}, {0, 500}, {0, 9000}, {0, 0}, {200, 0},
+		{200, 0}, {300, 0}, {0, 700}, {400, 0}, {50, 0}} {
+		finished(t, s, p.ID, "t", d[0], d[1])
+	}
+	body, ids := donePage(t, h, p.ID)
+	if !slices.Equal(ids, []int64{11, 9, 8, 7, 3, 12, 5, 2, 10, 4, 6, 1}) {
+		t.Fatal(ids)
+	}
+	wantColumn(t, h, p.ID, "termine", 12, ids[:10]...)
+	if n := strings.Count(body, ">inconnue<"); n != 6 {
+		t.Fatal(n, body)
+	}
+}
+
+func TestDoneListHidesOtherTickets(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	other, _ := s.CreateProject("vitrine", "u", "main")
+	done := finished(t, s, p.ID, "Fini", 1000, 0)
+	cancelled := finished(t, s, p.ID, "Annulé", 2000, 0)
+	s.UpdateTicket(cancelled.ID, func(x *store.Ticket) { x.Archived = true })
+	for _, rejected := range []bool{false, true} {
+		tk, err := s.CreateProposal(p.ID, "feature", "Proposition", "d", store.Origin{Audit: "1", Pass: "Usage"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rejected {
+			s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = true })
+		}
+	}
+	waiting(t, s, p.ID, "En cours", "integration", "idle", "")
+	finished(t, s, other.ID, "Ailleurs", 3000, 0)
+	if body, ids := donePage(t, h, p.ID); !slices.Equal(ids, []int64{done.ID}) {
+		t.Fatal(ids, body)
+	}
+}
+
+func TestDoneListEmptyAndUnknownProject(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	body, _ := donePage(t, h, p.ID)
+	if !strings.Contains(body, "Aucun ticket terminé.") || strings.Contains(body, "<table") {
+		t.Fatal(body)
+	}
+	for _, id := range []string{"999", "abc"} {
+		if rec := do(h, "GET", "/projets/"+id+"/termines", nil); rec.Code != 404 {
+			t.Fatal(id, rec.Code)
+		}
+	}
+}

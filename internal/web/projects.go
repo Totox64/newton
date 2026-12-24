@@ -549,6 +549,43 @@ func sortDone(tickets []store.Ticket) {
 	})
 }
 
+// doneData feeds the list of the finished tickets of a project.
+type doneData struct {
+	chrome
+	Project store.Project
+	Tickets []store.Ticket
+}
+
+// doneList shows every finished ticket of a project, in the order of the « Terminé » column. The page is not one of
+// the screens of the usage measures: it records none.
+func (s *server) doneList(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.consult(r, p.ID)
+	frame, err := s.projectFrame("Tickets terminés · "+p.Name, p, "")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	tickets, err := s.d.Store.TicketsByProject(p.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	data := doneData{chrome: frame, Project: p}
+	data.Path = "/projets/" + strconv.FormatInt(p.ID, 10) + "/termines"
+	for _, t := range tickets {
+		if t.Step == "termine" {
+			data.Tickets = append(data.Tickets, t)
+		}
+	}
+	sortDone(data.Tickets)
+	s.render(w, http.StatusOK, "termines", data)
+}
+
 // loadProject renvoie le projet désigné par la requête.
 func (s *server) loadProject(r *http.Request) (store.Project, bool) {
 	id, ok := pathID(r)

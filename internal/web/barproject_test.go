@@ -57,16 +57,17 @@ func TestProjectLinkOnEveryScreen(t *testing.T) {
 	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
 	ticket := fmt.Sprintf("/tickets/%d", tk.ID)
 	for path, want := range map[string]string{
-		"/a-traiter":         "/a-traiter",
-		"/projets":           "/projets",
-		"/mesures":           "/mesures",
-		"/mesures/technique": "/mesures",
-		"/mesures/usage":     "/mesures",
-		"/mesures/poids":     "/mesures",
-		"/reglages":          "",
-		projectPath(p):       "projet",
-		ticket:               "projet",
-		ticket + "/journal":  "projet",
+		"/a-traiter":                 "/a-traiter",
+		"/projets":                   "/projets",
+		"/mesures":                   "/mesures",
+		"/mesures/technique":         "/mesures",
+		"/mesures/usage":             "/mesures",
+		"/mesures/poids":             "/mesures",
+		"/reglages":                  "",
+		projectPath(p):               "projet",
+		ticket:                       "projet",
+		ticket + "/journal":          "projet",
+		projectPath(p) + "/termines": "projet",
 	} {
 		link, active := barOf(t, h, path, nil)
 		if link == nil {
