@@ -56,6 +56,7 @@ var funcs = template.FuncMap{
 	"status":         ticketStatus,
 	"tokens":         tokens,
 	"markdown":       markdown,
+	"partMarkdown":   partMarkdown,
 	"agentDe":        agentDe,
 	"articleLe":      articleLe,
 	"when":           when,
