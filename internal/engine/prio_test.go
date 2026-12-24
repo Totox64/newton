@@ -76,6 +76,17 @@ func TestPrioStartsOverAgentLimit(t *testing.T) {
 	b.tick(t, 0)
 }
 
+// The PRIO agent ends first: its ticket starts again at once, still over the limit.
+func TestPrioRestartsOverAgentLimit(t *testing.T) {
+	t.Parallel()
+	b, finish := prioOverLimit(t)
+	finish(3)
+	b.state(t, 3, "idle")
+	b.tick(t, 1)
+	b.state(t, 3, "running")
+	b.state(t, 2, "idle")
+}
+
 func TestPrioStartsBeforeAdvancedTicketsAndScout(t *testing.T) {
 	t.Parallel()
 	b := newBench(t)
