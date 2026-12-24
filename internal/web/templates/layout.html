@@ -18,6 +18,7 @@
     <a class="tab{{if eq .Active "mesures"}} on{{end}}" href="/mesures">Mesures</a>
   </nav>
   <span class="grow"></span>
+  {{with .Points}}<a class="machine-sum{{if .Over}} over{{end}}{{if .Stalled}} stalled{{end}}" id="machine-resume" href="/projets#machine"><span>Machine <b>{{.Used}}</b> sur <b>{{.Capacity}}</b> points</span>{{if .Queue}} <span class="wait-n">· {{len .Queue}} en attente</span>{{end}}{{if .Over}} <span class="alert"><span aria-hidden="true">· ⚠</span> capacité dépassée</span>{{end}}{{if .Stalled}} <span class="alert"><span aria-hidden="true">· ⚠</span> file bloquée</span>{{end}}</a>{{end}}
   {{if .Newer}}<a class="update" href="/reglages#version" title="Une version plus récente de Newton est sur main">⬆ nouvelle version</a>{{end}}
   <a class="sub {{.Sub.Class}}" href="/reglages" title="{{.Sub.Title}}"><span class="dot" aria-hidden="true"></span>{{.Sub.Label}}</a>
   <a class="gear{{if eq .Active "reglages"}} on{{end}}" href="/reglages" title="Réglages" aria-label="Réglages">⚙</a>

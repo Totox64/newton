@@ -35,6 +35,8 @@ type chrome struct {
 	Suspended    bool       // launches are held for an update: the bar says so
 	Waiting      string     // what the suspended update still waits for, "" if nothing
 
+	Points pointsView // machine summary of the bar, same figures as the « Machine » block
+
 	Done *confirmation // decision the board has just been sent back from, nil on other pages
 
 	// Projet du lien de la barre, nil sans lien. Pas « Project » : les données des pages ont déjà un champ de ce nom.
@@ -216,6 +218,8 @@ func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, err
 	if ok {
 		c.BarProject = &last
 	}
+	// No project names: only the command details of the « Machine » block use them.
+	c.Points = pointsOf(s.d.Engine.Sched(), nil, time.Now())
 	c.Pending = len(items)
 	c.Sub = subscriptionView(subs, time.Now())
 	c.Alerts = expiryAlerts(subs, time.Now())
