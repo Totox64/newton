@@ -141,6 +141,7 @@
     </a>
     {{end}}
     {{end}}
+    {{if gt .Count (len .Cards)}}<a class="all" href="/projets/{{$.Project.ID}}/termines">Voir les {{.Count}} terminés →</a>{{end}}
   </section>
   {{end}}
 </div>

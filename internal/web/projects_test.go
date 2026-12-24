@@ -434,10 +434,11 @@ func TestKanbanDoneHiddenTickets(t *testing.T) {
 	}
 	wantColumn(t, h, p.ID, "termine", 12, shown...)
 
-	// La colonne ne contient que son titre, son compteur et ses cartes : rien sur les tickets masqués.
+	// Besides its title, counter and cards, the column only holds the link to the list of finished tickets.
 	col, _, _ := colonne(t, h, p.ID, "termine")
 	rest := regexp.MustCompile(`(?s)<h2>.*?</h2>|<a class="card".*?</a>`).ReplaceAllString(col, "")
-	if _, after, _ := strings.Cut(rest, ">"); strings.TrimSpace(after) != "" {
+	link := fmt.Sprintf(`<a class="all" href="/projets/%d/termines">Voir les 12 terminés →</a>`, p.ID)
+	if _, after, _ := strings.Cut(rest, ">"); strings.TrimSpace(after) != link {
 		t.Fatalf("contenu en trop dans la colonne : %q", after)
 	}
 
@@ -602,4 +603,43 @@ func TestDoneListEmptyAndUnknownProject(t *testing.T) {
 			t.Fatal(id, rec.Code)
 		}
 	}
+}
+
+// Above ten finished tickets, a link under the last card gives the total and opens the list.
+func TestKanbanDoneLinkAboveTen(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	link := fmt.Sprintf(`<a class="all" href="/projets/%d/termines">Voir les 11 terminés →</a>`, p.ID)
+	for n := int64(1); n <= 11; n++ {
+		finished(t, s, p.ID, "t", 1000+n, 0)
+	}
+	col, ids, count := colonne(t, h, p.ID, "termine")
+	if len(ids) != 10 || count != "11" {
+		t.Fatal(ids, count)
+	}
+	if i := strings.Index(col, link); i < 0 || i < strings.LastIndex(col, `<a class="card"`) {
+		t.Fatal(col)
+	}
+}
+
+func TestKanbanDoneNoLinkUpToTen(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("boutique", "u", "main")
+	for n := 0; n < 12; n++ {
+		waiting(t, s, p.ID, "b", "backlog", "idle", "")
+	}
+	check := func(finishedCount int) {
+		t.Helper()
+		body := do(h, "GET", fmt.Sprintf("/projets/%d", p.ID), nil).Body.String()
+		if strings.Contains(body, "/termines") || strings.Contains(body, "Voir les") {
+			t.Fatal(finishedCount, "lien en trop")
+		}
+	}
+	check(0)
+	for n := int64(1); n <= 10; n++ {
+		finished(t, s, p.ID, "t", 1000+n, 0)
+	}
+	check(10)
 }
