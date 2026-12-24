@@ -4,6 +4,7 @@ package actweight
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -21,6 +22,8 @@ const (
 	HeavyLoad = 0.50
 	// MaxWeight est le poids le plus haut d'une action.
 	MaxWeight = 5
+	// ShortMS is the duration, in milliseconds, under which a measure counts with its RAM only.
+	ShortMS = 1000
 )
 
 // unweighed est la liste des commandes instantanées, qui ne forment pas d'action : le premier mot,
@@ -92,7 +95,10 @@ func hasStop(segs []string) bool {
 // segments réduit les blancs hors guillemets et coupe sur && || ; | hors guillemets. En découpage strict, il coupe
 // aussi sur un retour à la ligne et sur un « & » seul (pas celui d'une redirection) et ignore les commentaires : une
 // commande d'arrêt, sans poids, ne doit pas en cacher une pesée.
-func segments(cmd string, strict bool) []string {
+func segments(cmd string, strict bool) []string { return split(cmd, strict, false) }
+
+// split is segments; with keepLines, a newline which does not separate two segments is kept as is in its segment.
+func split(cmd string, strict, keepLines bool) []string {
 	var out []string
 	var cur strings.Builder
 	flush := func() {
@@ -126,6 +132,8 @@ func segments(cmd string, strict bool) []string {
 			}
 		case strict && c == '\n':
 			flush()
+		case keepLines && c == '\n':
+			cur.WriteByte(c)
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
 			if s := cur.String(); s != "" && !strings.HasSuffix(s, " ") {
 				cur.WriteByte(' ')
@@ -157,6 +165,10 @@ func weighed(cmd, workdir string) []string {
 	if !hasStop(segs) {
 		segs = segments(cmd, false)
 	}
+	return dropUnweighed(segs)
+}
+
+func dropUnweighed(segs []string) []string {
 	var kept []string
 	for _, s := range segs {
 		if !isUnweighed(s) {
@@ -166,10 +178,82 @@ func weighed(cmd, workdir string) []string {
 	return kept
 }
 
+// outsideHeredocs returns the weighed segments of a command with the words of its here-document bodies
+// and comments hidden. A segment is discarded from its raw text: hiding the words of a body must not turn an instant
+// command into a weighed one. The lines of the others are then read one by one: an unweighed line holds no command,
+// even when it is written after a weighed one.
+func outsideHeredocs(cmd, workdir string) []string {
+	cmd = replaceDir(cmd, workdir)
+	strict := hasStop(segments(cmd, true))
+	// Masking keeps blanks, quotes and separators: both texts are split into the same segments.
+	raw, hidden := segments(cmd, strict), split(maskHeredocs(cmd), strict, true)
+	var kept []string
+	for i, s := range raw {
+		if !isUnweighed(s) && i < len(hidden) {
+			kept = append(kept, dropUnweighed(segments(hidden[i], true))...)
+		}
+	}
+	return kept
+}
+
+// withoutHeredocs returns the weighed segments of a command read without the text of its here-documents. Newlines then
+// separate commands too: a command placed after a here-document is never hidden by the one carrying it.
+func withoutHeredocs(cmd, workdir string) []string {
+	stripped := stripHeredocs(cmd)
+	if stripped == cmd {
+		return weighed(cmd, workdir)
+	}
+	return dropUnweighed(segments(replaceDir(stripped, workdir), true))
+}
+
+// containsAll reports whether every revealed command appears in the written segments at least as many times as in the
+// revealed ones: "make" is not held by "make lint" alone when both were revealed. A written segment may still hold
+// its here-documents (quoted "$(cat <<EOF)").
+func containsAll(written, revealed []string) bool {
+	pad := func(s string) string { return " " + strings.Join(strings.Fields(s), " ") + " " }
+	// count includes overlapping occurrences: two neighbours share their space.
+	count := func(text, sub string) (n int) {
+		for i := range len(text) {
+			if strings.HasPrefix(text[i:], sub) {
+				n++
+			}
+		}
+		return n
+	}
+	return !slices.ContainsFunc(revealed, func(r string) bool {
+		sub, missing := pad(r), 0
+		for _, s := range revealed {
+			missing += count(pad(s), sub)
+		}
+		for _, w := range written {
+			missing -= max(count(pad(w), sub), count(pad(stripHeredocs(w)), sub))
+		}
+		return missing > 0
+	})
+}
+
 // Normalize rend la forme normalisée d'une commande lancée dans workdir. ok est faux si la commande
 // n'est composée que de commandes non pesées : elle ne crée alors aucune action.
+// A command keeps its text as written, unless reading it without here-documents reveals a weighed command it lacks.
+// The text of a here-document body or of a comment does not count: quoting a command does not run it.
 func Normalize(cmd, workdir string) (string, bool) {
 	kept := weighed(cmd, workdir)
+	// Without here-document text both readings below give kept: skip them, the accuracy tab normalizes every command.
+	if stripHeredocs(cmd) == cmd {
+		return joined(kept)
+	}
+	if revealed := withoutHeredocs(cmd, workdir); !containsAll(outsideHeredocs(cmd, workdir), revealed) {
+		kept = revealed
+	}
+	return joined(kept)
+}
+
+// OldNormalize is Normalize without the here-document case: the replay uses it to apply the previous weighing rule.
+func OldNormalize(cmd, workdir string) (string, bool) {
+	return joined(weighed(cmd, workdir))
+}
+
+func joined(kept []string) (string, bool) {
 	if len(kept) == 0 {
 		return "", false
 	}
@@ -182,9 +266,18 @@ type Share struct {
 	CPUCores float64 // cœurs × part de CPU
 }
 
-// Load rend la charge d'une mesure, en fraction de la part de machine (la plus forte des deux ressources).
-// ok est faux si le pic de RAM ou le temps CPU est inconnu, ou si aucune ressource n'est calculable.
+// Load returns the load of a measure, as a fraction of the machine share: the highest of peak RAM and average CPU.
+// A measure shorter than ShortMS counts with its RAM only: a few busy cores for an instant do not load the machine.
+// ok is false if the peak RAM or the CPU time is unknown, or if no resource can be computed.
 func Load(m store.CommandMeasure, sh Share) (load float64, ok bool) {
+	if m.DurationMS < ShortMS {
+		m.DurationMS = 0 // no average CPU
+	}
+	return OldLoad(m, sh)
+}
+
+// OldLoad is the load rule without the short measure case: the replay uses it to apply the previous weighing rule.
+func OldLoad(m store.CommandMeasure, sh Share) (load float64, ok bool) {
 	if m.PeakBytes == nil || m.CPUMS == nil {
 		return 0, false
 	}
