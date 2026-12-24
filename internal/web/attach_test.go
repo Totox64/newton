@@ -180,6 +180,10 @@ func TestCreateTicketRefusals(t *testing.T) {
 			!strings.Contains(body[i:j], "Choisis de nouveau les fichiers") || !strings.Contains(body[i:strings.Index(body[i:], ">")+i], "data-open") {
 			t.Errorf("%s : message absent de la modale ouverte", c.name)
 		}
+		// The title, which takes the focus, points to the message.
+		if !strings.Contains(body[i:j], `id="nouveau-ticket-erreur" role="alert"`) || !strings.Contains(body[i:j], `autofocus aria-describedby="nouveau-ticket-erreur">`) {
+			t.Errorf("%s : titre non relié au message", c.name)
+		}
 		if f := c.fields.Get("description"); !strings.Contains(body[i:j], f) || !strings.Contains(body[i:j], strings.TrimSpace(c.fields.Get("title"))) {
 			t.Errorf("%s : saisie perdue", c.name)
 		}
@@ -244,6 +248,9 @@ func TestKanbanModalMarkup(t *testing.T) {
 	// The title alone takes the focus when the dialog opens.
 	if n := strings.Count(body, "autofocus"); n != 1 {
 		t.Errorf("autofocus présent %d fois", n)
+	}
+	if strings.Contains(body, `aria-describedby="nouveau-ticket-erreur"`) {
+		t.Error("titre relié à un message absent")
 	}
 	if strings.Contains(body, `<details id="nouveau-ticket"`) {
 		t.Fatal("ancien bloc dépliable")

@@ -277,6 +277,23 @@ try {
   check("refus serveur : la modale est ouverte avec le message", await page.js(`${D}.open && ${D}.querySelector('.msg.error').innerText.includes('200 caractères') && ${D}.querySelector('.msg.error').innerText.includes('Choisis de nouveau')`));
   check("refus serveur : type, titre et description conservés", (await page.js("document.querySelector('#nouveau-ticket [name=title]').value")).length === 201 && (await page.js("document.querySelector('#nouveau-ticket [name=description]').value")) === "Texte saisi");
 
+  // After a server refusal, the cursor is at the end of the kept title and the message is visible. The refusal
+  // comes from the description: a title over its maxlength would block any further typing.
+  await page.goto("/projets/1");
+  await page.js(`${OPEN}.click(); ${D}.querySelector('select').value = 'bug'; ${D}.querySelector('[name=prio]').checked = true; ${TITLE}.value = 'Titre gardé'; const desc = ${D}.querySelector('[name=description]'); desc.removeAttribute('maxlength'); desc.value = 'd'.repeat(20001); window.__old = true; ${D}.querySelector('form').requestSubmit(); 1`);
+  await page.waitFor("refus de la description", `!window.__old && document.readyState === 'complete' && !!document.querySelector('#nouveau-ticket .msg.error') && ${D}.open`, 10000);
+  check("refus : le titre est actif", await onTitle(), await active());
+  const caret = await page.js(`[${TITLE}.selectionStart, ${TITLE}.selectionEnd, ${TITLE}.value.length]`);
+  check("refus : le curseur est à la fin du titre", caret[0] === caret[2] && caret[1] === caret[2], caret.join(","));
+  await page.send("Input.insertText", { text: "!" });
+  check("refus : un caractère tapé complète le titre conservé", (await titleValue()) === "Titre gardé!", await titleValue());
+  check("refus : type, description et priorité conservés", await page.js(`${D}.querySelector('select').value === 'bug' && ${D}.querySelector('[name=description]').value.length === 20001 && ${D}.querySelector('[name=prio]').checked`));
+  check("refus : le message est annoncé et relié au titre", await page.js(`${D}.querySelector('.msg.error').getAttribute('role') === 'alert' && document.getElementById(${TITLE}.getAttribute('aria-describedby')) === ${D}.querySelector('.msg.error')`));
+  check("refus : le message est visible sans faire défiler", await page.js(`(() => { const m = ${D}.querySelector('.msg.error').getBoundingClientRect(), d = ${D}.getBoundingClientRect(); return m.height > 0 && m.top >= Math.max(d.top, 0) && m.bottom <= Math.min(d.bottom, innerHeight) && m.left >= Math.max(d.left, 0) && m.right <= Math.min(d.right, innerWidth); })()`));
+  await closedBy(() => key("Escape", 27));
+  check("refus : Échap ferme et rend le focus au bouton", await page.js(`!${D}.open && document.activeElement === ${OPEN}`));
+  check("refus : fermé, le titre ne renvoie plus au message", !(await page.js(`${TITLE}.hasAttribute('aria-describedby')`)));
+
   // Une modale fermée après une saisie ne fige pas le kanban, y compris après un refus du serveur.
   const board = "document.querySelector('.board').innerText";
   const filled = `[...${D}.querySelectorAll('input[name=title], textarea')].some(f => f.value !== '') || ${D}.querySelector('select').value !== 'feature' || ${D}.querySelector('input[type=file]').files.length > 0 || !!document.querySelector('#pieces-choisies li') || !!${D}.querySelector('.msg.error')`;
