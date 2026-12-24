@@ -362,6 +362,7 @@ td.points { color: var(--warn); }
 .badge.t-err{color:var(--error);background:var(--error-bg)}
 .badge.t-warn{color:var(--warn);background:var(--warn-bg)}
 .badge.t-info{color:var(--accent);background:var(--accent-bg)}
+.badge.t-ok{color:var(--ok);background:var(--ok-bg)}
 .empty h2{margin:0 0 .4rem}
 .notes{margin-top:1rem}
 

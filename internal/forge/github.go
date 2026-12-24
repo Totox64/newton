@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -158,6 +159,28 @@ func (g GitHub) FailedLogs(ctx context.Context, repoDir string, checks []Check) 
 		fmt.Fprintf(&b, "== %s (exécution %s)\n%s\n", c.Name, m[1], strings.TrimRight(out, "\n"))
 	}
 	return tailLog(b.String()), nil
+}
+
+func (g GitHub) Rerun(ctx context.Context, repoDir string, checks []Check) error {
+	var runs []string
+	for _, c := range checks {
+		if c.Bucket != "fail" && c.Bucket != "cancel" {
+			continue
+		}
+		m := runID.FindStringSubmatch(c.Link)
+		if m == nil {
+			return ExternalCheckError{Name: c.Name}
+		}
+		if !slices.Contains(runs, m[1]) {
+			runs = append(runs, m[1])
+		}
+	}
+	for _, id := range runs {
+		if _, err := g.call(ctx, repoDir, "", "run", "rerun", id, "--failed"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (g GitHub) PRState(ctx context.Context, repoDir string, pr PR) (string, error) {
