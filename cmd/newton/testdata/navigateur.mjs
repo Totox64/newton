@@ -179,7 +179,7 @@ try {
   check("modale : la tabulation ne sort pas de la boîte (ni sur la page)", tabbed.every(Boolean), tabbed.join(","));
   check("modale : le reste de la page est inatteignable", await page.js("!document.querySelector('main .board a') || !document.querySelector('main .board a').matches(':focus')"));
   await page.js(`${D}.close(); 1`);
-  for (const [nom, sel] of [["Fermer", "[data-modal-close][autofocus]"], ["Annuler", ".actions [data-modal-close]"]]) {
+  for (const [nom, sel] of [["Fermer", ".modal-h [data-modal-close]"], ["Annuler", ".actions [data-modal-close]"]]) {
     await page.js(`${OPEN}.click(); 1`);
     await page.js(`document.querySelector('#nouveau-ticket ${sel}').click(); 1`);
     await focusRendu();
@@ -221,7 +221,7 @@ try {
   const filled = `[...${D}.querySelectorAll('input[name=title], textarea')].some(f => f.value !== '') || ${D}.querySelector('select').value !== 'feature' || ${D}.querySelector('input[type=file]').files.length > 0 || !!document.querySelector('#pieces-choisies li') || !!${D}.querySelector('.msg.error')`;
   const closers = {
     "Annuler": () => page.js(`${D}.querySelector('.actions [data-modal-close]').click(); 1`),
-    "Fermer": () => page.js(`${D}.querySelector('[data-modal-close][autofocus]').click(); 1`),
+    "Fermer": () => page.js(`${D}.querySelector('.modal-h [data-modal-close]').click(); 1`),
     "Échap": () => key("Escape", 27),
   };
   let n = 0;
