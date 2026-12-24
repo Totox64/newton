@@ -50,6 +50,13 @@ type Status struct {
 	Postponed   string // pourquoi la construction n'a pas pu être tentée
 	Suspended   bool   // no new agent is launched: the update has waited too long
 	Last        *store.Update
+
+	// The following fields stay empty when no CI is read.
+	HeadCI     string // state of the CI of Newer, "" while not read
+	CIReason   string // why the CI cannot be read
+	CILink     string // page of the CI of Newer
+	Goal       string // commit that will be installed, "" if none
+	GoalFailed bool   // Goal has already failed
 }
 
 // Busy dit qu'une mise à jour est demandée ou en cours : le bouton n'a rien à ajouter.
@@ -65,10 +72,13 @@ type Pilot struct {
 	// Unavailable : raison pour laquelle rien n'est construit ni remplacé, "" si la mise à jour est possible.
 	Unavailable string
 	Check       func(ctx context.Context) (string, error) // commit plus récent sur main, "" sinon
-	Build       func(ctx context.Context, commit string) error
-	Restart     func() // arrête Newton avec ExitUpdate
-	Log         *slog.Logger
-	Now         func() time.Time // nil: time.Now
+	// CI reads the CI of main from its head. With it, the newest green commit is installed instead of the head.
+	// nil: there is no CI to read.
+	CI      func(ctx context.Context, head string) (History, error)
+	Build   func(ctx context.Context, commit string) error
+	Restart func() // arrête Newton avec ExitUpdate
+	Log     *slog.Logger
+	Now     func() time.Time // nil: time.Now
 
 	notice   Notice
 	revision atomic.Int64
@@ -85,6 +95,29 @@ type Pilot struct {
 	checkNow  bool
 	since     time.Time // when the update started waiting; zero when nothing waits
 	suspended bool      // launches are held (Engine.Hold)
+
+	ci           ciReading
+	seen         map[string]time.Time // when Newton first saw each candidate
+	postponedFor string               // commit whose build was postponed
+}
+
+// ciReading is what the last reading of main said of its CI. Its zero value: nothing read.
+type ciReading struct {
+	head    string
+	commits []candidate // newest first
+	hasCI   bool
+	err     string // why the CI could not be read
+}
+
+// goal returns the commit to install when head is the newest commit of main, "" if none. Called under p.mu.
+func (p *Pilot) goal(head string) string {
+	switch {
+	case p.CI == nil:
+		return head
+	case p.ci.head != head || p.ci.err != "":
+		return ""
+	}
+	return newestGreen(p.ci.commits, p.ci.hasCI)
 }
 
 func (p *Pilot) now() time.Time {
@@ -153,19 +186,67 @@ func (p *Pilot) Run(ctx context.Context) {
 	}
 }
 
-// CheckNow regarde main. Une erreur (pas de réseau) est journalisée et laisse l'avis tel quel.
-func (p *Pilot) CheckNow(ctx context.Context) {
+// CheckNow regarde main et sa CI. Sans CI à lire, une erreur (pas de réseau) est journalisée et laisse l'avis
+// tel quel ; avec une CI, elle la rend illisible.
+func (p *Pilot) CheckNow(ctx context.Context) { p.read(ctx, true) }
+
+// read looks at main. A full check also tries a postponed build again; a partial one only if the target changed.
+func (p *Pilot) read(ctx context.Context, full bool) {
+	follow := p.CI != nil && p.Unavailable == ""
+	var reading ciReading
 	newer, err := p.Check(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			p.logger().Warn("vérification de la version", "erreur", err)
+	switch {
+	case err != nil:
+		if ctx.Err() != nil {
+			return
 		}
-		return
+		p.logger().Warn("vérification de la version", "erreur", err)
+		newer = p.notice.Get()
+		if !follow || newer == "" {
+			return
+		}
+		full = false
+		reading = ciReading{head: newer, err: "Dépôt distant injoignable : " + err.Error()}
+	case follow && newer != "":
+		history, err := p.CI(ctx, newer)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			p.logger().Warn("lecture de la CI de main", "erreur", err)
+			reading = ciReading{head: newer, err: err.Error()}
+		default:
+			reading = p.readingOf(newer, history)
+		}
 	}
 	p.change(func() {
 		p.notice.Set(newer)
-		p.postponed = "" // une construction reportée est retentée à la vérification suivante
+		p.ci = reading
+		// une construction reportée est retentée à la vérification suivante
+		if goal := p.goal(newer); full || (goal != "" && goal != p.postponedFor) {
+			p.postponed = ""
+		}
 	})
+}
+
+func (p *Pilot) readingOf(head string, h History) ciReading {
+	if len(h.Commits) == 0 {
+		return ciReading{head: head, err: "aucun commit à examiner sur main"}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	seen := make(map[string]time.Time, len(h.Commits))
+	for _, c := range h.Commits {
+		at, ok := p.seen[c.SHA]
+		if !ok {
+			at = now
+		}
+		seen[c.SHA] = at
+	}
+	p.seen = seen
+	age := func(sha string) time.Duration { return now.Sub(seen[sha]) }
+	return ciReading{head: head, commits: candidates(h, age), hasCI: h.HasCI}
 }
 
 // change applique fn sous le verrou et signale un changement s'il y en a un de visible.
@@ -173,7 +254,7 @@ func (p *Pilot) change(fn func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	view := func() string {
-		return fmt.Sprint(p.notice.Get(), p.requested, p.phase, p.target, p.waiting, p.postponed, p.broken, p.suspended)
+		return fmt.Sprint(p.notice.Get(), p.requested, p.phase, p.target, p.waiting, p.postponed, p.broken, p.suspended, p.ci)
 	}
 	before := view()
 	fn()
@@ -244,6 +325,7 @@ func (p *Pilot) Step(ctx context.Context) {
 	newer := p.notice.Get()
 	p.mu.Lock()
 	stopping, postponed, broken := p.phase == PhaseStopping, p.postponed != "", p.broken
+	target := p.goal(newer)
 	p.mu.Unlock()
 	if stopping {
 		return
@@ -251,22 +333,23 @@ func (p *Pilot) Step(ctx context.Context) {
 	if newer == "" {
 		p.change(func() { p.requested = false })
 	}
-	if p.Unavailable != "" || broken || newer == "" || postponed || !p.wanted(newer) {
+	// Without a target, nothing waits for a calm moment: launches are never suspended.
+	if p.Unavailable != "" || broken || newer == "" || postponed || target == "" || !p.wanted(target) {
 		p.idle()
 		return
 	}
 	if a := p.Engine.Activity(); !a.Calm() {
-		p.wait(newer, a)
+		p.wait(target, a)
 		return
 	}
 	started := time.Now()
-	if p.built != newer {
-		p.change(func() { p.phase, p.target, p.waiting = PhaseBuilding, newer, "" })
-		if err := p.Build(ctx, newer); err != nil {
-			p.buildFailed(ctx, newer, started, err)
+	if p.built != target {
+		p.change(func() { p.phase, p.target, p.waiting = PhaseBuilding, target, "" })
+		if err := p.Build(ctx, target); err != nil {
+			p.buildFailed(ctx, target, started, err)
 			return
 		}
-		p.built = newer
+		p.built = target
 		if s, err := p.Dir.State(); err == nil {
 			if err := p.Dir.Prune(s.Previous); err != nil {
 				p.logger().Warn("ménage des anciennes versions", "erreur", err)
@@ -275,7 +358,7 @@ func (p *Pilot) Step(ctx context.Context) {
 	}
 	a, ok := p.Engine.Freeze()
 	// Switched off during the build: nothing leaves, and a refused freeze must not show a wait again.
-	if !p.wanted(newer) {
+	if !p.wanted(target) {
 		if ok {
 			p.Engine.Thaw()
 		}
@@ -283,21 +366,21 @@ func (p *Pilot) Step(ctx context.Context) {
 		return
 	}
 	if !ok {
-		p.wait(newer, a)
+		p.wait(target, a)
 		return
 	}
 	s, err := p.Dir.State()
 	if err == nil {
-		s.Pending = &Pending{Attempt: attempt(), Commit: newer, From: p.Commit, Started: started}
+		s.Pending = &Pending{Attempt: attempt(), Commit: target, From: p.Commit, Started: started}
 		err = p.Dir.SaveState(s)
 	}
 	if err != nil {
 		p.logger().Error("préparation de la mise à jour", "erreur", err)
 		p.Engine.Thaw()
-		p.change(func() { p.postponed, p.phase = "Dossier de mise à jour inaccessible.", "" })
+		p.change(func() { p.postponed, p.postponedFor, p.phase = "Dossier de mise à jour inaccessible.", target, "" })
 		return
 	}
-	p.change(func() { p.phase, p.target, p.waiting = PhaseStopping, newer, "" })
+	p.change(func() { p.phase, p.target, p.waiting = PhaseStopping, target, "" })
 	p.Restart()
 }
 
@@ -309,7 +392,7 @@ func (p *Pilot) buildFailed(ctx context.Context, commit string, started time.Tim
 		return // Newton is stopping: releasing now would start agents only to cut them
 	case errors.As(err, &postponed):
 		p.logger().Warn("mise à jour reportée", "erreur", err)
-		p.change(func() { p.postponed, p.phase, p.target = postponed.Reason, "", "" })
+		p.change(func() { p.postponed, p.postponedFor, p.phase, p.target = postponed.Reason, commit, "", "" })
 		return
 	default:
 		text := err.Error()
@@ -417,10 +500,33 @@ func (p *Pilot) Status() (Status, error) {
 		st.Last = &last
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	st.Phase, st.Target, st.Waiting, st.Postponed = p.phase, p.target, p.waiting, p.postponed
 	st.Suspended = p.suspended
+	p.describeCI(&st)
+	p.mu.Unlock()
+	if st.Goal != "" {
+		if st.GoalFailed, err = p.Store.FailedUpdate(st.Goal); err != nil {
+			return Status{}, err
+		}
+	}
 	return st, nil
+}
+
+// describeCI fills in what the settings show of the CI. Called under p.mu.
+func (p *Pilot) describeCI(st *Status) {
+	if p.CI == nil || st.Newer == "" || p.ci.head != st.Newer {
+		return
+	}
+	st.Goal = p.goal(st.Newer)
+	if p.ci.err != "" {
+		st.HeadCI, st.CIReason = CIUnreadable, p.ci.err
+		return
+	}
+	head := p.ci.commits[0]
+	st.HeadCI, st.CILink = head.State, head.Link
+	if head.State == CIUnreadable {
+		st.CIReason = "plus de 100 contrôles : la liste est incomplète."
+	}
 }
 
 func waitingText(a engine.Activity) string {
