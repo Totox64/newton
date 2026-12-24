@@ -103,6 +103,12 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 
   Si des commandes attendent et qu'aucune n'est passée depuis 10 minutes, la page Projets affiche un avertissement avec
   les commandes qui tiennent des points. Rien n'est ajouté dans « À traiter ».
+- **Prompt cache**: Newton sets the cache duration of each ticket agent. The Analyste, Designer, Architecte and
+  Relecteur get 5 minutes, the Développeur and Testeur one hour. Writing a 5 minute cache is cheaper (1.25 times the
+  input price instead of 2), but the Développeur and Testeur often run commands longer than 5 minutes: the cache
+  would expire and the whole context would be written again. The duration is fixed, a
+  `CLAUDE_CODE_PROMPT_CACHE_TTL` inherited from Newton's environment is ignored, and the Éclaireur and Auditeur
+  keep the CLI default.
 - **Failure**: a failed run is retried once. On the second failure, the ticket stops and waits for you to retry it.
 - **Quota atteint** : plus rien ne démarre jusqu'à la réinitialisation, puis tout reprend seul.
 - **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
