@@ -88,13 +88,13 @@ func (s *Store) MeasuresByProject(projectID int64) ([]CommandMeasure, error) {
 	return s.measures("project_id = ?", projectID)
 }
 
-// WeighedMeasures returns the measures with a counted weight of 1 to 5 whose command started in [from, to), in
-// chronological order. Only the fields needed to judge a weight are read: the history can be long.
+// WeighedMeasures returns the measures with a counted weight of 1 to 5, or a learned weight of 0, whose command
+// started in [from, to), in chronological order. Only the fields needed to judge a weight are read: the history can be long.
 func (s *Store) WeighedMeasures(from, to time.Time) ([]CommandMeasure, error) {
 	cond, args := MesuresFilter{From: from, To: to}.where("started_at", "", "")
 	rows, err := s.db.Query(`SELECT COALESCE(ticket_id, 0), project_id, command, started_at, duration_ms, peak_bytes, cpu_ms, weight, COALESCE(o.origin, '')
 		FROM command_measures LEFT JOIN command_weight_origins o ON o.measure_id = command_measures.id
-		WHERE weight BETWEEN 1 AND 5 AND `+cond, args...)
+		WHERE (weight BETWEEN 1 AND 5 OR (weight = 0 AND o.origin = 'appris')) AND `+cond, args...)
 	if err != nil {
 		return nil, err
 	}

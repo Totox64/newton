@@ -63,7 +63,7 @@
 <div class="empty" style="padding:2.5rem 1rem"><p>Aucune commande pesée sur cette période ({{.PeriodLabel}}). Choisis une autre période ci-dessus{{range .PeriodLinks}}{{if eq .Label "Tout"}}{{if not .On}} · <a href="{{.URL}}">{{.Label}}</a>{{end}}{{end}}{{end}}.</p></div>
 {{else}}{{with .Weights}}
 <p class="note">{{$.PeriodNote}} Une commande compte par sa date de début.</p>
-<p class="note">Le <b>poids réel</b> est la tranche (1 à 5) de la charge mesurée, calculée avec la part de machine réglée aujourd'hui. Une commande est <b>juste</b> si le poids compté est égal au poids réel, <b>sous-estimée</b> s'il est plus petit, <b>surestimée</b> s'il est plus grand. Seules les commandes <b>évaluables</b> (poids et charge connus) sont jugées.</p>
+<p class="note">Le <b>poids réel</b> va de 0 à 5. Il vaut <b>0</b> si la commande est légère : durée ≤ 2 s, pic de RAM ≤ 100 Mo <b>et</b> temps CPU ≤ 1 s. Sinon, c'est la tranche (1 à 5) de la charge mesurée, calculée avec la part de machine réglée aujourd'hui. Une commande est <b>juste</b> si le poids compté est égal au poids réel, <b>sous-estimée</b> s'il est plus petit, <b>surestimée</b> s'il est plus grand. Seules les commandes <b>évaluables</b> (poids et charge connus) sont jugées.</p>
 {{with .Total}}
 <section class="score" aria-label="Commandes correctement pondérées">
  <div>

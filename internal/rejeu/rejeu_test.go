@@ -62,7 +62,7 @@ func TestReplay(t *testing.T) {
 	// Under 1 s on 3 of the 4 cores of the share, with little RAM: band 1, but band 5 for the previous rule.
 	short := func(cmd string, at int) {
 		t.Helper()
-		peak, cpu := int64(1), int64(900)
+		peak, cpu := int64(101<<20), int64(900) // just above the light threshold: the real weight stays the band
 		if err := s.AddCommandMeasure(store.CommandMeasure{RunID: r3.ID, Command: cmd, StartedAt: t0.Add(time.Duration(at) * time.Second),
 			DurationMS: 300, PeakBytes: &peak, CPUMS: &cpu}); err != nil {
 			t.Fatal(err)
@@ -93,5 +93,35 @@ func TestReplay(t *testing.T) {
 	}
 	if strings.Contains(text, "secret") || strings.Contains(text, "make") || strings.Contains(text, "go ") {
 		t.Errorf("texte de commande dans la sortie :\n%s", text)
+	}
+}
+
+// A light command is learned at 0 the second time: right with the new rule, over-estimated with the old one.
+func TestReplayZeroWeight(t *testing.T) {
+	s, err := storetest.Open(filepath.Join(t.TempDir(), "newton.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	p, _ := s.CreateProject("p", "u", "main")
+	s.CreateSubscription("a", "tok")
+	r, _ := s.StartProjectRun(p.ID, 1, "eclaireur", "haiku")
+	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	for i := range 2 {
+		peak, cpu := int64(10<<20), int64(1)
+		if err := s.AddCommandMeasure(store.CommandMeasure{RunID: r.ID, Command: "go test ./a", StartedAt: t0.Add(time.Duration(i) * time.Minute),
+			DurationMS: 100, PeakBytes: &peak, CPUMS: &cpu}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := rejeu.Run(s, "/data", 8, 16<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (rejeu.Counts{Learned: 1, Start: 1, Over: 2, ShortHigh: 1}); got.Old != want {
+		t.Errorf("ancienne %+v", got.Old)
+	}
+	if want := (rejeu.Counts{Learned: 1, Start: 1, Over: 1, ShortHigh: 1}); got.New != want {
+		t.Errorf("nouvelle %+v", got.New)
 	}
 }

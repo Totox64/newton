@@ -13,17 +13,17 @@ import (
 	"newton/internal/store"
 )
 
-// Counts sums up a rule over the commands with a known load that both rules weigh. Under: weight below the
-// band of the measured load; Over: weight above it.
+// Counts sums up a rule over the commands with a known load that both rules weigh. Under: weight below the real
+// weight of the measure (see actweight.RealWeight); Over: weight above it.
 type Counts struct {
 	Learned, Estimated, Start int // par origine du poids
 	Under                     int
-	UnderHeavy                int // sous-estimées de tranche réelle 4 ou 5
+	UnderHeavy                int // under-estimated with a real weight of 4 or 5
 	Over                      int
 	ShortHigh                 int // duration and CPU time under 1 s, weight of 3 or more
 }
 
-func (c *Counts) add(weight int, origin actweight.Origin, band int, short bool) {
+func (c *Counts) add(weight int, origin actweight.Origin, real int, short bool) {
 	if short && weight >= actweight.StartWeight {
 		c.ShortHigh++
 	}
@@ -36,12 +36,12 @@ func (c *Counts) add(weight int, origin actweight.Origin, band int, short bool) 
 		c.Start++
 	}
 	switch {
-	case weight < band:
+	case weight < real:
 		c.Under++
-		if band >= 4 {
+		if real >= 4 {
 			c.UnderHeavy++
 		}
-	case weight > band:
+	case weight > real:
 		c.Over++
 	}
 }
@@ -113,14 +113,14 @@ func Run(st *store.Store, dataDir string, nCPU int, memTotal uint64) (Result, er
 			all[i] = x
 		}
 		for i := range all {
-			r.replay(all, i)
+			r.replay(all, i, sh)
 		}
 	}
 	return r, nil
 }
 
 // replay pèse la commande all[i] avec les deux règles. all est dans l'ordre chronologique des commandes.
-func (r *Result) replay(all []replayed, i int) {
+func (r *Result) replay(all []replayed, i int, sh actweight.Share) {
 	x := all[i]
 	three := x.Weight != nil && *x.Weight == actweight.StartWeight
 	if !three && !(x.weighs && x.cur.known) {
@@ -136,7 +136,7 @@ func (r *Result) replay(all []replayed, i int) {
 			oldBook.Add(m.Command, m.workdir, m.old.load, m.old.known)
 		}
 		if m.cur.norm == x.cur.norm || (x.cur.group != "" && m.cur.group == x.cur.group) {
-			book.Add(m.Command, m.workdir, m.cur.load, m.cur.known)
+			book.AddMeasure(m.CommandMeasure, m.workdir, sh)
 		}
 	}
 	if three {
@@ -161,14 +161,14 @@ func (r *Result) replay(all []replayed, i int) {
 	if !x.compared || !x.cur.known {
 		return
 	}
-	// Both rules are judged against the same real load.
-	band := actweight.Band(x.cur.load)
+	// Both rules are judged against the same real weight.
+	real, _ := actweight.RealWeight(x.CommandMeasure, sh)
 	short := x.DurationMS < actweight.ShortMS && *x.CPUMS < actweight.ShortMS
 	r.Commands++
 	weight, origin := oldBook.Weigh(x.Command, x.workdir)
-	r.Old.add(weight, origin, band, short)
+	r.Old.add(weight, origin, real, short)
 	weight, origin = book.Weigh(x.Command, x.workdir)
-	r.New.add(weight, origin, band, short)
+	r.New.add(weight, origin, real, short)
 }
 
 // Text rend le résultat en texte.

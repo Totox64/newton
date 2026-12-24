@@ -396,6 +396,9 @@ mesures.
 **Apprentissage [choix de rédaction]** : le poids d'une action est la tranche
 d'une valeur haute (9e décile) de ses dernières mesures. Si une action dépasse
 sa tranche, son poids remonte dès la fois suivante.
+An action whose own measures are mostly light (at most 2 s, 100 MB of peak RAM
+and 1 s of CPU time, for 9 out of 10 of the last 10 and for the latest one) has a
+learned weight of 0; a weight of 0 is never estimated.
 
 **Normalisation d'une action [choix de rédaction]** (paquet `internal/actweight`) :
 

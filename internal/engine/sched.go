@@ -60,8 +60,7 @@ func ProjectBook(st *store.Store, dataDir string, q QuotaState, p store.Project)
 	}
 	book := actweight.NewBook()
 	for _, m := range ms {
-		load, ok := actweight.Load(m, sh)
-		book.Add(m.Command, workdir(m), load, ok)
+		book.AddMeasure(m, workdir(m), sh)
 	}
 	return book, nil
 }

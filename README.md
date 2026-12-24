@@ -81,8 +81,8 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
     set by an agent.
 - **Mode autonome** : réglable par projet et par ticket, à tout moment. Il saute les deux validations, jamais les questions.
 - **Limites** : un nombre d'agents en même temps réglable dans les Réglages (5 par défaut, de 1 à 20 ; tickets,
-  Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (de 1 à 5
-  points par commande, aucun pour un agent) ; 3 retours au plus du Relecteur ou du Testeur vers le
+  Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (0 to 5 points per
+  command, see « Poids des commandes et rejeu », aucun pour un agent) ; 3 retours au plus du Relecteur ou du Testeur vers le
   Développeur. Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
   voie. The queue follows a priority order (PRIO tickets, Scouts, ticket closest to the end, projects in turn, then the order of the
   cards in their Kanban column; bug or feature makes no difference), but a command that fits in the free points
@@ -345,11 +345,19 @@ warning at all.
 
 ### Poids des commandes et rejeu
 
-A command's weight (1 to 5) tells **how much RAM and CPU it takes while it runs**, not how long it runs: the highest of
-its peak RAM and its average CPU, as a share of the machine share. A command heavy in RAM or CPU weighs 5 whether it runs
-for one minute or two hours. A measure shorter than 1 s counts with its RAM only: several cores busy for an instant do
-not make a command heavy. A long command that uses the CPU only in bursts has a low CPU average, so its weight then
-comes mostly from its RAM peak.
+A command weighs 0 to 5 points. A weight of 1 to 5 tells **how much RAM and CPU it takes while it runs**, not how long it
+runs: the highest of its peak RAM and its average CPU, as a share of the machine share. A command heavy in RAM or CPU
+weighs 5 whether it runs for one minute or two hours. A measure shorter than 1 s counts with its RAM only: several cores
+busy for an instant do not make a command heavy. A long command that uses the CPU only in bursts has a low CPU average,
+so its weight then comes mostly from its RAM peak.
+
+A measure is **light** if it meets all three fixed thresholds, bounds included: duration ≤ 2 s, peak RAM ≤ 100 MB and
+CPU time ≤ 1 s. A command whose latest usable measure is light, and so are 9 out of 10 of its last 10 usable measures
+(all of them when it has fewer than 10), has a **learned weight of 0**: it passes at once, even when the 10 points are
+taken, and holds none. It is still measured at each launch; as soon as these conditions stop being met, it weighs 1 to 5
+again. A weight of 0 is never estimated nor given at the start: it only comes from the command's own measures (the
+commands that are never weighed, such as `ls`, have 0 with the origin `aucune`). A measure whose peak RAM or CPU time is
+unknown is not usable.
 
 The weight is **appris** (learned) from the measures of the same command, else **estimé** (estimated) from close commands
 of the same project, else the **départ** (start) weight 3. Close commands share the same program and subcommand
@@ -361,7 +369,8 @@ following lines is `go test ./... && make lint`).
 
 `./bin/newton rejeu` compares two rules on the recorded commands. The « ancienne » (previous) column estimates by program
 and subcommand only, reads heredoc text and counts CPU whatever the duration; the « nouvelle » (current) column is the rule
-above. Both columns are judged against the same real load (RAM only under 1 s), over the commands both rules weigh: one that
+above. Both columns are judged against the same real weight (0 for a light measure, else the band of the load, RAM only
+under 1 s), over the commands both rules weigh; the previous rule never gives 0. A command that
 only the current rule weighs, thanks to its place after a heredoc, is not compared. It gives weight origins, underestimated
 and overestimated commands, commands under 1 s (duration and CPU time) weighing 3 or more, and the split of the recorded
 weights of 3. It reads the database of the instance (`--data dossier` for another one) without changing it, works on a
@@ -370,8 +379,9 @@ temporary copy without secrets and gives no command text. It can run while Newto
 **« Mesures » › « Apprentissage des poids »** (`/mesures/poids`) tells whether the learning works, over a period:
 « Aujourd'hui », « 7 jours » (default), « 30 jours », « 90 jours » or « Tout ». A command counts by its start date.
 
-- A **weighed command** was recorded with a counted weight of 1 to 5. Its **real weight** is the band (1 to 5) of its
-  measured load, computed with the machine share set **today**: changing the share changes the figures of the past.
+- A **weighed command** was recorded with a counted weight of 1 to 5, or a learned weight of 0. Its **real weight** is 0
+  if its measure is light, else the band (1 to 5) of its measured load, computed with the machine share set **today**:
+  changing the share changes the figures of the past.
 - It is **evaluable** (« évaluable ») if its load is known. It is then **right** (« juste ») if the counted weight equals
   the real one, **under-estimated** (« sous-estimée ») if it is lower, **over-estimated** (« surestimée ») if it is higher.
   Commands that are not evaluable are counted apart; without any evaluable command a percentage is « inconnu », not 0 %.
