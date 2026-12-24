@@ -55,8 +55,8 @@ func TestPrioShownOnBoardAndSheet(t *testing.T) {
 	if n := strings.Count(board, prioBadge); n != 2 {
 		t.Errorf("%d marks on the board", n)
 	}
-	for _, want := range []string{`<div class="card proposition prio"`, `<a class="card prio" href="/tickets/` + strconv.FormatInt(urgent.ID, 10) + `"`,
-		`<a class="card" href="/tickets/` + strconv.FormatInt(plain.ID, 10) + `"`} {
+	for _, want := range []string{`<div class="card proposition prio"`, `<a class="card prio" href="/tickets/` + strconv.FormatInt(urgent.ID, 10) + `?de=kanban"`,
+		`<a class="card" href="/tickets/` + strconv.FormatInt(plain.ID, 10) + `?de=kanban"`} {
 		if !strings.Contains(board, want) {
 			t.Errorf("board lacks %q", want)
 		}

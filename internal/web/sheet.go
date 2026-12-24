@@ -151,14 +151,22 @@ func (s *server) pieces(ticketID int64) (files, shots []string) {
 	return files, shots
 }
 
-func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket, part, errMsg string) {
+// sheetState is what the request says about the sheet to render, apart from its ticket.
+type sheetState struct {
+	Part      string // tab asked for, "" for the default one
+	Error     string // why the action was refused
+	FromBoard bool   // the sheet was opened from the board
+}
+
+func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket, state sheetState) {
+	part := state.Part
 	st := s.d.Store
 	project, err := st.Project(t.ProjectID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	frame, err := s.projectFrame(t.Title, project, errMsg)
+	frame, err := s.projectFrame(t.Title, project, state.Error)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -179,6 +187,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		return
 	}
 	data := ticketData{chrome: frame, Ticket: t, Mode: "projet", Action: s.actionFor(t, sections, "")}
+	data.Action.FromBoard = state.FromBoard
 	data.Project = project
 	data.Autonomous = workflow.Autonomous(t, data.Project)
 	if t.Autonomous != nil {
@@ -234,9 +243,12 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	}
 	data.Part = part
 	data.usage(store.ScreenFiche, part, t.ProjectID, t.ID)
-	data.Path = ticketPath(t.ID)
+	data.Path = boardSheetPath(t.ID, state.FromBoard)
 	if part != "" {
-		data.Path += "?partie=" + part
+		data.Path = ticketPath(t.ID) + "?partie=" + part
+		if state.FromBoard {
+			data.Path += "&de=" + boardOrigin
+		}
 	}
 	for _, p := range sheetParts {
 		tab := tabView{Key: p.key, Title: p.title, On: p.key == part, Written: sections[p.key] != "", Working: p.key == working,
@@ -283,7 +295,8 @@ func (s *server) ticket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.consult(r, t.ProjectID)
-	s.renderTicket(w, http.StatusOK, t, r.URL.Query().Get("partie"), "")
+	q := r.URL.Query()
+	s.renderTicket(w, http.StatusOK, t, sheetState{Part: q.Get("partie"), FromBoard: q.Get("de") == boardOrigin})
 }
 
 func (s *server) ticketState(w http.ResponseWriter, r *http.Request) {

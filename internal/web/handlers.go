@@ -40,14 +40,18 @@ func (s *server) act(w http.ResponseWriter, r *http.Request, redirect string, ac
 		http.NotFound(w, r)
 		return
 	}
+	fromBoard := r.PostFormValue("de") == boardOrigin
 	if err := action(t); err != nil {
+		refused := sheetState{FromBoard: fromBoard}
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			http.NotFound(w, r)
 		case errors.Is(err, workflow.ErrNotWaiting):
-			s.renderTicket(w, http.StatusUnprocessableEntity, t, "", "Ce ticket n'est pas en attente de cette action. Son état a peut-être changé entre-temps.")
+			refused.Error = "Ce ticket n'est pas en attente de cette action. Son état a peut-être changé entre-temps."
+			s.renderTicket(w, http.StatusUnprocessableEntity, t, refused)
 		default:
-			s.renderTicket(w, http.StatusUnprocessableEntity, t, "", err.Error())
+			refused.Error = err.Error()
+			s.renderTicket(w, http.StatusUnprocessableEntity, t, refused)
 		}
 		return
 	}
