@@ -21,6 +21,7 @@ type Ticket struct {
 	Returns    int  // retours du Relecteur ou du Testeur vers le Développeur
 	Retries    int  // relances automatiques de l'exécution en cours
 	Position   int64
+	Prio       bool   // PRIO tag: goes before all other tickets, for agents and commands
 	Feedback   string // commentaire pour les prochaines exécutions, jusqu'au point d'arrêt suivant
 	// FeedbackFrom dit d'où vient Feedback : "spec", "recette", "ci", "conflit" ou "cifiles".
 	FeedbackFrom string
@@ -68,7 +69,8 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 	COALESCE((SELECT at FROM ticket_merges WHERE ticket_id = tickets.id), 0),
 	COALESCE((SELECT parent_id FROM ticket_parents WHERE ticket_id = tickets.id), 0),
 	step = 'backlog' AND EXISTS (SELECT 1 FROM ticket_parents tp JOIN tickets AS parent ON parent.id = tp.parent_id
-		WHERE tp.ticket_id = tickets.id AND parent.archived = 0 AND parent.step != 'termine')`
+		WHERE tp.ticket_id = tickets.id AND parent.archived = 0 AND parent.step != 'termine'),
+	EXISTS (SELECT 1 FROM ticket_prios WHERE ticket_id = tickets.id)`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -77,21 +79,47 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	)
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
-		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent)
+		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
 	return t, mapErr(err)
 }
 
-// CreateTicket crée un ticket en dernier du Backlog de son projet. kind vaut "feature" ou "bug".
+// CreateTicket creates a ticket, last in the Backlog of its project, following the project's autonomous mode.
+// kind is "feature" or "bug".
 func (s *Store) CreateTicket(projectID int64, kind, title, description string) (Ticket, error) {
-	return s.CreateChildTicket(projectID, 0, kind, title, description)
+	return s.CreateTicketWithMode(projectID, kind, title, description, nil)
+}
+
+// CreateTicketWithMode is CreateTicket with the ticket's own autonomous mode; nil follows the project.
+func (s *Store) CreateTicketWithMode(projectID int64, kind, title, description string, autonomous *bool) (Ticket, error) {
+	return s.CreateChildTicketWithMode(projectID, 0, kind, title, description, autonomous)
 }
 
 // CreateChildTicket is CreateTicket with a parent ticket, 0 for none. The parent is checked in the same transaction:
 // if it cannot be one (see CanBeParent) or belongs to another project, nothing is created and ErrBadParent is returned.
 func (s *Store) CreateChildTicket(projectID, parentID int64, kind, title, description string) (Ticket, error) {
+	return s.CreateChildTicketWithMode(projectID, parentID, kind, title, description, nil)
+}
+
+// CreateChildTicketWithMode is CreateChildTicket with the ticket's own autonomous mode; nil follows the project. The
+// mode is written by the same insert as the ticket, so no agent can ever see the ticket with another one.
+func (s *Store) CreateChildTicketWithMode(projectID, parentID int64, kind, title, description string, autonomous *bool) (Ticket, error) {
+	return s.createTicket(projectID, parentID, false, kind, title, description, autonomous)
+}
+
+// CreatePrioTicket is CreateChildTicketWithMode for a PRIO ticket: the tag is written with the ticket, which therefore
+// can never start without it.
+func (s *Store) CreatePrioTicket(projectID, parentID int64, kind, title, description string, autonomous *bool) (Ticket, error) {
+	return s.createTicket(projectID, parentID, true, kind, title, description, autonomous)
+}
+
+func (s *Store) createTicket(projectID, parentID int64, prio bool, kind, title, description string, autonomous *bool) (Ticket, error) {
+	var auto any
+	if autonomous != nil {
+		auto = *autonomous
+	}
 	var id int64
 	err := s.inTx(func(tx *sql.Tx) error {
 		if parentID != 0 {
@@ -103,15 +131,20 @@ func (s *Store) CreateChildTicket(projectID, parentID int64, kind, title, descri
 				return err
 			}
 		}
-		res, err := tx.Exec(`INSERT INTO tickets (project_id, kind, title, description, created_at, position)
-			VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tickets WHERE project_id = ?))`,
-			projectID, kind, title, description, now(), projectID)
+		res, err := tx.Exec(`INSERT INTO tickets (project_id, kind, title, description, autonomous, created_at, position)
+			VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tickets WHERE project_id = ?))`,
+			projectID, kind, title, description, auto, now(), projectID)
 		if err != nil {
 			return err
 		}
 		id, _ = res.LastInsertId()
 		if parentID != 0 {
-			_, err = tx.Exec(`INSERT INTO ticket_parents (ticket_id, parent_id) VALUES (?, ?)`, id, parentID)
+			if _, err = tx.Exec(`INSERT INTO ticket_parents (ticket_id, parent_id) VALUES (?, ?)`, id, parentID); err != nil {
+				return err
+			}
+		}
+		if prio {
+			_, err = tx.Exec(`INSERT INTO ticket_prios (ticket_id) VALUES (?)`, id)
 		}
 		return err
 	})
@@ -234,6 +267,15 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 	}
 	if t.MergedAt != frozen.MergedAt {
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO ticket_merges (ticket_id, at) VALUES (?, ?)`, id, t.MergedAt); err != nil {
+			return Ticket{}, err
+		}
+	}
+	if t.Prio != frozen.Prio {
+		query := `DELETE FROM ticket_prios WHERE ticket_id = ?`
+		if t.Prio {
+			query = `INSERT INTO ticket_prios (ticket_id) VALUES (?)`
+		}
+		if _, err := tx.Exec(query, id); err != nil {
 			return Ticket{}, err
 		}
 	}

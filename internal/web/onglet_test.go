@@ -25,6 +25,7 @@ func versionOf(t *testing.T, h http.Handler) int64 {
 // Le compteur de la base repart de zéro à chaque ouverture : sans marque du démarrage, un onglet pourrait retrouver
 // après un redémarrage la valeur qu'il connaît, et ne jamais relire la page.
 func TestVersionDiffersAfterRestart(t *testing.T) {
+	t.Parallel()
 	_, s, fe, data := app(t)
 	start := func() http.Handler { return web.New(web.Deps{Store: s, Engine: fe, DataDir: data}) }
 	first := start()
@@ -41,6 +42,7 @@ func TestVersionDiffersAfterRestart(t *testing.T) {
 
 // Une page d'une version ne doit jamais tourner avec le script ou les styles d'une autre gardés en cache.
 func TestStaticFilesNeverFromAnotherVersion(t *testing.T) {
+	t.Parallel()
 	_, s, fe, data := app(t)
 	for _, commit := range []string{"aaa", "bbb"} {
 		h := web.New(web.Deps{Store: s, Engine: fe, DataDir: data, Version: commit})
@@ -62,6 +64,7 @@ var mainContent = regexp.MustCompile(`(?s)<main[^>]*>(.*)</main>`)
 // Un script qui relit la page sans se déclarer est celui d'une version antérieure : il insère <main> tel quel, qui ne
 // doit donc contenir que la demande de rechargement.
 func TestOldScriptIsToldToReload(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	s.SetLaunch(p.ID, "done", "", "")

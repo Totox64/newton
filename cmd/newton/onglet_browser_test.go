@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"newton/internal/engine"
-	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -56,6 +56,7 @@ func formerNewton(next http.Handler, script []byte) http.Handler {
 
 // Un onglet resté ouvert pendant une mise à jour ne présente jamais un bouton inerte : essayé dans un vrai Chrome.
 func TestStaleTabInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}
@@ -78,7 +79,7 @@ func TestStaleTabInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := t.TempDir()
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

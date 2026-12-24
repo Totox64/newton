@@ -60,7 +60,7 @@ func TestCommandMeasures(t *testing.T) {
 
 func TestCommandMeasuresSurviveReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
-	s, err := store.Open(path)
+	s, err := store.OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestCommandMeasuresSurviveReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Close()
-	s, err = store.Open(path)
+	s, err = store.OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}

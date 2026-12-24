@@ -15,6 +15,7 @@ import (
 	"newton/internal/engine"
 	"newton/internal/quota"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -158,6 +159,7 @@ func (cappedEngine) QuotaStatus() engine.QuotaState {
 // Dans une fenêtre de 420 px, aucun écran ne défile horizontalement, quel que soit le nom du projet : essayé dans un
 // vrai Chrome.
 func TestNarrowInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}
@@ -184,7 +186,7 @@ func TestNarrowInBrowser(t *testing.T) {
 		{"80 « m »", strings.Repeat("m", 80)},
 	} {
 		data := t.TempDir()
-		st, err := store.Open(filepath.Join(data, "newton.db"))
+		st, err := storetest.Open(filepath.Join(data, "newton.db"))
 		if err != nil {
 			t.Fatal(err)
 		}

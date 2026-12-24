@@ -11,12 +11,14 @@ import (
 
 	"newton/internal/quota"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 // Le poids et son origine, avec le vrai calcul : fixés au passage au hook, enregistrés à la fin de la commande.
 func TestCommandWeightOrigin(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,9 +108,10 @@ func TestCommandWeightOrigin(t *testing.T) {
 // Mesures illisibles : la commande passe au poids de départ, mais l'origine reste inconnue, car des mesures
 // existent peut-être.
 func TestCommandWeightOriginUnreadable(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	path := filepath.Join(data, "newton.db")
-	s, err := store.Open(path)
+	s, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,8 +144,9 @@ func TestCommandWeightOriginUnreadable(t *testing.T) {
 
 // A command learned at 0 passes at once, holds no point and is still measured.
 func TestCommandZeroWeight(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

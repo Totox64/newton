@@ -129,6 +129,7 @@ var eventLabels = map[string]eventLabel{
 	store.EventMajReussie:        {"Mise à jour réussie", "info"},
 	store.EventMajEchec:          {"Mise à jour en échec", "err"},
 	store.EventRetourArriere:     {"Retour arrière", "warn"},
+	store.EventAttenteInactive:   {"Attente sans activité", "warn"},
 }
 
 var actionLabels = map[string]string{
@@ -137,13 +138,15 @@ var actionLabels = map[string]string{
 	store.ActValider: "Valider une étape", store.ActDemanderModification: "Demander une modification", store.ActRenvoyer: "Renvoyer au développeur",
 	store.ActRelancer: "Relancer une exécution", store.ActAutoriserCI: "Autoriser les fichiers de CI", store.ActMettreEnPause: "Mettre un ticket en pause",
 	store.ActReprendre: "Reprendre un ticket", store.ActReglerAutonomeTicket: "Régler l'autonomie d'un ticket", store.ActPasserPremier: "Passer un ticket en premier",
-	store.ActAnnuler: "Annuler un ticket", store.ActReglerAutonomeProjet: "Régler l'autonomie d'un projet", store.ActReglerFusion: "Choisir le mode de fusion",
+	store.ActReglerPrioTicket: "Régler la priorité d'un ticket",
+	store.ActAnnuler:          "Annuler un ticket", store.ActReglerAutonomeProjet: "Régler l'autonomie d'un projet", store.ActReglerFusion: "Choisir le mode de fusion",
 	store.ActRefaireFicheLancement: "Refaire la fiche de lancement", store.ActReglerPoids: "Régler les poids", store.ActReglerPartMachine: "Régler la part de machine", store.ActReglerLimiteAgents: "Régler le nombre d'agents",
 	store.ActAjouterAbonnement: "Ajouter un abonnement", store.ActTesterAbonnement: "Tester un abonnement", store.ActRemplacerToken: "Remplacer un token",
 	store.ActValiderProposition: "Valider une proposition", store.ActRejeterProposition: "Rejeter une proposition",
 	store.ActLancerAudit: "Lancer un audit", store.ActRelancerAudit: "Relancer un audit", store.ActAbandonnerAudit: "Abandonner un audit",
 	store.ActReglerMajAuto: "Régler la mise à jour automatique", store.ActLancerMaj: "Lancer une mise à jour",
-	store.ActReordonner: "Réordonner une colonne",
+	store.ActReprendreLancements: "Reprendre les lancements",
+	store.ActReordonner:          "Réordonner une colonne",
 }
 
 var screenLabels = map[string]string{

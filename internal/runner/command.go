@@ -7,9 +7,6 @@ import (
 	"time"
 )
 
-// DefaultTimeout est la durée maximale d'une exécution quand Spec.Timeout vaut zéro.
-const DefaultTimeout = 60 * time.Minute
-
 // Spec décrit une exécution du CLI Claude.
 type Spec struct {
 	Binary    string // exécutable du CLI
@@ -28,9 +25,9 @@ type Spec struct {
 	Tools   []string      // outils intégrés disponibles ; aucun si vide
 	AddDirs []string      // dossiers accessibles en plus du dossier de travail
 	Env     []string      // variables d'environnement ajoutées, "CLE=valeur"
-	Timeout time.Duration // 0 = DefaultTimeout
-	// Waited rend le temps déjà passé à attendre dans la file de Newton : il s'ajoute à la durée maximale, qui est
-	// repoussée d'autant. nil = aucune attente.
+	Timeout time.Duration // maximum duration of the run, 0 = no limit
+	// Waited returns the time already spent waiting in Newton's queue: it is added to Timeout, which is pushed back
+	// accordingly. nil = no waiting. No effect when Timeout is 0.
 	Waited func() time.Duration
 	Mark   string // marqueur de l'exécution (NEWTON_RUN) : tout ce qui le porte est arrêté à la fin
 	// Settings : fichier de réglages du CLI (règles d'accès des outils), vide pour aucun.
@@ -83,6 +80,8 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 		}
 	}
 	cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+s.ConfigDir, "CLAUDE_CODE_OAUTH_TOKEN="+s.Token)
+	// The ticket sheet is an agent's only memory: no auto memory carried from one run or ticket to another.
+	cmd.Env = append(cmd.Env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
 	cmd.Env = append(cmd.Env, s.Env...)
 	// Le marqueur de l'exécution englobante (instance de test lancée par un agent) reste transmis :
 	// NEWTON_RUN est une liste séparée par des virgules.

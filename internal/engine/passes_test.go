@@ -6,6 +6,7 @@ import (
 )
 
 func TestSecondDeveloperPassReceivesTheFirst(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.set("developpeur", runner_ok("DEV-UN"), runner_ok("DEV-DEUX"))
@@ -29,6 +30,7 @@ func TestSecondDeveloperPassReceivesTheFirst(t *testing.T) {
 }
 
 func TestRedoneArchitectureReceivesItsOldPass(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.set("architecte", runner_ok("ARCHI-UN"), runner_ok("ARCHI-DEUX"))
@@ -50,6 +52,7 @@ func TestRedoneArchitectureReceivesItsOldPass(t *testing.T) {
 }
 
 func TestPRBodyCarriesEverySpecPass(t *testing.T) {
+	// Not parallel: gitIdentity changes the environment of the process.
 	b := newBench(t)
 	b.happy()
 	b.f.set("analyste", runner_ok("SPEC-UN"), runner_ok("SPEC-DEUX"))

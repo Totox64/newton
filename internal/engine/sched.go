@@ -18,6 +18,7 @@ type SchedCmd struct {
 	Since     time.Time // début de l'attente (file) ou du passage (en cours)
 	Forced    bool      // passée de force à l'approche du délai du hook
 	Protected bool      // waiting for at least ProtectAfter: only higher-priority commands may still pass it
+	Prio      bool      // waiting command of a PRIO ticket
 }
 
 // SchedState est l'état de l'ordonnancement par points.
@@ -34,6 +35,8 @@ type SchedState struct {
 	// Stalled est la durée depuis laquelle la file n'avance plus : aucune commande pesée n'est passée depuis au moins
 	// StallAfter alors que des commandes attendent. 0 si la file n'est pas bloquée.
 	Stalled time.Duration
+	// Idle lists the running runs reported for waiting without activity.
+	Idle []IdleRun
 }
 
 // Sched rend l'état des points : en cours, file d'attente, dépassement.

@@ -13,8 +13,9 @@ daemon reserved for agents are all described in `README.md`.
 - `make check`: lint, tests, script tests and build.
 - `make essai`: build, then start a test instance on `127.0.0.1:7778` with a fake CLI and temporary data.
 
-CI runs the same steps as `make check`, but tests with `go test -race -short ./...`; `-short` skips long tests,
-browser tests among them.
+CI runs the same steps as `make check`, but tests in two steps: `go test -race -short ./...` (`-short` skips long
+tests, browser tests among them), then `go test -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web`, a
+response time test that skips itself under `-race`.
 
 ## Repository map
 
@@ -48,6 +49,10 @@ browser tests among them.
 
 ## Tests
 
+- A test database is opened with `storetest.Open` (`internal/store/storetest`), which copies an already migrated
+  one. Only migration tests call `store.Open` on a new database. Inside `internal/store`, use `OpenSeededForTest`.
+- A test in `internal/engine`, `internal/web` or `cmd/newton` starts with `t.Parallel()`, or has a
+  `// Not parallel:` comment saying why.
 - Tests never call the real `claude` or `gh` CLI: they use `cmd/fakeclaude` and `cmd/fakegh`.
 - Tests that depend on the machine (systemd, cgroups, reserved Docker daemon, Chrome) skip themselves and say why.
 - Browser tests are in `cmd/newton/*browser_test.go`. They need Node and Chrome.

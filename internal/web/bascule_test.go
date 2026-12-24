@@ -26,6 +26,7 @@ func cutRun(t *testing.T, s *store.Store, tk store.Ticket, sub int64, status, ms
 
 // Critères 9 et 10 : colonne « Abonnement », une ligne par morceau, total = somme des lignes.
 func TestJournalShowsSubscriptionOfEachRun(t *testing.T) {
+	t.Parallel()
 	h, s, p, _ := twoSubs(t)
 	tk := waiting(t, s, p.ID, "coupé", "specification", "idle", "analyste")
 	cutRun(t, s, tk, 1, "quota", "limite", 100, 10)
@@ -40,6 +41,7 @@ func TestJournalShowsSubscriptionOfEachRun(t *testing.T) {
 
 // Critère 6 et 7 : la reprise refusée reste dans l'historique avec son message, suivie d'une session neuve.
 func TestJournalShowsRefusedResume(t *testing.T) {
+	t.Parallel()
 	h, s, p, _ := twoSubs(t)
 	tk := waiting(t, s, p.ID, "coupé", "specification", "idle", "analyste")
 	cutRun(t, s, tk, 1, "quota", "limite", 0, 0)

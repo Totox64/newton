@@ -10,6 +10,7 @@
 {{end}}
 {{if .Items}}
 <div class="inbox">
+  {{template "goto" .Action}}
   <ul class="inbox-list" aria-label="Ce qui attend ta décision">
     {{range .Items}}
     <li><a class="item{{if eq .URL $.Selected.URL}} on{{end}}" href="{{.URL}}"{{if eq .URL $.Selected.URL}} aria-current="true"{{end}}>

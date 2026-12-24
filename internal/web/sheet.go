@@ -71,6 +71,7 @@ type ticketData struct {
 	Status      string // où en est le ticket, en clair
 	StatusClass string
 	Wait        waitView // pourquoi aucun agent ne prend le ticket, si c'est le cas
+	Idle        idleView // set when the agent of the ticket only waits
 	Autonomous  bool     // mode effectif
 	Mode        string   // "oui", "non" ou "projet"
 	Tabs        []tabView
@@ -79,7 +80,8 @@ type ticketData struct {
 	Pass        *passView  // current pass of the displayed part, nil when it is its only one
 	OldPasses   []passView // replaced or erased passes, newest first
 	Working     string     // l'agent qui y travaille, s'il y en a un
-	UserFiles   []string   // pièces jointes par l'utilisateur à la création
+	UserFiles   []string   // user attachments that are not images
+	UserShots   []string   // user attachments that are images, shown as thumbnails
 	Files       []string   // pièces qui ne sont pas des images (maquettes), montrées avec le design
 	Shots       []string   // images des pièces (captures), montrées avec la recette
 	Verdict     string
@@ -126,6 +128,9 @@ func verdict(v string) (label string, ok bool) {
 
 var imageExt = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".webp": true, ".gif": true}
 
+// isImage reports whether a piece is shown as an image.
+func isImage(name string) bool { return imageExt[strings.ToLower(filepath.Ext(name))] }
+
 // pieces liste les pièces jointes d'un ticket : les images d'un côté, le reste de l'autre.
 func (s *server) pieces(ticketID int64) (files, shots []string) {
 	entries, err := os.ReadDir(s.d.Engine.PiecesDir(ticketID))
@@ -137,7 +142,7 @@ func (s *server) pieces(ticketID int64) (files, shots []string) {
 		if !e.Type().IsRegular() || !safePiece(e.Name()) {
 			continue
 		}
-		if imageExt[strings.ToLower(filepath.Ext(e.Name()))] {
+		if isImage(e.Name()) {
 			shots = append(shots, e.Name())
 		} else {
 			files = append(files, e.Name())
@@ -200,6 +205,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	data.Idle = idleWarning(s.d.Engine.Sched(), t.ID)
 	if t.Parent != 0 {
 		parent, err := st.Ticket(t.Parent)
 		if err != nil {
@@ -245,7 +251,13 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	if part != "" && part == working {
 		data.Working = agentName(t.Agent)
 	}
-	data.UserFiles = engine.ListUserPieces(s.userPiecesDir(t.ID))
+	for _, name := range engine.ListUserPieces(s.userPiecesDir(t.ID)) {
+		if isImage(name) {
+			data.UserShots = append(data.UserShots, name)
+		} else {
+			data.UserFiles = append(data.UserFiles, name)
+		}
+	}
 	files, shots := s.pieces(t.ID)
 	switch part {
 	case "design":

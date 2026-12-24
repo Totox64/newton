@@ -12,13 +12,15 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 func TestReplayCommand(t *testing.T) {
+	t.Parallel()
 	bin := buildNewton(t)
 	data, tmp := t.TempDir(), t.TempDir()
 	path := filepath.Join(data, "newton.db")
-	s, err := store.Open(path)
+	s, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +58,7 @@ func TestReplayCommand(t *testing.T) {
 	out, code := run(data)
 	// La seconde commande est estimée d'après la première.
 	row := func(name string, old, new int) string { return fmt.Sprintf("%-30s %9d %9d\n", name, old, new) }
-	for _, want := range []string{"commandes pesées à charge connue : 2", row("poids estimé", 0, 1), row("poids de départ", 2, 1)} {
+	for _, want := range []string{"commandes pesées à charge connue : 2", row("poids estimé", 1, 1), row("poids de départ", 1, 1), row("moins de 1 s à 3 ou plus", 1, 1)} {
 		if !strings.Contains(out, want) {
 			t.Errorf("il manque %q :\n%s", want, out)
 		}
@@ -64,7 +66,7 @@ func TestReplayCommand(t *testing.T) {
 	if code != 0 || strings.Contains(out, "secret") {
 		t.Fatal(code, out)
 	}
-	s, err = store.Open(path)
+	s, err = storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

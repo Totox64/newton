@@ -53,6 +53,8 @@ type measurer struct {
 	movedAt    time.Time
 	stallStep  int
 	stallAfter time.Duration
+	// Idle wait: warning threshold, minimal duration of an idle command, reading interval (shortened in tests).
+	idleAfter, idleMin, idlePoll time.Duration
 	// protectedSeen est le nombre de commandes protégées déjà signalées par la version.
 	protectedSeen int
 
@@ -70,6 +72,7 @@ type runInfo struct {
 	TicketID    int64  // 0 : exécution de projet
 	Step        string
 	Position    int64
+	Prio        bool
 	Workdir     string
 }
 
@@ -80,12 +83,21 @@ type runWait struct {
 	total   time.Duration
 }
 
+// elapsed is the time during which at least one command of the run has been queued, up to now.
+func (w *runWait) elapsed(now time.Time) time.Duration {
+	if w.waiting == 0 {
+		return w.total
+	}
+	return w.total + now.Sub(w.since)
+}
+
 type measuredRun struct {
 	id    int64
 	slice string // "" sans plafond
 	mark  string
 	info  runInfo
 	wait  *runWait
+	idle  *idleRun
 }
 
 type pendingCmd struct {
@@ -96,6 +108,8 @@ type pendingCmd struct {
 	origin  actweight.Origin // origine du poids, fixée au passage au hook ("" : inconnue)
 	// timeout est le délai de l'appel Bash (0 : inconnu).
 	timeout time.Duration
+	// background: started with run_in_background, the agent does not wait for it.
+	background bool
 	// state : les points tenus par la commande, nil si elle n'en tient pas (non pesée, ou run_in_background).
 	state *cmdState
 }
@@ -130,7 +144,7 @@ type cmdState struct {
 func newMeasurer(e *Engine) *measurer {
 	return &measurer{e: e, sock: filepath.Join(e.d.RunDir, "hook.sock"), runs: map[string]measuredRun{}, pending: map[string]pendingCmd{},
 		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin, startGrace: startGrace, stallAfter: StallAfter,
-		protectAfter: ProtectAfter}
+		protectAfter: ProtectAfter, idleAfter: IdleAfter, idleMin: idleMin, idlePoll: idlePoll}
 }
 
 // ensureMeasure ouvre le socket de l'instance s'il ne l'est pas.
@@ -160,6 +174,11 @@ func (m *measurer) open() error {
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	m.serving = make(chan struct{})
 	m.quit = make(chan struct{})
+	m.watches.Add(1)
+	go func(ctx context.Context) {
+		defer m.watches.Done()
+		m.idleLoop(ctx)
+	}(m.ctx)
 	go func() {
 		measure.Serve(ln, m)
 		close(m.serving)
@@ -229,7 +248,8 @@ func (m *measurer) close() {
 // register annonce une exécution : ses commandes sont mesurées jusqu'à unregister.
 func (m *measurer) register(mark string, runID int64, slice string, info runInfo) {
 	m.mu.Lock()
-	m.runs[mark] = measuredRun{id: runID, slice: slice, mark: mark, info: info, wait: &runWait{}}
+	m.runs[mark] = measuredRun{id: runID, slice: slice, mark: mark, info: info, wait: &runWait{},
+		idle: &idleRun{registered: time.Now()}}
 	m.mu.Unlock()
 }
 
@@ -288,11 +308,7 @@ func (m *measurer) waited(mark string) time.Duration {
 	if !ok {
 		return 0
 	}
-	d := r.wait.total
-	if r.wait.waiting > 0 {
-		d += time.Since(r.wait.since)
-	}
-	return d
+	return r.wait.elapsed(time.Now())
 }
 
 // pointsLocked rend les points des commandes pesées en cours. Sous m.mu.
@@ -304,22 +320,23 @@ func (m *measurer) pointsLocked() int {
 	return n
 }
 
-// reposition gives the waiting commands of a project the current positions of their tickets, after a move.
+// reposition gives the waiting commands of a project the current positions and PRIO tags of their tickets, after a
+// move or a change of tag.
 func (m *measurer) reposition(projectID int64) {
 	tickets, err := m.e.d.Store.TicketsByProject(projectID)
 	if err != nil {
 		m.e.logErr("lecture des positions des tickets", err)
 		return
 	}
-	positions := map[int64]int64{}
+	current := map[int64]store.Ticket{}
 	for _, t := range tickets {
-		positions[t.ID] = t.Position
+		current[t.ID] = t
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, w := range m.queue {
-		if p, ok := positions[w.cmd.TicketID]; ok {
-			w.cmd.Position = p
+		if t, ok := current[w.cmd.TicketID]; ok {
+			w.cmd.Position, w.cmd.Prio = t.Position, t.Prio
 		}
 	}
 	m.version++
@@ -362,7 +379,7 @@ func (m *measurer) admitLocked() {
 // pass laisse passer une commande en attente : jeton rendu, points comptés. Sous m.mu.
 func (m *measurer) pass(w *waiter, forced bool) {
 	tok := newToken()
-	p := pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds(), origin: w.origin, timeout: w.timeout}
+	p := pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds(), origin: w.origin, timeout: w.timeout, background: w.background}
 	if !w.background {
 		p.state = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
 		m.counted[tok] = p.state
@@ -433,6 +450,34 @@ func (m *measurer) defaultWeigh(info runInfo, command string) (int, actweight.Or
 	return book.Weigh(command, info.Workdir)
 }
 
+// runLocked returns the innermost registered run of a marker (the value of NEWTON_RUN). Under m.mu.
+func (m *measurer) runLocked(marker string) (measuredRun, bool) {
+	parts := strings.Split(marker, ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		if r, ok := m.runs[parts[i]]; ok {
+			return r, true
+		}
+	}
+	return measuredRun{}, false
+}
+
+// sleepRefusal is given to the agent whose command mixes « sleep » and other commands.
+const sleepRefusal = "Commande non exécutée : elle mélange `sleep` et d'autres commandes, et occuperait la machine pendant l'attente. " +
+	"Refais-la en plusieurs appels Bash, avec le `sleep` seul dans le sien. " +
+	"Pour une boucle d'attente : vérifie, lance un `sleep` seul, puis revérifie, chaque fois dans un appel séparé."
+
+// Refuse sends back a command of a known run that mixes « sleep » and other commands: it would hold points while
+// waiting. An unknown run is never refused: its command runs as it is.
+func (m *measurer) Refuse(marker, command string) string {
+	m.mu.Lock()
+	_, known := m.runLocked(marker)
+	m.mu.Unlock()
+	if !known || actweight.SleepUse(command) != actweight.SleepMixed {
+		return ""
+	}
+	return sleepRefusal
+}
+
 // Hook : le marqueur est la valeur de NEWTON_RUN, une liste séparée par des virgules dont le dernier élément est
 // l'exécution la plus intérieure. Rend "" pour une exécution inconnue : la commande n'est pas mesurée.
 // Une commande pesée qui ne rentre pas dans les points libres attend ici : le hook de l'agent reste ouvert.
@@ -444,15 +489,7 @@ func (m *measurer) Hook(ctx context.Context, marker, command string, background 
 func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string {
 	marker, command, background := req.Marker, req.Command, req.Background
 	m.mu.Lock()
-	var run measuredRun
-	found := false
-	parts := strings.Split(marker, ",")
-	for i := len(parts) - 1; i >= 0; i-- {
-		if r, ok := m.runs[parts[i]]; ok {
-			run, found = r, true
-			break
-		}
-	}
+	run, found := m.runLocked(marker)
 	weigh, quit, forceAfter := m.weigh, m.quit, m.forceAfter
 	m.mu.Unlock()
 	if !found {
@@ -466,14 +503,14 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 		weight = weigh(run.info, command)
 	}
 
-	// The position may have changed since the agent was launched. Read before taking m.mu: never read the database
-	// under this lock. The launch position is kept if the read fails.
-	position := run.info.Position
+	// The position and the PRIO tag may have changed since the agent was launched. Read before taking m.mu: never
+	// read the database under this lock. The launch values are kept if the read fails.
+	position, prio := run.info.Position, run.info.Prio
 	if run.info.TicketID != 0 {
 		if t, err := m.e.d.Store.Ticket(run.info.TicketID); err != nil {
 			m.e.logErr("lecture de la position d'un ticket", err)
 		} else {
-			position = t.Position
+			position, prio = t.Position, t.Prio
 		}
 	}
 
@@ -484,14 +521,15 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 	}
 	if weight <= 0 {
 		tok := newToken()
-		m.pending[tok] = pendingCmd{run: run, command: command, origin: origin}
+		m.pending[tok] = pendingCmd{run: run, command: command, origin: origin, background: background,
+			timeout: time.Duration(req.TimeoutMS) * time.Millisecond}
 		m.mu.Unlock()
 		return tok
 	}
 	m.seq++
 	w := &waiter{
 		cmd: workflow.Cmd{Seq: m.seq, Weight: weight, Scout: run.info.TicketID == 0, Step: run.info.Step,
-			ProjectID: run.info.ProjectID, Position: position, TicketID: run.info.TicketID},
+			ProjectID: run.info.ProjectID, Position: position, TicketID: run.info.TicketID, Prio: prio},
 		run: run, command: command, since: time.Now(), ready: make(chan struct{}), background: background, origin: origin,
 		timeout: time.Duration(req.TimeoutMS) * time.Millisecond,
 	}
@@ -592,12 +630,6 @@ func (m *measurer) Start(token string, pid int) {
 		return
 	}
 	began := time.Now()
-	// Au délai de l'appel Bash, le CLI passe la commande en arrière-plan et rend la main à l'agent : elle continue,
-	// mais ne tient plus de points (comme une commande run_in_background). Newton ne lui envoie aucun signal.
-	var expiry *time.Timer
-	if p.timeout > 0 && p.state != nil {
-		expiry = time.AfterFunc(p.timeout, func() { m.release(token) })
-	}
 	var g *quota.Group
 	if g = m.e.d.Quota.CommandGroup(p.run.slice, "cmd-"+token); g != nil {
 		if err := g.Join(pid); err != nil {
@@ -606,18 +638,47 @@ func (m *measurer) Start(token string, pid int) {
 			g = nil
 		}
 	}
+	// The idle wait follows the commands the agent waits for and whose CPU can be read.
+	var idle *idleCmd
+	if g != nil && !p.background {
+		idle = m.idleStart(p.run, g)
+	}
+	// Au délai de l'appel Bash, le CLI passe la commande en arrière-plan et rend la main à l'agent : elle continue,
+	// mais ne tient plus de points (comme une commande run_in_background) et n'est plus attendue. Newton ne lui envoie
+	// aucun signal.
+	var expiry *time.Timer
+	if p.timeout > 0 && (p.state != nil || idle != nil) {
+		expiry = time.AfterFunc(p.timeout, func() {
+			m.release(token)
+			if idle != nil {
+				m.idleStop(p.run, idle)
+			}
+		})
+	}
+	// read is closed once the CPU has been read at the end of the shell: the group is not removed before.
+	read := make(chan struct{})
 	if g != nil {
 		// Les points sont rendus à la fin du shell, pas du groupe : un processus laissé en arrière-plan ne tient
 		// pas de points. La mesure, elle, attend le groupe vide (ci-dessous).
 		m.watches.Add(1)
 		go func() {
 			defer m.watches.Done()
-			measure.WaitPid(ctx, pid)
+			defer close(read)
+			err := measure.WaitPid(ctx, pid)
 			m.release(token)
+			if err == nil && idle != nil {
+				m.idleStop(p.run, idle)
+			}
 		}()
 	}
 	go func() {
 		defer m.watches.Done()
+		if g != nil {
+			defer func() {
+				<-read
+				g.Remove()
+			}()
+		}
 		defer m.release(token) // fin normale, signal, arrêt au délai, plafond mémoire, mesure abandonnée
 		if expiry != nil {
 			defer expiry.Stop()
@@ -625,7 +686,6 @@ func (m *measurer) Start(token string, pid int) {
 		wait, weight := p.waitMS, p.weight
 		meas := store.CommandMeasure{RunID: p.run.id, Command: p.command, StartedAt: began, WaitMS: &wait, Weight: &weight, Origin: string(p.origin)}
 		if g != nil {
-			defer g.Remove()
 			u, err := g.Wait(ctx)
 			if err != nil {
 				return // mesure abandonnée : jamais partielle ni fausse
@@ -653,6 +713,7 @@ func (m *measurer) snapshot() SchedState {
 	cmdPoints := m.pointsLocked()
 	st := SchedState{Capacity: actweight.Capacity, Used: cmdPoints, Free: workflow.Free(cmdPoints), Agents: agents, MaxAgents: limit}
 	st.Stalled = m.stalledLocked()
+	st.Idle = m.idleLocked()
 	// Devenir protégée ne libère aucune place : aucun minuteur, mais la version change pour les pages ouvertes.
 	cmds, protected := m.queueCmds(), 0
 	for _, c := range cmds {
@@ -677,7 +738,7 @@ func (m *measurer) snapshot() SchedState {
 	}
 	for _, c := range workflow.Order(cmds, m.served) {
 		w := bySeq[c.Seq]
-		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Agent: w.run.info.Agent, Command: w.command, Weight: c.Weight, Since: w.since, Protected: c.Protected})
+		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Agent: w.run.info.Agent, Command: w.command, Weight: c.Weight, Since: w.since, Protected: c.Protected, Prio: c.Prio})
 	}
 	return st
 }

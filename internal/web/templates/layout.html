@@ -21,6 +21,7 @@
   {{if .Newer}}<a class="update" href="/reglages#version" title="Une version plus récente de Newton est sur main">⬆ nouvelle version</a>{{end}}
   <a class="sub {{.Sub.Class}}" href="/reglages" title="{{.Sub.Title}}"><span class="dot" aria-hidden="true"></span>{{.Sub.Label}}</a>
   <a class="gear{{if eq .Active "reglages"}} on{{end}}" href="/reglages" title="Réglages" aria-label="Réglages">⚙</a>
+  {{if .Suspended}}<div class="susp" role="status"><p><b>⏸ Lancements suspendus pour une mise à jour.</b>{{if .Updating}} Construction de la nouvelle version ; les lancements reprendront ensuite.{{else if .Waiting}} Newton attend encore : {{.Waiting}}{{end}}</p>{{if not .Updating}}<form method="post" action="/reglages/maj/reprendre"><input type="hidden" name="retour" value="{{.Path}}"><button class="quiet">Reprendre les lancements</button></form>{{end}}</div>{{end}}
 </header>
 <div id="maj-bandeau">{{if .Control}}<p class="maint" role="status">Contrôle en cours : actions suspendues.</p>{{end}}</div>
 <main{{if .Keep}} data-keep{{end}}>

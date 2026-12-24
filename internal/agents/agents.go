@@ -85,6 +85,19 @@ func DefaultModel(agent, kind string) string {
 	return "sonnet"
 }
 
+// CacheTTL returns the prompt cache duration of a ticket agent ("5m" or "1h"), or "" to leave the choice to the CLI.
+// A 5 minute cache is cheaper to write but every read restarts it, so it only fits agents whose model calls are
+// rarely more than 5 minutes apart: developpeur and testeur often run longer commands and keep one hour.
+func CacheTTL(agent string) string {
+	switch agent {
+	case "analyste", "designer", "architecte", "relecteur":
+		return "5m"
+	case "developpeur", "testeur":
+		return "1h"
+	}
+	return ""
+}
+
 // CheckModel refuse le modèle Fable pour tout autre agent que l'Analyste.
 func CheckModel(agent, model string) error {
 	if model == "fable" && agent != "analyste" {

@@ -13,12 +13,14 @@ import (
 	"testing"
 
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
 func TestUpdateNoticeSwitchesToMain(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
-	s, _ := store.Open(filepath.Join(data, "newton.db"))
+	s, _ := storetest.Open(filepath.Join(data, "newton.db"))
 	t.Cleanup(func() { s.Close() })
 	h := web.New(web.Deps{Store: s, Engine: &fakeEngine{data: data}, DataDir: data, Version: "1234567abcdef",
 		Update: func() string { return "89abcdef0123" }})
@@ -29,9 +31,10 @@ func TestUpdateNoticeSwitchesToMain(t *testing.T) {
 }
 
 func TestTestBannerFollowsTempData(t *testing.T) {
+	t.Parallel()
 	banner := func(temp bool) string {
 		data := t.TempDir()
-		s, _ := store.Open(filepath.Join(data, "newton.db"))
+		s, _ := storetest.Open(filepath.Join(data, "newton.db"))
 		t.Cleanup(func() { s.Close() })
 		h := web.New(web.Deps{Store: s, Engine: &fakeEngine{data: data}, DataDir: data, Test: true, TempData: temp})
 		return html.UnescapeString(do(h, "GET", "/projets", nil).Body.String())
@@ -46,6 +49,7 @@ func TestTestBannerFollowsTempData(t *testing.T) {
 }
 
 func TestSettingsCachesDockerPing(t *testing.T) {
+	// Not parallel: SetDockerTTLForTest changes a package variable.
 	sock := filepath.Join(shortDir(t), "d.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
@@ -61,7 +65,7 @@ func TestSettingsCachesDockerPing(t *testing.T) {
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	data := t.TempDir()
-	s, _ := store.Open(filepath.Join(data, "newton.db"))
+	s, _ := storetest.Open(filepath.Join(data, "newton.db"))
 	t.Cleanup(func() { s.Close() })
 	h := web.New(web.Deps{Store: s, Engine: &fakeEngine{data: data}, DataDir: data, DockerSock: sock})
 	for i := 0; i < 2; i++ {
@@ -89,6 +93,7 @@ func shortDir(t *testing.T) string {
 }
 
 func TestBoardListsScoutRuns(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	url := "/projets/" + strconv.FormatInt(p.ID, 10)

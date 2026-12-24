@@ -52,7 +52,7 @@ func TestMigration016KeepsAudits(t *testing.T) {
 	if err != nil || tk.Capture != "" || tk.Origin.Pass != "tokens" {
 		t.Fatalf("%+v %v", tk, err)
 	}
-	fresh := openStore(t, filepath.Join(t.TempDir(), "neuve.db"))
+	fresh := openFresh(t, filepath.Join(t.TempDir(), "neuve.db"))
 	if a, b := dumpSchema(t, s.db), dumpSchema(t, fresh.db); fmt.Sprint(a) != fmt.Sprint(b) {
 		t.Fatalf("schémas différents :\n%v\n%v", a, b)
 	}

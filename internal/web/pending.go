@@ -32,6 +32,8 @@ type chrome struct {
 	Commit       string     // commit en service : le script recharge la page quand il change
 	Updating     bool       // une mise à jour est en cours : une coupure est alors un redémarrage
 	Control      bool       // nouvelle version en contrôle : actions suspendues
+	Suspended    bool       // launches are held for an update: the bar says so
+	Waiting      string     // what the suspended update still waits for, "" if nothing
 
 	// Projet du lien de la barre, nil sans lien. Pas « Project » : les données des pages ont déjà un champ de ce nom.
 	BarProject *store.Project
@@ -116,6 +118,23 @@ var pendingLabels = map[string]string{
 	"cifiles": "Fichiers de CI modifiés", "proposition": "Proposition", "audit-arrete": "Audit arrêté",
 }
 
+// gotoLink is the link at the top of a page that jumps to the action block of a ticket.
+type gotoLink struct {
+	Label, Class string
+	TicketID     int64
+}
+
+// gotoLinks gives the link of each kind of decision. A stalled audit has none: its block is already on top.
+var gotoLinks = map[string]gotoLink{
+	"spec":        {Label: "À toi : valider la spec"},
+	"question":    {Label: "À toi : répondre à la question"},
+	"recette":     {Label: "À toi : valider la recette"},
+	"proposition": {Label: "À toi : valider ou rejeter la proposition", Class: "proposition"},
+	"cifiles":     {Label: "À toi : autoriser les changements de CI"},
+	"arrete":      {Label: "Ticket arrêté : le relancer", Class: "stop"},
+	"nocommit":    {Label: "Ticket arrêté : relancer ou renvoyer", Class: "stop"},
+}
+
 // pending liste ce qui bloque sur l'utilisateur, tous projets confondus, le plus avancé d'abord.
 func (s *server) pending() ([]pendingItem, error) {
 	tickets, err := s.d.Store.ActiveTickets()
@@ -157,17 +176,18 @@ func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, err
 		c.Newer = s.d.Update()
 	}
 	c.Commit, c.Control = s.d.Version, s.controlling()
-	st, err := s.updateStatus()
-	if err != nil {
-		return c, nil, err
-	}
-	c.Updating = updating(st)
 	// Lue avant le reste : au pire la page se rafraîchit une fois de trop, jamais une fois de moins.
 	version, err := s.changes()
 	if err != nil {
 		return c, nil, err
 	}
 	c.Version = version
+	// Read after the change counter: a change in between then refreshes the page once more.
+	st, err := s.updateStatus()
+	if err != nil {
+		return c, nil, err
+	}
+	c.Updating, c.Suspended, c.Waiting = updating(st), st.Suspended, st.Waiting
 	items, err := s.pending()
 	if err != nil {
 		return c, nil, err
@@ -393,6 +413,9 @@ func (c waitCtx) ticket(t store.Ticket, p store.Project) (waitView, error) {
 	}
 	if w := c.scarceWait(p); w.blocked() {
 		return w, nil
+	}
+	if t.Prio {
+		return waitView{}, nil // a PRIO ticket does not wait for a free agent
 	}
 	return agentsWait(c.sched), nil
 }

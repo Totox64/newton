@@ -107,7 +107,8 @@ func waitMeasures(t *testing.T, s *store.Store, run int64, n int) []store.Comman
 
 // Critères 17, 18 : sans plafond, la mesure est enregistrée avec la commande d'origine, la durée seule.
 func TestMeasureRecordedWithoutCap(t *testing.T) {
-	b := measuring(t, map[string]string{"analyste": "echo bonjour; sleep 0.3"}, 0)
+	t.Parallel()
+	b := measuring(t, map[string]string{"analyste": "sleep 0.3 # bonjour"}, 0)
 	b.happy()
 	tk := b.ticket(t, "feature", "Filtre")
 	b.drain()
@@ -117,7 +118,7 @@ func TestMeasureRecordedWithoutCap(t *testing.T) {
 	}
 	got := waitMeasures(t, b.s, runs[0].ID, 1)
 	m := got[0]
-	if m.Command != "echo bonjour; sleep 0.3" || m.RunID != runs[0].ID || m.TicketID != tk.ID || m.ProjectID != 1 {
+	if m.Command != "sleep 0.3 # bonjour" || m.RunID != runs[0].ID || m.TicketID != tk.ID || m.ProjectID != 1 {
 		t.Fatalf("%+v", m)
 	}
 	if m.DurationMS < 300 || m.DurationMS > 3000 {
@@ -136,6 +137,7 @@ func TestMeasureRecordedWithoutCap(t *testing.T) {
 
 // Critère 19 : l'Éclaireur n'a pas de ticket.
 func TestMeasureScout(t *testing.T) {
+	t.Parallel()
 	b := measuring(t, map[string]string{"eclaireur": "ls"}, 0)
 	b.sheetless()
 	b.f.set("eclaireur", runner.Result{SessionID: "s", Structured: json.RawMessage(`{"status":"done","section":"x"}`)})
@@ -148,6 +150,7 @@ func TestMeasureScout(t *testing.T) {
 
 // Critère 15 : une commande arrêtée par un signal a sa mesure.
 func TestMeasureKilledBySignal(t *testing.T) {
+	t.Parallel()
 	b := measuring(t, map[string]string{"analyste": "kill -TERM $$"}, 0)
 	b.happy()
 	b.ticket(t, "feature", "Filtre")
@@ -160,6 +163,7 @@ func TestMeasureKilledBySignal(t *testing.T) {
 
 // Critère 13 : le temps passé entre le hook et le début de la commande ne compte pas.
 func TestMeasureDurationExcludesHookTime(t *testing.T) {
+	t.Parallel()
 	b := measuring(t, map[string]string{"analyste": "true"}, 700*time.Millisecond)
 	b.happy()
 	b.ticket(t, "feature", "Filtre")
@@ -172,6 +176,7 @@ func TestMeasureDurationExcludesHookTime(t *testing.T) {
 
 // Un marqueur inconnu ne produit rien ; un jeton jamais démarré est oublié à la fin de l'exécution.
 func TestMeasureUnknownMarkerAndForgottenToken(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	self := newton(t)
 	d := b.deps()
@@ -208,6 +213,7 @@ func TestMeasureUnknownMarkerAndForgottenToken(t *testing.T) {
 
 // Critères 1 et 2 : les réglages gardent les interdictions et déclarent un seul hook Bash, au délai large.
 func TestSettingsFileDeclaresBashHook(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	path, err := b.e.SettingsFileForTest()
 	if err != nil {
@@ -249,6 +255,7 @@ func TestSettingsFileDeclaresBashHook(t *testing.T) {
 
 // Au démarrage, Recover purge les événements de plus de 90 jours et laisse tout le reste.
 func TestRecoverPurgesOldEvents(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	tk := b.ticket(t, "bug", "t")
 	run, _ := b.s.StartRun(tk.ID, 1, "analyste", "opus")
@@ -300,6 +307,7 @@ func mesuresBench(t *testing.T, inRun func(sock string, sp runner.Spec)) *bench 
 // Critères 15, 16, 19, 21 : l'exécution enregistrée lit ses données, seul le marqueur le plus intérieur compte,
 // et rien n'est écrit (base, compteur de changements, usage, journal).
 func TestMesuresReadsOnlyForInnermostRegisteredRun(t *testing.T) {
+	t.Parallel()
 	var b *bench
 	type result struct {
 		resp measure.Response
@@ -363,6 +371,7 @@ func TestMesuresReadsOnlyForInnermostRegisteredRun(t *testing.T) {
 
 // Le lanceur est écrit à l'ouverture du socket, exécutable, et la variable PATH des agents le met en tête.
 func TestMesuresLauncherAndAgentPath(t *testing.T) {
+	t.Parallel()
 	var env []string
 	b := mesuresBench(t, func(sock string, sp runner.Spec) { env = sp.Env })
 	b.ticket(t, "feature", "Filtre")
@@ -389,6 +398,7 @@ func TestMesuresLauncherAndAgentPath(t *testing.T) {
 
 // L'Éclaireur reçoit lui aussi le lanceur en tête de son PATH.
 func TestMesuresScoutAgentPath(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	var env []string
 	d := b.deps()

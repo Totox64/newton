@@ -188,10 +188,9 @@ Propositions → Backlog → Spécification → ⏸ → Développement → Revue
 
 ### Échec d'une exécution **[choix de rédaction]**
 
-- Une exécution a une durée maximale (60 minutes par défaut, réglable par
-  agent). Au-delà, elle est arrêtée.
-- Une exécution qui échoue ou dépasse sa durée est relancée une fois. Au second
-  échec, le ticket s'arrête et apparaît dans « À traiter » avec l'erreur.
+- An agent run has no maximum duration.
+- A failed run is retried once. On the second failure, the ticket stops and
+  shows up in « À traiter » with the error.
 - Un échec dû au quota n'est pas un échec : voir section 9.
 
 ### Priorités
@@ -416,63 +415,79 @@ Le reste (arguments, variables en préfixe, redirections) est gardé : deux
 commandes qui diffèrent par un argument sont deux actions, mais elles peuvent
 être proches.
 
-**Commandes proches [choix de rédaction]** : chaque commande pesée a au plus une
-**famille**, lue sur ses segments pesés, dans l'ordre :
+**Close commands [choix de rédaction]**: each weighed command has at most one
+**group**, read from its weighed segments, after the text of its heredocs
+(`<<EOF`, `<<'EOF'`, `<<"EOF"`, `<<-EOF`) is removed: that text is never read as
+commands. A heredoc without its closing line is left as is. Once that text is
+removed, newlines separate commands too. If this reading reveals a weighed
+segment that the command as written lacks, the action is built from it
+(`cat > f <<EOF … EOF` then `go test ./...` and `make lint` is the action
+`go test ./... && make lint`); else the action keeps its text as written,
+heredoc included (`python3 - <<'EOF'`). The group is always read from the text
+without heredocs. In order:
 
-1. Les affectations de tête `NOM=valeur` sont ignorées si la valeur ne contient
-   ni `$`, ni guillemet, ni accent grave, ni parenthèse.
-2. Le premier mot restant doit correspondre à `^[A-Za-z0-9_.+/-]+$`, sinon on
-   passe au segment suivant. On garde son nom de base (`/usr/bin/go` donne `go`).
-3. Le deuxième mot est ajouté s'il correspond à `^[a-z][a-z0-9_:-]*$`
-   (`go test`, `make lint`) ; sinon la famille est le programme seul (`python3`,
-   `gofmt`).
-4. Aucun segment reconnaissable : pas de famille.
+1. Leading `NAME=value` assignments are ignored if the value holds no `$`, quote,
+   backquote or parenthesis.
+2. The first remaining word must match `^[A-Za-z0-9_.+/-]+$`, else the next
+   segment is tried. Its base name is kept (`/usr/bin/go` gives `go`).
+3. The second word is added if it matches `^[a-z][a-z0-9_:-]*$` (`go test`,
+   `make lint`); else the program stands alone (`python3`, `gofmt`). This is the
+   **family** of the command.
+4. For `go` only, the group adds a scope to the family: named test (a `-run` or
+   `--run` flag, even with `./...`), whole project (a `./...` word), others (a
+   named package, for instance).
+5. No recognisable segment: no group.
 
-Deux commandes sont proches si elles ont la même famille dans le même projet. Les
-mesures d'un autre projet ne servent jamais. Des mots de script (`for i`)
-forment parfois une famille : c'est accepté.
+Two commands are close if they have the same group in the same project. Measures
+of another project are never used. Script words (`for i`) sometimes form a group:
+this is accepted.
 
 **Commandes non pesées** : premier mot parmi `ls cd pwd echo printf cat head tail
 wc grep rg find sort uniq cut sed awk jq which mkdir rm cp mv touch true test [`,
 ou deux premiers mots `git status|diff|log|show|branch|add|rev-parse`. La liste
 est à un seul endroit du code (`unweighed`).
 
-**Charge et poids [choix de rédaction]** : la charge d'une mesure est la plus
-forte de pic de RAM ÷ RAM de la part et CPU moyen (temps CPU ÷ durée) ÷ cœurs de
-la part, avec la part réglée au moment du calcul. Tranche : 1 jusqu'à 10 %, 2
-jusqu'à 20 %… 5 au-delà ; une borne exacte va à la tranche basse. Les poids ne
-sont pas stockés : ils sont recalculés à l'affichage. Seules comptent les 10
-dernières mesures exploitables (pic de RAM et temps CPU connus). Le poids est la
-tranche du plus grand de deux nombres : le 9e décile par rang de ces mesures, et
-la charge de la plus récente (c'est ce qui fait remonter le poids dès la fois
-suivante). Une valeur au-dessus de 50 % donne 5 et le signalement « trop
-lourde ». Sur l'écran d'un projet, une action sans mesure exploitable est affichée
-« 3 ? ». Un agent n'a pas de poids. Constantes : `Capacity = 10`,
-`StartWeight = 3`, `History = 10`, `HeavyLoad = 0,50`.
+**Load and weight [choix de rédaction]**: the weight measures the RAM and CPU
+taken, not the duration. The load of a measure is the highest of peak RAM ÷ RAM of
+the share and average CPU (CPU time ÷ duration) ÷ cores of the share, with the
+share set at the time of the computation. A measure shorter than 1 s
+(`ShortMS = 1000`) counts with its RAM only; the duration serves no other purpose.
+Band: 1 up to 10 %, 2 up to 20 %… 5 above; an exact bound goes to the lower band.
+Weights are not stored: they are computed again on display. Only the last 10
+usable measures count (known peak RAM and CPU time). The weight is the band of the
+larger of two numbers: the 9th decile by rank of these measures, and the load of
+the most recent one (which raises the weight from the next run on). A value above
+50 % gives 5 and the « trop lourde » flag. On a project screen, an action without a
+usable measure shows « 3 ? ». An agent has no weight. Constants: `Capacity = 10`,
+`StartWeight = 3`, `History = 10`, `HeavyLoad = 0.50`.
 
-**Poids d'une commande et origine [choix de rédaction]**, dans cet ordre de
-priorité :
+**Weight of a command and origin [choix de rédaction]**, in this order of
+priority:
 
-1. `appris` : son action a au moins une mesure exploitable dans le projet ; poids
-   calculé comme ci-dessus.
-2. `estimé` : sinon, le même calcul sur les mesures exploitables de sa famille
-   (les 10 dernières, 9e décile et plus récente).
-3. `départ` : sinon, 3.
+1. `appris`: its action has at least one usable measure in the project; weight
+   computed as above.
+2. `estimé`: else, the same computation on the usable measures of its group (last
+   10, 9th decile and most recent).
+3. `départ`: else, 3.
 
-Une commande non pesée vaut 0 et son origine est `aucune`. L'origine est celle du
-passage au hook ; elle est enregistrée avec la mesure dans la table
-`command_weight_origins`. L'origine est inconnue pour les mesures antérieures à
-cette table, et pour une commande pesée alors que les mesures du projet étaient
-illisibles (elle passe au poids 3).
+An unweighed command weighs 0 and its origin is `aucune`. The origin is the one at
+the time of the hook; it is recorded with the measure in the
+`command_weight_origins` table. It is unknown for measures older than this table,
+and for a command weighed while the project's measures could not be read (it gets
+weight 3).
 
-**Rejeu** : `newton rejeu [--data dossier]` applique l'ancienne règle (action
-exacte ou 3) puis celle-ci aux commandes enregistrées, chacune avec les seules
-mesures terminées avant son passage au hook. Il donne par règle les commandes par
-origine, sous-estimées (poids sous la tranche de la charge mesurée), dont celles
-de tranche 4 ou 5, et surestimées, puis la répartition par origine des poids 3
-enregistrés (origine enregistrée, sinon ancienne règle rejouée). La base est
-ouverte en lecture seule ; le rejeu travaille sur une copie temporaire sans
-secrets, supprimée à la fin, et ne donne aucun texte de commande.
+**Replay**: `newton rejeu [--data dossier]` applies the previous rule (learned,
+else estimated by family, else 3; heredoc text read; CPU counted whatever the
+duration) then the current one to the recorded commands, each with only the
+measures finished before it reached the hook. Both are judged against the same
+real load, the current one. Commands weighed by the current rule only (after a
+heredoc) are not compared, though it learns from them. For each rule it gives commands per origin,
+underestimated (weight below the band of the measured load), among them those of
+band 4 or 5, overestimated, and commands under 1 s (duration and CPU time) of
+weight 3 or more; then the split per origin of the recorded weights of 3 (recorded
+origin, else learned from the same action, or start). The database is opened
+read-only; the replay works on a temporary copy without secrets, deleted at the
+end, and gives no command text.
 
 ### Ordonnancement
 
@@ -538,10 +553,8 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   commandes qui tiennent des points. Rien n'est ajouté dans « À traiter ».
 - **Redémarrage de Newton** : l'état est en mémoire. Après un redémarrage il n'y
   a plus aucune commande comptée ni en attente.
-- **Attente et durées** : le temps d'attente n'est compté ni dans la durée
-  mesurée de la commande, ni dans la durée maximale d'une exécution (60 minutes) :
-  une exécution dont les commandes ont attendu N minutes n'est arrêtée qu'après
-  60 + N minutes.
+- **Waiting and durations**: waiting time does not count in the measured
+  duration of a command. An agent run has no maximum duration.
 - **Attente très longue** : le délai du hook est de 24 heures. Cinq minutes avant,
   une commande encore en attente passe de force : elle est comptée pour son poids
   et mesurée normalement, les points utilisés peuvent alors dépasser 10 jusqu'à sa
@@ -699,6 +712,9 @@ saisi, cause d'échec, message du journal ni texte de commande.
   `arret_plafond` (un par exécution, avec le nombre d'arrêts) et
   `commande_forcee` (avec la durée d'attente et le poids). Un arrêt voulu (arrêt
   de Newton, annulation du ticket) n'est ni un échec ni une relance.
+  `attente_inactive` (at most one per run, with the duration): the agent has
+  waited 20 minutes in a row for commands that use almost no CPU; nothing is
+  stopped (see « Idle wait warning » in `README.md`).
 - **Aucun texte recopié.** Les messages sont rédigés par Newton. Ils ne
   contiennent ni texte du CLI, de git ou de gh, ni commande, ni fiche de
   lancement, ni journaux de CI : un échec renvoie à son exécution, dont l'erreur
@@ -747,6 +763,7 @@ click counts per action (journey clicks and screen clicks, below); agents read t
   - Réglages : `regler_part_machine`, `regler_limite_agents`, `ajouter_abonnement`,
     `tester_abonnement`, `remplacer_token`.
   - Propositions : `valider_proposition`, `rejeter_proposition`.
+  - Newton update: `reprendre_lancements` (resume the launches suspended while an update waits).
   Une action lancée depuis un autre écran que la fiche (« Valider » depuis « À traiter »)
   porte l'écran d'où elle est partie.
 - **Nombre de clics.**
@@ -888,7 +905,7 @@ click counts per action (journey clicks and screen clicks, below); agents read t
   pending proposals, the open tickets and the known candidates, and Newton
   never creates a title identical to a rejection (case and surrounding spaces
   ignored).
-- **Failure**: a pass or selection that fails (error, time exceeded, malformed
+- **Failure**: a pass or selection that fails (error, malformed
   result or question) is retried once. On the second failure the audit stops
   and « À traiter » offers « Relancer » (from the failed step) or
   « Abandonner », which creates nothing and leaves the candidates in reserve.

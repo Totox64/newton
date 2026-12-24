@@ -47,6 +47,7 @@ func scheduled(running store.Ticket) engine.SchedState {
 
 // Critères 25 et 26 : points, en cours et file dans l'ordre, avec durées.
 func TestMachineBlockShowsPointsRunningAndQueue(t *testing.T) {
+	t.Parallel()
 	h, _, fe, running, _ := schedScene(t)
 	fe.setSched(scheduled(running))
 	body := page(h, "/projets")
@@ -68,6 +69,7 @@ func TestMachineBlockShowsPointsRunningAndQueue(t *testing.T) {
 
 // Critère 29 : un dépassement après passage forcé est signalé.
 func TestMachineBlockShowsOverCapacity(t *testing.T) {
+	t.Parallel()
 	h, _, fe, running, _ := schedScene(t)
 	fe.setSched(engine.SchedState{Capacity: 10, Used: 12, Free: 0, Agents: 2, MaxAgents: 5, Over: true,
 		Running: []engine.SchedCmd{{TicketID: running.ID, ProjectID: 1, Command: "npm run e2e", Weight: 5, Forced: true, Since: time.Now()}}})
@@ -85,6 +87,7 @@ func TestMachineBlockShowsOverCapacity(t *testing.T) {
 
 // Critère 27 : la carte d'un ticket dont une commande attend porte l'icône et le détail ; la ligne d'état reste.
 func TestCardAndSheetForWaitingCommand(t *testing.T) {
+	t.Parallel()
 	h, _, fe, running, _ := schedScene(t)
 	fe.setSched(scheduled(running))
 	raw := do(h, "GET", "/projets/1", nil).Body.String()
@@ -111,6 +114,7 @@ func TestCardAndSheetForWaitingCommand(t *testing.T) {
 
 // Un ticket prêt que seule la limite d'agents retient le dit ; une raison d'abonnement passe avant.
 func TestReadyTicketHeldByAgentLimit(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _, ready := schedScene(t)
 	fe.setSched(engine.SchedState{Capacity: 10, Used: 0, Free: 10, Agents: 5, MaxAgents: 5})
 	const why = "attend un agent libre : 5 agents en cours, limite 5"
@@ -148,6 +152,7 @@ func TestReadyTicketHeldByAgentLimit(t *testing.T) {
 
 // Critère 30 : /version change quand la file change, sans écriture en base.
 func TestVersionFollowsSched(t *testing.T) {
+	t.Parallel()
 	h, _, fe, running, _ := schedScene(t)
 	read := func() int64 {
 		var v struct{ V int64 }
@@ -165,6 +170,7 @@ func TestVersionFollowsSched(t *testing.T) {
 
 // Critère 31 : l'aide de la part de machine ne parle plus de deux agents.
 func TestSettingsHelpNoLongerSaysTwoAgents(t *testing.T) {
+	t.Parallel()
 	h, _, _, _ := app(t)
 	body := page(h, "/reglages")
 	if strings.Contains(body, "deux agents") {
@@ -177,6 +183,7 @@ func TestSettingsHelpNoLongerSaysTwoAgents(t *testing.T) {
 
 // Critères 15 et 16 : « max N » suit le réglage, une limite dépassée n'alerte pas, la jauge ignore les agents.
 func TestMachineBlockShowsSetAgentLimit(t *testing.T) {
+	t.Parallel()
 	h, _, fe, _, _ := schedScene(t)
 	fe.setSched(engine.SchedState{Capacity: 10, Free: 10, Agents: 2, MaxAgents: 8})
 	if body := page(h, "/projets"); !strings.Contains(body, "2 agents (max 8)") {
@@ -202,6 +209,7 @@ func TestMachineBlockShowsSetAgentLimit(t *testing.T) {
 
 // Critère 17 : la classe « points » colore aussi un motif d'attente ; le cadre reste celui du bloc « Machine ».
 func TestPointsFrameOnlyOnMachineBlock(t *testing.T) {
+	t.Parallel()
 	h, _, _, _ := app(t)
 	css := do(h, "GET", "/static/newton.css", nil).Body.String()
 	rules := regexp.MustCompile(`(?m)^([^{}\n]+)\{([^}]*)\}`).FindAllStringSubmatch(css, -1)
@@ -228,6 +236,7 @@ var cmdButton = regexp.MustCompile(`(?s)<button type="button" class="cmdline" id
 
 // Chaque commande du bloc « Machine » est un bouton qui porte son texte complet, avec un id stable et unique.
 func TestMachineCommandsAreFoldableButtons(t *testing.T) {
+	t.Parallel()
 	h, _, fe, running, _ := schedScene(t)
 	long := "  cd /tmp && echo '<a>'\n" + strings.Repeat("x", 3000) + "\nfin"
 	since := time.Now().Add(-time.Minute)
@@ -262,6 +271,7 @@ var queueLine = regexp.MustCompile(`(?s)<li><span class="what">.*?</li>`)
 
 // Chaque commande en attente dit pourquoi, et la protégée porte son badge (scènes de la maquette).
 func TestQueueReasonsAndProtectedBadge(t *testing.T) {
+	t.Parallel()
 	h, _, fe, _, _ := schedScene(t)
 	cmd := func(command string, weight int, protected bool) engine.SchedCmd {
 		return engine.SchedCmd{TicketID: 98, ProjectID: 2, Command: command, Weight: weight, Since: time.Now(), Protected: protected}
@@ -305,6 +315,9 @@ func TestQueueReasonsAndProtectedBadge(t *testing.T) {
 }
 
 // La page du ticket d'une commande qui tiendrait, mais qu'une protégée retient, le dit.
+//
+// Not parallel: the expected "1 min 05 s" only holds if the page is rendered less than half a second
+// after Since is set, which the load of the parallel tests does not guarantee.
 func TestSheetOfCommandHeldByProtectedOne(t *testing.T) {
 	h, _, fe, running, _ := schedScene(t)
 	fe.setSched(engine.SchedState{Capacity: 10, Used: 7, Free: 3, Queue: []engine.SchedCmd{
@@ -320,6 +333,7 @@ func TestSheetOfCommandHeldByProtectedOne(t *testing.T) {
 
 // Le motif « agent libre » s'affiche quel que soit le nombre de tickets en cours du projet.
 func TestReadyTicketHeldByAgentLimitWhateverInProgress(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _, ready := schedScene(t)
 	for i := range 3 {
 		waiting(t, s, ready.ProjectID, fmt.Sprint("en cours ", i), "developpement", "running", "developpeur")

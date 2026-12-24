@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/update"
 )
 
@@ -67,11 +67,15 @@ type launcher struct {
 }
 
 // startLauncher lance exe en mode lanceur et attend que Newton écoute.
-func startLauncher(t *testing.T, exe, data, addr string) launcher {
+// env adds variables ("NAME=value") to the environment of the launcher.
+func startLauncher(t *testing.T, exe, data, addr string, env ...string) launcher {
 	t.Helper()
 	l := launcher{cmd: exec.Command(exe, "lanceur", "--data", data, "--addr", addr), done: make(chan int, 1), out: &syncBuffer{}}
 	l.cmd.Stdout, l.cmd.Stderr = l.out, l.out
 	l.cmd.WaitDelay = 2 * time.Second
+	l.cmd.Env = append(os.Environ(), env...)
+	startMu.Lock()
+	defer startMu.Unlock()
 	if err := l.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +128,7 @@ func children(pid int) (out []int) {
 func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
 
 func TestInstallerAndVersion(t *testing.T) {
+	t.Parallel()
 	exe := buildVersion(t, "abc1234", "/nulle/part")
 	if out, err := exec.Command(exe, "version").Output(); err != nil || strings.TrimSpace(string(out)) != "abc1234" {
 		t.Fatal(string(out), err)
@@ -173,15 +178,14 @@ func installed(t *testing.T) (data string) {
 
 // Arrêter le service arrête Newton et ses agents, puis libère le verrou.
 func TestStoppingTheLauncherStopsNewtonAndAgents(t *testing.T) {
+	t.Parallel()
 	data := installed(t)
 	pidFile := filepath.Join(t.TempDir(), "agent.pid")
 	dir := scripts(t)
 	os.WriteFile(filepath.Join(dir, "analyste.sh"), []byte("echo $$ > "+pidFile+"\nexec sleep 120\n"), 0o644)
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", dir)
-	t.Setenv("NEWTON_CLAUDE_BIN", buildFake(t))
-	t.Setenv("NEWTON_DOCKER_SOCK", filepath.Join(t.TempDir(), "absent.sock"))
 	addr := freeAddr(t)
-	l := startLauncher(t, update.DirOf(data).Link(), data, addr)
+	l := startLauncher(t, update.DirOf(data).Link(), data, addr, "FAKECLAUDE_SCRIPT_DIR="+dir,
+		"NEWTON_CLAUDE_BIN="+buildFake(t), "NEWTON_DOCKER_SOCK="+filepath.Join(t.TempDir(), "absent.sock"))
 	setup(t, "http://"+addr)
 	post(t, "http://"+addr, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"A"}, "description": {"d"}})
 	var agent int
@@ -210,6 +214,7 @@ func TestStoppingTheLauncherStopsNewtonAndAgents(t *testing.T) {
 
 // Un plantage hors mise à jour fait sortir le lanceur avec un code non nul : systemd relance la même version.
 func TestCrashExitsTheLauncher(t *testing.T) {
+	t.Parallel()
 	data := installed(t)
 	addr := freeAddr(t)
 	d := update.DirOf(data)
@@ -228,7 +233,7 @@ func TestCrashExitsTheLauncher(t *testing.T) {
 	}
 	l.cmd.Process.Signal(syscall.SIGTERM)
 	l.exit(t)
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +245,7 @@ func TestCrashExitsTheLauncher(t *testing.T) {
 
 // Newton survit à la disparition brutale de son lanceur le temps de s'arrêter proprement, et ne lui survit pas.
 func TestNewtonStopsWhenTheLauncherDies(t *testing.T) {
+	t.Parallel()
 	data := installed(t)
 	l := startLauncher(t, update.DirOf(data).Link(), data, freeAddr(t))
 	newton := children(l.cmd.Process.Pid)
@@ -252,6 +258,7 @@ func TestNewtonStopsWhenTheLauncherDies(t *testing.T) {
 
 // Lancé avec --test, le lanceur se remplace par l'instance de test, sans rien gérer.
 func TestLauncherInTestModeIsPlainServe(t *testing.T) {
+	t.Parallel()
 	exe := buildVersion(t, "abc1234", "")
 	cmd := exec.Command(exe, "lanceur", "--test", "--addr", "127.0.0.1:0")
 	cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
@@ -259,6 +266,9 @@ func TestLauncherInTestModeIsPlainServe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	startMu.Lock()
+	unlock := sync.OnceFunc(startMu.Unlock) // held until the instance answers
+	defer unlock()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -274,4 +284,5 @@ func TestLauncherInTestModeIsPlainServe(t *testing.T) {
 	if addr == "" || !strings.Contains(get(t, addr+"/reglages"), "Instance de test") {
 		t.Fatal(line)
 	}
+	unlock()
 }

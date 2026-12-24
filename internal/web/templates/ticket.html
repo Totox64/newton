@@ -3,11 +3,12 @@
   <div class="head">
     <div>
       <p class="crumb"><a href="/projets">Projets</a> › <a href="/projets/{{.Project.ID}}">{{.Project.Name}}</a> ›</p>
-      <h1><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</h1>
+      <h1>{{if .Ticket.Prio}}{{template "prio"}} {{end}}<span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</h1>
       <p class="muted">#{{.Ticket.ID}} · {{step .Ticket.Step}} · <span class="s {{.StatusClass}}">{{.Status}}</span>
         {{- if .PRLink}} · <a href="{{.PRLink}}" rel="noopener noreferrer" data-usage="ouvrir_pr">PR #{{.Ticket.PRNumber}}</a>
         {{- else if .Ticket.PRNumber}} · PR #{{.Ticket.PRNumber}}
         {{- else if and .Local (or (eq .Ticket.Step "integration") (eq .Ticket.Step "termine"))}} · intégration locale{{end}}</p>
+      {{template "goto" .Action}}
       {{template "origine" .Ticket.Origin}}
       {{with .Parent}}<p class="origin">Ticket parent :{{" "}}
         {{- if .Archived}}#{{.ID}} · {{.Title}} · annulé, plus attendu
@@ -15,6 +16,13 @@
         {{- end}}</p>{{end}}
     </div>
     <span class="grow"></span>
+    {{if ne .Ticket.Step "termine"}}
+    <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/prio">
+      <input type="hidden" name="on" value="{{if .Ticket.Prio}}0{{else}}1{{end}}">
+      <button class="toggle prio{{if .Ticket.Prio}} on{{end}}" role="switch" aria-checked="{{if .Ticket.Prio}}true{{else}}false{{end}}"
+        title="{{if eq .Ticket.Step "propositions"}}Ne prend effet qu'après validation.{{else}}Passe devant tous les tickets : agents et file des commandes, même au-dessus de la limite d'agents.{{end}}"><i aria-hidden="true"></i>PRIO</button>
+    </form>
+    {{end}}
     <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/autonome">
       <input type="hidden" name="mode" value="{{if .Autonomous}}non{{else}}oui{{end}}">
       <button class="toggle{{if .Autonomous}} on{{end}}" role="switch" aria-checked="{{if .Autonomous}}true{{else}}false{{end}}"
@@ -58,6 +66,12 @@
     </form>
   </section>
   {{end}}
+  {{if .Idle.Text}}
+  <section class="callout" id="attente-inactive" role="status">
+    <h2>L'agent ne fait qu'attendre</h2>
+    <p>{{.Idle.Text}}</p>
+  </section>
+  {{end}}
   {{if .Wait.Reason}}
   <section class="callout{{if eq .Wait.Class "blocked"}} stop{{end}}" id="attente">
     <h2>{{.Wait.Title}}</h2>
@@ -72,7 +86,13 @@
     <summary>Demande d'origine</summary>
     {{if .Ticket.Description}}<div class="prose">{{markdown .Ticket.Description}}</div>{{else}}<p class="muted">Aucune description.</p>{{end}}
     {{template "proof" .Ticket}}
-    {{if .UserFiles}}<div class="pj"><b>Pièces jointes par l'utilisateur</b><br>{{range .UserFiles}}<a href="/tickets/{{$.Ticket.ID}}/jointes/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece">{{.}}</a>{{end}}</div>{{end}}
+    {{if or .UserShots .UserFiles}}<div class="pj"><b>Pièces jointes par l'utilisateur</b>
+      {{- if .UserShots}}
+      <div class="shots">
+        {{range .UserShots}}<figure><a href="/tickets/{{$.Ticket.ID}}/jointes/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece"><img src="/tickets/{{$.Ticket.ID}}/jointes/{{pathSegment .}}" alt="Pièce jointe {{.}}" loading="lazy"></a><figcaption>{{.}}</figcaption></figure>{{end}}
+      </div>
+      {{- else}}<br>{{end}}
+      {{- range .UserFiles}}<a href="/tickets/{{$.Ticket.ID}}/jointes/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece">{{.}}</a>{{end}}</div>{{end}}
   </details>
 
   {{if ne .Ticket.Step "propositions"}}

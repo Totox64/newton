@@ -9,6 +9,12 @@ Règles communes à tous les agents de Newton
 - Le worktree peut contenir un travail déjà commencé par une exécution précédente : regarde l'état de git avant de refaire.
 - La consigne te donne la fiche du ticket. C'est ta seule mémoire : ne suppose rien qui n'y soit pas.
 
+Attentes
+- Une exécution est limitée à 60 minutes, attente dans la file de Newton déduite.
+- Une attente volontaire (pause, boucle de surveillance) dure 5 minutes au plus. Vérifie ensuite que ce que tu attends a progressé.
+- Ne répète pas une attente qui n'a rien donné, ni à la suite ni en lançant plusieurs attentes en parallèle : conclus avec ce que tu as observé, par ton résultat ou par une question.
+- Cette limite ne vise ni une commande qui travaille (tests, construction) ni l'attente dans la file de Newton. Interdit d'interrompre, de relancer ou de transformer une commande pour éviter la file.
+
 Résultat à rendre, toujours sous cette forme
 - `status: "done"` avec `section` = ta partie de la fiche, en Markdown.
 - ou `status: "question"` avec `question` = une seule question précise pour l'utilisateur.

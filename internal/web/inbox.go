@@ -30,6 +30,17 @@ func (s *server) actionFor(t store.Ticket, sections map[string]string, retour st
 	return v
 }
 
+// Goto returns the link to the action block, or nil when no block is shown: the link and the block's anchor both
+// depend on it, so that one never exists without the other.
+func (v actionView) Goto() *gotoLink {
+	link, ok := gotoLinks[v.Kind]
+	if !ok || (v.Kind == "question" && v.Question == nil) {
+		return nil
+	}
+	link.TicketID = v.Ticket.ID
+	return &link
+}
+
 // localPath décrit les adresses de pages de Newton : un chemin fait de caractères ordinaires.
 // Tout le reste est refusé, notamment les caractères que le navigateur retire avant de lire l'adresse.
 var localPath = regexp.MustCompile(`^/[A-Za-z0-9/_?=&.%-]*$`)

@@ -20,6 +20,7 @@ import (
 )
 
 func TestCheckAttachments(t *testing.T) {
+	t.Parallel()
 	many := func(n int) []web.AttachSpec {
 		var l []web.AttachSpec
 		for i := 0; i < n; i++ {
@@ -100,6 +101,7 @@ func postMultipart(h http.Handler, path string, fields url.Values, files []part,
 var okForm = url.Values{"kind": {"bug"}, "title": {"Bouton cassé"}, "description": {"Voir la capture."}}
 
 func TestCreateTicketWithAttachments(t *testing.T) {
+	t.Parallel()
 	h, s, fe, data := app(t)
 	s.CreateProject("boutique", "u", "main")
 	png := append([]byte("\x89PNG\r\n\x1a\n"), 0, 1, 2, 255, 254)
@@ -132,6 +134,7 @@ func TestCreateTicketWithAttachments(t *testing.T) {
 }
 
 func TestCreateTicketExactly50MB(t *testing.T) {
+	t.Parallel()
 	h, s, _, data := app(t)
 	s.CreateProject("boutique", "u", "main")
 	big := bytes.Repeat([]byte("a"), 50<<20)
@@ -144,6 +147,7 @@ func TestCreateTicketExactly50MB(t *testing.T) {
 }
 
 func TestCreateTicketRefusals(t *testing.T) {
+	t.Parallel()
 	small := func(n string) part { return part{n, []byte("x")} }
 	var eleven []part
 	for i := 0; i < 11; i++ {
@@ -192,6 +196,7 @@ func TestCreateTicketRefusals(t *testing.T) {
 }
 
 func TestCreateTicketWithoutAttachments(t *testing.T) {
+	t.Parallel()
 	h, s, _, data := app(t)
 	s.CreateProject("boutique", "u", "main")
 	// Multipart sans fichier choisi : le navigateur envoie une partie vide.
@@ -208,6 +213,7 @@ func TestCreateTicketWithoutAttachments(t *testing.T) {
 }
 
 func TestDangerousNameStaysInside(t *testing.T) {
+	t.Parallel()
 	h, s, _, data := app(t)
 	s.CreateProject("boutique", "u", "main")
 	if rec := postMultipart(h, "/projets/1/tickets", okForm, []part{{"../../x.png", []byte("x")}}); rec.Code != 303 {
@@ -225,6 +231,7 @@ func TestDangerousNameStaysInside(t *testing.T) {
 }
 
 func TestKanbanModalMarkup(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.CreateProject("boutique", "u", "main")
 	body := do(h, "GET", "/projets/1", nil).Body.String()
@@ -243,6 +250,7 @@ func TestKanbanModalMarkup(t *testing.T) {
 }
 
 func TestUserPiecesServedAndSeparated(t *testing.T) {
+	t.Parallel()
 	h, s, _, data := app(t)
 	tk := sheet(t, s)
 	root := filepath.Join(data, "pieces", "1")
@@ -285,6 +293,7 @@ func TestUserPiecesServedAndSeparated(t *testing.T) {
 }
 
 func TestAttachmentsCountOnceAndNameNothing(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s, _ := usageApp(t, sink)
 	s.CreateProject("boutique", "u", "main")
@@ -308,6 +317,7 @@ func TestAttachmentsCountOnceAndNameNothing(t *testing.T) {
 
 // Le lien rendu sur la fiche est suivi comme le ferait un navigateur : « # » ouvre un fragment, « ? » une requête.
 func TestUserPieceLinksOpen(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.CreateProject("boutique", "u", "main")
 	names := []string{"bug #12.png", "quoi?.txt", "50%25.txt", "100%.txt", "été a.png", "a&b=c+d;e:f.txt"}
@@ -340,5 +350,246 @@ func TestUserPieceLinksOpen(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, names) {
 		t.Errorf("ouverts : %q", got)
+	}
+}
+
+var (
+	autoBox    = regexp.MustCompile(`<input type="checkbox" name="autonome" value="1"( checked)?>`)
+	autoHidden = regexp.MustCompile(`<input type="hidden" name="autonome_defaut" value="([01])">`)
+)
+
+// autoField reads the « Autonome » setting of the creation dialog: box state and the hidden project value.
+func autoField(t *testing.T, body string) (checked bool, def string) {
+	t.Helper()
+	i, j := strings.Index(body, "<dialog"), strings.Index(body, "</dialog>")
+	if i < 0 || j < i {
+		t.Fatal("modale absente")
+	}
+	boxes, hidden := autoBox.FindAllStringSubmatch(body[i:j], -1), autoHidden.FindAllStringSubmatch(body[i:j], -1)
+	if len(boxes) != 1 || len(hidden) != 1 {
+		t.Fatalf("case : %d, champ caché : %d", len(boxes), len(hidden))
+	}
+	return boxes[0][1] != "", hidden[0][1]
+}
+
+// withAuto is okForm plus the two autonomous fields; an empty value leaves the field out.
+func withAuto(def, box string) url.Values {
+	v := url.Values{}
+	for k, vs := range okForm {
+		v[k] = vs
+	}
+	if def != "" {
+		v.Set("autonome_defaut", def)
+	}
+	if box != "" {
+		v.Set("autonome", box)
+	}
+	return v
+}
+
+func TestNewTicketDialogShowsProjectMode(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	s.CreateProject("boutique", "u", "main")
+	for _, on := range []bool{false, true} {
+		s.SetProjectAutonomous(1, on)
+		body := do(h, "GET", "/projets/1", nil).Body.String()
+		checked, def := autoField(t, body)
+		if want := map[bool]string{false: "0", true: "1"}[on]; checked != on || def != want {
+			t.Errorf("projet autonome %v : case %v, défaut %q", on, checked, def)
+		}
+		if !strings.Contains(body, `value="1"`+map[bool]string{false: "", true: " checked"}[on]+`> Autonome</label>`) {
+			t.Error("libellé « Autonome » absent")
+		}
+	}
+}
+
+func TestCreateTicketAutonomousMode(t *testing.T) {
+	t.Parallel()
+	yes, no := true, false
+	cases := []struct {
+		def, box string
+		want     *bool
+	}{
+		{"", "", nil}, {"", "1", nil}, {"0", "", nil}, {"0", "1", &yes}, {"1", "1", nil}, {"1", "", &no},
+	}
+	for _, c := range cases {
+		for _, project := range []bool{false, true} {
+			h, s, _, _ := app(t)
+			s.CreateProject("boutique", "u", "main")
+			s.SetProjectAutonomous(1, project)
+			name := fmt.Sprintf("défaut %q, case %q, projet %v", c.def, c.box, project)
+			if rec := postMultipart(h, "/projets/1/tickets", withAuto(c.def, c.box), nil); rec.Code != 303 || rec.Header().Get("Location") != "/tickets/1" {
+				t.Fatal(name, rec.Code, rec.Body.String())
+			}
+			tk, _ := s.Ticket(1)
+			if (tk.Autonomous == nil) != (c.want == nil) || (c.want != nil && *tk.Autonomous != *c.want) {
+				t.Errorf("%s : mode %v", name, tk.Autonomous)
+				continue
+			}
+			effective := project
+			if c.want != nil {
+				effective = *c.want
+			}
+			page := do(h, "GET", "/tickets/1", nil).Body.String()
+			if !strings.Contains(page, fmt.Sprintf(`role="switch" aria-checked="%v"`, effective)) {
+				t.Errorf("%s : interrupteur de la fiche faux", name)
+			}
+			if strings.Contains(page, "Autonome : suivre le projet") != (c.want != nil) {
+				t.Errorf("%s : entrée « suivre le projet » du menu", name)
+			}
+			// A ticket that follows the project moves with it; one with its own mode does not.
+			s.SetProjectAutonomous(1, !project)
+			if c.want == nil {
+				effective = !project
+			}
+			page = do(h, "GET", "/tickets/1", nil).Body.String()
+			if !strings.Contains(page, fmt.Sprintf(`role="switch" aria-checked="%v"`, effective)) {
+				t.Errorf("%s : après bascule du projet", name)
+			}
+		}
+	}
+}
+
+func TestCreateTicketInvalidAutonomousMode(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		def, box string
+		project  bool
+	}{
+		{"2", "1", false}, {"oui", "", true}, {"0", "0", false}, {"1", "on", true}, {"", "oui", false},
+	}
+	for _, c := range cases {
+		h, s, fe, _ := app(t)
+		s.CreateProject("boutique", "u", "main")
+		s.SetProjectAutonomous(1, c.project)
+		rec := postMultipart(h, "/projets/1/tickets", withAuto(c.def, c.box), nil)
+		body := rec.Body.String()
+		if rec.Code != 422 || !strings.Contains(body, "Mode autonome invalide.") {
+			t.Errorf("%+v : %d", c, rec.Code)
+			continue
+		}
+		// An invalid value is not shown back: the box takes the valid hidden value, else the project's.
+		checked, def := autoField(t, body)
+		want := c.project
+		if c.def == "0" || c.def == "1" {
+			want = c.def == "1"
+		}
+		if wantDef := map[bool]string{false: "0", true: "1"}[want]; def != wantDef {
+			t.Errorf("%+v : défaut rendu %q", c, def)
+		}
+		if (c.box != "" && c.box != "1") && checked != want {
+			t.Errorf("%+v : case rendue %v", c, checked)
+		}
+		if ts, _ := s.TicketsByProject(1); len(ts) != 0 {
+			t.Errorf("%+v : ticket créé", c)
+		}
+		if slices.Contains(fe.got(), "Wake") {
+			t.Errorf("%+v : Wake", c)
+		}
+	}
+}
+
+func TestRefusedCreationKeepsAutonomousChoice(t *testing.T) {
+	t.Parallel()
+	refusals := []struct {
+		name  string
+		edit  func(url.Values)
+		files []part
+	}{
+		{"titre vide", func(v url.Values) { v.Set("title", " ") }, nil},
+		{"titre trop long", func(v url.Values) { v.Set("title", strings.Repeat("é", 201)) }, nil},
+		{"description trop longue", func(v url.Values) { v.Set("description", strings.Repeat("é", 20001)) }, nil},
+		{"type invalide", func(v url.Values) { v.Set("kind", "tache") }, nil},
+		{"fichier refusé", func(url.Values) {}, []part{{"x.zip", []byte("x")}}},
+		{"fichier de plus de 50 Mo", func(url.Values) {}, []part{{"gros.log", bytes.Repeat([]byte("a"), 50<<20+1)}}},
+	}
+	for _, c := range refusals {
+		for _, send := range []struct{ def, box string }{{"0", "1"}, {"1", ""}} {
+			h, s, _, _ := app(t)
+			s.CreateProject("boutique", "u", "main")
+			// The project has been switched since the page was loaded: the value sent is the one kept.
+			s.SetProjectAutonomous(1, send.def == "0")
+			fields := withAuto(send.def, send.box)
+			c.edit(fields)
+			rec := postMultipart(h, "/projets/1/tickets", fields, c.files)
+			if rec.Code != 422 {
+				t.Errorf("%s : %d", c.name, rec.Code)
+				continue
+			}
+			if checked, def := autoField(t, rec.Body.String()); checked != (send.box == "1") || def != send.def {
+				t.Errorf("%s, envoi %+v : case %v, défaut %q", c.name, send, checked, def)
+			}
+		}
+	}
+}
+
+func TestCreateTicketWithParentAndMode(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	s.CreateProject("boutique", "u", "main")
+	parent, _ := s.CreateTicket(1, "feature", "parent", "d")
+	form := withAuto("0", "1")
+	form.Set("parent", fmt.Sprint(parent.ID))
+	if rec := postMultipart(h, "/projets/1/tickets", form, nil); rec.Code != 303 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	child, _ := s.Ticket(parent.ID + 1)
+	if child.Autonomous == nil || !*child.Autonomous {
+		t.Errorf("mode : %v", child.Autonomous)
+	}
+	if child.Parent != parent.ID {
+		t.Errorf("parent : %d", child.Parent)
+	}
+}
+
+// User attachments that are images are shown as thumbnails; the other files stay plain links.
+func TestUserImagesShownAsThumbnails(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	s.CreateProject("boutique", "u", "main")
+	create := func(names ...string) string {
+		var files []part
+		for _, n := range names {
+			files = append(files, part{n, []byte("x")})
+		}
+		rec := postMultipart(h, "/projets/1/tickets", okForm, files)
+		if rec.Code != 303 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		tickets, _ := s.TicketsByProject(1)
+		body := do(h, "GET", "/tickets/"+itoa(tickets[len(tickets)-1].ID), nil).Body.String()
+		start := strings.Index(body, `class="pj"`)
+		if start < 0 {
+			t.Fatal("bloc des pièces jointes absent")
+		}
+		return body[start : start+strings.Index(body[start:], "</details>")]
+	}
+	thumb := func(id, path, name string) string {
+		src := "/tickets/" + id + "/jointes/" + path
+		return `<figure><a href="` + src + `" target="_blank" rel="noopener" data-usage="ouvrir_piece"><img src="` + src +
+			`" alt="Pièce jointe ` + name + `" loading="lazy"></a><figcaption>` + name + `</figcaption></figure>`
+	}
+	link := func(id, name string) string {
+		return `<a href="/tickets/` + id + `/jointes/` + name + `" target="_blank" rel="noopener" data-usage="ouvrir_piece">` + name + `</a>`
+	}
+
+	mixed := create("a.png", "B.JPG", "bug #12.png", "notes.txt", "cahier.pdf")
+	wantAll(t, mixed, `<div class="shots">`, thumb("1", "a.png", "a.png"), thumb("1", "B.JPG", "B.JPG"),
+		thumb("1", "bug%20%2312.png", "bug #12.png"), link("1", "notes.txt"), link("1", "cahier.pdf"))
+	if n := strings.Count(mixed, "<img"); n != 3 {
+		t.Error("vignettes :", n)
+	}
+
+	images := create("seule.webp", "anim.gif", "photo.jpeg")
+	wantAll(t, images, thumb("2", "seule.webp", "seule.webp"), thumb("2", "anim.gif", "anim.gif"), thumb("2", "photo.jpeg", "photo.jpeg"))
+	if n := strings.Count(images, "<a "); n != 3 {
+		t.Error("liens :", n)
+	}
+
+	others := create("notes.txt")
+	wantAll(t, others, link("3", "notes.txt"))
+	if strings.Contains(others, "<img") || strings.Contains(others, `class="shots"`) {
+		t.Error("grille sans image :", others)
 	}
 }
