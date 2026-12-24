@@ -83,6 +83,7 @@ func fill(t *testing.T, b *bench, h hooker) <-chan struct{} {
 }
 
 func TestSleepAlonePassesWhenFull(t *testing.T) {
+	t.Parallel()
 	var released <-chan struct{}
 	b := realWeights(t, func(b *bench, h hooker) {
 		released = fill(t, b, h)
@@ -107,6 +108,7 @@ func TestSleepAlonePassesWhenFull(t *testing.T) {
 }
 
 func TestMixedSleepIsRefused(t *testing.T) {
+	t.Parallel()
 	witness := filepath.Join(t.TempDir(), "temoin")
 	var released <-chan struct{}
 	var reasons []string
@@ -160,6 +162,7 @@ func TestMixedSleepIsRefused(t *testing.T) {
 
 // An unknown run or an unreachable Newton refuses nothing: the original command runs.
 func TestMixedSleepNotRefusedWithoutNewton(t *testing.T) {
+	t.Parallel()
 	b := realWeights(t, func(b *bench, h hooker) {
 		for name, c := range map[string]struct{ sock, mark string }{
 			"marqueur inconnu": {h.sock, "inconnu-9"},

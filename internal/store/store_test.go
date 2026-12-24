@@ -12,7 +12,7 @@ import (
 
 func open(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "newton.db"))
+	s, err := store.OpenSeededForTest(filepath.Join(t.TempDir(), "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +333,7 @@ func TestRunDates(t *testing.T) {
 // La date d'expiration survit à la fermeture ; CreateSubscription propose aujourd'hui + 1 an.
 func TestSubscriptionExpiry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
-	s, err := store.Open(path)
+	s, err := store.OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,7 +346,7 @@ func TestSubscriptionExpiry(t *testing.T) {
 		t.Fatalf("%+v %v, attendu %s", def, err, want)
 	}
 	s.Close()
-	s, err = store.Open(path)
+	s, err = store.OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestReplaceToken(t *testing.T) {
 }
 
 func TestClearWindowUnknownWindow(t *testing.T) {
-	s, err := store.Open(filepath.Join(t.TempDir(), "newton.db"))
+	s, err := store.OpenSeededForTest(filepath.Join(t.TempDir(), "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 )
 
 func TestTrendBuckets(t *testing.T) {
+	t.Parallel()
 	paris, err := time.LoadLocation("Europe/Paris")
 	if err != nil {
 		t.Skip("time zone database missing:", err)

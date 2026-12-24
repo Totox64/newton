@@ -13,6 +13,7 @@ import (
 
 // The idle wait event has a French label on the Mesures page and is counted by « newton mesures journal ».
 func TestIdleWaitEventIsLabelled(t *testing.T) {
+	t.Parallel()
 	h, s, _ := mesData(t)
 	if err := s.AddEvent(store.Event{Kind: store.EventAttenteInactive, Message: "message-attente", TicketID: 1}); err != nil {
 		t.Fatal(err)
@@ -32,6 +33,7 @@ func TestIdleWaitEventIsLabelled(t *testing.T) {
 
 // The sheet of a ticket whose run waits without activity says so, and nothing else changes.
 func TestIdleWaitWarningOnSheet(t *testing.T) {
+	t.Parallel()
 	h, _, fe, running, ready := schedScene(t)
 	const title = "L'agent ne fait qu'attendre"
 	inbox := main(t, do(h, "GET", "/a-traiter", nil).Body.String())

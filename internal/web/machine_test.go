@@ -40,6 +40,7 @@ func storeOutcome(kills int, msg string) store.RunOutcome {
 // Critères 1 et 2 : sans réglage, 50 et 50 ; chaque pourcentage est traduit en cœurs et en Go ; le texte dit que
 // le changement s'applique tout de suite, exécutions en cours comprises.
 func TestMachineSectionDefaults(t *testing.T) {
+	t.Parallel()
 	h, _, fe, _ := app(t)
 	fe.qs = capped()
 	body := main(t, do(h, "GET", "/reglages", nil).Body.String())
@@ -62,6 +63,7 @@ func TestMachineSectionDefaults(t *testing.T) {
 
 // Le réglage enregistré est celui qui s'affiche.
 func TestMachineSectionShowsSavedShare(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	fe.qs = capped()
 	s.SetMachineShare(30, 40)
@@ -74,6 +76,7 @@ func TestMachineSectionShowsSavedShare(t *testing.T) {
 // Critère 3 : hors de 10–90, non entier ou vide : refusé avec un message clair ; le réglage précédent reste, la base
 // est inchangée et le moteur n'est pas appelé.
 func TestMachineShareRefused(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ cpu, ram, field string }{
 		{"9", "50", "cpu"}, {"91", "50", "cpu"}, {"50.5", "50", "cpu"}, {"", "50", "cpu"},
 		{"50", "9", "ram"}, {"50", "91", "ram"}, {"50", "50.5", "ram"}, {"50", "", "ram"}, {"abc", "50", "cpu"},
@@ -101,6 +104,7 @@ func TestMachineShareRefused(t *testing.T) {
 
 // Une valeur valide est enregistrée et appliquée tout de suite ; la confirmation donne les valeurs concrètes.
 func TestMachineShareSavedAndApplied(t *testing.T) {
+	t.Parallel()
 	h, _, fe, _ := app(t)
 	fe.qs = capped()
 	rec := do(h, "POST", "/reglages/part-machine", url.Values{"cpu": {"30"}, "ram": {" 40 "}})
@@ -116,6 +120,7 @@ func TestMachineShareSavedAndApplied(t *testing.T) {
 
 // Critère 21 : sans plafond posable, la section le dit avec la raison ; le réglage reste modifiable et enregistré.
 func TestMachineSectionNotApplied(t *testing.T) {
+	t.Parallel()
 	h, _, fe, _ := app(t)
 	fe.qs = engine.QuotaState{Status: quota.Status{Reason: "systemd utilisateur absent", NCPU: 8, MemTotal: 16 << 30}}
 	body := main(t, do(h, "GET", "/reglages", nil).Body.String())
@@ -135,6 +140,7 @@ func TestMachineSectionNotApplied(t *testing.T) {
 
 // Critère 22 : une erreur de systemd est visible, avec l'exécution concernée.
 func TestMachineSectionShowsSystemdError(t *testing.T) {
+	t.Parallel()
 	h, _, fe, _ := app(t)
 	fe.qs = capped()
 	fe.qs.LastErr, fe.qs.LastErrRun = "démarrage de la slice x : Access denied", 14
@@ -148,6 +154,7 @@ func TestMachineSectionShowsSystemdError(t *testing.T) {
 
 // Docker réservé : plafonné, ou bandeau avec la commande à relancer.
 func TestMachineDockerStates(t *testing.T) {
+	t.Parallel()
 	h, _, fe, _ := app(t)
 	fe.qs = capped()
 	fe.qs.DockerPresent, fe.qs.DockerCapped = true, true
@@ -169,6 +176,7 @@ func TestMachineDockerStates(t *testing.T) {
 
 // Critères 16 et 19 : le badge « mémoire ×N » n'apparaît que s'il y a eu des arrêts forcés.
 func TestRunLineShowsMemoryKills(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	sub, _ := s.AddSubscription("perso", "tok", day(300))
 	p, _ := s.CreateProject("p", "u", "main")
@@ -192,6 +200,7 @@ func TestRunLineShowsMemoryKills(t *testing.T) {
 
 // Critère 8 : le champ, sa valeur et ses bornes sont à côté de la part de machine.
 func TestAgentLimitShownInSettings(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	for _, want := range []string{"5", "12"} {
 		if want == "12" {
@@ -216,6 +225,7 @@ func TestAgentLimitShownInSettings(t *testing.T) {
 
 // Critère 9 : une valeur valide est transmise au moteur et confirmée.
 func TestAgentLimitSaved(t *testing.T) {
+	t.Parallel()
 	h, _, fe, _ := app(t)
 	rec := do(h, "POST", "/reglages/agents", url.Values{"agents": {" 8 "}})
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Enregistré : 8 agents en même temps. Appliqué tout de suite.") {
@@ -228,6 +238,7 @@ func TestAgentLimitSaved(t *testing.T) {
 
 // Critère 10 : hors bornes, non entière ou vide, la valeur est refusée et l'ancienne conservée.
 func TestAgentLimitRefused(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{"", "0", "25", "2.5", "abc"} {
 		h, s, fe, _ := app(t)
 		s.SetMaxAgents(7)

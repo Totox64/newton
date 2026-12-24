@@ -99,6 +99,7 @@ func (b *bench) refs(t *testing.T) string {
 }
 
 func TestAuditPassPromptAndProposals(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	rejected := b.proposal(t, "Sujet refusé")
 	b.s.RejectProposal(rejected.ID, "déjà traité ailleurs")
@@ -196,6 +197,7 @@ func (b *bench) step(ctx context.Context) int {
 }
 
 func TestAuditRunsFourPassesInOrder(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.f.set("auditeur", audited())
 	before := b.refs(t)
@@ -219,6 +221,7 @@ func TestAuditRunsFourPassesInOrder(t *testing.T) {
 }
 
 func TestAuditFailureRetriesOnceThenStops(t *testing.T) {
+	t.Parallel()
 	bad := map[string]runner.Result{
 		"erreur du CLI": {IsError: true, Text: "CHAINE-TEMOIN"},
 		"question":      {Structured: json.RawMessage(`{"status":"question","question":"?","proposals":[]}`)},
@@ -263,6 +266,7 @@ func TestAuditFailureRetriesOnceThenStops(t *testing.T) {
 
 // Un échec avant l'enregistrement de l'exécution (dépôt illisible) laisse aussi ses événements.
 func TestAuditFailureBeforeRun(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	if err := os.RemoveAll(filepath.Join(b.data, "repos", "boutique")); err != nil {
 		t.Fatal(err)
@@ -276,6 +280,7 @@ func TestAuditFailureBeforeRun(t *testing.T) {
 }
 
 func TestAuditQuotaIsNotAFailure(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	cut := runner.Result{SessionID: "s", IsError: true, Text: "You've hit your session limit",
 		Quota: &runner.Quota{Status: "rejected", ResetsAt: b.clock().Unix() + 600}}
@@ -295,6 +300,7 @@ func TestAuditQuotaIsNotAFailure(t *testing.T) {
 }
 
 func TestAuditSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.f.set("auditeur", audited())
 	b.f.hold()
@@ -326,6 +332,7 @@ func TestAuditSurvivesRestart(t *testing.T) {
 }
 
 func TestAuditWaitsForSubscription(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.f.set("auditeur", audited())
 	if err := b.s.SetWeights(1, map[int64]int{1: 0}); err != nil {
@@ -344,6 +351,7 @@ func TestAuditWaitsForSubscription(t *testing.T) {
 }
 
 func TestAuditCountsAsAnAgent(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.happy()
 	b.f.set("auditeur", audited())
@@ -393,6 +401,7 @@ func (b *bench) auditCount(t *testing.T) int {
 }
 
 func TestAuditAutomaticWeekly(t *testing.T) {
+	t.Parallel()
 	if engine.AuditInterval != 7*24*time.Hour {
 		t.Fatal(engine.AuditInterval)
 	}
@@ -431,6 +440,7 @@ func TestAuditAutomaticWeekly(t *testing.T) {
 }
 
 func TestAuditAutomaticAfterAbandon(t *testing.T) {
+	t.Parallel()
 	b := autoBench(t)
 	b.f.set("auditeur", runner.Result{IsError: true, Text: "x"})
 	b.drain()
@@ -468,6 +478,7 @@ func TestAuditAutomaticAfterAbandon(t *testing.T) {
 }
 
 func TestAuditAutomaticNeedsEmptyBoard(t *testing.T) {
+	t.Parallel()
 	for name, set := range map[string]func(*store.Ticket){
 		"backlog":  func(x *store.Ticket) { x.State = "failed" },
 		"en pause": func(x *store.Ticket) { x.Paused = true },
@@ -496,6 +507,7 @@ func TestAuditAutomaticNeedsEmptyBoard(t *testing.T) {
 }
 
 func TestAuditAutomaticRefusals(t *testing.T) {
+	t.Parallel()
 	// Projet ordinaire : ni automatique, ni à la demande.
 	b := newBench(t)
 	b.drain()
@@ -525,6 +537,7 @@ func TestAuditAutomaticRefusals(t *testing.T) {
 
 // Le bouton marche même si le tableau n'est pas vide.
 func TestAuditOnDemandWithBusyBoard(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.f.set("auditeur", audited())
 	tk := b.ticket(t, "feature", "A")

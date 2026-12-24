@@ -91,6 +91,7 @@ func (b *bench) cleanedUp(t *testing.T) {
 }
 
 func TestErgonomiePreparesAndCleans(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.toErgonomie(t)
 	root := filepath.Join(b.data, "audit")
@@ -139,6 +140,7 @@ func TestErgonomiePreparesAndCleans(t *testing.T) {
 }
 
 func TestErgonomieCleansAfterEveryEnd(t *testing.T) {
+	t.Parallel()
 	cut := runner.Result{SessionID: "s", IsError: true, Text: "You've hit your session limit", Quota: &runner.Quota{Status: "rejected"}}
 	for name, c := range map[string]struct {
 		res runner.Result
@@ -164,6 +166,7 @@ func TestErgonomieCleansAfterEveryEnd(t *testing.T) {
 }
 
 func TestErgonomieCleansWhenNewtonStops(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.toErgonomie(t)
 	b.f.hold()
@@ -183,6 +186,7 @@ func TestErgonomieCleansWhenNewtonStops(t *testing.T) {
 }
 
 func TestRecoverRemovesAuditDir(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	left := filepath.Join(b.data, "audit", "donnees", "newton.db")
 	os.MkdirAll(filepath.Dir(left), 0o700)
@@ -196,6 +200,7 @@ func TestRecoverRemovesAuditDir(t *testing.T) {
 }
 
 func TestErgonomieWithoutChrome(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	d := b.deps()
 	d.NoAutoAudit, d.ChromeBin = true, "/chrome-absent"
@@ -215,6 +220,7 @@ func TestErgonomieWithoutChrome(t *testing.T) {
 }
 
 func TestAgentsCannotReadTheCopy(t *testing.T) {
+	t.Parallel()
 	raw, err := engine.AgentSettingsForTest("/d", "/home/x")
 	if err != nil || !strings.Contains(string(raw), `"Read(//d/audit/donnees/**)"`) {
 		t.Fatal(string(raw), err)
@@ -251,6 +257,7 @@ func (b *bench) capture(id int64) string {
 }
 
 func TestErgonomieProposalsKeepTheirCapture(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	rejected := b.proposal(t, "Déjà refusé")
 	b.s.RejectProposal(rejected.ID, "non")
@@ -290,6 +297,7 @@ func TestErgonomieProposalsKeepTheirCapture(t *testing.T) {
 }
 
 func TestErgonomieInvalidCaptureFailsThePass(t *testing.T) {
+	t.Parallel()
 	outside := filepath.Join(t.TempDir(), "dehors.png")
 	os.WriteFile(outside, pngBytes(t), 0o600)
 	for name, capture := range map[string]string{
@@ -323,6 +331,7 @@ func TestErgonomieInvalidCaptureFailsThePass(t *testing.T) {
 
 // The cap applies to the selection, ergonomics candidates included.
 func TestErgonomieRespectsTheCap(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.f.set("auditeur", audited(prop("bug", "p1"), prop("bug", "p2")), audited(prop("bug", "p3"), prop("bug", "p4")), audited())
 	b.start(t)

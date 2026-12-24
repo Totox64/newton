@@ -53,6 +53,7 @@ func ticketCount(t *testing.T, s *store.Store) int {
 }
 
 func TestNewTicketParentList(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	other, _ := s.CreateProject("autre", "u", "main")
@@ -78,6 +79,7 @@ func TestNewTicketParentList(t *testing.T) {
 }
 
 func TestCreateTicketWithParent(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	waiting(t, s, p.ID, "Un", "backlog", "idle", "")
@@ -94,6 +96,7 @@ func TestCreateTicketWithParent(t *testing.T) {
 }
 
 func TestCreateTicketRefusesBadParent(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	other, _ := s.CreateProject("autre", "u", "main")
@@ -124,6 +127,7 @@ func TestCreateTicketRefusesBadParent(t *testing.T) {
 }
 
 func TestRefusedTicketKeepsChosenParent(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	waiting(t, s, p.ID, "Un", "backlog", "idle", "")
@@ -162,6 +166,7 @@ func childCard(t *testing.T, body string) string {
 }
 
 func TestKanbanSaysChildWaitsForParent(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.CreateSubscription("a", "tok")
 	p, _ := s.CreateProject("boutique", "u", "main")
@@ -199,6 +204,7 @@ func TestKanbanSaysChildWaitsForParent(t *testing.T) {
 }
 
 func TestOverviewDoesNotCountBlockedTicketAsWaitingForAgent(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.CreateSubscription("a", "tok")
 	p, _ := s.CreateProject("boutique", "u", "main")
@@ -217,6 +223,7 @@ var waitBox = regexp.MustCompile(`(?s)<section class="callout" id="attente">.*?<
 const backlogTurn = "Ce ticket attend son tour au Backlog. Il partira tout seul."
 
 func TestSheetShowsParent(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.CreateProject("boutique", "u", "main")
 	parent := waiting(t, s, 1, "Un <x>", "backlog", "idle", "")

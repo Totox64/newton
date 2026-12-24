@@ -16,6 +16,7 @@ import (
 
 	"newton/internal/engine"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -76,6 +77,7 @@ func (s *slowNewton) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // Cards are dragged with the mouse in a real Chrome. Skipped where Node or Chrome are missing.
 // NEWTON_CAPTURES=<directory> also keeps screenshots.
 func TestDragInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}
@@ -94,7 +96,7 @@ func TestDragInBrowser(t *testing.T) {
 		t.Skip("Chrome absent")
 	}
 	data := t.TempDir()
-	st, err := store.Open(data + "/newton.db")
+	st, err := storetest.Open(data + "/newton.db")
 	if err != nil {
 		t.Fatal(err)
 	}

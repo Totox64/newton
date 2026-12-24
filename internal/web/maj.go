@@ -14,6 +14,7 @@ type Updates interface {
 	Status() (update.Status, error)
 	SetAuto(on bool) error
 	Request() error
+	Resume()
 	Revision() int64
 }
 
@@ -116,6 +117,20 @@ func (s *server) setAutoUpdate(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) requestUpdate(w http.ResponseWriter, r *http.Request) {
 	s.updateAction(w, r, Updates.Request)
+}
+
+// resumeLaunches lets agents start again while the update stays pending, and goes back where the user was.
+func (s *server) resumeLaunches(w http.ResponseWriter, r *http.Request) {
+	if s.d.Updates == nil {
+		s.renderSettings(w, http.StatusUnprocessableEntity, "Mise à jour indisponible ici.", "")
+		return
+	}
+	s.d.Updates.Resume()
+	to := safeReturn(r.FormValue("retour"))
+	if to == "" {
+		to = "/reglages#version"
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 // control répond au contrôle de bon fonctionnement fait par le lanceur.

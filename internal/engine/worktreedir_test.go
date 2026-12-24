@@ -7,6 +7,7 @@ import (
 )
 
 func TestWorktreeDir(t *testing.T) {
+	t.Parallel()
 	if got := engine.WorktreeDir("/d", "p", 0); got != "/d/worktrees/p/eclaireur" {
 		t.Fatal(got)
 	}

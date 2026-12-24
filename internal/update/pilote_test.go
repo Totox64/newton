@@ -10,6 +10,7 @@ import (
 
 	"newton/internal/engine"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/update"
 )
 
@@ -17,6 +18,8 @@ type fakeEngine struct {
 	mu       sync.Mutex
 	activity engine.Activity
 	frozen   bool
+	held     bool
+	holds    []bool // every call to Hold, in order
 }
 
 func (f *fakeEngine) set(a engine.Activity) { f.mu.Lock(); f.activity = a; f.mu.Unlock() }
@@ -31,7 +34,14 @@ func (f *fakeEngine) Freeze() (engine.Activity, bool) {
 	f.frozen = f.activity.Calm()
 	return f.activity, f.frozen
 }
-func (f *fakeEngine) Thaw() { f.mu.Lock(); f.frozen = false; f.mu.Unlock() }
+func (f *fakeEngine) Hold(on bool) {
+	f.mu.Lock()
+	f.held = on
+	f.holds = append(f.holds, on)
+	f.mu.Unlock()
+}
+func (f *fakeEngine) isHeld() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.held }
+func (f *fakeEngine) Thaw()        { f.mu.Lock(); f.frozen = false; f.mu.Unlock() }
 
 type pilotBench struct {
 	t        *testing.T
@@ -49,7 +59,7 @@ type pilotBench struct {
 func newPilot(t *testing.T) *pilotBench {
 	t.Helper()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

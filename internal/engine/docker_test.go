@@ -8,6 +8,7 @@ import (
 )
 
 func TestRunGetsDockerHost(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.ticket(t, "feature", "Filtre")

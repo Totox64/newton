@@ -9,6 +9,7 @@ import (
 
 // Critère 10 : après deux reprises, le journal du ticket et l'onglet Mesures totalisent les coûts propres.
 func TestResumedSessionTotals(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	s.CreateSubscription("perso", "tok")

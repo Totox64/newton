@@ -537,11 +537,30 @@ bouton, la surveiller, puis l'activer.
 
 ### Ce que fait une mise à jour
 
-Elle attend un moment calme (aucun agent, aucune commande en attente, aucune intégration), sans rien interrompre.
-Newton construit `main` dans `<données>/maj/source` et s'arrête ; le lanceur sauvegarde la base, démarre la nouvelle
-version et la contrôle (2 minutes au plus). Si elle ne démarre pas ou échoue au contrôle, il restaure la base et
-relance l'ancienne. Un échec crée un ticket de bug dans le projet Newton, et la version n'est plus retentée seule.
-Le dépôt où tu développes n'est que lu.
+An update waits for a calm moment (no running agent, no queued command, no integration) and interrupts nothing.
+Newton then builds `main` in `<données>/maj/source` and stops; the launcher backs up the database, starts the new
+version and checks it (2 minutes at most). If it does not start or fails the check, the launcher restores the database
+and restarts the previous version. A failure creates a bug ticket in the Newton project, and that version is not
+retried on its own. The repository you develop in is only read.
+
+**Suspended launches.** When an update, automatic or requested with « Mettre à jour maintenant », has waited 10 minutes
+for a calm moment, Newton launches no new agent: no ticket run, no Éclaireur, no audit pass (a newer commit on `main`
+does not restart the delay, and is the one installed). Nothing else is suspended: running agents finish, their queued
+commands are served, integrations run, and your actions are accepted (what needs an agent waits, nothing is lost).
+The update starts as soon as nothing is running. There is no limit to the suspension itself: a run that never ends
+keeps it until you resume.
+
+Launches resume on their own:
+
+- after a successful update, in the new version;
+- after a failed one (build, or rollback);
+- when the update is postponed (the build could not be tried); the retry waits a new 10 minutes;
+- when you switch « Mise à jour automatique » off (for an automatic update);
+- whenever no update is pending any more.
+
+Meanwhile, every page shows a banner in the top bar (« Lancements suspendus pour une mise à jour ») with what Newton
+still waits for, and « Réglages » › « Version » shows the same. **« Reprendre les lancements »**, on both, lets agents
+start again at once: the update stays pending, and suspends them again after 10 more minutes without a calm moment.
 
 | Chemin, sous `<données>/maj/` | Contenu |
 |---|---|
@@ -566,7 +585,7 @@ Le dépôt où tu développes n'est que lu.
 ```bash
 make test   # tests
 make lint   # formatage (gofmt) et analyse statique (go vet)
-make check  # lint, tests, test des scripts et construction : ce que lance la CI
+make check  # lint, tests, test des scripts et construction
 make essai  # instance de test
 ```
 
@@ -616,8 +635,14 @@ The fake CLI computes the selection from its prompt. Two witness files in `<donn
 - `touch <données>/scenario/audit-echec`: every step fails; `echo usage > <données>/scenario/audit-echec` fails the usage pass
   only (`fiabilite`, `usage`, `tokens`, `ergonomie` or `selection`). After the second failure, remove the file and click
   « Relancer » in « À traiter ».
-La CI du dépôt (GitHub Actions, `.github/workflows/ci.yml`) lance le lint, les tests avec le détecteur de
-concurrence et la construction, à chaque push sur `main` et sur chaque pull request.
+The repository CI (GitHub Actions, `.github/workflows/ci.yml`) runs on each push to `main` and on each pull request:
+`make lint`, `make test-scripts`, `make build` and two test steps:
+
+1. `go test -race -short ./...`: race detector, long tests (browser tests among them) skipped;
+2. `go test -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web`: this test checks a response time on a large
+   history, so it skips itself under `-race` and runs here without it.
+
+Unlike the CI, `make check` runs every test, without the race detector.
 
 ## Documentation
 

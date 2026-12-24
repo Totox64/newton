@@ -102,6 +102,7 @@ func (q *quotaBench) setOOM(slice string, n int) {
 
 // Une slice est créée, utilisée par le lancement, puis arrêtée, pour chaque exécution.
 func TestQuotaSlicePerRun(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	q.happy()
 	q.ticket(t, "feature", "Filtre")
@@ -129,6 +130,7 @@ func TestQuotaSlicePerRun(t *testing.T) {
 
 // Sans Quota, aucun préfixe : les exécutions sont celles d'avant.
 func TestNoQuotaNoWrap(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.ticket(t, "feature", "Filtre")
@@ -145,6 +147,7 @@ func TestNoQuotaNoWrap(t *testing.T) {
 
 // Une erreur de systemd ne bloque pas l'exécution : elle part sans plafond, l'erreur est gardée avec l'exécution.
 func TestQuotaSystemdErrorDoesNotBlock(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	q.sys.fail = func(c string) error {
 		if strings.Contains(c, "start newton-") && strings.Contains(c, "-r1.slice") {
@@ -171,6 +174,7 @@ func TestQuotaSystemdErrorDoesNotBlock(t *testing.T) {
 
 // Les arrêts du plafond mémoire sont comptés sur l'exécution et relus après la réouverture de la base.
 func TestQuotaOOMKillsRecorded(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	q.happy()
 	q.f.do("analyste", func(string) {
@@ -194,6 +198,7 @@ func TestQuotaOOMKillsRecorded(t *testing.T) {
 // Critère 17 : le CLI tué par le plafond mémoire fait échouer l'exécution avec un message qui le dit ; la règle
 // d'échec existante s'applique (une relance, puis arrêt).
 func TestQuotaKilledCLIMessage(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	q.happy()
 	d := q.deps()
@@ -221,6 +226,7 @@ func TestQuotaKilledCLIMessage(t *testing.T) {
 
 // Tué par SIGKILL sans arrêt du plafond mémoire (compteur à 0) : l'erreur ne parle pas du plafond.
 func TestQuotaKilledWithoutOOMKeepsError(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	q.happy()
 	d := q.deps()
@@ -238,6 +244,7 @@ func TestQuotaKilledWithoutOOMKeepsError(t *testing.T) {
 
 // Au démarrage : tout ce qu'une instance précédente a laissé est arrêté, puis la part enregistrée est appliquée.
 func TestQuotaRecoverResetsThenApplies(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	q.s.SetMachineShare(30, 60)
 	if err := q.e.Recover(); err != nil {
@@ -262,6 +269,7 @@ func TestQuotaRecoverResetsThenApplies(t *testing.T) {
 
 // SetShare enregistre puis applique tout de suite ; la part survit en base.
 func TestQuotaSetShareAppliesNow(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	if err := q.e.SetShare(20, 70); err != nil {
 		t.Fatal(err)
@@ -280,6 +288,7 @@ func TestQuotaSetShareAppliesNow(t *testing.T) {
 
 // À l'arrêt du moteur, la slice de l'instance est arrêtée.
 func TestQuotaStoppedWithEngine(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -357,6 +366,7 @@ func createViaProxy(t *testing.T, sp runner.Spec) {
 // Critère 12 (partie faux démon) : avec le pilote systemd, le conteneur est rangé dans la slice de l'exécution ;
 // le statut dit que les conteneurs sont plafonnés.
 func TestQuotaDockerCappedWithSystemdDriver(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	d, sock := startCgDaemon(t, "systemd")
 	deps := q.deps()
@@ -384,6 +394,7 @@ func TestQuotaDockerCappedWithSystemdDriver(t *testing.T) {
 
 // Avec le pilote cgroupfs, rien n'est imposé aux conteneurs et le statut dit « conteneurs non plafonnés ».
 func TestQuotaDockerUncappedWithCgroupfs(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	d, sock := startCgDaemon(t, "cgroupfs")
 	deps := q.deps()
@@ -410,6 +421,7 @@ func TestQuotaDockerUncappedWithCgroupfs(t *testing.T) {
 
 // Sans Docker réservé, rien à plafonner : pas d'avertissement.
 func TestQuotaNoDockerNoWarning(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	if st := q.e.QuotaStatus(); st.DockerPresent || st.DockerCapped {
 		t.Fatalf("%+v", st)

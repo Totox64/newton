@@ -17,6 +17,7 @@ import (
 func (b *bench) sheetless() { b.s.SetLaunch(1, "", "", ""); b.s.ResetLaunch(1) }
 
 func TestScoutWritesSheet(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.sheetless()
 	var dirs []string
@@ -50,6 +51,7 @@ func TestScoutWritesSheet(t *testing.T) {
 }
 
 func TestScoutQuestionGoesToSheet(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.sheetless()
 	b.f.set("eclaireur", runner.Result{SessionID: "s", Structured: json.RawMessage(`{"status":"question","question":"Quelle clé d'API Stripe ?"}`)})
@@ -61,6 +63,7 @@ func TestScoutQuestionGoesToSheet(t *testing.T) {
 }
 
 func TestScoutFailureRetriesOnceThenFails(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.sheetless()
 	b.f.set("eclaireur", runner.Result{IsError: true, Text: "plantage"})
@@ -87,6 +90,7 @@ func TestScoutFailureRetriesOnceThenFails(t *testing.T) {
 // L'Éclaireur compte dans la limite des agents (store.DefaultMaxAgents) : avec un Éclaireur et plus de tickets
 // candidats que de places, un seul tour lance exactement DefaultMaxAgents agents, dont l'Éclaireur.
 func TestScoutCountsInAgentLimit(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.sheetless()
 	b.happy()
@@ -111,6 +115,7 @@ func TestScoutCountsInAgentLimit(t *testing.T) {
 }
 
 func TestTesterUpdatesSheet(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.s.SetProjectAutonomous(1, true)
@@ -123,6 +128,7 @@ func TestTesterUpdatesSheet(t *testing.T) {
 }
 
 func TestPromptCarriesLaunchSheet(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.s.SetLaunch(1, "done", "FICHE-DE-LANCEMENT", "")
@@ -152,6 +158,7 @@ func waitCalls(t *testing.T, f *fake, n int) {
 }
 
 func TestScoutHoldsPorts(t *testing.T) {
+	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		b := newBench(t)
 		b.sheetless()
@@ -193,6 +200,7 @@ func TestScoutHoldsPorts(t *testing.T) {
 }
 
 func TestTesterKeepsRunningLaunchState(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.s.SetProjectAutonomous(1, true)

@@ -27,6 +27,7 @@ func (b *bench) transcriptOf(t *testing.T, sub int64, session string) string {
 
 // Critères 1 et 2 : coupure sur A, B libre : départ immédiat sur B, par le chemin du transcript sous A.
 func TestQuotaCutSwitchesToOtherSubscription(t *testing.T) {
+	t.Parallel()
 	b, tk, _ := cutOnA(t)
 	path := b.transcriptOf(t, 1, "s-quota")
 	b.drain()
@@ -47,6 +48,7 @@ func TestQuotaCutSwitchesToOtherSubscription(t *testing.T) {
 
 // Critère 8 : reprise sur le même abonnement que la coupure, transcript sous lui : identifiant, sans option.
 func TestResumeOnSameSubscriptionByID(t *testing.T) {
+	t.Parallel()
 	b, _, _ := cutOnA(t)
 	b.transcriptOf(t, 1, "s-quota")
 	b.weights(t, 1, map[int64]int{1: 5, 2: 0})
@@ -60,6 +62,7 @@ func TestResumeOnSameSubscriptionByID(t *testing.T) {
 
 // Critère 3 : sans autre abonnement, attente puis reprise seule sur A, sans échec.
 func TestQuotaCutWaitsThenResumesWhenNoOtherSubscription(t *testing.T) {
+	t.Parallel()
 	b, tk, _ := cutOnA(t)
 	b.transcriptOf(t, 1, "s-quota")
 	b.weights(t, 1, map[int64]int{1: 5, 2: 0})
@@ -80,6 +83,7 @@ func TestQuotaCutWaitsThenResumesWhenNoOtherSubscription(t *testing.T) {
 
 // Critère 4 : pendant l'attente, B redevient utilisable : départ sur B par chemin.
 func TestWaitingTicketLeavesOnSubscriptionBack(t *testing.T) {
+	t.Parallel()
 	b, _, _ := cutOnA(t)
 	path := b.transcriptOf(t, 1, "s-quota")
 	b.weights(t, 1, map[int64]int{1: 5, 2: 0})
@@ -97,6 +101,7 @@ func TestWaitingTicketLeavesOnSubscriptionBack(t *testing.T) {
 
 // Critère 5 : coupée sur B à son tour, la session repart sur A (si libre) par le chemin sous A.
 func TestSecondCutSwitchesBack(t *testing.T) {
+	t.Parallel()
 	b, _, reset := cutOnA(t)
 	path := b.transcriptOf(t, 1, "s-quota")
 	b.f.set("analyste", quotaCut("s-quota", reset+7200), out(""))
@@ -118,6 +123,7 @@ func TestSecondCutSwitchesBack(t *testing.T) {
 
 // Critère 6 : reprise refusée sous l'autre abonnement : run « refused », puis session neuve, sans échec.
 func TestRefusedSwitchFallsBackToFreshSession(t *testing.T) {
+	t.Parallel()
 	b, tk, _ := cutOnA(t)
 	b.transcriptOf(t, 1, "s-quota")
 	b.f.set("analyste", runner.Result{IsError: true, Text: "No conversation found with session ID: s-quota"}, out(""))
@@ -141,6 +147,7 @@ func TestRefusedSwitchFallsBackToFreshSession(t *testing.T) {
 
 // Critère 7 : un seul repli par coupure.
 func TestFallbackHappensOnce(t *testing.T) {
+	t.Parallel()
 	b, tk, _ := cutOnA(t)
 	b.transcriptOf(t, 1, "s-quota")
 	bad := runner.Result{IsError: true, Text: "No conversation found with session ID: s-quota"}
@@ -165,6 +172,7 @@ func TestFallbackHappensOnce(t *testing.T) {
 
 // Une bascule recoupée par le quota ne déclenche pas de repli.
 func TestSwitchCutAgainIsNotRefused(t *testing.T) {
+	t.Parallel()
 	b, tk, reset := cutOnA(t)
 	b.transcriptOf(t, 1, "s-quota")
 	b.f.set("analyste", quotaCut("s-quota", reset+7200), out(""))
@@ -177,6 +185,7 @@ func TestSwitchCutAgainIsNotRefused(t *testing.T) {
 
 // Transcript introuvable, autre abonnement : session neuve tout de suite, sans exécution refusée.
 func TestMissingTranscriptOnOtherSubscriptionStartsFresh(t *testing.T) {
+	t.Parallel()
 	b, tk, _ := cutOnA(t)
 	b.drain()
 	c := b.f.callsOf("analyste")
@@ -193,6 +202,7 @@ func TestMissingTranscriptOnOtherSubscriptionStartsFresh(t *testing.T) {
 
 // Un identifiant de session qui n'est pas un nom simple n'est jamais cherché sur le disque.
 func TestOddSessionIDIsNotFound(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.twoSubs(t)
@@ -209,6 +219,7 @@ func TestOddSessionIDIsNotFound(t *testing.T) {
 
 // Critère 11 : le quota rapporté par le morceau repris est enregistré sur B.
 func TestResumedChunkQuotaRecordedOnItsSubscription(t *testing.T) {
+	t.Parallel()
 	b, _, reset := cutOnA(t)
 	b.transcriptOf(t, 1, "s-quota")
 	b.f.set("analyste", quotaCut("s-quota", reset+7200), out(""))
