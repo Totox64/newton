@@ -319,7 +319,7 @@ var allActions = []string{store.ActOuvrirEcran, store.ActOuvrirPiece, store.ActO
 	store.ActRefaireFicheLancement, store.ActReglerPoids, store.ActReglerPartMachine, store.ActReglerLimiteAgents, store.ActAjouterAbonnement, store.ActTesterAbonnement, store.ActRemplacerToken,
 	store.ActValiderProposition, store.ActRejeterProposition,
 	store.ActLancerAudit, store.ActRelancerAudit, store.ActAbandonnerAudit, store.ActReordonner,
-	store.ActReprendreLancements, store.ActReglerPrioTicket}
+	store.ActReprendreLancements, store.ActReglerPrioTicket, store.ActLancerSelection}
 
 var allScreens = []string{store.ScreenATraiter, store.ScreenProjets, store.ScreenKanban, store.ScreenFiche, store.ScreenJournal, store.ScreenReglages, store.ScreenMesures}
 
@@ -368,6 +368,9 @@ func TestMesuresUsage(t *testing.T) {
 	}
 	if !strings.Contains(body, "Régler la part de machine") || !strings.Contains(body, "Réglages") {
 		t.Fatal("libellés de toutes les actions et de tous les écrans")
+	}
+	if !strings.Contains(body, "Lancer une sélection") {
+		t.Fatal("libellé de la sélection seule")
 	}
 }
 

@@ -51,6 +51,7 @@ type Audit struct {
 	Created, Discarded int // propositions créées et écartées
 	StartedAt, EndedAt time.Time
 	WithSelection      bool // false for audits closed before the selection step existed
+	SelectionOnly      bool // a selection on the reserve alone: no pass, not an audit for the automatic delay
 }
 
 // Open dit si l'audit interdit d'en lancer un autre.
@@ -72,14 +73,14 @@ type AuditRun struct {
 	Pass  string
 }
 
-const auditCols = `id, project_id, auto, state, pass, error, tries, created, discarded, started_at, ended_at, with_selection`
+const auditCols = `id, project_id, auto, state, pass, error, tries, created, discarded, started_at, ended_at, with_selection, selection_only`
 
 const openAudit = `state IN ('idle','running','failed')`
 
 func scanAudit(row interface{ Scan(...any) error }) (Audit, error) {
 	var a Audit
 	var started, ended int64
-	err := row.Scan(&a.ID, &a.ProjectID, &a.Auto, &a.State, &a.Pass, &a.Error, &a.Tries, &a.Created, &a.Discarded, &started, &ended, &a.WithSelection)
+	err := row.Scan(&a.ID, &a.ProjectID, &a.Auto, &a.State, &a.Pass, &a.Error, &a.Tries, &a.Created, &a.Discarded, &started, &ended, &a.WithSelection, &a.SelectionOnly)
 	a.StartedAt = time.Unix(0, started)
 	if ended != 0 {
 		a.EndedAt = time.Unix(0, ended)

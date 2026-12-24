@@ -59,6 +59,48 @@ func TestMigration023AddsSelection(t *testing.T) {
 	}
 }
 
+// A base in version 31 keeps its audits and usage rows, and accepts the selection alone.
+func TestMigration032AddsSelectionOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:31] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []string{
+		`PRAGMA user_version = 31`,
+		`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`,
+		`INSERT INTO audits (project_id, auto, state, pass, created, discarded, started_at, ended_at) VALUES (1,1,'done','selection',5,2,41,43)`,
+		`INSERT INTO usage_actions (at, screen, action, result, project_id) VALUES ('x','kanban','lancer_audit','acceptee',1)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	db.Close()
+
+	s := openStore(t, path)
+	a, err := s.Audit(1)
+	if err != nil || a.SelectionOnly || a.State != AuditDone || a.Pass != PassSelection || !a.Auto || a.Created != 5 || a.Discarded != 2 || a.EndedAt.UnixNano() != 43 {
+		t.Fatalf("%+v %v", a, err)
+	}
+	var rows int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM usage_actions WHERE action = 'lancer_audit'`).Scan(&rows); err != nil || rows != 1 {
+		t.Fatal(rows, err)
+	}
+	if err := s.AddUsage(Usage{Screen: ScreenKanban, Action: ActLancerSelection, Result: UsageAcceptee, ProjectID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	fresh := openFresh(t, filepath.Join(t.TempDir(), "neuve.db"))
+	if a, b := dumpSchema(t, s.db), dumpSchema(t, fresh.db); fmt.Sprint(a) != fmt.Sprint(b) {
+		t.Fatalf("schémas différents :\n%v\n%v", a, b)
+	}
+}
+
 func TestCandidatesAndCounts(t *testing.T) {
 	s := auditStore(t)
 	a := newAudit(t, s)
