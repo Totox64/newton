@@ -200,6 +200,8 @@ Makefile, dossier absent ou sans `origin`), aucun projet n'est reconnu.
   CI. For these fixes, the Developer and the Reviewer get a reduced brief: the whole spec, the last pass of the
   development and, for the Reviewer or after it returned the fix, of the review. The other parts and earlier passes are
   left out; the agent can still read the full sheet in `pieces/<ticket>/newton/fiche.md`.
+  The Reviewer reviews these fixes with Sonnet, including after a return given during the fix, and does every other
+  review with Opus.
 - **Commit étranger** : si quelqu'un a poussé sur la branche du ticket, Newton ne l'écrase pas ; le ticket s'arrête
   avec un message.
 - **Projet sans CI** : si aucun contrôle n'apparaît 3 minutes après l'ouverture de la PR, Newton fusionne quand même
