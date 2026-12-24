@@ -187,10 +187,13 @@ Makefile, dossier absent ou sans `origin`), aucun projet n'est reconnu.
   et fusionne dès qu'elle est verte, sur le commit exact dont la CI a été lue. Méthode de fusion : squash par défaut,
   réglable par projet sur le Kanban (squash, merge ou rebase). Ensuite la branche distante, le worktree et la branche
   locale sont supprimés.
-- **CI rouge ou conflit** : retour au Développeur avec les journaux des contrôles en échec (ou la consigne d'intégrer
-  la branche principale), puis le Relecteur relit seulement le correctif, puis retour à la CI, sans refaire la recette.
-  Ces retours ne comptent pas dans les 3 allers-retours. Trois échecs de suite sur les mêmes contrôles, ou trois conflits
-  de suite, arrêtent le ticket. Newton attend la fin de tous les contrôles avant de renvoyer une CI rouge.
+- **Red CI or conflict**: the ticket goes back to the Developer with the logs of the failing checks (or the
+  instruction to integrate the main branch), then the Reviewer reviews only the fix, then it goes back to CI, without
+  redoing the acceptance test. These returns do not count in the 3 round trips. Three failures in a row on the same
+  checks, or three conflicts in a row, stop the ticket. Newton waits for all checks to finish before sending back a red
+  CI. For these fixes, the Developer and the Reviewer get a reduced brief: the whole spec, the last pass of the
+  development and, for the Reviewer or after it returned the fix, of the review. The other parts and earlier passes are
+  left out; the agent can still read the full sheet in `pieces/<ticket>/newton/fiche.md`.
 - **Commit étranger** : si quelqu'un a poussé sur la branche du ticket, Newton ne l'écrase pas ; le ticket s'arrête
   avec un message.
 - **Projet sans CI** : si aucun contrôle n'apparaît 3 minutes après l'ouverture de la PR, Newton fusionne quand même
@@ -528,7 +531,7 @@ Tout est dans le dossier de données, lisible par toi seul :
 | `subs/<id>/` | Dossier de configuration Claude propre à chaque abonnement |
 | `repos/<projet>/` | Clone du dépôt, propre à Newton |
 | `worktrees/<projet>/<ticket>/` | Worktree de chaque ticket (`eclaireur/` et `auditeur/` : temporaires) |
-| `pieces/<ticket>/` | Maquettes et captures d'écran du ticket |
+| `pieces/<ticket>/` | Mockups and screenshots of the ticket; `newton/fiche.md` is the full sheet given to the fixes of a CI failure or a conflict |
 | `agent-settings.json` | Règles d'accès passées aux agents |
 | `docker-config/` | Configuration Docker vide donnée aux agents |
 | `maj/` | Mise à jour de Newton : voir plus bas |
