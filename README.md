@@ -583,7 +583,7 @@ Les tests du plafond réel (systemd utilisateur, cgroups, Docker réservé) se s
 machine qui ne les permet pas (CI comprise). Pour les lancer, avec des `--- PASS` et non des `--- SKIP` :
 
 ```bash
-go test -count=1 -v -run 'Cap|Real' ./internal/quota ./internal/engine ./internal/dockerproxy ./cmd/newton
+go test -timeout 0 -count=1 -v -run 'Cap|Real' ./internal/quota ./internal/engine ./internal/dockerproxy ./cmd/newton
 ```
 
 **Instance de test** (`make essai`, ou `./bin/newton serve --test`) : sur `127.0.0.1:7778`, dans un dossier de données
@@ -626,11 +626,14 @@ The fake CLI computes the selection from its prompt. Two witness files in `<donn
 The repository CI (GitHub Actions, `.github/workflows/ci.yml`) runs on each push to `main` and on each pull request:
 `make lint`, `make test-scripts`, `make build` and two test steps:
 
-1. `go test -race -short ./...`: race detector, long tests (browser tests among them) skipped;
-2. `go test -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web`: this test checks a response time on a large
+1. `go test -timeout 0 -race -short ./...`: race detector, long tests (browser tests among them) skipped;
+2. `go test -timeout 0 -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web`: this test checks a response time on a large
    history, so it skips itself under `-race` and runs here without it.
 
 Unlike the CI, `make check` runs every test, without the race detector.
+
+Go tests have no time limit (`-timeout 0`), locally and in the CI: Go's default would stop a package after 10 minutes.
+A stuck test therefore never stops on its own: interrupt it by hand (Ctrl+C, or cancel the CI run).
 
 ## Documentation
 

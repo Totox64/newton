@@ -8,14 +8,15 @@ daemon reserved for agents are all described in `README.md`.
 ## Commands
 
 - `make build`: build `bin/newton` and `bin/fakeclaude`.
-- `make test`: run `go test ./...`.
+- `make test`: run `go test -timeout 0 ./...`.
 - `make lint`: fail on files not formatted by `gofmt`, then run `go vet ./...`.
 - `make check`: lint, tests, script tests and build.
 - `make essai`: build, then start a test instance on `127.0.0.1:7778` with a fake CLI and temporary data.
 
-CI runs the same steps as `make check`, but tests in two steps: `go test -race -short ./...` (`-short` skips long
-tests, browser tests among them), then `go test -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web`, a
-response time test that skips itself under `-race`.
+CI runs the same steps as `make check`, but tests in two steps: `go test -timeout 0 -race -short ./...` (`-short`
+skips long tests, browser tests among them), then
+`go test -timeout 0 -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web`, a response time test that skips
+itself under `-race`. `-timeout 0` removes Go's 10-minute limit per package, so a stuck test never stops on its own.
 
 ## Repository map
 
