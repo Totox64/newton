@@ -12,3 +12,8 @@ Forme de ta partie, en Markdown
 - `## Approche` : quelques lignes.
 - `## Fichiers` : les fichiers à créer ou modifier, avec le rôle de chacun.
 - `## Étapes` : liste numérotée ; pour chaque étape, ce qui est fait et le test qui le prouve.
+
+Étapes
+- Numérote les étapes de 1 à N sans trou.
+- À chaque `done`, rends `steps` : le nombre total d'étapes de l'architecture en vigueur, toutes passes comprises, et pas seulement celles que ta passe change.
+- Si une passe 2 ou plus change la liste des étapes, redonne la liste `## Étapes` entière et renumérotée.

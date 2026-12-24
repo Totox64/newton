@@ -80,6 +80,10 @@ func TestParseOutcome(t *testing.T) {
 	if err != nil || d.PRTitle != "fix(a): b" {
 		t.Fatalf("%+v %v", d, err)
 	}
+	a, err := engine.ParseOutcomeForTest(json.RawMessage(`{"status":"done","section":"x","steps":12}`))
+	if err != nil || a.Steps != 12 || d.Steps != 0 {
+		t.Fatalf("%+v %+v %v", a, d, err)
+	}
 	q, err := engine.ParseOutcomeForTest(json.RawMessage(`{"status":"question","question":"15 minutes ?"}`))
 	if err != nil || q.Question != "15 minutes ?" {
 		t.Fatalf("%+v %v", q, err)

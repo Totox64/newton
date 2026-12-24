@@ -79,7 +79,7 @@ func TestSixAgents(t *testing.T) {
 	}{
 		"analyste":    {"spec", []string{"Read", "Glob", "Grep", "Bash"}, []string{"Critères d'acceptation", "Hors périmètre", "Ne tranche pas"}},
 		"designer":    {"design", []string{"Read", "Glob", "Grep", "Bash", "Write", "Edit"}, []string{"maquette", "composants", "dossier des pièces"}},
-		"architecte":  {"architecture", []string{"Read", "Glob", "Grep", "Bash"}, []string{"la plus simple", "Étapes", "Fichiers"}},
+		"architecte":  {"architecture", []string{"Read", "Glob", "Grep", "Bash"}, []string{"la plus simple", "Étapes", "Fichiers", "`steps`", "de 1 à N sans trou", "entière et renumérotée"}},
 		"developpeur": {"developpement", []string{"Read", "Glob", "Grep", "Bash", "Write", "Edit"}, []string{"TDD", "Un commit par étape", "test qui le reproduit", "lint"}},
 		"relecteur":   {"revue", []string{"Read", "Glob", "Grep", "Bash"}, []string{"bloquante", "verdict", "testent vraiment"}},
 		"testeur":     {"recette", []string{"Read", "Glob", "Grep", "Bash", "Write"}, []string{"google-chrome --headless=new --screenshot=", "capture", "Ne corrige jamais", "verdict"}},
@@ -108,7 +108,7 @@ func TestSixAgents(t *testing.T) {
 	if err := json.Unmarshal([]byte(agents.Schema), &schema); err != nil {
 		t.Fatal("schéma illisible :", err)
 	}
-	for _, k := range []string{"status", "section", "question", "touches_ui", "verdict", "pr_title"} {
+	for _, k := range []string{"status", "section", "question", "touches_ui", "verdict", "pr_title", "steps"} {
 		if _, ok := schema.Properties[k]; !ok {
 			t.Errorf("propriété %s absente du schéma", k)
 		}
