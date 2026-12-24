@@ -329,9 +329,10 @@ func TestWaitingRules(t *testing.T) {
 
 func TestSheetAgentsReturnOnlyWhatChanged(t *testing.T) {
 	specific := map[string][]string{
-		"developpeur": {"dernière passe de la revue ou de la recette"},
-		"relecteur":   {"Le verdict porte sur tout le travail", "à chaque passe, même déjà justifiés"},
-		"testeur":     {"Revérifie tous les critères à chaque passe", "Le verdict porte sur tous les critères"},
+		"developpeur": {"dernière passe de la revue ou de la recette", "certaines étapes", "`git log`", "Ne refais pas une étape déjà faite",
+			"seulement les étapes demandées"},
+		"relecteur": {"Le verdict porte sur tout le travail", "à chaque passe, même déjà justifiés"},
+		"testeur":   {"Revérifie tous les critères à chaque passe", "Le verdict porte sur tous les critères"},
 	}
 	for _, name := range []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"} {
 		d, err := agents.Get(name)

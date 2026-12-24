@@ -276,3 +276,51 @@ func TestBuildPromptReviewAfterFix(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestBuildPromptStepGroup(t *testing.T) {
+	t.Parallel()
+	const title = "# Étapes de cette exécution"
+	for _, c := range []struct {
+		done int
+		want []string
+		no   []string
+	}{
+		{0, []string{"Réalise seulement les étapes 1 à 4 sur 12", "Étapes déjà faites : aucune", "étapes 5 à 12", "des étapes 1 à 4"}, nil},
+		{4, []string{"Réalise seulement les étapes 5 à 8 sur 12", "Étapes déjà faites : étapes 1 à 4", "« Développement »",
+			"étapes 9 à 12", "des étapes 1 à 8", "remplace", "DEV-AVANT"}, nil},
+		{8, []string{"Réalise seulement les étapes 9 à 12 sur 12", "Étapes déjà faites : étapes 1 à 8", "des étapes 1 à 12", "DEV-AVANT"},
+			[]string{"exécutions suivantes"}},
+	} {
+		b := brief("developpeur")
+		b.Ticket.StepsTotal, b.Ticket.StepsDone = 12, c.done
+		if c.done > 0 {
+			b.Sections["developpement"] = "DEV-AVANT"
+			b.Passes = map[string][]store.Pass{"developpement": {{Number: 1, Content: "DEV-AVANT", Current: true}}}
+		}
+		p := engine.BuildPrompt(b)
+		for _, s := range append(c.want, title) {
+			if !strings.Contains(p, s) {
+				t.Errorf("%d faites : %q absent :\n%s", c.done, s, p)
+			}
+		}
+		for _, s := range append(c.no, "Ce sera la passe") {
+			if strings.Contains(p, s) {
+				t.Errorf("%d faites : %q présent :\n%s", c.done, s, p)
+			}
+		}
+	}
+}
+
+func TestBuildPromptWithoutStepGroup(t *testing.T) {
+	t.Parallel()
+	b := brief("developpeur")
+	b.Ticket.StepsTotal = 7
+	if got := engine.BuildPrompt(b); got != engine.BuildPrompt(brief("developpeur")) {
+		t.Error("7 étapes : la consigne a changé :\n", got)
+	}
+	r := brief("relecteur")
+	r.Ticket.StepsTotal = 12
+	if got := engine.BuildPrompt(r); strings.Contains(got, "Étapes de cette exécution") {
+		t.Error("consigne du Relecteur :\n", got)
+	}
+}
