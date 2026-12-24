@@ -238,6 +238,10 @@ func containsAll(written, revealed []string) bool {
 // The text of a here-document body or of a comment does not count: quoting a command does not run it.
 func Normalize(cmd, workdir string) (string, bool) {
 	kept := weighed(cmd, workdir)
+	// Without here-document text both readings below give kept: skip them, the accuracy tab normalizes every command.
+	if stripHeredocs(cmd) == cmd {
+		return joined(kept)
+	}
 	if revealed := withoutHeredocs(cmd, workdir); !containsAll(outsideHeredocs(cmd, workdir), revealed) {
 		kept = revealed
 	}
