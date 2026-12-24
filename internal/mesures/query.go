@@ -28,6 +28,8 @@ const (
 	ByEtape  = "etape"
 	ByModele = "modele"
 	ByProjet = "projet"
+	ByCause  = "cause"
+	ByMotif  = "motif"
 )
 
 // DefaultPeriod est la période lue sans --depuis ; DefaultLimit le nombre de lignes de détail sans --limite.
@@ -43,17 +45,19 @@ const CurrentProject = "courant"
 const Usage = `usage : newton mesures <vue> [options]   (lecture seule, instance qui a lancé l'agent)
 vues :
   journal      événements techniques : nombre par type, puis date, type et identifiants
-  executions   exécutions d'agents : nombre par état, puis détail, tokens et coût
+  executions   exécutions d'agents : nombre par état, puis détail, tokens, coût, cause et motif du lancement
   commandes    mesures des commandes : durée, RAM, CPU, attente, poids et son origine
   usage        usage de l'interface : actions par écran et par action, refusées, clics
                clics_moyen : clics de parcours, tout ce qui a été cliqué depuis l'action précédente.
                clics_ecran_moyen : clics sur l'écran, depuis la dernière ouverture d'écran.
-  tokens       totaux par agent, étape, modèle ou projet : cache, allers-retours, relances
+  tokens       totaux par agent, étape, modèle, projet, cause ou motif : cache, allers-retours, relances
+               cause : le cycle de travail (premiere, relecteur, testeur, ci, conflit, utilisateur, modification,
+               hors ticket, inconnue). motif : ce qui a lancé l'exécution (normal, question, relance, reprise, inconnu).
 options :
   --depuis X, --jusqu-a X   période : date AAAA-MM-JJ ou RFC 3339 (UTC), ou durée en arrière (24h, 7j) ; défaut : 7 derniers jours
   --projet <id|courant>     un projet (courant : celui de l'exécution qui appelle)
   --agent <nom>             un agent (analyste… eclaireur, auditeur) ; pas pour usage
-  --par agent|etape|modele|projet   regroupement de tokens (défaut agent)
+  --par agent|etape|modele|projet|cause|motif   regroupement de tokens (défaut agent)
   --limite N                lignes de détail au plus (défaut 50)
   --json                    sortie JSON compacte
   --aide                    ce mode d'emploi
@@ -219,10 +223,10 @@ func Parse(args []string, now time.Time) (Query, error) {
 		q.By = ByAgent
 		if hasPar {
 			switch par {
-			case ByAgent, ByEtape, ByModele, ByProjet:
+			case ByAgent, ByEtape, ByModele, ByProjet, ByCause, ByMotif:
 				q.By = par
 			default:
-				return q, fmt.Errorf("--par attend agent, etape, modele ou projet : %q", par)
+				return q, fmt.Errorf("--par attend agent, etape, modele, projet, cause ou motif : %q", par)
 			}
 		}
 	}

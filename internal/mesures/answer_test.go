@@ -278,7 +278,7 @@ func TestAnswerNeverLeaksMarkers(t *testing.T) {
 			[]string{v, "--json", "--projet", "courant", "--agent", "developpeur"}, []string{v, "--agent", "robot"}, []string{v, "--projet", "98765"},
 			[]string{v, "--depuis", "FILTRE"}, []string{v, "--par", "agent"}, []string{v, "--aide"})
 	}
-	for _, par := range []string{"agent", "etape", "modele", "projet"} {
+	for _, par := range []string{"agent", "etape", "modele", "projet", "cause", "motif"} {
 		cases = append(cases, []string{"tokens", "--par", par}, []string{"tokens", "--par", par, "--json"})
 	}
 	cases = append(cases, nil, []string{"inconnue"})

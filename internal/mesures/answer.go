@@ -1,6 +1,7 @@
 package mesures
 
 import (
+	"cmp"
 	"errors"
 	"sort"
 	"strconv"
@@ -178,12 +179,71 @@ func groupKey(by, agent, model string, project int64) string {
 	return agent
 }
 
-func fillTokens(st *store.Store, r *Report, f store.MesuresFilter, q Query) error {
-	runs, err := st.MesuresTokenRows(f)
-	if err != nil {
-		return err
+// tokenEntry is a set of runs or a count of returns, with the group it goes to.
+type tokenEntry struct {
+	key  string
+	runs store.TokenRow
+}
+
+type returnEntry struct {
+	key, origin string
+	n           int64
+}
+
+// tokenEntries reads the runs and the returns of the period, each with its key for the grouping by.
+func tokenEntries(st *store.Store, f store.MesuresFilter, by string) (runs []tokenEntry, rets []returnEntry, err error) {
+	if by == ByCause || by == ByMotif {
+		return launchEntries(st, f, by)
 	}
-	rets, err := st.MesuresReturns(f)
+	rows, err := st.MesuresTokenRows(f)
+	if err != nil {
+		return nil, nil, err
+	}
+	returns, err := st.MesuresReturns(f)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, x := range rows {
+		runs = append(runs, tokenEntry{groupKey(by, x.Agent, x.Model, x.ProjectID), x})
+	}
+	for _, x := range returns {
+		rets = append(rets, returnEntry{groupKey(by, x.Agent, x.Model, x.ProjectID), x.Origin, x.N})
+	}
+	return runs, rets, nil
+}
+
+// launchEntries is tokenEntries by cause or by motive. By cause, a return goes to the group of its origin, which names
+// the cycle it opens, even without a run; everything else follows the run it is attached to.
+func launchEntries(st *store.Store, f store.MesuresFilter, by string) (runs []tokenEntry, rets []returnEntry, err error) {
+	rows, err := st.MesuresLaunchRows(f)
+	if err != nil {
+		return nil, nil, err
+	}
+	returns, err := st.MesuresLaunchReturns(f)
+	if err != nil {
+		return nil, nil, err
+	}
+	pick := func(cause, motive string) string {
+		if by == ByMotif {
+			return motive
+		}
+		return cause
+	}
+	for _, x := range rows {
+		runs = append(runs, tokenEntry{pick(x.Cause, x.Motive), x.TokenRow})
+	}
+	for _, x := range returns {
+		key := cmp.Or(pick(x.Cause, x.Motive), noRun)
+		if by == ByCause && x.Origin != "relance" {
+			key = x.Origin
+		}
+		rets = append(rets, returnEntry{key, x.Origin, x.N})
+	}
+	return runs, rets, nil
+}
+
+func fillTokens(st *store.Store, r *Report, f store.MesuresFilter, q Query) error {
+	runs, rets, err := tokenEntries(st, f, q.By)
 	if err != nil {
 		return err
 	}
@@ -197,8 +257,9 @@ func fillTokens(st *store.Store, r *Report, f store.MesuresFilter, q Query) erro
 		return g
 	}
 	total := &TokenGroup{Cle: "total", ParOrigine: map[string]int64{}}
-	for _, x := range runs {
-		for _, g := range []*TokenGroup{get(groupKey(q.By, x.Agent, x.Model, x.ProjectID)), total} {
+	for _, e := range runs {
+		x := e.runs
+		for _, g := range []*TokenGroup{get(e.key), total} {
 			g.Executions += x.Runs
 			g.Entree += x.InputTokens
 			g.Sortie += x.OutputTokens
@@ -210,13 +271,13 @@ func fillTokens(st *store.Store, r *Report, f store.MesuresFilter, q Query) erro
 		}
 	}
 	for _, x := range rets {
-		for _, g := range []*TokenGroup{get(groupKey(q.By, x.Agent, x.Model, x.ProjectID)), total} {
-			if x.Origin == "relance" {
-				g.Relances += x.N
+		for _, g := range []*TokenGroup{get(x.key), total} {
+			if x.origin == "relance" {
+				g.Relances += x.n
 				continue
 			}
-			g.Retours += x.N
-			g.ParOrigine[x.Origin] += x.N
+			g.Retours += x.n
+			g.ParOrigine[x.origin] += x.n
 		}
 	}
 	for _, g := range groups {

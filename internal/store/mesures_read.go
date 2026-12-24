@@ -335,6 +335,79 @@ func (s *Store) MesuresReturns(f MesuresFilter) ([]ReturnRow, error) {
 	return out, nil
 }
 
+// LaunchRow groups the runs of a cause and a motive. Agent, Model and ProjectID of the embedded TokenRow are empty.
+type LaunchRow struct {
+	Cause, Motive string
+	TokenRow
+}
+
+// MesuresLaunchRows returns the runs of the period grouped by cause and motive.
+func (s *Store) MesuresLaunchRows(f MesuresFilter) ([]LaunchRow, error) {
+	cond, args := f.where("started_at", "project_id", "agent")
+	rs, err := s.db.Query(`SELECT COALESCE(l.cause, ?), COALESCE(l.motive, ?), COUNT(*), SUM(input_tokens), SUM(output_tokens),
+		SUM(cache_read_tokens), SUM(cache_creation_tokens), SUM(cost_usd),
+		SUM(COALESCE(p.kind, '') = 'inconnu'), SUM(COALESCE(p.kind, '') = 'minimum')
+		FROM runs LEFT JOIN partial_costs p ON p.run_id = runs.id LEFT JOIN run_launches l ON l.run_id = runs.id
+		WHERE `+cond+` GROUP BY 1, 2 ORDER BY 1, 2`, append([]any{CauseUnknown, MotiveUnknown}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	var out []LaunchRow
+	for rs.Next() {
+		var r LaunchRow
+		if err := rs.Scan(&r.Cause, &r.Motive, &r.Runs, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreate, &r.CostUSD,
+			&r.CostsUnknown, &r.CostsMinimum); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rs.Err()
+}
+
+// LaunchReturnRow counts returns to the Developer, or restarts (Origin « relance »), by the cause and the motive of the
+// run they are attached to. Both are empty when no run is attached.
+type LaunchReturnRow struct {
+	Origin, Cause, Motive string
+	N                     int64
+}
+
+// MesuresLaunchReturns returns the returns and restarts of the period, as MesuresReturns does, seen from the launch of
+// their run.
+func (s *Store) MesuresLaunchReturns(f MesuresFilter) ([]LaunchReturnRow, error) {
+	var out []LaunchReturnRow
+	const launch = `CASE WHEN r.id IS NULL THEN '' ELSE COALESCE(l.cause, ?) END,
+		CASE WHEN r.id IS NULL THEN '' ELSE COALESCE(l.motive, ?) END`
+	read := func(q string, args []any) error {
+		rs, err := s.db.Query(q, append([]any{CauseUnknown, MotiveUnknown}, args...)...)
+		if err != nil {
+			return err
+		}
+		defer rs.Close()
+		for rs.Next() {
+			var r LaunchReturnRow
+			if err := rs.Scan(&r.Origin, &r.Cause, &r.Motive, &r.N); err != nil {
+				return err
+			}
+			out = append(out, r)
+		}
+		return rs.Err()
+	}
+	cond, args := f.where("t.at", "tk.project_id", "r.agent")
+	if err := read(`SELECT t.origin, `+launch+`, COUNT(*) FROM ticket_returns t JOIN tickets tk ON tk.id = t.ticket_id
+		LEFT JOIN runs r ON r.id = t.run_id LEFT JOIN run_launches l ON l.run_id = r.id WHERE `+cond+`
+		GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, args); err != nil {
+		return nil, err
+	}
+	cond, args = f.where("e.at", "e.project_id", "r.agent")
+	if err := read(`SELECT 'relance', `+launch+`, COUNT(*) FROM events e LEFT JOIN runs r ON r.id = e.run_id
+		LEFT JOIN run_launches l ON l.run_id = r.id WHERE e.kind = 'relance' AND `+cond+`
+		GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, args); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // Snapshot rend le contenu ordonné de toutes les tables, pour prouver qu'une lecture ne change rien (tests).
 func (s *Store) Snapshot() (map[string][]string, error) {
 	tr, err := s.db.Query(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
