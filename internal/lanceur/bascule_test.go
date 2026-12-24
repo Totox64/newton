@@ -275,13 +275,24 @@ func (r *rig) tickets() int {
 	return c.Tickets
 }
 
+// request asks the running version to switch to commit. The rename makes the file appear already filled:
+// the fake Newton polls it and must never read it empty.
+func (r *rig) request(commit string) {
+	r.t.Helper()
+	path := filepath.Join(r.data, "demande")
+	if err := os.WriteFile(path+".tmp", []byte(commit), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
 // update demande la bascule à la version en service et attend son résultat.
 func (r *rig) update(commit string) store.Update {
 	r.t.Helper()
 	r.wait("version en service prête", func() bool { return strings.Contains(r.log(), "vieux start") && responds(r.addr) })
-	if err := os.WriteFile(filepath.Join(r.data, "demande"), []byte(commit), 0o600); err != nil {
-		r.t.Fatal(err)
-	}
+	r.request(commit)
 	r.wait("résultat", func() bool { s := r.state(); return s.Result != nil && s.Pending == nil })
 	return *r.state().Result
 }
@@ -443,7 +454,7 @@ func TestStopDuringControl(t *testing.T) {
 	r.version("neuf", "hang")
 	r.start(time.Minute)
 	r.wait("prête", func() bool { return responds(r.addr) })
-	os.WriteFile(filepath.Join(r.data, "demande"), []byte("neuf"), 0o600)
+	r.request("neuf")
 	r.wait("contrôle", func() bool { return strings.Contains(r.log(), "neuf start control=true") })
 	r.stop()
 	if s := r.state(); s.Pending == nil || s.Pending.Backup == "" || s.Result != nil {
