@@ -10,6 +10,7 @@ import (
 )
 
 func TestListUserPieces(t *testing.T) {
+	t.Parallel()
 	if got := engine.ListUserPieces(filepath.Join(t.TempDir(), "absent")); len(got) != 0 {
 		t.Fatalf("dossier absent : %v", got)
 	}

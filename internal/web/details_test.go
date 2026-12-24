@@ -18,6 +18,7 @@ var idAttr = regexp.MustCompile(`\bid="([^"]+)"`)
 // Review Focus 2 : la mise à jour en direct garde dépliés les blocs que l'utilisateur a ouverts.
 // Elle les retrouve par leur identifiant : chacun doit en avoir un, unique dans sa page.
 func TestDetailsHaveStableIds(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	_, spec, recette, _ := four(t, s)
 	no := false
@@ -52,6 +53,7 @@ func TestDetailsHaveStableIds(t *testing.T) {
 
 // La page porte la version de la base au moment de son rendu : le script part de là, sans rien manquer.
 func TestPageCarriesVersion(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	version := func() string {
 		m := regexp.MustCompile(`<body data-version="(\d+)"`).FindStringSubmatch(do(h, "GET", "/projets", nil).Body.String())
@@ -85,6 +87,7 @@ func refreshPath(t *testing.T, body string) string {
 // Chaque page dit quelle adresse relire pour se mettre à jour : après un formulaire refusé,
 // l'adresse du navigateur est celle d'une action, qui ne se relit pas.
 func TestPagesSayWhatToRefresh(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	_, spec, _, _ := four(t, s)
 	id := itoa(spec.ID)
@@ -129,6 +132,7 @@ func TestPagesSayWhatToRefresh(t *testing.T) {
 // Seconde ligne de défense : même si un contenu hostile passait le rendu, la page refuse tout script
 // qui ne vient pas de Newton, et tout envoi de formulaire vers l'extérieur.
 func TestContentSecurityPolicy(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	p, _ := s.CreateProject("p", "u", "main")
 	s.CreateTicket(p.ID, "feature", "t", "d")

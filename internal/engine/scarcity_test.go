@@ -61,6 +61,7 @@ func (b *bench) tickHeld() int {
 }
 
 func TestScarceBlocksWeakerProject(t *testing.T) {
+	t.Parallel()
 	b := scarceBench(t)
 	b.ticketOf(t, 1, "A")
 	tb := b.ticketOf(t, 2, "B")
@@ -76,6 +77,7 @@ func TestScarceBlocksWeakerProject(t *testing.T) {
 }
 
 func TestScarceBlockedTicketTakesNoSlotAndLeavesBySelf(t *testing.T) {
+	t.Parallel()
 	b := scarceBench(t)
 	b.ticketOf(t, 1, "A1")
 	b.ticketOf(t, 1, "A2")
@@ -97,6 +99,7 @@ func TestScarceBlockedTicketTakesNoSlotAndLeavesBySelf(t *testing.T) {
 }
 
 func TestScarceFallsBackToOtherSubscription(t *testing.T) {
+	t.Parallel()
 	b := scarceBench(t)
 	b.twoSubs(t)
 	b.weights(t, 1, map[int64]int{1: 5, 2: 0})
@@ -112,6 +115,7 @@ func TestScarceFallsBackToOtherSubscription(t *testing.T) {
 
 // Chaque fin de blocage laisse B démarrer sur S1 au passage suivant.
 func TestScarceEnds(t *testing.T) {
+	t.Parallel()
 	ends := map[string]func(t *testing.T, b *bench, a store.Ticket){
 		"pause": func(t *testing.T, b *bench, a store.Ticket) {
 			b.s.UpdateTicket(a.ID, func(x *store.Ticket) { x.Paused = true })
@@ -144,6 +148,7 @@ func TestScarceEnds(t *testing.T) {
 
 // Option 2 : A (5 sur S1 et S2) part sur S2, le moins consommé ; B, sans S2, démarre sur S1.
 func TestScarceStrongerProjectLeavingElsewhereDoesNotBlock(t *testing.T) {
+	t.Parallel()
 	b := scarceBench(t)
 	b.twoSubs(t)
 	b.heat(t, 2, 0.10)
@@ -159,6 +164,7 @@ func TestScarceStrongerProjectLeavingElsewhereDoesNotBlock(t *testing.T) {
 }
 
 func TestScarceUnderThresholdNothingChanges(t *testing.T) {
+	t.Parallel()
 	b := scarceBench(t)
 	b.heat(t, 1, 0.79)
 	b.ticketOf(t, 1, "A")
@@ -169,6 +175,7 @@ func TestScarceUnderThresholdNothingChanges(t *testing.T) {
 }
 
 func TestScarceNoStrongerWorkMeansNoBlock(t *testing.T) {
+	t.Parallel()
 	b := scarceBench(t)
 	b.ticketOf(t, 2, "B")
 	b.heat(t, 1, 0.99)
@@ -178,6 +185,7 @@ func TestScarceNoStrongerWorkMeansNoBlock(t *testing.T) {
 }
 
 func TestScarceEqualWeightsDoNotBlock(t *testing.T) {
+	t.Parallel()
 	b := scarceBench(t)
 	b.weights(t, 2, map[int64]int{1: 5})
 	b.ticketOf(t, 1, "A")
@@ -188,6 +196,7 @@ func TestScarceEqualWeightsDoNotBlock(t *testing.T) {
 }
 
 func TestScarceScouts(t *testing.T) {
+	t.Parallel()
 	scout := runner.Result{SessionID: "s", Structured: json.RawMessage(`{"status":"done","section":"x"}`)}
 	// L'Éclaireur de B est retenu par un ticket de A.
 	b := scarceBench(t)
@@ -212,6 +221,7 @@ func TestScarceScouts(t *testing.T) {
 // Une session coupée par le quota suit la règle d'un lancement (critères 1 et 3) : en rareté de A, réservé à un projet
 // plus fort, elle part sur B si le projet y est autorisé, sinon elle attend.
 func TestScarceCutSessionFollowsLaunchRule(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		bW    int
@@ -247,6 +257,7 @@ func TestScarceCutSessionFollowsLaunchRule(t *testing.T) {
 
 // Une exécution déjà démarrée n'est jamais interrompue.
 func TestScarceDoesNotInterruptRunning(t *testing.T) {
+	t.Parallel()
 	b := scarceBench(t)
 	b.heat(t, 1, 0.1)
 	tb := b.ticketOf(t, 2, "B")
@@ -265,6 +276,7 @@ func TestScarceDoesNotInterruptRunning(t *testing.T) {
 
 // La fin d'une fenêtre remet son taux à 0 en base : les écrans le voient.
 func TestScarceElapsedWindowIsClearedInStore(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.s.UpdateQuota(1, store.QuotaUpdate{FiveHourUtil: 0.9, FiveHourResetsAt: b.clock().Add(-time.Minute).Unix(), SevenDayUtil: 0.3})
 	before, _ := b.s.Changes()

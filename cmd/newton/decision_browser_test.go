@@ -16,6 +16,8 @@ import (
 
 	"newton/internal/engine"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
+	"newton/internal/update"
 	"newton/internal/web"
 	"newton/internal/workflow"
 )
@@ -29,6 +31,7 @@ type decisionPage struct {
 // The link to the action block is measured and used in a real Chrome. Skipped where Node or Chrome are missing.
 // NEWTON_CAPTURES=<directory> also keeps screenshots.
 func TestDecisionInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}
@@ -47,7 +50,7 @@ func TestDecisionInBrowser(t *testing.T) {
 		t.Skip("Chrome absent")
 	}
 	data := t.TempDir()
-	st, err := store.Open(data + "/newton.db")
+	st, err := storetest.Open(data + "/newton.db")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,13 +109,20 @@ func TestDecisionInBrowser(t *testing.T) {
 	live := ticket("En direct", "specification", "running", "spec")
 
 	sink := &dragSink{}
-	srv := httptest.NewServer(web.New(web.Deps{Store: st, Engine: engine.New(engine.Deps{Store: st, DataDir: data}), DataDir: data, Version: "aaa", Usage: sink}))
+	// Suspended launches add a banner to the sticky top bar.
+	pilot := &held{}
+	srv := httptest.NewServer(web.New(web.Deps{Store: st, Engine: engine.New(engine.Deps{Store: st, DataDir: data}), DataDir: data, Version: "aaa", Usage: sink, Updates: pilot}))
 	defer srv.Close()
 	// Changes made elsewhere, that the live update must show.
 	drive := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		var err error
 		switch q.Get("do") {
+		case "suspend": // the longest banner: what is still waited for is spelled out
+			pilot.set(update.Status{Auto: true, Newer: "d89c8ebaaaaaaa", Phase: update.PhaseWaiting, Target: "d89c8ebaaaaaaa",
+				Suspended: true, Waiting: "2 exécutions d'agent et 1 intégration en cours"})
+		case "resume":
+			pilot.set(update.Status{Auto: true})
 		case "wait", "done":
 			_, err = st.UpdateTicket(live.ID, func(x *store.Ticket) {
 				x.State = map[string]string{"wait": "validation", "done": "running"}[q.Get("do")]

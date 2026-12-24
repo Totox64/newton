@@ -41,6 +41,7 @@ func (b *bench) notStarted(t *testing.T, id int64) {
 func itoa(id int64) string { return strconv.FormatInt(id, 10) }
 
 func TestChildWaitsWhileParentIsNotDone(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	parent := b.ticket(t, "feature", "parent")
@@ -69,6 +70,7 @@ func TestChildWaitsWhileParentIsNotDone(t *testing.T) {
 
 // childStartsAfterMerge merges the parent, by Newton or by hand, then checks that the child starts from its work.
 func childStartsAfterMerge(t *testing.T, byHand bool) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	if byHand {
 		b.ff.set(forge.Status{State: "MERGED"})
@@ -106,6 +108,7 @@ func TestChildStartsWhenParentIsMergedByNewton(t *testing.T) { childStartsAfterM
 func TestChildStartsWhenParentIsMergedByHand(t *testing.T) { childStartsAfterMerge(t, true) }
 
 func TestChildStartsWhenParentIsCancelled(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	parent := b.ticket(t, "feature", "parent")
@@ -123,6 +126,7 @@ func TestChildStartsWhenParentIsCancelled(t *testing.T) {
 }
 
 func TestPausedChildStartsOnlyWhenResumed(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	parent := b.ticket(t, "feature", "parent")

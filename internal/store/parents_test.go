@@ -11,7 +11,7 @@ import (
 func parentStore(t *testing.T) (*Store, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "newton.db")
-	s, err := Open(path)
+	s, err := OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestCreateChildTicketKeepsTheLink(t *testing.T) {
 		t.Fatal(a.Parent, b.Parent, c.Parent, d.Parent)
 	}
 	s.Close()
-	s2, err := Open(path)
+	s2, err := OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}

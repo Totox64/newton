@@ -67,6 +67,7 @@ func checkGoto(t *testing.T, name, body string, d decision) {
 }
 
 func TestGotoOnSheetAndInbox(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	for _, d := range decisions(t, s) {
 		sheet := main(t, do(h, "GET", "/tickets/"+itoa(d.ticket.ID), nil).Body.String())
@@ -79,6 +80,7 @@ func TestGotoOnSheetAndInbox(t *testing.T) {
 }
 
 func TestGotoOnEveryTabAboveThem(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	d := decisions(t, s)[1]
 	for _, part := range []string{"", "spec", "design", "architecture", "developpement", "revue", "recette"} {
@@ -89,6 +91,7 @@ func TestGotoOnEveryTabAboveThem(t *testing.T) {
 }
 
 func TestNoGotoWithoutDecision(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	noGoto := func(name, path string) {
 		t.Helper()

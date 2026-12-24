@@ -11,6 +11,7 @@ import (
 // Critères 14 à 17 : la file bloquée est signalée sur la page Projets avec les commandes qui tiennent les points, et
 // rien ne s'ajoute à « À traiter ».
 func TestStalledQueueWarning(t *testing.T) {
+	t.Parallel()
 	h, _, fe, running, _ := schedScene(t)
 	st := scheduled(running)
 	st.Running = []engine.SchedCmd{{TicketID: running.ID, ProjectID: running.ProjectID, Command: "grep -r lent /", Weight: 3, Since: time.Now()}}

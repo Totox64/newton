@@ -157,12 +157,12 @@ async function layout(page, tickets) {
 const inBlock = `!!document.activeElement.closest('#decision') && document.activeElement.id !== 'decision'`;
 
 // Tab reaches the link, Enter leads to the block, the next Tab goes into it.
-async function keyboard(page, tickets) {
+async function keyboard(page, tickets, state = "") {
   for (const s of sizes) {
     await page.size(s);
     for (const { kind, id } of tickets) {
       for (const [screen, path] of [["fiche", `/tickets/${id}`], ["a-traiter", `/a-traiter?ticket=${id}`]]) {
-        const name = `${screen} ${kind} ${s.width}, clavier`;
+        const name = `${screen} ${kind} ${s.width}, clavier${state}`;
         await page.goto(path);
         if (!(await page.tabToLink())) { check(name, false, "Tab n'atteint pas le lien"); continue; }
         const outline = await page.js("[getComputedStyle(document.activeElement).outlineStyle, parseFloat(getComputedStyle(document.activeElement).outlineWidth)]");
@@ -175,12 +175,21 @@ async function keyboard(page, tickets) {
         })()`);
         check(name + ", Entrée amène le bloc sous la barre, bouton visible",
           at.top >= at.bar && at.button > at.bar && at.button <= at.height, JSON.stringify(at));
-        if (kind === "spec") await page.shot(`${screen}-${s.width}-apres-entree`);
+        if (kind === "spec") await page.shot(`${screen}-${s.width}-apres-entree${state ? "-suspendu" : ""}`);
         await page.press("Tab");
         check(name + ", Tab suivant dans le bloc", await page.js(inBlock), await page.js("document.activeElement.outerHTML.slice(0, 80)"));
       }
     }
   }
+}
+
+// The banner of suspended launches makes the sticky top bar taller: the block must still land under it.
+async function suspended(page, tickets) {
+  await fetch(`${control}/?do=suspend`);
+  await page.goto(`/tickets/${tickets[0].id}`);
+  check("lancements suspendus, bandeau affiché", await page.js("!!document.querySelector('header.bar .susp')"));
+  await keyboard(page, tickets, ", lancements suspendus");
+  await fetch(`${control}/?do=resume`);
 }
 
 // Contrast of the link's text on its background, in both themes and for its three colours.
@@ -282,6 +291,7 @@ try {
   const tickets = JSON.parse(list);
   await timed('layout', layout(page, tickets));
   await timed('keyboard', keyboard(page, tickets));
+  await timed('suspended', suspended(page, tickets));
   await timed('themes', themes(page, tickets));
   await timed('liveUpdate', liveUpdate(page, tickets));
 } catch (e) {

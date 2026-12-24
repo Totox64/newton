@@ -89,6 +89,7 @@ func idleEvents(t *testing.T, s *store.Store) []store.Event {
 // The profile of the failed runs: idle commands in a row, then in parallel. The run is reported while the current
 // command is still running, once, and nothing is stopped.
 func TestIdleWaitReportedDuringRun(t *testing.T) {
+	// Not parallel: the result depends on short real delays.
 	q := idleScene(t, false, idlePollTest, func(q *qbench, sp runner.Spec, h hooker) {
 		first := q.start(t, sliceOf(sp), h.hook("sleep 0.4"), noCPU)
 		first.end()
@@ -151,6 +152,7 @@ func TestIdleWaitReportedDuringRun(t *testing.T) {
 
 // A run without a ticket is only logged, without a ticket.
 func TestIdleWaitOfProjectRun(t *testing.T) {
+	// Not parallel: the result depends on short real delays.
 	q := idleScene(t, true, idlePollTest, func(q *qbench, sp runner.Spec, h hooker) {
 		c := q.start(t, sliceOf(sp), h.hook("sleep 1"), noCPU)
 		waitFor(t, "attente signalée", func() bool { return len(idleEvents(t, q.s)) == 1 })
@@ -165,6 +167,7 @@ func TestIdleWaitOfProjectRun(t *testing.T) {
 }
 
 func TestIdleWaitNotReported(t *testing.T) {
+	// Not parallel: the result depends on short real delays.
 	// quiet lets the reading loop see the final state before checking that nothing was reported.
 	quiet := func(t *testing.T, q *qbench) {
 		time.Sleep(5 * idlePollTest)

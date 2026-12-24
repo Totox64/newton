@@ -5,6 +5,7 @@ import "testing"
 // Un abonnement expiré n'est jamais choisi : le ticket attend. Un token remplacé sert dès l'exécution suivante,
 // et l'historique reste rattaché au même abonnement.
 func TestExpiredSubscriptionIsNotUsed(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	if err := b.s.ReplaceToken(1, "ancien", "2020-01-01"); err != nil { // date passée

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 // Un token à cheval sur la coupure de la sortie gardée ne laisse aucun morceau lisible dans le ticket (critère 24).
@@ -27,7 +27,7 @@ func TestCutOutputLeaksNoToken(t *testing.T) {
 	r.start(20 * time.Second)
 	res := r.update("neuf")
 	r.stop()
-	st, err := store.Open(filepath.Join(r.data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(r.data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

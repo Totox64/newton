@@ -14,6 +14,7 @@ import (
 // La durée enregistrée en base est celle mesurée par Newton, pour un ticket comme pour un projet, avec ou sans
 // résultat : le vrai lanceur, sans plafond, joue un faux CLI qui attend 300 ms et annonce 10 ms.
 func TestRecordedDurationIsMeasured(t *testing.T) {
+	// Not parallel: the test changes the environment of the process.
 	bin := filepath.Join(t.TempDir(), "fakeclaude")
 	if out, err := exec.Command("go", "build", "-o", bin, "newton/cmd/fakeclaude").CombinedOutput(); err != nil {
 		t.Fatalf("%s", out)

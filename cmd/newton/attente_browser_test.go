@@ -12,12 +12,14 @@ import (
 
 	"newton/internal/engine"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
 // Screenshots of a sheet carrying the idle wait warning, without waiting 20 minutes: the state is chosen by the test.
 // Runs only when NEWTON_CAPTURES names the folder to write to.
 func TestIdleWaitCapture(t *testing.T) {
+	t.Parallel()
 	dir := os.Getenv("NEWTON_CAPTURES")
 	if dir == "" {
 		t.Skip("capture sautée : NEWTON_CAPTURES n'est pas donné")
@@ -40,7 +42,7 @@ func TestIdleWaitCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 	data := t.TempDir()
-	st, err := store.Open(data + "/newton.db")
+	st, err := storetest.Open(data + "/newton.db")
 	if err != nil {
 		t.Fatal(err)
 	}

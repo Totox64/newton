@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"newton/internal/agents"
@@ -73,6 +74,9 @@ type Engine struct {
 
 	tick   sync.Mutex // un seul passage d'ordonnancement à la fois
 	frozen bool       // plus aucun lancement : Newton va redémarrer (sous tick)
+	// held stops new agent launches while an update waits (see Hold). Atomic: the updater sets it under its own
+	// lock, without waiting for a tick.
+	held atomic.Bool
 
 	mu    sync.Mutex
 	runs  map[int64]running // exécution ou travail d'intégration en cours, par ticket
@@ -346,6 +350,10 @@ func (e *Engine) Tick(ctx context.Context) int {
 				subs[i].SevenDayUtil = 0
 			}
 		}
+	}
+	// Held: nothing below may be claimed or created, so that everything waits untouched.
+	if e.held.Load() {
+		return launched
 	}
 	pending := workflow.Pending(tickets)
 	var projectRuns []int64
