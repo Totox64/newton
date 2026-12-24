@@ -64,12 +64,12 @@
 </details>
 {{end}}
 <dialog id="nouveau-ticket" aria-labelledby="nouveau-ticket-titre"{{if .Form.Error}} data-open{{end}}>
-  <div class="modal-h"><h2 id="nouveau-ticket-titre">Nouveau ticket</h2><button class="quiet" type="button" data-modal-close autofocus>✕ Fermer</button></div>
+  <div class="modal-h"><h2 id="nouveau-ticket-titre">Nouveau ticket</h2><button class="quiet" type="button" data-modal-close>✕ Fermer</button></div>
   <form method="post" action="/projets/{{.Project.ID}}/tickets" enctype="multipart/form-data">
-    {{if .Form.Error}}<p class="msg error" role="alert">{{.Form.Error}}</p>{{end}}
+    {{if .Form.Error}}<p class="msg error" id="nouveau-ticket-erreur" role="alert">{{.Form.Error}}</p>{{end}}
     <label>Type <select name="kind"><option value="feature">Feature</option><option value="bug"{{if eq .Form.Kind "bug"}} selected{{end}}>Bug</option></select></label>
     <label class="check prio-field"><input type="checkbox" name="prio" value="1"{{if .Form.Prio}} checked{{end}}><span>{{template "prio"}} Ticket prioritaire<span class="muted">Passe devant tous les tickets : agents et file des commandes, même au-dessus de la limite d'agents.</span></span></label>
-    <label>Titre <input name="title" required maxlength="200" value="{{.Form.Title}}"></label>
+    <label>Titre <input name="title" required maxlength="200" value="{{.Form.Title}}" autofocus{{if .Form.Error}} aria-describedby="nouveau-ticket-erreur"{{end}}></label>
     <label>Description <textarea name="description" rows="5" maxlength="20000">{{.Form.Description}}</textarea></label>
     <label>Ticket parent (facultatif) <select name="parent"><option value="">Aucun</option>{{range .Parents}}<option value="{{.ID}}"{{if eq .ID $.Form.Parent}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
     <p class="hint field">Le ticket reste au Backlog tant que son parent n'est pas terminé ou annulé.</p>

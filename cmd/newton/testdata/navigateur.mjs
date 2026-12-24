@@ -179,12 +179,73 @@ try {
   check("modale : la tabulation ne sort pas de la boîte (ni sur la page)", tabbed.every(Boolean), tabbed.join(","));
   check("modale : le reste de la page est inatteignable", await page.js("!document.querySelector('main .board a') || !document.querySelector('main .board a').matches(':focus')"));
   await page.js(`${D}.close(); 1`);
-  for (const [nom, sel] of [["Fermer", "[data-modal-close][autofocus]"], ["Annuler", ".actions [data-modal-close]"]]) {
+  for (const [nom, sel] of [["Fermer", ".modal-h [data-modal-close]"], ["Annuler", ".actions [data-modal-close]"]]) {
     await page.js(`${OPEN}.click(); 1`);
     await page.js(`document.querySelector('#nouveau-ticket ${sel}').click(); 1`);
     await focusRendu();
     check(`modale : « ${nom} » ferme et rend le focus au bouton`, !(await page.js(`${D}.open`)) && (await page.js(`document.activeElement === ${OPEN}`)));
   }
+
+  // The cursor is in the title as soon as the dialog opens, and the keyboard order around it is unchanged.
+  const TITLE = `${D}.querySelector('[name=title]')`;
+  const titleValue = () => page.js(`${TITLE}.value`);
+  const onTitle = () => page.js(`${D}.open && document.activeElement === ${TITLE}`);
+  const active = () => page.js("document.activeElement.getAttribute('name') || document.activeElement.innerText");
+  // Enter and Space need their text to act on a button or a field.
+  const press = async (k, code, vk, text) => {
+    await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code, text, windowsVirtualKeyCode: vk });
+    await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: k, code, windowsVirtualKeyCode: vk });
+  };
+  const activations = [["Entrée", "Enter", "Enter", 13, "\r"], ["Espace", " ", "Space", 32, " "]];
+  const shiftTab = async () => {
+    for (const type of ["rawKeyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
+  };
+  // The dialog is emptied on the close event, which is deferred: reopening before it would keep the input.
+  const closedBy = async fermer => {
+    await page.js(`window.__closed = false; ${D}.addEventListener('close', () => (window.__closed = true), { once: true }); 1`);
+    await fermer();
+    await page.waitFor("événement close", "window.__closed", 5000).catch(() => {});
+  };
+  const close = () => closedBy(() => page.js(`${D}.close(); 1`));
+  await page.js(`${OPEN}.click(); 1`);
+  check("titre : actif après un clic", await onTitle(), await active());
+  await page.send("Input.insertText", { text: "Sans autre geste" });
+  check("titre : le texte tapé s'y inscrit", (await titleValue()) === "Sans autre geste", await titleValue());
+  await close();
+  for (const [nom, k, code, vk, text] of activations) {
+    await page.js(`${OPEN}.focus(); 1`);
+    await press(k, code, vk, text);
+    check(`titre : actif et vide après ouverture par ${nom}`, (await onTitle()) && (await titleValue()) === "", await active());
+    await close();
+  }
+  for (const [nom, k, code, vk, text] of activations) {
+    await page.js(`${OPEN}.click(); 1`);
+    await press(k, code, vk, text);
+    await sleep(300);
+    check(`titre : ${nom} juste après l'ouverture ne ferme pas la fenêtre`, await page.js(`${D}.open`));
+    await close();
+  }
+  for (const [nom, fermer] of [
+    ["Fermer", () => page.js(`${D}.querySelector('.modal-h [data-modal-close]').click(); 1`)],
+    ["Annuler", () => page.js(`${D}.querySelector('.actions [data-modal-close]').click(); 1`)],
+    ["Échap", () => key("Escape", 27)],
+  ]) {
+    await page.js(`${OPEN}.click(); 1`);
+    await closedBy(fermer);
+    check(`titre, « ${nom} » : le focus revient sur « Nouveau ticket »`, await page.js(`!${D}.open && document.activeElement === ${OPEN}`));
+    await page.js(`${OPEN}.click(); 1`);
+    check(`titre, « ${nom} » : actif à la réouverture`, await onTitle(), await active());
+    await close();
+  }
+  await page.js(`${OPEN}.click(); 1`);
+  const back = [];
+  for (let i = 0; i < 3; i++) { await shiftTab(); back.push(await active()); }
+  check("titre : Maj + Tab atteint la priorité, le type puis « Fermer »", back.join(",") === "prio,kind,✕ Fermer", back.join(","));
+  check("titre : « Fermer » montre son contour au clavier", await page.js(`document.activeElement.matches('.modal-h [data-modal-close]:focus-visible') && getComputedStyle(document.activeElement).outlineStyle !== 'none'`));
+  await page.js(`${TITLE}.focus(); 1`);
+  await key("Tab", 9);
+  check("titre : Tab atteint la description", (await active()) === "description", await active());
+  await close();
 
   await page.js(`${OPEN}.click(); document.querySelector('#nouveau-ticket [name=title]').value = 'Titre saisi'; document.querySelector('#nouveau-ticket [name=description]').value = 'Texte saisi'; 1`);
   await choose(f1);
@@ -216,12 +277,29 @@ try {
   check("refus serveur : la modale est ouverte avec le message", await page.js(`${D}.open && ${D}.querySelector('.msg.error').innerText.includes('200 caractères') && ${D}.querySelector('.msg.error').innerText.includes('Choisis de nouveau')`));
   check("refus serveur : type, titre et description conservés", (await page.js("document.querySelector('#nouveau-ticket [name=title]').value")).length === 201 && (await page.js("document.querySelector('#nouveau-ticket [name=description]').value")) === "Texte saisi");
 
+  // After a server refusal, the cursor is at the end of the kept title and the message is visible. The refusal
+  // comes from the description: a title over its maxlength would block any further typing.
+  await page.goto("/projets/1");
+  await page.js(`${OPEN}.click(); ${D}.querySelector('select').value = 'bug'; ${D}.querySelector('[name=prio]').checked = true; ${TITLE}.value = 'Titre gardé'; const desc = ${D}.querySelector('[name=description]'); desc.removeAttribute('maxlength'); desc.value = 'd'.repeat(20001); window.__old = true; ${D}.querySelector('form').requestSubmit(); 1`);
+  await page.waitFor("refus de la description", `!window.__old && document.readyState === 'complete' && !!document.querySelector('#nouveau-ticket .msg.error') && ${D}.open`, 10000);
+  check("refus : le titre est actif", await onTitle(), await active());
+  const caret = await page.js(`[${TITLE}.selectionStart, ${TITLE}.selectionEnd, ${TITLE}.value.length]`);
+  check("refus : le curseur est à la fin du titre", caret[0] === caret[2] && caret[1] === caret[2], caret.join(","));
+  await page.send("Input.insertText", { text: "!" });
+  check("refus : un caractère tapé complète le titre conservé", (await titleValue()) === "Titre gardé!", await titleValue());
+  check("refus : type, description et priorité conservés", await page.js(`${D}.querySelector('select').value === 'bug' && ${D}.querySelector('[name=description]').value.length === 20001 && ${D}.querySelector('[name=prio]').checked`));
+  check("refus : le message est annoncé et relié au titre", await page.js(`${D}.querySelector('.msg.error').getAttribute('role') === 'alert' && document.getElementById(${TITLE}.getAttribute('aria-describedby')) === ${D}.querySelector('.msg.error')`));
+  check("refus : le message est visible sans faire défiler", await page.js(`(() => { const m = ${D}.querySelector('.msg.error').getBoundingClientRect(), d = ${D}.getBoundingClientRect(); return m.height > 0 && m.top >= Math.max(d.top, 0) && m.bottom <= Math.min(d.bottom, innerHeight) && m.left >= Math.max(d.left, 0) && m.right <= Math.min(d.right, innerWidth); })()`));
+  await closedBy(() => key("Escape", 27));
+  check("refus : Échap ferme et rend le focus au bouton", await page.js(`!${D}.open && document.activeElement === ${OPEN}`));
+  check("refus : fermé, le titre ne renvoie plus au message", !(await page.js(`${TITLE}.hasAttribute('aria-describedby')`)));
+
   // Une modale fermée après une saisie ne fige pas le kanban, y compris après un refus du serveur.
   const board = "document.querySelector('.board').innerText";
   const filled = `[...${D}.querySelectorAll('input[name=title], textarea')].some(f => f.value !== '') || ${D}.querySelector('select').value !== 'feature' || ${D}.querySelector('input[type=file]').files.length > 0 || !!document.querySelector('#pieces-choisies li') || !!${D}.querySelector('.msg.error')`;
   const closers = {
     "Annuler": () => page.js(`${D}.querySelector('.actions [data-modal-close]').click(); 1`),
-    "Fermer": () => page.js(`${D}.querySelector('[data-modal-close][autofocus]').click(); 1`),
+    "Fermer": () => page.js(`${D}.querySelector('.modal-h [data-modal-close]').click(); 1`),
     "Échap": () => key("Escape", 27),
   };
   let n = 0;

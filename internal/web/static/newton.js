@@ -303,6 +303,8 @@
     var input = d.querySelector("input[type=file]");
     if (input) { input._chosen = []; applyChosen(input); }
     d.querySelectorAll(".msg.error").forEach(function (m) { m.remove(); });
+    // The title pointed to the refusal message, now gone.
+    d.querySelectorAll("[aria-describedby=nouveau-ticket-erreur]").forEach(function (f) { f.removeAttribute("aria-describedby"); });
     // Le refus abandonné ne retient plus la page (data-keep venait de lui).
     if (d.hasAttribute("data-open")) {
       d.removeAttribute("data-open");
@@ -453,7 +455,11 @@
   // Après un envoi refusé par le serveur, la page arrive avec la modale à rouvrir.
   (function () {
     var d = document.querySelector("dialog[data-open]");
-    if (d && !d.open) d.showModal();
+    if (!d || d.open) return;
+    d.showModal();
+    // The kept title is completed, not prefixed: the cursor goes to its end.
+    var title = d.querySelector("input[name=title]");
+    if (title) title.setSelectionRange(title.value.length, title.value.length);
   })();
 
   document.addEventListener("click", function (e) {
