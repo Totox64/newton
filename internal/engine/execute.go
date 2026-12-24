@@ -130,6 +130,9 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		return
 	}
 	model := e.d.ModelFor(agent, t.Kind)
+	if agent == "relecteur" && t.CIFix {
+		model = agents.FixReviewModel
+	}
 	if err := agents.CheckModel(agent, model); err != nil {
 		fail(err.Error())
 		return
