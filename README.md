@@ -57,6 +57,15 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 | Terminé | | La PR est fusionnée, la branche et le worktree sont supprimés |
 
 - Un agent qui a un doute pose une question : le ticket attend ta réponse, puis l'agent reprend.
+- **Long architecture**: the Architect returns the number of steps of the architecture. Up to 7 steps, one
+  Développeur run does them all. From 8 steps, the first realisation takes several runs, one after the other: as few as
+  possible, each with a group of 4 consecutive steps at most, the groups being as equal as possible, the largest first
+  (10 steps give 4, 3 and 3). Each run starts from a new session and is told which steps are its own and which are
+  already done. These runs are neither returns nor restarts, and the Reviewer runs once, after the last one. Each waits
+  its turn like any other launch, and a failed run is restarted on the same group. The « Fichiers de CI modifiés » stop
+  is only checked after the last one. Corrections (after the Reviewer or the Tester, a CI failure, a conflict, or a
+  ticket you send back) always take one run. A ticket keeps one run when the number of steps is unknown (ticket whose
+  architecture was written before this feature).
 - **Memory**: agents are launched without Claude Code's auto memory, so the ticket sheet is their only memory from one
   ticket to another. The project's `CLAUDE.md` is still read.
 - **Parent ticket**: the « Nouveau ticket » window has an optional « Ticket parent (facultatif) » list with every ticket
@@ -430,6 +439,13 @@ le projet de l'exécution qui appelle), `--agent <nom>` (pas pour `usage`), `--p
 toujours sur toute la période) et `--json` (une ligne JSON compacte). « Par étape » désigne la partie de fiche de
 l'agent (spec, design, architecture, développement, revue, recette) ; l'Éclaireur et l'Auditeur sont comptés « hors étape ». Part de
 cache : cache lu sur (entrée + cache lu + cache créé). Une période sans donnée le dit et rend le code 0.
+
+**Comparing before and after the split into several runs** (see « Long architecture »). For one ticket, add up
+`cache_lu` and `cout_usd` over the Développeur runs (lines with `ticket=<id>`) of its first realisation, those before the first
+Relecteur run of that ticket: list them with `newton mesures executions --agent developpeur`, and the Relecteur runs
+with `--agent relecteur`, with `--depuis` and `--limite` large enough. Compare with the reference measured before the
+split (17 to 24 December 2026), on average per ticket: **4.72 M tokens read from cache and 1.57 $**. This reference
+covers the tickets whose PR has 8 commits or more.
 
 **Incomplete costs.** A run cut before the CLI returns its result (Newton stopping, ticket canceled,
 CLI killed or crashed) keeps the tokens of the messages received, for ticket and project runs alike. Its cost in dollars
