@@ -179,6 +179,8 @@ func TestWeighedMeasures(t *testing.T) {
 		t.Fatal("a measure exists")
 	}
 	add("weight 0", noon, ptr(0), "aucune")
+	add("learned 0", noon, ptr(0), "appris")
+	add("learned 0 before", from.Add(-time.Hour), ptr(0), "appris")
 	add("before", from.Add(-500*time.Millisecond), ptr(1), "appris")
 	add("first second", from.Add(500*time.Millisecond), ptr(5), "estimé")
 	add("at start", from, ptr(1), "")
@@ -194,10 +196,10 @@ func TestWeighedMeasures(t *testing.T) {
 	for _, m := range got {
 		names, origins = append(names, m.Command), append(origins, m.Origin)
 	}
-	if want := "at start|first second|last"; strings.Join(names, "|") != want {
+	if want := "at start|first second|learned 0|last"; strings.Join(names, "|") != want {
 		t.Fatalf("got %q, want %q", names, want)
 	}
-	if want := "|estimé|départ"; strings.Join(origins, "|") != want {
+	if want := "|estimé|appris|départ"; strings.Join(origins, "|") != want {
 		t.Fatalf("origins %q", origins)
 	}
 }
