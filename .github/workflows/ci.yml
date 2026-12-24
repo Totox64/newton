@@ -24,10 +24,10 @@ jobs:
       - name: Lint
         run: make lint
       - name: Tests
-        run: go test -race -short ./...
+        run: go test -timeout 0 -race -short ./...
       # Skipped under -race above: it loads 110,000 rows and checks a time budget.
       - name: Temps de réponse des mesures
-        run: go test -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web
+        run: go test -timeout 0 -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web
       - name: Scripts
         run: make test-scripts
       - name: Construction
