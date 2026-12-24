@@ -36,6 +36,11 @@ type Brief struct {
 	ReviewBase      string
 	ReviewAfter     string
 	ReviewUnchanged bool
+
+	// Run fixing a CI failure or a conflict only: the file holding the whole sheet, which makes the brief carry just
+	// the useful parts, and whether the Reviewer returned this fix.
+	SheetFile   string
+	FixReturned bool
 }
 
 // parts donne l'ordre des parties de la fiche, avec leur titre.
@@ -54,7 +59,7 @@ func passTitle(number int) string {
 
 // writePart writes a part of the sheet, with all its passes in order when there is more than its current text.
 func writePart(s *strings.Builder, title, content string, passes []store.Pass) {
-	if len(passes) == 0 || len(passes) == 1 && passes[0].Current {
+	if len(passes) == 0 || len(passes) == 1 && passes[0].Current && passes[0].Number == 1 {
 		if content != "" {
 			fmt.Fprintf(s, "\n# Fiche — %s\n\n%s\n", title, content)
 		}
@@ -67,6 +72,52 @@ func writePart(s *strings.Builder, title, content string, passes []store.Pass) {
 	for _, p := range passes {
 		fmt.Fprintf(s, "\n=== %s ===\n\n%s\n", passTitle(p.Number), p.Content)
 	}
+}
+
+// writeSheet writes every part of the sheet, with all its passes.
+func writeSheet(s *strings.Builder, b Brief) {
+	for _, p := range parts {
+		writePart(s, p.title, b.Sections[p.key], b.Passes[p.key])
+	}
+}
+
+// writeFixSheet writes only what a fix needs from the sheet (the whole spec, the last pass of the development and,
+// for the Reviewer or after its return, of the review), then says what was left out and where to read it.
+func writeFixSheet(s *strings.Builder, b Brief) {
+	var wholeParts, passesLeftOut []string
+	for _, p := range parts {
+		content, passes := b.Sections[p.key], b.Passes[p.key]
+		switch {
+		case p.key == "spec":
+		case p.key == "developpement" || p.key == "revue" && (b.Agent == "relecteur" || b.FixReturned):
+			if n := len(passes); n > 1 {
+				first, last := passes[0].Number, passes[n-2].Number
+				left := fmt.Sprintf("%s : passe %d", p.title, first)
+				if last != first {
+					left = fmt.Sprintf("%s : passes %d à %d", p.title, first, last)
+				}
+				passesLeftOut = append(passesLeftOut, left)
+				passes = passes[n-1:]
+			}
+		default:
+			if content != "" || len(passes) > 0 {
+				wholeParts = append(wholeParts, p.title)
+			}
+			continue
+		}
+		writePart(s, p.title, content, passes)
+	}
+	if len(wholeParts) == 0 && len(passesLeftOut) == 0 {
+		return
+	}
+	s.WriteString("\n# Parties omises de la fiche\n\nCette consigne ne porte que sur le correctif. Ont été omis de la fiche :\n")
+	if len(wholeParts) > 0 {
+		fmt.Fprintf(s, "- parties entières : %s\n", strings.Join(wholeParts, ", "))
+	}
+	for _, left := range passesLeftOut {
+		fmt.Fprintf(s, "- %s\n", left)
+	}
+	fmt.Fprintf(s, "\nLa fiche complète, avec toutes ses passes, est dans %s : lis ce fichier seulement en cas de besoin.\n", b.SheetFile)
 }
 
 // feedbackTitle titre le commentaire transmis à l'agent selon son origine.
@@ -145,8 +196,10 @@ func BuildPrompt(b Brief) string {
 			fmt.Fprintf(&s, "- Question : %s\n  Réponse : %s\n", q.Text, q.Answer)
 		}
 	}
-	for _, p := range parts {
-		writePart(&s, p.title, b.Sections[p.key], b.Passes[p.key])
+	if b.SheetFile != "" {
+		writeFixSheet(&s, b)
+	} else {
+		writeSheet(&s, b)
 	}
 	if t.Feedback != "" {
 		fmt.Fprintf(&s, "\n# %s\n\n%s\n", feedbackTitle(t.FeedbackFrom), t.Feedback)

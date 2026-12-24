@@ -68,3 +68,77 @@ func TestPromptOutsideFixIsUnchanged(t *testing.T) {
 		t.Errorf("consigne hors correctif modifiée :\n%s", got.String())
 	}
 }
+
+const sheetFile = "/data/pieces/7/newton/fiche.md"
+
+// fixBrief is sheetBrief for a run fixing a CI failure or a conflict (from is "ci" or "conflit").
+func fixBrief(agent, from string) engine.Brief {
+	b := sheetBrief(agent)
+	b.Ticket.CIFix, b.Ticket.Feedback, b.Ticket.FeedbackFrom = true, "DETAIL-"+from, from
+	b.SheetFile = sheetFile
+	if agent == "relecteur" {
+		b.FixBase, b.FixFiles = "abc123", []string{"a.go"}
+	}
+	return b
+}
+
+func TestFixPrompt(t *testing.T) {
+	t.Parallel()
+	common := []string{"La TVA est doublée.", "# Fiche — Spec", "SPEC-P1", "SPEC-P2", "Passe 2 (changements depuis la passe 1)",
+		"# Fiche — Développement", "Passe 3 (changements depuis la passe 2)", "DEV-P3",
+		"Arrondi au centime ?", "Oui, au centime.", "erreur.log", "/data/pieces/7/utilisateur", "/data/pieces/7/auditeur/capture.png",
+		"20000 à 20009", "Dossier des pièces du ticket (maquettes, captures) : /data/pieces/7",
+		"# Parties omises de la fiche", sheetFile, "en cas de besoin", "- Développement : passes 1 à 2"}
+	absent := []string{"DESIGN-P", "ARCHI-P", "RECETTE-P", "DEV-P1", "DEV-P2", "REVUE-P1", "REVUE-P2",
+		"# Fiche — Design", "# Fiche — Architecture", "# Fiche — Recette"}
+	for _, from := range []string{"ci", "conflit"} {
+		title := map[string]string{"ci": "Échec de la CI", "conflit": "Conflit avec la branche principale"}[from]
+		for _, c := range []struct {
+			name, agent     string
+			returned        bool
+			present, absent []string
+		}{
+			{"developpeur", "developpeur", false,
+				[]string{"LANCEMENT-TEXTE", "- parties entières : Design, Architecture, Revue, Recette\n",
+					"« developpement »", "Ce sera la passe 4 de ta partie : ne rends que ce qui change depuis la passe 3"},
+				[]string{"# Fiche — Revue", "REVUE-P3", "- Revue :", "# Correctif de CI"}},
+			{"developpeur renvoyé", "developpeur", true,
+				[]string{"LANCEMENT-TEXTE", "- parties entières : Design, Architecture, Recette\n", "- Revue : passes 1 à 2",
+					"# Fiche — Revue", "Passe 3 (changements depuis la passe 2)", "REVUE-P3", "Ce sera la passe 4"},
+				nil},
+			{"relecteur", "relecteur", false,
+				[]string{"- parties entières : Design, Architecture, Recette\n", "- Revue : passes 1 à 2", "# Fiche — Revue", "REVUE-P3",
+					"« revue »", "Ce sera la passe 4", "- total_test.go", "# Correctif de CI ou de conflit", "git diff abc123..HEAD -- a.go"},
+				[]string{"LANCEMENT-TEXTE"}},
+		} {
+			b := fixBrief(c.agent, from)
+			b.FixReturned = c.returned
+			p := engine.BuildPrompt(b)
+			for _, s := range append(append([]string{title, "DETAIL-" + from}, common...), c.present...) {
+				if !strings.Contains(p, s) {
+					t.Errorf("%s, %s : %q absent :\n%s", from, c.name, s, p)
+				}
+			}
+			for _, s := range append(append([]string{}, absent...), c.absent...) {
+				if strings.Contains(p, s) {
+					t.Errorf("%s, %s : %q présent :\n%s", from, c.name, s, p)
+				}
+			}
+		}
+	}
+}
+
+// A single omitted pass is named in the singular, and a part without recorded passes is kept as it is.
+func TestFixPromptOneOmittedPass(t *testing.T) {
+	t.Parallel()
+	b := fixBrief("developpeur", "ci")
+	b.Passes["developpement"] = b.Passes["developpement"][:2]
+	b.Passes["developpement"][1].Current = true
+	delete(b.Passes, "spec")
+	p := engine.BuildPrompt(b)
+	for _, s := range []string{"- Développement : passe 1\n", "Passe 2 (changements depuis la passe 1)", "# Fiche — Spec\n\nSPEC-P2\n"} {
+		if !strings.Contains(p, s) {
+			t.Errorf("%q absent :\n%s", s, p)
+		}
+	}
+}
