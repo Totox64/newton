@@ -553,8 +553,8 @@ L'instance de test (`--test`) et la copie isolée de l'audit ne mettent jamais l
 
 ## Mise à jour
 
-Toutes les 15 minutes, et juste après avoir fusionné un ticket du projet Newton, Newton compare sa version avec
-`main` du dépôt distant. Si `main` est en avance, la barre affiche « ⬆ nouvelle version ».
+Every 15 minutes, and right after merging a ticket of the Newton project, Newton compares its version with `main` of
+the remote repository. When `main` is ahead, the top bar shows « ⬆ nouvelle version ».
 
 Lancé à la main (`newton serve`, `make essai`), Newton ne fait que le signaler : `git pull && make build`, puis
 redémarrer. Pour qu'il se mette à jour seul, il faut le faire lancer par son lanceur.
@@ -588,20 +588,54 @@ Le service doit trouver `git`, `go` et `make` : le `PATH` d'un service utilisate
 Go (`Environment=PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin`, avec aussi les dossiers de `claude` et `gh`).
 Sinon les réglages affichent « reportée » avec l'outil introuvable. Garder `Restart=on-failure`.
 
+Newton reads the CI of `main` with `gh`: it must be in the `PATH` of the service and logged in (`gh auth login`).
+
 L'interrupteur « Mise à jour automatique » des réglages est coupé au départ : lancer la première mise à jour par le
 bouton, la surveiller, puis l'activer.
+
+### Which version is installed
+
+Newton installs **the newest commit of `main` whose CI is green**, not the head of `main` whatever its state. A CI is
+green when all the checks of the commit are done, at least one succeeded and the others succeeded or were skipped.
+Newton never goes back to a commit older than the running version, and looks at the 50 newest commits at most.
+
+- **Merges in a row.** A merge during the CI of the previous commit does not hold it back: that commit is installed
+  once green, without waiting for the newer one, which follows if it turns green too. A newer commit turning green
+  while Newton waits for a calm moment replaces the target.
+- **CI running.** The update waits, and no launch is suspended meanwhile. The CI is read again every minute. A commit
+  just pushed counts as running for 3 minutes while no check has appeared.
+- **CI red or cancelled.** The version is not installed: « Réglages » › « Version » says so, with a link to the CI.
+  It is not a failed update, and no ticket is created. A CI started again that turns green, or a newer green commit, is
+  picked up (15 minutes at most).
+- **CI unreadable** (`gh` missing or logged out, no network, invalid answer, more than 100 checks on the head):
+  nothing is installed automatically, the settings give the reason, and Newton tries again at the next check.
+- **Repository without CI** (no check on any recent commit of `main`): the head of `main` is installed, once no check
+  appeared within 3 minutes. In a repository with a CI, a commit without any check (`[skip ci]`) is never installed
+  automatically. A local remote repository has no CI to read: its head is installed, without `gh`.
+
+A target whose installation failed is not retried on its own, and Newton does not fall back to an older commit.
+
+**« Mettre à jour maintenant »**, whether the automatic update is on or off:
+
+- with a green commit available, installs it at the first calm moment, even if the head is red or running;
+- else, while a CI is running, records the request: the first commit to turn green is installed. The request
+  survives new merges. If every commit ends without a green CI, it is dropped and the settings say so;
+- else (red, unreadable, or no check), shows a warning with the commit and the state of its CI. « Installer quand
+  même » installs that commit: the agreement covers it alone, and only a newer green commit replaces it. The same
+  warning appears if the CI becomes unreadable while a request waits.
 
 ### Ce que fait une mise à jour
 
 An update waits for a calm moment (no running agent, no queued command, no integration) and interrupts nothing.
-Newton then builds `main` in `<données>/maj/source` and stops; the launcher backs up the database, starts the new
+Newton then builds the chosen commit in `<données>/maj/source` and stops; the launcher backs up the database, starts the new
 version and checks it (2 minutes at most). If it does not start or fails the check, the launcher restores the database
 and restarts the previous version. A failure creates a bug ticket in the Newton project, and that version is not
 retried on its own. The repository you develop in is only read.
 
 **Suspended launches.** When an update, automatic or requested with « Mettre à jour maintenant », has waited 10 minutes
-for a calm moment, Newton launches no new agent: no ticket run, no Éclaireur, no audit pass (a newer commit on `main`
-does not restart the delay, and is the one installed). Nothing else is suspended: running agents finish, their queued
+for a calm moment, Newton launches no new agent: no ticket run, no Éclaireur, no audit pass (a newer green commit does
+not restart the delay, and is the one installed). The delay starts only once there is a commit to install: waiting for
+the CI never suspends anything. Nothing else is suspended: running agents finish, their queued
 commands are served, integrations run, and your actions are accepted (what needs an agent waits, nothing is lost).
 The update starts as soon as nothing is running. There is no limit to the suspension itself: a run that never ends
 keeps it until you resume.
