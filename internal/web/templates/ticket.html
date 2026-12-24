@@ -29,13 +29,14 @@
         <button class="toggle prio{{if .Ticket.Prio}} on{{end}}" role="switch" aria-checked="{{if .Ticket.Prio}}true{{else}}false{{end}}"
           title="{{if eq .Ticket.Step "propositions"}}Ne prend effet qu'après validation.{{else}}Passe devant tous les tickets : agents et file des commandes, même au-dessus de la limite d'agents.{{end}}"><i aria-hidden="true"></i>PRIO</button>
       </form>
-      {{end}}
       <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/autonome">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
         <input type="hidden" name="mode" value="{{if .Autonomous}}non{{else}}oui{{end}}">
         <button class="toggle{{if .Autonomous}} on{{end}}" role="switch" aria-checked="{{if .Autonomous}}true{{else}}false{{end}}"
           title="{{if eq .Ticket.Step "propositions"}}Ne prend effet qu'après validation.{{else}}Un ticket autonome ne s'arrête pas aux deux validations. Il s'arrête toujours pour une question.{{end}}"><i aria-hidden="true"></i>Autonome</button>
       </form>
+      {{end}}
       <a href="/tickets/{{.Ticket.ID}}/journal">Journal</a>
+      {{if ne .Ticket.Step "termine"}}
       <details class="menu" id="menu-{{.Ticket.ID}}">
         <summary title="Autres actions" aria-label="Autres actions">⋯</summary>
         <div class="menu-body">
@@ -61,10 +62,11 @@
           {{end}}
         </div>
       </details>
+      {{end}}
     </div>
   </div>
 
-  {{if and .Ticket.Paused (ne .Ticket.Step "propositions")}}
+  {{if and .Ticket.Paused (ne .Ticket.Step "propositions") (ne .Ticket.Step "termine")}}
   <section class="callout paused" id="pause">
     <h2>⏸ Ticket en pause</h2>
     {{if eq .Ticket.State "running"}}<p>L'exécution en cours se termine, et la pause prendra effet après elle. Ensuite, le ticket n'avancera plus avant la reprise.</p>

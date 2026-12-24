@@ -7,10 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"newton/internal/engine"
 	"newton/internal/runner"
 	"newton/internal/store"
 	"newton/internal/workflow"
@@ -341,5 +343,48 @@ func TestCancelIdleTicket(t *testing.T) {
 	}
 	if got, _ := b.s.Ticket(backlog.ID); !got.Archived {
 		t.Fatal("ticket non archivé")
+	}
+}
+
+func TestDoneTicketRefusesActions(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.ticket(t, "feature", "A") // a neighbour, so that a change of position shows
+	tk := b.ticket(t, "feature", "B")
+	actions := []struct {
+		name string
+		do   func() error
+	}{
+		{"pause", func() error { return b.e.SetPaused(tk.ID, true) }},
+		{"resume", func() error { return b.e.SetPaused(tk.ID, false) }},
+		{"autonomous oui", func() error { return b.e.SetTicketAutonomous(tk.ID, "oui") }},
+		{"autonomous non", func() error { return b.e.SetTicketAutonomous(tk.ID, "non") }},
+		{"autonomous projet", func() error { return b.e.SetTicketAutonomous(tk.ID, "projet") }},
+		{"move first", func() error { return b.e.MoveFirst(tk.ID) }},
+		{"cancel", func() error { return b.e.Cancel(context.Background(), tk.ID) }},
+	}
+	yes := true
+	for _, start := range []struct {
+		paused     bool
+		autonomous *bool
+	}{{true, &yes}, {false, nil}} {
+		for _, a := range actions {
+			before, err := b.s.UpdateTicket(tk.ID, func(x *store.Ticket) {
+				x.Step, x.State, x.Archived, x.Paused, x.Autonomous = "termine", "idle", false, start.paused, start.autonomous
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := a.do(); !errors.Is(err, engine.ErrDone) {
+				t.Errorf("%s (paused=%v) : erreur %v, voulu ErrDone", a.name, start.paused, err)
+			}
+			after, err := b.s.Ticket(tk.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(after, before) {
+				t.Errorf("%s (paused=%v) : ticket modifié\n%+v\n%+v", a.name, start.paused, before, after)
+			}
+		}
 	}
 }

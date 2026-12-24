@@ -91,7 +91,7 @@ func cardState(t store.Ticket, wait waitView) (label, class string) {
 		return "✕ arrêté", "stop"
 	case t.WaitsParent:
 		return wait.Label, wait.Class // says « en pause » too
-	case t.Paused:
+	case t.Paused && t.Step != "termine":
 		return "en pause", "muted"
 	case wait.blocked() && wait.Label != "":
 		return wait.Label, wait.Class
