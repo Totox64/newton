@@ -34,6 +34,10 @@ type Ticket struct {
 	FixBase  string // commit sur lequel la CI a échoué : la revue du correctif part de lui
 	// ReviewedSHA is the commit the last review pass covered; empty when the next review must cover the whole diff.
 	ReviewedSHA string
+	// StepsTotal is the number of steps of the first realisation waiting or in progress, 0 once it is done or when
+	// unknown. StepsDone counts the steps done by the previous Développeur runs.
+	StepsTotal  int
+	StepsDone   int
 	CIFailures  int    // échecs de CI de suite sur la même erreur
 	CISignature string // contrôles en échec lors du dernier échec de CI
 	CIPending   string // empreinte des fichiers de CI modifiés, en attente d'autorisation
@@ -73,7 +77,9 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 	step = 'backlog' AND EXISTS (SELECT 1 FROM ticket_parents tp JOIN tickets AS parent ON parent.id = tp.parent_id
 		WHERE tp.ticket_id = tickets.id AND parent.archived = 0 AND parent.step != 'termine'),
 	EXISTS (SELECT 1 FROM ticket_prios WHERE ticket_id = tickets.id),
-	COALESCE((SELECT sha FROM ticket_reviews WHERE ticket_id = tickets.id), '')`
+	COALESCE((SELECT sha FROM ticket_reviews WHERE ticket_id = tickets.id), ''),
+	COALESCE((SELECT total FROM ticket_steps WHERE ticket_id = tickets.id), 0),
+	COALESCE((SELECT done FROM ticket_steps WHERE ticket_id = tickets.id), 0)`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -82,7 +88,7 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	)
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
-		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio, &t.ReviewedSHA)
+		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio, &t.ReviewedSHA, &t.StepsTotal, &t.StepsDone)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -278,6 +284,12 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 			return Ticket{}, err
 		}
 	}
+	if t.StepsTotal != frozen.StepsTotal || t.StepsDone != frozen.StepsDone {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO ticket_steps (ticket_id, total, done) VALUES (?, ?, ?)`,
+			id, t.StepsTotal, t.StepsDone); err != nil {
+			return Ticket{}, err
+		}
+	}
 	if t.Prio != frozen.Prio {
 		query := `DELETE FROM ticket_prios WHERE ticket_id = ?`
 		if t.Prio {
@@ -362,11 +374,21 @@ func (s *Store) MoveBefore(id, beforeID int64, step string) (bool, error) {
 	return done && err == nil, err
 }
 
+// upsertSection writes the current pass of a part.
+const upsertSection = `INSERT INTO sections (ticket_id, part, content, updated_at) VALUES (?, ?, ?, ?)
+	ON CONFLICT (ticket_id, part) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`
+
+// ReplaceSection writes a part of the sheet over its current pass, which is not archived.
+func (s *Store) ReplaceSection(ticketID int64, part, content string) error {
+	if _, err := s.db.Exec(upsertSection, ticketID, part, content, now()); err != nil {
+		return fmt.Errorf("écriture de la partie %q : %w", part, err)
+	}
+	return nil
+}
+
 // PutSection écrit ou remplace une partie de la fiche. The replaced pass is archived.
 func (s *Store) PutSection(ticketID int64, part, content string) error {
-	err := s.afterArchive(ticketID, part, `INSERT INTO sections (ticket_id, part, content, updated_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT (ticket_id, part) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`,
-		ticketID, part, content, now())
+	err := s.afterArchive(ticketID, part, upsertSection, ticketID, part, content, now())
 	if err != nil {
 		return fmt.Errorf("écriture de la partie %q : %w", part, err)
 	}
