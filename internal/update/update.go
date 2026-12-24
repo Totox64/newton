@@ -37,16 +37,23 @@ func (c Checker) Check(ctx context.Context) (string, error) {
 		return "", nil
 	}
 	remote := fields[0]
-	if remote == c.Commit {
+	if included(ctx, run, c.SourceDir, remote, c.Commit) {
 		return "", nil
 	}
-	// Exécutable construit depuis une branche qui contient déjà main : rien de plus récent.
-	if _, err := run(ctx, c.SourceDir, "cat-file", "-e", remote+"^{commit}"); err == nil {
-		if _, err := run(ctx, c.SourceDir, "merge-base", "--is-ancestor", remote, c.Commit); err == nil {
-			return "", nil
-		}
-	}
 	return remote, nil
+}
+
+// included says the running version commit already contains sha: the same commit, or a build from a branch that is
+// ahead of it. An object missing from dir counts as not included.
+func included(ctx context.Context, run func(context.Context, string, ...string) (string, error), dir, sha, commit string) bool {
+	if sha == commit {
+		return true
+	}
+	if _, err := run(ctx, dir, "cat-file", "-e", sha+"^{commit}"); err != nil {
+		return false
+	}
+	_, err := run(ctx, dir, "merge-base", "--is-ancestor", sha, commit)
+	return err == nil
 }
 
 func realGit(ctx context.Context, dir string, args ...string) (string, error) {

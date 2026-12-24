@@ -1,6 +1,9 @@
 package update
 
 import (
+	"context"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"newton/internal/forge"
@@ -105,3 +108,37 @@ func anyRunning(cs []candidate) bool {
 	}
 	return false
 }
+
+// NewCI reads the CI of main through gh, run in the source repository. It returns nil when there is no CI to read:
+// unknown source, or a local remote repository.
+func NewCI(sourceDir, commit, ghBin string) func(ctx context.Context, head string) (History, error) {
+	if sourceDir == "" || commit == "" {
+		return nil
+	}
+	// An address that cannot be read does not mean a local repository: gh then says why the CI is unreadable.
+	url, err := originURL(context.Background(), sourceDir)
+	if err == nil && (relativePath(url) || filepath.IsAbs(url) || strings.HasPrefix(url, "file://")) {
+		return nil
+	}
+	gh := forge.GitHub{Bin: ghBin, Timeout: ciTimeout}
+	return func(ctx context.Context, head string) (History, error) {
+		commits, err := gh.History(ctx, sourceDir, head)
+		if err != nil {
+			return History{}, err
+		}
+		var h History
+		for _, c := range commits {
+			h.HasCI = h.HasCI || len(c.Checks) > 0 || c.Truncated
+		}
+		for _, c := range commits {
+			if included(ctx, realGit, sourceDir, c.SHA, commit) {
+				break
+			}
+			h.Commits = append(h.Commits, c)
+		}
+		return h, nil
+	}
+}
+
+// ciTimeout bounds one reading of the CI: the pilot waits for it.
+const ciTimeout = 30 * time.Second
