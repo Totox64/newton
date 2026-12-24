@@ -315,8 +315,10 @@ func TestQueueReasonsAndProtectedBadge(t *testing.T) {
 }
 
 // La page du ticket d'une commande qui tiendrait, mais qu'une protégée retient, le dit.
+//
+// Not parallel: the expected "1 min 05 s" only holds if the page is rendered less than half a second
+// after Since is set, which the load of the parallel tests does not guarantee.
 func TestSheetOfCommandHeldByProtectedOne(t *testing.T) {
-	t.Parallel()
 	h, _, fe, running, _ := schedScene(t)
 	fe.setSched(engine.SchedState{Capacity: 10, Used: 7, Free: 3, Queue: []engine.SchedCmd{
 		{TicketID: 98, ProjectID: 2, Command: "docker compose up", Weight: 5, Since: time.Now().Add(-11 * time.Minute), Protected: true},
