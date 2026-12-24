@@ -131,6 +131,18 @@ th { color: var(--muted); font-weight: 500; font-size: .82rem; white-space: nowr
 .journal .err { color: var(--error); font-size: .85rem; overflow-wrap: anywhere; white-space: normal; }
 .journal tfoot th, .journal tfoot td { font-weight: 600; color: var(--fg); font-size: .92rem; }
 
+/* Finished tickets: link under the column of the board, and the list it opens. */
+.col .all { display: block; padding: .45rem .65rem; text-align: center; font-size: .85rem; border-radius: 6px; }
+.col .all:hover { background: var(--card); }
+h1 .total { font-weight: 400; }
+.done-list td { vertical-align: baseline; }
+.done-list .num, .done-list .type, .done-list .date { width: 1%; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.done-list .title { overflow-wrap: anywhere; }
+.done-list tbody tr { position: relative; }
+.done-list tbody tr:hover { background: var(--sunk); }
+.done-list .title a::after { content: ""; position: absolute; inset: 0; }
+.done-list tbody tr:last-child td { border-bottom: 0; }
+
 /* Kanban */
 .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(13.75rem, 1fr); gap: .75rem; overflow-x: auto; padding-bottom: .5rem; margin-top: 1rem; align-items: start; }
 .col { background: var(--sunk); border-radius: var(--radius); padding: .6rem; min-height: 8rem; }
