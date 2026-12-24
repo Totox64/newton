@@ -157,6 +157,16 @@ func (s *server) moveFirst(w http.ResponseWriter, r *http.Request) {
 	s.act(w, r, "", func(t store.Ticket) error { return s.d.Engine.MoveFirst(t.ID) })
 }
 
+func (s *server) prio(w http.ResponseWriter, r *http.Request) {
+	s.act(w, r, "", func(t store.Ticket) error {
+		on, valid := onOff(r.FormValue("on"))
+		if !valid {
+			return errors.New("Valeur invalide.")
+		}
+		return s.d.Engine.SetTicketPrio(t.ID, on)
+	})
+}
+
 // move handles a card dropped on the Kanban. It is called by newton.js only: no redirection and no page, just a
 // status and a short text on refusal.
 func (s *server) move(w http.ResponseWriter, r *http.Request) {

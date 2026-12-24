@@ -22,7 +22,8 @@
     if (active && active.matches && active.matches("input:not([type=hidden]), textarea, select")) return true;
     var fields = document.querySelectorAll("main input:not([type=hidden]), main textarea");
     for (var i = 0; i < fields.length; i++) {
-      if (fields[i].value !== fields[i].defaultValue) return true;
+      var f = fields[i];
+      if (f.type === "checkbox" ? f.checked !== f.defaultChecked : f.value !== f.defaultValue) return true;
     }
     // Une liste est modifiée si son choix n'est plus celui d'origine (le premier, sauf indication contraire).
     var selects = document.querySelectorAll("main select");
@@ -290,6 +291,7 @@
   // ne le montre. form.reset() ne suffit pas : après un refus, les valeurs d'origine sont celles du refus.
   function emptyModal(d) {
     d.querySelectorAll("input[name=title], textarea").forEach(function (f) { f.value = f.defaultValue = ""; });
+    d.querySelectorAll("input[type=checkbox]").forEach(function (f) { f.checked = f.defaultChecked = false; });
     d.querySelectorAll("select").forEach(function (s) {
       Array.prototype.forEach.call(s.options, function (o) { o.defaultSelected = false; });
       s.selectedIndex = 0;

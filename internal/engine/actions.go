@@ -266,6 +266,29 @@ func (e *Engine) MoveBefore(ticketID, beforeID int64, step string) error {
 	return nil
 }
 
+// ErrPrioDone is returned when the PRIO tag of a finished ticket would change.
+var ErrPrioDone = errors.New("le ticket est terminé : son tag PRIO ne se change plus")
+
+// SetTicketPrio sets or removes the PRIO tag. It applies at once to the waiting commands of the ticket and to the
+// next launches; a run in progress is neither stopped nor restarted.
+func (e *Engine) SetTicketPrio(ticketID int64, on bool) error {
+	t, err := e.activeTicket(ticketID)
+	if err != nil {
+		return err
+	}
+	if err := e.transition(ticketID, func(x store.Ticket) (store.Ticket, error) {
+		if x.Step == "termine" {
+			return x, ErrPrioDone
+		}
+		x.Prio = on
+		return x, nil
+	}); err != nil {
+		return err
+	}
+	e.moved(t.ProjectID)
+	return nil
+}
+
 // moved applies a change of order to the command queue and to the next launches.
 func (e *Engine) moved(projectID int64) {
 	e.measure.reposition(projectID)

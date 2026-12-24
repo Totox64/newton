@@ -545,3 +545,11 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 .bar .susp p { margin: 0; }
 .bar .susp form { margin: 0; }
 @media (max-width: 760px) { .bar .susp { flex-basis: calc(100% + 1.8rem); margin: .2rem -.9rem -.5rem; padding: .45rem .9rem; justify-content: flex-start; } }
+
+/* PRIO tag */
+.badge.prio { color: var(--card); background: var(--warn); border-color: var(--warn); letter-spacing: .05em; vertical-align: .1em; }
+.card.prio { border-left: 3px solid var(--warn); }
+label.check.prio-field { align-items: flex-start; justify-self: stretch; }
+label.check.prio-field input { margin: .25rem 0 0; }
+label.check.prio-field .muted { display: block; font-size: .82rem; }
+.toggle.prio.on i { background: var(--warn); }

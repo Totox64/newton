@@ -315,6 +315,7 @@ type ticketForm struct {
 	Autonomous        bool
 	AutonomousDefault string
 	Parent            int64 // chosen parent ticket, 0 for none
+	Prio              bool  // PRIO tag asked at creation
 }
 
 // parentOption is a ticket offered as parent in the creation window.
@@ -625,7 +626,7 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 		defer r.MultipartForm.RemoveAll()
 	}
 	form := ticketForm{Kind: r.FormValue("kind"), Title: strings.TrimSpace(r.FormValue("title")),
-		Description: strings.TrimSpace(r.FormValue("description"))}
+		Description: strings.TrimSpace(r.FormValue("description")), Prio: r.FormValue("prio") != ""}
 	// The ticket gets its own mode only when the box was changed from what the project showed.
 	box, shown := r.FormValue("autonome"), r.FormValue("autonome_defaut")
 	knownShown := shown == "0" || shown == "1"
@@ -723,7 +724,11 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	t, err := s.d.Store.CreateChildTicketWithMode(p.ID, form.Parent, form.Kind, form.Title, form.Description, autonomous)
+	createTicket := s.d.Store.CreateChildTicketWithMode
+	if form.Prio {
+		createTicket = s.d.Store.CreatePrioTicket
+	}
+	t, err := createTicket(p.ID, form.Parent, form.Kind, form.Title, form.Description, autonomous)
 	if err != nil {
 		if stage != "" {
 			os.RemoveAll(stage)
