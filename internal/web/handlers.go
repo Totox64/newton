@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -33,32 +34,64 @@ func onOff(v string) (on, valid bool) {
 	return false, false
 }
 
-// act applique une action du moteur à un ticket puis redirige. Une action refusée réaffiche la fiche avec le motif.
-func (s *server) act(w http.ResponseWriter, r *http.Request, redirect string, action func(t store.Ticket) error) {
+// apply loads the ticket and applies an engine action to it. A refused action shows the sheet again with the reason;
+// apply has then answered, as for a ticket not found, and returns false.
+func (s *server) apply(w http.ResponseWriter, r *http.Request, action func(t store.Ticket) error) (store.Ticket, bool) {
 	t, ok := s.loadTicket(r)
 	if !ok {
 		http.NotFound(w, r)
-		return
+		return t, false
 	}
-	if err := action(t); err != nil {
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			http.NotFound(w, r)
-		case errors.Is(err, workflow.ErrNotWaiting):
-			s.renderTicket(w, http.StatusUnprocessableEntity, t, "", "Ce ticket n'est pas en attente de cette action. Son état a peut-être changé entre-temps.")
-		default:
-			s.renderTicket(w, http.StatusUnprocessableEntity, t, "", err.Error())
-		}
-		return
+	err := action(t)
+	if err == nil {
+		return t, true
 	}
-	if redirect == "" {
-		redirect = ticketPath(t.ID)
+	refused := sheetState{FromBoard: fromBoard(r), Typed: typedOf(r)}
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		http.NotFound(w, r)
+		return t, false
+	case errors.Is(err, workflow.ErrNotWaiting):
+		refused.Error = "Ce ticket n'est pas en attente de cette action. Son état a peut-être changé entre-temps."
+	default:
+		refused.Error = err.Error()
 	}
-	// Une action lancée depuis une autre page y ramène.
+	s.renderTicket(w, http.StatusUnprocessableEntity, t, refused)
+	return t, false
+}
+
+// redirectAfter redirects after an accepted action. An action started from another page goes back to it.
+func redirectAfter(w http.ResponseWriter, r *http.Request, to string) {
 	if back := safeReturn(r.FormValue("retour")); back != "" {
-		redirect = back
+		to = back
 	}
-	http.Redirect(w, r, redirect, http.StatusSeeOther)
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// act applies a setting, a rejection or a cancellation. With no destination, the sheet stays and keeps its origin.
+func (s *server) act(w http.ResponseWriter, r *http.Request, to string, action func(t store.Ticket) error) {
+	t, ok := s.apply(w, r, action)
+	if !ok {
+		return
+	}
+	if to == "" {
+		to = boardSheetPath(t.ID, fromBoard(r))
+	}
+	redirectAfter(w, r, to)
+}
+
+// decide applies a decision. Taken on a sheet opened from the board, it goes back there; key, read from the ticket
+// as it was before the decision, tells the board which one it was.
+func (s *server) decide(w http.ResponseWriter, r *http.Request, key func(t store.Ticket) string, action func(t store.Ticket) error) {
+	t, ok := s.apply(w, r, action)
+	if !ok {
+		return
+	}
+	to := ticketPath(t.ID)
+	if fromBoard(r) {
+		to = boardDonePath(t, key(t))
+	}
+	redirectAfter(w, r, to)
 }
 
 // text lit un champ de saisie libre et vérifie qu'il n'est ni vide ni trop long.
@@ -74,7 +107,7 @@ func text(r *http.Request, field, what string) (string, error) {
 }
 
 func (s *server) answer(w http.ResponseWriter, r *http.Request) {
-	s.act(w, r, "", func(t store.Ticket) error {
+	s.decide(w, r, decided("repondre"), func(t store.Ticket) error {
 		v, err := text(r, "answer", "La réponse")
 		if err != nil {
 			return err
@@ -84,11 +117,11 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) validate(w http.ResponseWriter, r *http.Request) {
-	s.act(w, r, "", func(t store.Ticket) error { return s.d.Engine.Validate(t.ID) })
+	s.decide(w, r, validationKey, func(t store.Ticket) error { return s.d.Engine.Validate(t.ID) })
 }
 
 func (s *server) validateProposal(w http.ResponseWriter, r *http.Request) {
-	s.act(w, r, "", func(t store.Ticket) error { return s.d.Engine.ValidateProposal(t.ID) })
+	s.decide(w, r, decided("valider-proposition"), func(t store.Ticket) error { return s.d.Engine.ValidateProposal(t.ID) })
 }
 
 // rejectProposal archive une proposition : sa fiche n'existe plus, on revient à l'accueil comme après une annulation.
@@ -106,7 +139,7 @@ func (s *server) rejectProposal(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) requestChange(w http.ResponseWriter, r *http.Request) {
-	s.act(w, r, "", func(t store.Ticket) error {
+	s.decide(w, r, func(store.Ticket) string { return "modifier-" + url.QueryEscape(r.FormValue("part")) }, func(t store.Ticket) error {
 		v, err := text(r, "comment", "Le commentaire")
 		if err != nil {
 			return err
@@ -116,7 +149,7 @@ func (s *server) requestChange(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) sendBack(w http.ResponseWriter, r *http.Request) {
-	s.act(w, r, "", func(t store.Ticket) error {
+	s.decide(w, r, decided("renvoyer"), func(t store.Ticket) error {
 		v, err := text(r, "comment", "Le commentaire")
 		if err != nil {
 			return err
@@ -126,11 +159,11 @@ func (s *server) sendBack(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) retry(w http.ResponseWriter, r *http.Request) {
-	s.act(w, r, "", func(t store.Ticket) error { return s.d.Engine.Retry(t.ID) })
+	s.decide(w, r, decided("relancer"), func(t store.Ticket) error { return s.d.Engine.Retry(t.ID) })
 }
 
 func (s *server) allowCIFiles(w http.ResponseWriter, r *http.Request) {
-	s.act(w, r, "", func(t store.Ticket) error { return s.d.Engine.AllowCIFiles(t.ID) })
+	s.decide(w, r, decided("autoriser-ci"), func(t store.Ticket) error { return s.d.Engine.AllowCIFiles(t.ID) })
 }
 
 func (s *server) pause(w http.ResponseWriter, r *http.Request) {

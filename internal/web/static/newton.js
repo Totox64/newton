@@ -608,6 +608,28 @@
     if (card) card.draggable = !card.querySelector("details[open]");
   }, true);
 
+  // Confirmation of a decision, on the board it sent back to. It goes away by itself; the mouse or the focus on it
+  // holds it, and leaving starts the whole delay again. Tried in Chrome by TestReturnToBoardInBrowser.
+  var TOAST = 8000;
+  (function () {
+    var toast = document.querySelector(".toast");
+    if (!toast) return;
+    // The address asked for it: reloading or coming back must not show it again.
+    history.replaceState(history.state, "", document.body.getAttribute("data-path") + location.hash);
+    var timer, hovered = false, focused = false;
+    function arm() {
+      clearTimeout(timer);
+      if (!hovered && !focused) timer = setTimeout(function () { toast.classList.add("gone"); }, TOAST);
+    }
+    toast.addEventListener("mouseenter", function () { hovered = true; arm(); });
+    toast.addEventListener("mouseleave", function () { hovered = false; arm(); });
+    toast.addEventListener("focusin", function () { focused = true; arm(); });
+    toast.addEventListener("focusout", function (e) { focused = toast.contains(e.relatedTarget); arm(); });
+    // A page brought back from the browser cache still holds it.
+    window.addEventListener("pageshow", function (e) { if (e.persisted) toast.remove(); });
+    arm();
+  })();
+
   window.addEventListener("pageshow", function (e) { if (e.persisted) usageArrive(); });
   usageArrive();
 

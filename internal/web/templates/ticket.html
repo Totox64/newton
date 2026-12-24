@@ -1,5 +1,12 @@
 {{define "content"}}
 <article id="ticket">
+  {{with .Unsent}}
+  <section class="callout stop">
+    <h2>Ton texte n'a pas été envoyé</h2>
+    <p class="muted">{{.Label}}. Copie-le si tu veux le réutiliser.</p>
+    <p class="unsent">{{.Text}}</p>
+  </section>
+  {{end}}
   <div class="head">
     <div>
       <p class="crumb"><a href="/projets">Projets</a> › <a href="/projets/{{.Project.ID}}">{{.Project.Name}}</a> ›</p>
@@ -17,12 +24,12 @@
     </div>
     <div class="head-actions">
       {{if ne .Ticket.Step "termine"}}
-      <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/prio">
+      <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/prio">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
         <input type="hidden" name="on" value="{{if .Ticket.Prio}}0{{else}}1{{end}}">
         <button class="toggle prio{{if .Ticket.Prio}} on{{end}}" role="switch" aria-checked="{{if .Ticket.Prio}}true{{else}}false{{end}}"
           title="{{if eq .Ticket.Step "propositions"}}Ne prend effet qu'après validation.{{else}}Passe devant tous les tickets : agents et file des commandes, même au-dessus de la limite d'agents.{{end}}"><i aria-hidden="true"></i>PRIO</button>
       </form>
-      <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/autonome">
+      <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/autonome">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
         <input type="hidden" name="mode" value="{{if .Autonomous}}non{{else}}oui{{end}}">
         <button class="toggle{{if .Autonomous}} on{{end}}" role="switch" aria-checked="{{if .Autonomous}}true{{else}}false{{end}}"
           title="{{if eq .Ticket.Step "propositions"}}Ne prend effet qu'après validation.{{else}}Un ticket autonome ne s'arrête pas aux deux validations. Il s'arrête toujours pour une question.{{end}}"><i aria-hidden="true"></i>Autonome</button>
@@ -34,23 +41,23 @@
         <summary title="Autres actions" aria-label="Autres actions">⋯</summary>
         <div class="menu-body">
           {{if ne .Mode "projet"}}
-          <form method="post" action="/tickets/{{.Ticket.ID}}/autonome">
+          <form method="post" action="/tickets/{{.Ticket.ID}}/autonome">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
             <input type="hidden" name="mode" value="projet"><button class="quiet">Autonome : suivre le projet</button>
           </form>
           {{end}}
           {{if and (not .Ticket.Paused) (ne .Ticket.Step "propositions")}}
-          <form method="post" action="/tickets/{{.Ticket.ID}}/pause">
+          <form method="post" action="/tickets/{{.Ticket.ID}}/pause">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
             <input type="hidden" name="on" value="1"><button class="quiet" title="L'exécution en cours se termine, puis le ticket n'avance plus.">Mettre en pause</button>
           </form>
           {{end}}
-          <form method="post" action="/tickets/{{.Ticket.ID}}/premier"><button class="quiet" title="Devant les autres tickets de sa colonne.">Passer en premier</button></form>
+          <form method="post" action="/tickets/{{.Ticket.ID}}/premier">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}<button class="quiet" title="Devant les autres tickets de sa colonne.">Passer en premier</button></form>
           {{if eq .Ticket.Step "propositions"}}
           <p class="muted">Pas de pause ni d'annulation : une proposition se rejette, avec un motif.</p>
           {{else}}
           <details id="annuler-{{.Ticket.ID}}">
             <summary class="danger">Annuler le ticket</summary>
             <p class="muted">L'agent en cours est arrêté, la branche et l'espace de travail sont supprimés. Le ticket est archivé.</p>
-            <form method="post" action="/tickets/{{.Ticket.ID}}/annuler"><button class="danger">Confirmer l'annulation</button></form>
+            <form method="post" action="/tickets/{{.Ticket.ID}}/annuler">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}<button class="danger">Confirmer l'annulation</button></form>
           </details>
           {{end}}
         </div>
@@ -64,7 +71,7 @@
     <h2>⏸ Ticket en pause</h2>
     {{if eq .Ticket.State "running"}}<p>L'exécution en cours se termine, et la pause prendra effet après elle. Ensuite, le ticket n'avancera plus avant la reprise.</p>
     {{else}}<p>Ce ticket n'avancera plus avant la reprise.</p>{{end}}
-    <form method="post" action="/tickets/{{.Ticket.ID}}/pause">
+    <form method="post" action="/tickets/{{.Ticket.ID}}/pause">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
       <input type="hidden" name="on" value="0"><button>Reprendre</button>
     </form>
   </section>
@@ -101,7 +108,7 @@
   {{if ne .Ticket.Step "propositions"}}
   <nav class="tabs" aria-label="Parties de la fiche">
     {{range .Tabs}}
-    {{if or .Written .Working .HasPasses}}<a class="tab{{if .Written}} done{{else}} todo{{end}}{{if .Working}} now{{end}}{{if .On}} on{{end}}" href="/tickets/{{$.Ticket.ID}}?partie={{.Key}}"{{if .On}} aria-current="page"{{end}}{{if .Note}} title="{{.Note}}"{{end}}>{{.Title}}</a>
+    {{if or .Written .Working .HasPasses}}<a class="tab{{if .Written}} done{{else}} todo{{end}}{{if .Working}} now{{end}}{{if .On}} on{{end}}" href="/tickets/{{$.Ticket.ID}}?partie={{.Key}}{{if $.Action.FromBoard}}&amp;de=kanban{{end}}"{{if .On}} aria-current="page"{{end}}{{if .Note}} title="{{.Note}}"{{end}}>{{.Title}}</a>
     {{else}}<span class="tab todo{{if .On}} on{{end}}"{{if .Note}} title="{{.Note}}"{{end}}>{{.Title}}</span>{{end}}
     {{end}}
   </nav>
