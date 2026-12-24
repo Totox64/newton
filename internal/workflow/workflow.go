@@ -3,6 +3,7 @@
 package workflow
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"strconv"
@@ -101,13 +102,15 @@ func Check(agent string, o Outcome) error {
 
 // to place le ticket devant un agent, prêt à être lancé.
 func to(t store.Ticket, agent string) store.Ticket {
-	t.Agent, t.Step, t.State = agent, StepOf(agent), "idle"
+	t.Agent, t.Step, t.State, t.Motive = agent, StepOf(agent), "idle", store.MotiveNormal
 	return t
 }
 
 // Start fait entrer un ticket du Backlog dans le workflow.
 func Start(t store.Ticket) store.Ticket {
 	t.Agent, t.Step = "analyste", StepOf("analyste")
+	// A failure before the first run (worktree) left its motive: it is kept.
+	t.Cause, t.Motive = store.CauseFirst, cmp.Or(t.Motive, store.MotiveNormal)
 	return t
 }
 
@@ -139,7 +142,7 @@ func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 		return to(t, "architecte")
 	case "architecte":
 		if autonomous {
-			return to(t, "developpeur")
+			return develop(t)
 		}
 		t.Agent, t.State = "", "validation"
 		return t
@@ -152,6 +155,14 @@ func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 	case "relecteur", "testeur":
 		if o.Verdict == "retour" {
 			t = to(t, "developpeur")
+			// Set before the cap: « Relancer » then runs the fix of this return. A return of the Reviewer on a fix
+			// keeps the cause of that fix, and a ticket whose cycle is not known stays so.
+			switch {
+			case agent == "testeur":
+				t.Cause = store.CauseTester
+			case t.Cause == store.CauseFirst:
+				t.Cause = store.CauseReviewer
+			}
 			if t.Returns >= MaxReturns {
 				t.State = "failed"
 				t.Error = fmt.Sprintf("Plafond de %d allers-retours atteint entre le développement, la revue et la recette.", MaxReturns)
@@ -178,9 +189,22 @@ func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 	return t
 }
 
+// develop places the ticket in front of the Developer once its specification is accepted: the first realisation.
+func develop(t store.Ticket) store.Ticket {
+	t = to(t, "developpeur")
+	t.Cause = store.CauseFirst
+	return t
+}
+
+// Interrupted puts back a ticket whose run was cut (quota, stop of Newton): it restarts on its own.
+func Interrupted(t store.Ticket) store.Ticket {
+	t.State, t.Motive = "idle", store.MotiveResume
+	return t
+}
+
 // Failed applique l'échec d'une exécution : une relance automatique, puis l'arrêt.
 func Failed(t store.Ticket, msg string) store.Ticket {
-	t.Error = msg
+	t.Error, t.Motive = msg, store.MotiveRetry
 	if t.Retries < MaxRetries {
 		t.Retries++
 		t.State = "idle"
@@ -197,7 +221,7 @@ func Validate(t store.Ticket) (store.Ticket, error) {
 	}
 	switch t.Step {
 	case "specification":
-		return to(t, "developpeur"), nil
+		return develop(t), nil
 	case "recette":
 		t.Agent, t.Step, t.State = "", "integration", "idle"
 		return t, nil
@@ -230,6 +254,7 @@ func RequestChange(t store.Ticket, part, comment string, hasDesign bool) (next s
 		return t, nil, fmt.Errorf("%w : %q", ErrBadPart, part)
 	}
 	t = to(t, agent)
+	t.Cause = store.CauseChange
 	t.Feedback, t.FeedbackFrom = comment, "spec"
 	return t, stale, nil
 }
@@ -254,6 +279,7 @@ func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
 	}
 	t = to(t, "developpeur")
 	t.Feedback, t.FeedbackFrom, t.Error = comment, from, ""
+	t.Cause = store.CauseUser
 	// After a user send back, the next review covers the whole diff.
 	t.ReviewedSHA = ""
 	if from == "nocommit" {
@@ -284,7 +310,7 @@ func Retry(t store.Ticket) (store.Ticket, error) {
 	if t.State != "failed" {
 		return t, ErrNotWaiting
 	}
-	t.State, t.Error, t.Returns, t.Retries = "idle", "", 0, 0
+	t.State, t.Error, t.Returns, t.Retries, t.Motive = "idle", "", 0, 0, store.MotiveRetry
 	t.CIFailures, t.CISignature = 0, ""
 	return t, nil
 }
