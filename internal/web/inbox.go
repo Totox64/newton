@@ -72,6 +72,7 @@ type inboxRead struct {
 	Content   string      // le texte d'une recette à valider, en Markdown
 	Files     []string
 	Shots     []string
+	Pieces    pieceSet // pieces the names written in those texts link to
 	Verdict   string
 	VerdictOK bool
 }
@@ -92,12 +93,15 @@ func (s *server) read(t store.Ticket, kind string, sections map[string]string) (
 				v.Parts = append(v.Parts, inboxPart{Key: p.key, Title: p.title, Content: sections[p.key]})
 			}
 		}
+		files, shots := s.pieces(t.ID)
+		v.Pieces = newPieceSet(t.ID, files, shots)
 		if sections["design"] != "" {
-			v.Files, _ = s.pieces(t.ID)
+			v.Files = files
 		}
 	case "recette":
 		v.Content = sections["recette"]
-		_, v.Shots = s.pieces(t.ID)
+		files, shots := s.pieces(t.ID)
+		v.Pieces, v.Shots = newPieceSet(t.ID, files, shots), shots
 		if v.Content != "" {
 			last, err := s.d.Store.LastVerdict(t.ID, "testeur")
 			if err != nil {
