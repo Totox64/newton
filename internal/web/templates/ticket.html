@@ -92,7 +92,7 @@
     {{if eq .Wait.Link "reglages"}}<p><a href="/reglages">Remplacer le token dans les réglages</a></p>{{end}}
   </section>
   {{end}}
-  <details id="demande-{{.Ticket.ID}}" class="request"{{if not .Part}} open{{end}}>
+  <details id="demande-{{.Ticket.ID}}" class="request"{{if .RequestOpen}} open{{end}}>
     <summary>Demande d'origine</summary>
     {{if .Ticket.Description}}<div class="prose">{{markdown .Ticket.Description}}</div>{{else}}<p class="muted">Aucune description.</p>{{end}}
     {{template "proof" .Ticket}}

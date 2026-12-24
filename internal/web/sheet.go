@@ -76,6 +76,7 @@ type ticketData struct {
 	Mode        string   // "oui", "non" ou "projet"
 	Tabs        []tabView
 	Part        string     // partie affichée, vide au Backlog
+	RequestOpen bool       // the original request is unfolded: there is no part to read
 	Content     string     // son contenu, en Markdown
 	Pass        *passView  // current pass of the displayed part, nil when it is its only one
 	OldPasses   []passView // replaced or erased passes, newest first
@@ -260,6 +261,12 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		part = openingPart(current, sections)
 	}
 	data.Part = part
+	written := false
+	for _, p := range sheetParts {
+		written = written || sections[p.key] != ""
+	}
+	// Only the default opening unfolds it: the live update asks for the displayed part and keeps what the user did.
+	data.RequestOpen = part == "" || (!known && !written)
 	data.usage(store.ScreenFiche, part, t.ProjectID, t.ID)
 	data.Path = boardSheetPath(t.ID, state.FromBoard)
 	if part != "" {

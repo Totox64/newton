@@ -79,3 +79,25 @@ func TestSheetOpensOnLastWrittenPart(t *testing.T) {
 		}
 	}
 }
+
+func TestSheetUnfoldsRequestWhenNothingIsWritten(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	unfolded := regexp.MustCompile(`<details id="demande-1"[^>]*\sopen`)
+	check := func(name, query string, want bool) {
+		t.Helper()
+		if got := unfolded.MatchString(main(t, do(h, "GET", "/tickets/1"+query, nil).Body.String())); got != want {
+			t.Errorf("%s : demande dépliée %v, attendu %v", name, got, want)
+		}
+	}
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "specification", "question", "analyste" })
+	check("rien d'écrit", "", true)
+	check("rien d'écrit, depuis le Kanban", "?de=kanban", true)
+	check("rien d'écrit, partie inconnue", "?partie=nimporte", true)
+	check("partie demandée", "?partie=spec", false)
+	s.PutSection(tk.ID, "spec", "contenu")
+	check("une partie écrite", "", false)
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "backlog", "idle", "" })
+	check("backlog", "", true)
+}
