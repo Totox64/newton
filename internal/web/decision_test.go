@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"newton/internal/store"
+	"newton/internal/workflow"
 )
 
 // decidable creates a project and a ticket in the given step and state, with the sections a sheet reads.
@@ -182,5 +184,118 @@ func TestBoardConfirmation(t *testing.T) {
 		if b := seen(t, h, "/projets/1"+query); strings.Contains(b, "toast") {
 			t.Error(query, "montre une confirmation")
 		}
+	}
+}
+
+func TestRefusedTextIsKept(t *testing.T) {
+	t.Parallel()
+	h, s, fe, _ := app(t)
+	_, tk := decidable(t, s, "specification", "validation")
+	sub, _ := s.CreateSubscription("essai", "jeton")
+	run, err := s.StartRun(tk.ID, sub.ID, "developpeur", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AskQuestion(tk.ID, run.ID, "Laquelle ?"); err != nil {
+		t.Fatal(err)
+	}
+
+	const typed = "Ligne une <script>\nLigne deux & \"trois\""
+	const escaped = "Ligne une &lt;script&gt;\nLigne deux &amp; &#34;trois&#34;"
+	cases := []struct {
+		path, field, unsent string
+		part                string
+		shown               [][2]string // steps and states that show the form
+		details             string      // fold that must be open, "" for a form that is not folded
+		hidden              [2]string   // step and state that do not show it
+	}{
+		{"repondre", "answer", "Répondre", "", [][2]string{{"developpement", "question"}}, "", [2]string{"developpement", "running"}},
+		{"modifier", "comment", "Demander une modification · partie Architecture", "architecture",
+			[][2]string{{"specification", "validation"}}, "modifier-1", [2]string{"developpement", "running"}},
+		{"renvoyer", "comment", "Renvoyer au développement", "", [][2]string{{"recette", "validation"}}, "renvoyer-1", [2]string{"revue", "running"}},
+		{"renvoyer", "comment", "Renvoyer au développement", "", [][2]string{{"integration", "cifiles"}}, "refuser-ci-1", [2]string{"revue", "running"}},
+		{"renvoyer", "comment", "Renvoyer au développement", "", [][2]string{{"integration", "nocommit"}}, "renvoyer-1", [2]string{"revue", "failed"}},
+		{"rejeter-proposition", "reason", "Rejeter la proposition", "", [][2]string{{"propositions", "idle"}}, "rejeter-1", [2]string{"backlog", "idle"}},
+	}
+	put := func(step, state string) {
+		t.Helper()
+		if _, err := s.UpdateTicket(tk.ID, func(x *store.Ticket) {
+			x.Step, x.State, x.Error = step, state, ""
+			if state == "nocommit" {
+				x.State, x.Error = "failed", workflow.NoCommitPrefix
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range cases {
+		for _, de := range []string{"", "kanban"} {
+			form := url.Values{c.field: {typed}}
+			if c.part != "" {
+				form.Set("part", c.part)
+			}
+			if de != "" {
+				form.Set("de", de)
+			}
+			refused := func() string {
+				t.Helper()
+				fe.next = workflow.ErrNotWaiting
+				defer func() { fe.next = nil }()
+				rec := do(h, "POST", "/tickets/1/"+c.path, form)
+				if rec.Code != 422 || strings.Contains(rec.Body.String(), "toast") {
+					t.Fatal(c.path, rec.Code)
+				}
+				return rec.Body.String()
+			}
+			name := fmt.Sprintf("%s %s de=%q", c.path, c.shown[0], de)
+
+			put(c.shown[0][0], c.shown[0][1])
+			b := refused()
+			if !strings.Contains(b, `name="`+c.field+`" rows="3" required maxlength="10000">`+"\n"+escaped+"</textarea>") {
+				t.Error(name, "champ non rempli", b)
+			}
+			if c.details != "" && !strings.Contains(b, `<details id="`+c.details+`" open>`) {
+				t.Error(name, "formulaire replié")
+			}
+			if c.part != "" && !strings.Contains(b, `<option value="`+c.part+`" selected>`) {
+				t.Error(name, "partie non choisie")
+			}
+			if strings.Contains(b, "Ton texte") {
+				t.Error(name, "texte répété hors du formulaire")
+			}
+			if got := strings.Contains(b, `name="de" value="kanban"`); got != (de == "kanban") {
+				t.Error(name, "origine", got)
+			}
+
+			put(c.hidden[0], c.hidden[1])
+			b = refused()
+			want := `<h2>Ton texte n'a pas été envoyé</h2>`
+			block := `<p class="muted">` + c.unsent + `. Copie-le si tu veux le réutiliser.</p>`
+			if !strings.Contains(b, want) || !strings.Contains(b, block) || !strings.Contains(b, `<p class="unsent">`+escaped+`</p>`) {
+				t.Error(name, "texte perdu", b)
+			}
+			if strings.Index(b, want) > strings.Index(b, `class="head"`) || strings.Index(b, want) < strings.Index(b, `class="msg error"`) {
+				t.Error(name, "le texte doit suivre l'erreur")
+			}
+		}
+	}
+
+	// A text refused by Newton itself, too long or blank, is kept as typed.
+	put("specification", "validation")
+	for text, message := range map[string]string{strings.Repeat("x", 10_001): "dépasse", "  \n ": "est vide"} {
+		rec := do(h, "POST", "/tickets/1/modifier", url.Values{"part": {"spec"}, "comment": {text}, "de": {"kanban"}})
+		b := rec.Body.String()
+		if rec.Code != 422 || !strings.Contains(b, message) || !strings.Contains(b, `maxlength="10000">`+"\n"+text+"</textarea>") {
+			t.Error(message, rec.Code)
+		}
+	}
+	// The same decision, sent again and accepted, goes back to the board.
+	rec := do(h, "POST", "/tickets/1/modifier", url.Values{"part": {"spec"}, "comment": {"c"}, "de": {"kanban"}})
+	if to := rec.Header().Get("Location"); to != "/projets/1?fait=modifier-spec&ticket=1" {
+		t.Error(to)
+	}
+	// A sheet that was not refused is empty and folded.
+	if b := seen(t, h, "/tickets/1"); strings.Contains(b, `open>`+"\n    <summary>Demander") || !strings.Contains(b, `maxlength="10000"></textarea>`) {
+		t.Error(b)
 	}
 }

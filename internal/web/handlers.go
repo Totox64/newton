@@ -46,7 +46,7 @@ func (s *server) apply(w http.ResponseWriter, r *http.Request, action func(t sto
 	if err == nil {
 		return t, true
 	}
-	refused := sheetState{FromBoard: fromBoard(r)}
+	refused := sheetState{FromBoard: fromBoard(r), Typed: typedOf(r)}
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		http.NotFound(w, r)

@@ -1,5 +1,12 @@
 {{define "content"}}
 <article id="ticket">
+  {{with .Unsent}}
+  <section class="callout stop">
+    <h2>Ton texte n'a pas été envoyé</h2>
+    <p class="muted">{{.Label}}. Copie-le si tu veux le réutiliser.</p>
+    <p class="unsent">{{.Text}}</p>
+  </section>
+  {{end}}
   <div class="head">
     <div>
       <p class="crumb"><a href="/projets">Projets</a> › <a href="/projets/{{.Project.ID}}">{{.Project.Name}}</a> ›</p>

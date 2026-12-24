@@ -38,11 +38,11 @@
       {{template "retour" .}}
       <button>Valider et envoyer au Backlog</button>
     </form>
-    <details id="rejeter-{{.Ticket.ID}}">
+    <details id="rejeter-{{.Ticket.ID}}"{{if .Refused "rejeter-proposition"}} open{{end}}>
       <summary>Rejeter la proposition</summary>
       <form method="post" action="/tickets/{{.Ticket.ID}}/rejeter-proposition">
         {{template "retour" .}}
-        <label>Motif du rejet (obligatoire) <textarea name="reason" rows="3" required maxlength="10000"></textarea></label>
+        <label>Motif du rejet (obligatoire) <textarea name="reason" rows="3" required maxlength="10000">{{.Field "rejeter-proposition"}}</textarea></label>
         <button class="reject">Confirmer le rejet</button>
       </form>
     </details>
@@ -56,7 +56,7 @@
   <div class="prose">{{markdown .Question.Text}}</div>
   <form method="post" action="/tickets/{{.Ticket.ID}}/repondre">
     {{template "retour" .}}
-    <label>Ta réponse <textarea name="answer" rows="3" required maxlength="10000"></textarea></label>
+    <label>Ta réponse <textarea name="answer" rows="3" required maxlength="10000">{{.Field "repondre"}}</textarea></label>
     <button>Répondre et relancer</button>
   </form>
 </section>
@@ -70,18 +70,18 @@
     {{template "retour" .}}
     <button>Valider et lancer le développement</button>
   </form>
-  <details id="modifier-{{.Ticket.ID}}">
+  <details id="modifier-{{.Ticket.ID}}"{{if .Refused "modifier"}} open{{end}}>
     <summary>Demander une modification</summary>
     <form method="post" action="/tickets/{{.Ticket.ID}}/modifier">
       {{template "retour" .}}
       <label>Partie à refaire
         <select name="part">
-          <option value="spec">Spec</option>
-          {{if .HasDesign}}<option value="design">Design</option>{{end}}
-          <option value="architecture">Architecture</option>
+          <option value="spec"{{if eq .Typed.Part "spec"}} selected{{end}}>Spec</option>
+          {{if .HasDesign}}<option value="design"{{if eq .Typed.Part "design"}} selected{{end}}>Design</option>{{end}}
+          <option value="architecture"{{if eq .Typed.Part "architecture"}} selected{{end}}>Architecture</option>
         </select>
       </label>
-      <label>Ce qu'il faut changer <textarea name="comment" rows="3" required maxlength="10000"></textarea></label>
+      <label>Ce qu'il faut changer <textarea name="comment" rows="3" required maxlength="10000">{{.Field "modifier"}}</textarea></label>
       <p class="muted">Les parties qui suivent celle-ci seront refaites aussi.</p>
       <button class="quiet">Envoyer la demande</button>
     </form>
@@ -96,11 +96,11 @@
     {{template "retour" .}}
     <button>Valider la recette</button>
   </form>
-  <details id="renvoyer-{{.Ticket.ID}}">
+  <details id="renvoyer-{{.Ticket.ID}}"{{if .Refused "renvoyer"}} open{{end}}>
     <summary>Renvoyer au développement</summary>
     <form method="post" action="/tickets/{{.Ticket.ID}}/renvoyer">
       {{template "retour" .}}
-      <label>Ce qui ne va pas <textarea name="comment" rows="3" required maxlength="10000"></textarea></label>
+      <label>Ce qui ne va pas <textarea name="comment" rows="3" required maxlength="10000">{{.Field "renvoyer"}}</textarea></label>
       <button class="quiet">Renvoyer</button>
     </form>
   </details>
@@ -126,11 +126,11 @@
     {{template "retour" .}}
     <button>Relancer</button>
   </form>
-  <details id="renvoyer-{{.Ticket.ID}}">
+  <details id="renvoyer-{{.Ticket.ID}}"{{if .Refused "renvoyer"}} open{{end}}>
     <summary>Renvoyer au développement</summary>
     <form method="post" action="/tickets/{{.Ticket.ID}}/renvoyer">
       {{template "retour" .}}
-      <label>Ce qu'il faut faire <textarea name="comment" rows="3" required maxlength="10000"></textarea></label>
+      <label>Ce qu'il faut faire <textarea name="comment" rows="3" required maxlength="10000">{{.Field "renvoyer"}}</textarea></label>
       <button class="quiet">Renvoyer</button>
     </form>
   </details>
@@ -147,11 +147,11 @@
     {{template "retour" .}}
     <button>Autoriser ces changements</button>
   </form>
-  <details id="refuser-ci-{{.Ticket.ID}}">
+  <details id="refuser-ci-{{.Ticket.ID}}"{{if .Refused "renvoyer"}} open{{end}}>
     <summary>Renvoyer au développement</summary>
     <form method="post" action="/tickets/{{.Ticket.ID}}/renvoyer">
       {{template "retour" .}}
-      <label>Ce qu'il faut changer <textarea name="comment" rows="3" required maxlength="10000"></textarea></label>
+      <label>Ce qu'il faut changer <textarea name="comment" rows="3" required maxlength="10000">{{.Field "renvoyer"}}</textarea></label>
       <button class="quiet">Renvoyer</button>
     </form>
   </details>

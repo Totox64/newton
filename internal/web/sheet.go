@@ -90,6 +90,7 @@ type ticketData struct {
 	PRLink      string        // adresse de la PR, seulement si elle est en https
 	Local       bool          // dépôt distant local : intégration sans plateforme
 	Parent      *store.Ticket // parent ticket, nil if none
+	Unsent      *unsentText   // text of a refused form that is no longer shown
 }
 
 // loadTicket renvoie le ticket désigné par la requête, s'il existe et n'est pas annulé.
@@ -156,6 +157,7 @@ type sheetState struct {
 	Part      string // tab asked for, "" for the default one
 	Error     string // why the action was refused
 	FromBoard bool   // the sheet was opened from the board
+	Typed     typedText
 }
 
 func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket, state sheetState) {
@@ -187,7 +189,8 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		return
 	}
 	data := ticketData{chrome: frame, Ticket: t, Mode: "projet", Action: s.actionFor(t, sections, "")}
-	data.Action.FromBoard = state.FromBoard
+	data.Action.FromBoard, data.Action.Typed = state.FromBoard, state.Typed
+	data.Unsent = data.Action.unsent()
 	data.Project = project
 	data.Autonomous = workflow.Autonomous(t, data.Project)
 	if t.Autonomous != nil {
