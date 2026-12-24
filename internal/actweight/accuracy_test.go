@@ -11,7 +11,7 @@ import (
 // judged builds a command whose measured load is in the given band (0: unknown load), for a 1000 bytes RAM share.
 func judged(project, ticket int64, cmd string, counted, real int, origin string) store.CommandMeasure {
 	m := store.CommandMeasure{ProjectID: project, TicketID: ticket, Command: cmd, Weight: &counted, Origin: origin,
-		StartedAt: time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)}
+		DurationMS: 10000, StartedAt: time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)}
 	if real > 0 {
 		peak, cpu := int64(real*100-50), int64(0)
 		m.PeakBytes, m.CPUMS = &peak, &cpu
@@ -78,6 +78,29 @@ func TestAssess(t *testing.T) {
 
 	if r := Assess(ms, dirs, sh, nil); len(r.ByBucket) != 0 {
 		t.Errorf("no bucket expected: %+v", r.ByBucket)
+	}
+}
+
+func TestAssessZeroWeight(t *testing.T) {
+	sh := Share{RAMBytes: 1000}
+	// light turns a judged command of band 1 into a light one.
+	light := func(m store.CommandMeasure) store.CommandMeasure {
+		m.DurationMS = 100
+		return m
+	}
+	ms := []store.CommandMeasure{
+		light(judged(1, 1, "go test", 0, 1, "appris")), // right
+		judged(1, 1, "go vet", 0, 1, "appris"),         // under
+		judged(1, 1, "go build", 0, 4, "appris"),       // under, heavy
+		light(judged(1, 1, "go run", 3, 1, "appris")),  // over
+		light(judged(1, 1, "go list", 1, 1, "estimé")), // over
+		light(judged(1, 1, "ls", 0, 1, "aucune")),      // ignored
+		light(judged(1, 1, "go doc", 0, 1, "")),        // ignored
+	}
+	r := Assess(ms, func(store.CommandMeasure) string { return "/w" }, sh, nil)
+	want := Accuracy{Weighed: 5, Evaluable: 5, Right: 1, Under: 2, UnderHeavy: 1, Over: 2}
+	if r.Total != want {
+		t.Errorf("total %+v", r.Total)
 	}
 }
 
