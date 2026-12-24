@@ -7,6 +7,7 @@ import (
 )
 
 func TestGotoPerDecision(t *testing.T) {
+	t.Parallel()
 	question := &store.Question{Text: "?"}
 	for kind, want := range map[string]gotoLink{
 		"spec":        {Label: "À toi : valider la spec"},
@@ -26,6 +27,7 @@ func TestGotoPerDecision(t *testing.T) {
 }
 
 func TestGotoWithoutActionBlock(t *testing.T) {
+	t.Parallel()
 	for _, v := range []actionView{{}, {Kind: "audit-arrete"}, {Kind: "question"}} {
 		if got := v.Goto(); got != nil {
 			t.Errorf("%q : %+v, attendu aucun lien", v.Kind, got)
