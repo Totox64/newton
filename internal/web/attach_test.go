@@ -542,3 +542,54 @@ func TestCreateTicketWithParentAndMode(t *testing.T) {
 		t.Errorf("parent : %d", child.Parent)
 	}
 }
+
+// User attachments that are images are shown as thumbnails; the other files stay plain links.
+func TestUserImagesShownAsThumbnails(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	s.CreateProject("boutique", "u", "main")
+	create := func(names ...string) string {
+		var files []part
+		for _, n := range names {
+			files = append(files, part{n, []byte("x")})
+		}
+		rec := postMultipart(h, "/projets/1/tickets", okForm, files)
+		if rec.Code != 303 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		tickets, _ := s.TicketsByProject(1)
+		body := do(h, "GET", "/tickets/"+itoa(tickets[len(tickets)-1].ID), nil).Body.String()
+		start := strings.Index(body, `class="pj"`)
+		if start < 0 {
+			t.Fatal("bloc des pièces jointes absent")
+		}
+		return body[start : start+strings.Index(body[start:], "</details>")]
+	}
+	thumb := func(id, path, name string) string {
+		src := "/tickets/" + id + "/jointes/" + path
+		return `<figure><a href="` + src + `" target="_blank" rel="noopener" data-usage="ouvrir_piece"><img src="` + src +
+			`" alt="Pièce jointe ` + name + `" loading="lazy"></a><figcaption>` + name + `</figcaption></figure>`
+	}
+	link := func(id, name string) string {
+		return `<a href="/tickets/` + id + `/jointes/` + name + `" target="_blank" rel="noopener" data-usage="ouvrir_piece">` + name + `</a>`
+	}
+
+	mixed := create("a.png", "B.JPG", "bug #12.png", "notes.txt", "cahier.pdf")
+	wantAll(t, mixed, `<div class="shots">`, thumb("1", "a.png", "a.png"), thumb("1", "B.JPG", "B.JPG"),
+		thumb("1", "bug%20%2312.png", "bug #12.png"), link("1", "notes.txt"), link("1", "cahier.pdf"))
+	if n := strings.Count(mixed, "<img"); n != 3 {
+		t.Error("vignettes :", n)
+	}
+
+	images := create("seule.webp", "anim.gif", "photo.jpeg")
+	wantAll(t, images, thumb("2", "seule.webp", "seule.webp"), thumb("2", "anim.gif", "anim.gif"), thumb("2", "photo.jpeg", "photo.jpeg"))
+	if n := strings.Count(images, "<a "); n != 3 {
+		t.Error("liens :", n)
+	}
+
+	others := create("notes.txt")
+	wantAll(t, others, link("3", "notes.txt"))
+	if strings.Contains(others, "<img") || strings.Contains(others, `class="shots"`) {
+		t.Error("grille sans image :", others)
+	}
+}

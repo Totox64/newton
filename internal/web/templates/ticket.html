@@ -85,7 +85,13 @@
     <summary>Demande d'origine</summary>
     {{if .Ticket.Description}}<div class="prose">{{markdown .Ticket.Description}}</div>{{else}}<p class="muted">Aucune description.</p>{{end}}
     {{template "proof" .Ticket}}
-    {{if .UserFiles}}<div class="pj"><b>Pièces jointes par l'utilisateur</b><br>{{range .UserFiles}}<a href="/tickets/{{$.Ticket.ID}}/jointes/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece">{{.}}</a>{{end}}</div>{{end}}
+    {{if or .UserShots .UserFiles}}<div class="pj"><b>Pièces jointes par l'utilisateur</b>
+      {{- if .UserShots}}
+      <div class="shots">
+        {{range .UserShots}}<figure><a href="/tickets/{{$.Ticket.ID}}/jointes/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece"><img src="/tickets/{{$.Ticket.ID}}/jointes/{{pathSegment .}}" alt="Pièce jointe {{.}}" loading="lazy"></a><figcaption>{{.}}</figcaption></figure>{{end}}
+      </div>
+      {{- else}}<br>{{end}}
+      {{- range .UserFiles}}<a href="/tickets/{{$.Ticket.ID}}/jointes/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece">{{.}}</a>{{end}}</div>{{end}}
   </details>
 
   {{if ne .Ticket.Step "propositions"}}

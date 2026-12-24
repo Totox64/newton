@@ -385,6 +385,66 @@
     p.scrollIntoView({ block: "nearest" });
   }, true);
 
+  // Images of a ticket seen full window: a native modal <dialog>, created at the first click and kept outside <main>.
+  // While it is open, the live update waits (dialog[open]). Each block of thumbnails is browsed on its own.
+  var lightbox = null;
+  var gallery = []; // thumbnail links of the block that was clicked
+  var current = 0;
+  var thumbnail = null; // the link that opened the view, where the focus returns
+
+  function show(i) {
+    current = (i + gallery.length) % gallery.length;
+    var url = gallery[current].getAttribute("href");
+    var name = decodeURIComponent(url.slice(url.lastIndexOf("/") + 1));
+    var img = lightbox.querySelector("img");
+    img.src = url;
+    img.alt = name;
+    lightbox.querySelector(".lb-name").textContent = name;
+    lightbox.querySelector(".lb-pos").textContent = (current + 1) + " / " + gallery.length;
+  }
+
+  function createLightbox() {
+    var d = document.createElement("dialog");
+    d.className = "lightbox";
+    d.setAttribute("aria-labelledby", "lightbox-title");
+    d.innerHTML = '<div class="lb-h"><p id="lightbox-title" aria-live="polite"><span class="lb-name"></span> <span class="lb-pos"></span></p>' +
+      '<button type="button" data-modal-close aria-label="Fermer">✕ Fermer</button></div>' +
+      '<div class="lb-view"><img alt=""></div>' +
+      '<div class="lb-nav"><button type="button" class="lb-prev" aria-label="Image précédente">‹ Précédente</button>' +
+      '<button type="button" class="lb-next" aria-label="Image suivante">Suivante ›</button></div>';
+    d.querySelector(".lb-prev").addEventListener("click", function () { show(current - 1); });
+    d.querySelector(".lb-next").addEventListener("click", function () { show(current + 1); });
+    d.addEventListener("keydown", function (e) {
+      var step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+      if (!step || gallery.length < 2 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      show(current + step);
+    });
+    // A click that is neither on the image nor on a button closes the view.
+    d.addEventListener("click", function (e) {
+      if (!e.target.closest("img, button")) d.close();
+    });
+    d.addEventListener("close", function () {
+      // The event is delayed: a view already opened again keeps the focus.
+      if (!d.open) thumbnail.focus({ preventScroll: true });
+    });
+    document.body.appendChild(d);
+    return d;
+  }
+
+  // A plain click on a thumbnail opens the view; with Ctrl, Cmd, Shift or Alt the link opens as usual.
+  document.addEventListener("click", function (e) {
+    var a = e.target && e.target.closest ? e.target.closest(".shots a, .proof a") : null;
+    if (!a || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (!lightbox) lightbox = createLightbox();
+    gallery = Array.prototype.slice.call(a.closest(".shots, .proof").querySelectorAll("a"));
+    thumbnail = a;
+    lightbox.querySelectorAll(".lb-nav button").forEach(function (b) { b.hidden = gallery.length < 2; });
+    show(gallery.indexOf(a));
+    lightbox.showModal();
+  });
+
   // Après un envoi refusé par le serveur, la page arrive avec la modale à rouvrir.
   (function () {
     var d = document.querySelector("dialog[data-open]");
