@@ -124,6 +124,10 @@ func Done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 	agent := t.Agent
 	t.Retries, t.Error = 0, ""
+	// A rewritten spec, design or architecture makes the next review cover the whole diff.
+	if StepOf(agent) == "specification" {
+		t.ReviewedSHA = ""
+	}
 	switch agent {
 	case "analyste":
 		t.TouchesUI = o.TouchesUI
@@ -250,6 +254,8 @@ func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
 	}
 	t = to(t, "developpeur")
 	t.Feedback, t.FeedbackFrom, t.Error = comment, from, ""
+	// After a user send back, the next review covers the whole diff.
+	t.ReviewedSHA = ""
 	if from == "nocommit" {
 		t.CIFix, t.FixBase, t.Retries = false, "", 0
 	}

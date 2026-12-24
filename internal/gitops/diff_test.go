@@ -233,3 +233,67 @@ func TestRemoveWorktreeTwice(t *testing.T) {
 		}
 	}
 }
+
+func TestIsAncestor(t *testing.T) {
+	_, _, wt := ticketRepo(t)
+	write(t, wt, "n.txt", "n\n")
+	commitAll(t, wt, "n")
+	sha := sh(t, wt, "rev-parse", "HEAD")
+	write(t, wt, "m.txt", "m\n")
+	commitAll(t, wt, "m")
+	check := func(sha string, want bool) {
+		t.Helper()
+		if got, err := gitops.IsAncestor(bg, wt, sha); err != nil || got != want {
+			t.Fatalf("%s : %v %v", sha, got, err)
+		}
+	}
+	check(sha, true)
+	check(strings.Repeat("0", 40), false)
+	sh(t, wt, "reset", "--hard", "origin/main")
+	write(t, wt, "n.txt", "récrit\n")
+	commitAll(t, wt, "n bis")
+	check(sha, false)
+}
+
+func TestChangedSince(t *testing.T) {
+	bare, repo, wt := ticketRepo(t)
+	write(t, wt, "a.txt", "ticket\n")
+	commitAll(t, wt, "ticket")
+	head := func() string { return sh(t, wt, "rev-parse", "HEAD") }
+	check := func(sha string, want bool) {
+		t.Helper()
+		if got, err := gitops.ChangedSince(bg, wt, sha, "origin/main"); err != nil || got != want {
+			t.Fatalf("%v %v", got, err)
+		}
+	}
+	other := filepath.Join(t.TempDir(), "other")
+	sh(t, "", "clone", bare, other)
+	mainCommit := func(name, content string) {
+		t.Helper()
+		write(t, other, name, content)
+		commitAll(t, other, name)
+		sh(t, other, "push", "origin", "main")
+		if err := gitops.Fetch(bg, repo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reviewed := head()
+	check(reviewed, false)
+	mainCommit("b.txt", "principale\n")
+	sh(t, wt, "merge", "--no-edit", "origin/main")
+	check(reviewed, false)
+	reviewed = head()
+	write(t, wt, "c.txt", "correction\n")
+	commitAll(t, wt, "correction")
+	check(reviewed, true)
+	reviewed = head()
+	mainCommit("a.txt", "principale\n")
+	c := exec.Command("git", "merge", "--no-edit", "origin/main")
+	c.Dir = wt
+	if out, err := c.CombinedOutput(); err == nil {
+		t.Fatalf("conflit attendu : %s", out)
+	}
+	write(t, wt, "a.txt", "résolu\n")
+	commitAll(t, wt, "conflit résolu")
+	check(reviewed, true)
+}
