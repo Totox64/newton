@@ -16,6 +16,9 @@ type Cmd struct {
 	Position  int64
 	TicketID  int64
 	Protected bool // attend depuis trop longtemps : plus aucune commande pesée classée derrière elle ne la double
+	// Prio: command of a PRIO ticket. It comes before all others, and while it does not fit no weighed non PRIO
+	// command passes.
+	Prio bool
 	// Background : commande run_in_background, elle passe aux mêmes conditions mais ne tient pas de points.
 	Background bool
 }
@@ -30,12 +33,18 @@ func AgentSlots(agents, limit int) int {
 	return max(0, limit-agents)
 }
 
-// Order returns the queue in admission order: Scouts first, then the step closest to the end, the least recently
-// served project, the position in the column and the arrival order. The ticket kind does not matter.
+// Order returns the queue in admission order: PRIO tickets first, then Scouts, the step closest to the end, the least
+// recently served project, the position in the column and the arrival order. The ticket kind does not matter.
 // served gives, per project, the time it was last served. q is not modified.
 func Order(q []Cmd, served map[int64]int64) []Cmd {
 	out := slices.Clone(q)
 	slices.SortStableFunc(out, func(a, b Cmd) int {
+		if a.Prio != b.Prio {
+			if a.Prio {
+				return -1
+			}
+			return 1
+		}
 		if a.Scout != b.Scout {
 			if a.Scout {
 				return -1
@@ -58,7 +67,7 @@ func Order(q []Cmd, served map[int64]int64) []Cmd {
 
 // Admit rend les commandes de la file qui passent maintenant, dans l'ordre. Une commande non pesée passe toujours.
 // Une commande pesée passe si elle tient dans les points libres, même derrière une commande qui n'y tient pas
-// (dépassement), sauf si cette dernière est protégée. Les projets passent à tour de rôle, y compris dans un même lot :
+// (dépassement), sauf si cette dernière est protégée, ou PRIO quand la commande ne l'est pas. Les projets passent à tour de rôle, y compris dans un même lot :
 // la file est retriée après chaque passage.
 func Admit(q []Cmd, cmdPoints int, served map[int64]int64) []Cmd {
 	sv := map[int64]int64{}
@@ -90,12 +99,14 @@ func Admit(q []Cmd, cmdPoints int, served map[int64]int64) []Cmd {
 
 // nextAdmissible rend le rang de la première commande de la file triée qui peut passer, -1 s'il n'y en a pas.
 func nextAdmissible(q []Cmd, free int) int {
-	held := false // une commande protégée qui ne tient pas est devant
+	held := false     // a protected command that does not fit is ahead: no weighed command passes
+	prioHeld := false // a PRIO command that does not fit is ahead: no weighed non PRIO command passes
 	for i, c := range q {
-		if c.Weight == 0 || (!held && c.Weight <= free) {
+		if c.Weight == 0 || (!held && (c.Prio || !prioHeld) && c.Weight <= free) {
 			return i
 		}
 		held = held || c.Protected
+		prioHeld = prioHeld || c.Prio
 	}
 	return -1
 }

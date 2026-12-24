@@ -72,6 +72,7 @@ type runInfo struct {
 	TicketID    int64  // 0 : exécution de projet
 	Step        string
 	Position    int64
+	Prio        bool
 	Workdir     string
 }
 
@@ -319,22 +320,23 @@ func (m *measurer) pointsLocked() int {
 	return n
 }
 
-// reposition gives the waiting commands of a project the current positions of their tickets, after a move.
+// reposition gives the waiting commands of a project the current positions and PRIO tags of their tickets, after a
+// move or a change of tag.
 func (m *measurer) reposition(projectID int64) {
 	tickets, err := m.e.d.Store.TicketsByProject(projectID)
 	if err != nil {
 		m.e.logErr("lecture des positions des tickets", err)
 		return
 	}
-	positions := map[int64]int64{}
+	current := map[int64]store.Ticket{}
 	for _, t := range tickets {
-		positions[t.ID] = t.Position
+		current[t.ID] = t
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, w := range m.queue {
-		if p, ok := positions[w.cmd.TicketID]; ok {
-			w.cmd.Position = p
+		if t, ok := current[w.cmd.TicketID]; ok {
+			w.cmd.Position, w.cmd.Prio = t.Position, t.Prio
 		}
 	}
 	m.version++
@@ -481,14 +483,14 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 		weight = weigh(run.info, command)
 	}
 
-	// The position may have changed since the agent was launched. Read before taking m.mu: never read the database
-	// under this lock. The launch position is kept if the read fails.
-	position := run.info.Position
+	// The position and the PRIO tag may have changed since the agent was launched. Read before taking m.mu: never
+	// read the database under this lock. The launch values are kept if the read fails.
+	position, prio := run.info.Position, run.info.Prio
 	if run.info.TicketID != 0 {
 		if t, err := m.e.d.Store.Ticket(run.info.TicketID); err != nil {
 			m.e.logErr("lecture de la position d'un ticket", err)
 		} else {
-			position = t.Position
+			position, prio = t.Position, t.Prio
 		}
 	}
 
@@ -507,7 +509,7 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 	m.seq++
 	w := &waiter{
 		cmd: workflow.Cmd{Seq: m.seq, Weight: weight, Scout: run.info.TicketID == 0, Step: run.info.Step,
-			ProjectID: run.info.ProjectID, Position: position, TicketID: run.info.TicketID},
+			ProjectID: run.info.ProjectID, Position: position, TicketID: run.info.TicketID, Prio: prio},
 		run: run, command: command, since: time.Now(), ready: make(chan struct{}), background: background, origin: origin,
 		timeout: time.Duration(req.TimeoutMS) * time.Millisecond,
 	}
@@ -716,7 +718,7 @@ func (m *measurer) snapshot() SchedState {
 	}
 	for _, c := range workflow.Order(cmds, m.served) {
 		w := bySeq[c.Seq]
-		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Agent: w.run.info.Agent, Command: w.command, Weight: c.Weight, Since: w.since, Protected: c.Protected})
+		st.Queue = append(st.Queue, SchedCmd{TicketID: c.TicketID, ProjectID: c.ProjectID, Scout: c.Scout, Agent: w.run.info.Agent, Command: w.command, Weight: c.Weight, Since: w.since, Protected: c.Protected, Prio: c.Prio})
 	}
 	return st
 }
