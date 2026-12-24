@@ -31,6 +31,11 @@ type Status struct {
 	NoCI      bool // la plateforme n'a aucune CI (dépôt local) : inutile d'attendre des contrôles
 }
 
+// ExternalCheckError reports a failed check that Newton cannot run again: it does not come from GitHub Actions.
+type ExternalCheckError struct{ Name string }
+
+func (e ExternalCheckError) Error() string { return "contrôle externe « " + e.Name + " »" }
+
 // Forge cache la plateforme qui héberge le dépôt.
 type Forge interface {
 	// OpenPR ouvre la PR de branch vers base, ou rend celle déjà ouverte pour cette branche.
@@ -38,6 +43,8 @@ type Forge interface {
 	Status(ctx context.Context, repoDir string, pr PR, branch, base string) (Status, error)
 	// FailedLogs rend la fin des journaux des contrôles en échec : 200 lignes et 20 000 caractères au plus.
 	FailedLogs(ctx context.Context, repoDir string, checks []Check) (string, error)
+	// Rerun runs the failed checks again, and only them. It asks nothing if one of them cannot be rerun.
+	Rerun(ctx context.Context, repoDir string, checks []Check) error
 	// Merge fusionne la PR, seulement si sa tête est toujours headSHA.
 	Merge(ctx context.Context, repoDir string, pr PR, branch, base, method, headSHA, title string) error
 	Close(ctx context.Context, repoDir string, pr PR) error

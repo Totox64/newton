@@ -35,6 +35,9 @@ func (Local) Status(ctx context.Context, repoDir string, _ PR, branch, base stri
 
 func (Local) FailedLogs(context.Context, string, []Check) (string, error) { return "", nil }
 
+// Rerun is never called: a local remote has no check.
+func (Local) Rerun(context.Context, string, []Check) error { return nil }
+
 func (Local) Merge(ctx context.Context, repoDir string, _ PR, branch, base, _, _, title string) error {
 	return gitops.SquashMerge(ctx, repoDir, base, branch, title)
 }

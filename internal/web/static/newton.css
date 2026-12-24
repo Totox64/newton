@@ -144,16 +144,22 @@ th { color: var(--muted); font-weight: 500; font-size: .82rem; white-space: nowr
 /* Fiche */
 .request > summary { color: var(--muted); }
 .tabs { display: flex; gap: .15rem; margin: 1rem 0 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
-.tabs .tab { padding: .5rem .85rem; border-bottom: 2px solid transparent; white-space: nowrap; color: var(--fg); }
-.tabs a.tab:hover { background: var(--sunk); text-decoration: none; border-radius: 6px 6px 0 0; }
+/* Positioned so that the hidden .sr text stays inside the scrolling row. */
+.tabs .tab { position: relative; padding: .5rem .85rem; border: 1px solid transparent; border-bottom-width: 2px; border-radius: 6px 6px 0 0; white-space: nowrap; color: var(--fg); }
+.tabs a.tab:hover { background: var(--sunk); text-decoration: none; }
 .tabs .tab.todo { color: var(--muted); }
 .tabs span.tab.todo { opacity: .6; }
 .tabs .tab.done::before { content: "✓ "; color: var(--ok); }
 .tabs .tab.now::before { content: "● "; color: var(--ok); }
+/* The current step is told by a shape, not by a colour alone; the displayed tab keeps its underline. */
+.tabs .tab.step { border-top: 1px dashed var(--muted); border-left: 1px dashed var(--muted); border-right: 1px dashed var(--muted); }
+.tabs span.tab.todo.step { opacity: 1; }
 .tabs .tab.on { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; opacity: 1; }
 /* Drawn inside the tab: the row scrolls, so it would clip an outline drawn outside. */
 .tabs .tab:focus-visible { outline-offset: -2px; }
 .part { padding: 1rem 0 .25rem; }
+.step-line { max-width: 48rem; margin: 0 0 1rem; padding: .5rem .85rem; background: var(--sunk); border-radius: var(--radius); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .verdict { display: inline-block; margin: 0 0 .75rem; padding: .25rem .7rem; border-radius: 999px; font-size: .88rem; font-weight: 550; }
 .verdict.ok { color: var(--ok); background: var(--ok-bg); }
 .verdict.back { color: var(--warn); background: var(--warn-bg); }
@@ -366,6 +372,7 @@ td.points { color: var(--warn); }
 .badge.t-err{color:var(--error);background:var(--error-bg)}
 .badge.t-warn{color:var(--warn);background:var(--warn-bg)}
 .badge.t-info{color:var(--accent);background:var(--accent-bg)}
+.badge.t-ok{color:var(--ok);background:var(--ok-bg)}
 .empty h2{margin:0 0 .4rem}
 .notes{margin-top:1rem}
 

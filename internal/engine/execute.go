@@ -130,6 +130,9 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		return
 	}
 	model := e.d.ModelFor(agent, t.Kind)
+	if agent == "relecteur" && t.CIFix {
+		model = agents.FixReviewModel
+	}
 	if err := agents.CheckModel(agent, model); err != nil {
 		fail(err.Error())
 		return
@@ -298,7 +301,7 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	} else {
 		err = workflow.Check(agent, o)
 	}
-	var reviewed string // commit covered by this review pass
+	var reviewed, tested string // commit covered by this review or recette pass
 	if err == nil && agent == "relecteur" && o.Status == "done" {
 		// Chaque test existant modifié ou supprimé doit être justifié dans la revue.
 		var tests []string
@@ -310,6 +313,9 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 		if err == nil {
 			reviewed, err = gitops.Head(ctx, e.worktreeDir(p, t.ID))
 		}
+	}
+	if err == nil && agent == "testeur" && o.Status == "done" {
+		tested, err = gitops.Head(ctx, e.worktreeDir(p, t.ID))
 	}
 	// Après le Développeur : des fichiers de CI modifiés arrêtent le ticket, même en autonome,
 	// tant que l'utilisateur n'a pas autorisé ce contenu précis.
@@ -355,6 +361,9 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 		t = workflow.Done(t, o, workflow.Autonomous(t, p))
 		if reviewed != "" {
 			t.ReviewedSHA = reviewed
+		}
+		if tested != "" {
+			t.TestedSHA = tested
 		}
 		if ciFiles != "" && ciHash != t.CIApproved {
 			t = workflow.StopForCIFiles(t, ciHash, ciFiles)
@@ -470,6 +479,11 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 			}
 		}
 	}
+	if t.Agent == "testeur" && t.TestedSHA != "" {
+		if err := e.limitRecette(ctx, &b, p, t); err != nil {
+			return false, err
+		}
+	}
 	if t.CIFix {
 		// A ticket only reaches the integration after an "ok": a "retour" here was given on this fix.
 		verdict, err := st.LastVerdict(t.ID, "relecteur")
@@ -505,6 +519,22 @@ func (e *Engine) limitReview(ctx context.Context, b *Brief, p store.Project, t s
 	if verdict == "ok" {
 		b.ReviewAfter = "testeur"
 	}
+	return nil
+}
+
+// limitRecette limits the recette to what the fix can have changed, if the tested commit is still in the branch;
+// otherwise it leaves the brief asking for every criterion. A known commit means the Tester returned the ticket: after
+// its "ok", only a user send back brings the ticket back to it, and that erases the commit.
+func (e *Engine) limitRecette(ctx context.Context, b *Brief, p store.Project, t store.Ticket) error {
+	wt := e.worktreeDir(p, t.ID)
+	if ok, err := gitops.IsAncestor(ctx, wt, t.TestedSHA); err != nil || !ok {
+		return err
+	}
+	changed, err := gitops.DiffersFrom(ctx, wt, t.TestedSHA)
+	if err != nil {
+		return err
+	}
+	b.RecetteBase, b.RecetteUnchanged = t.TestedSHA, !changed
 	return nil
 }
 

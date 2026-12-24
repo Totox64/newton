@@ -81,8 +81,9 @@
         var unfolded = [];
         document.querySelectorAll(".cmdline[aria-expanded=true]").forEach(function (b) { unfolded.push(b.id); });
         // Les parties à lire d'« À traiter » peuvent arriver ouvertes : une partie refermée doit le rester.
+        // Same for a sheet's original request, which arrives unfolded when there is no part to read.
         var closed = [];
-        document.querySelectorAll("details.lire[id]:not([open])").forEach(function (d) { closed.push(d.id); });
+        document.querySelectorAll("details.lire[id]:not([open]), details.request[id]:not([open])").forEach(function (d) { closed.push(d.id); });
         var board = document.querySelector(".board");
         var left = board ? board.scrollLeft : 0;
         var top = window.scrollY;
@@ -302,6 +303,8 @@
     var input = d.querySelector("input[type=file]");
     if (input) { input._chosen = []; applyChosen(input); }
     d.querySelectorAll(".msg.error").forEach(function (m) { m.remove(); });
+    // The title pointed to the refusal message, now gone.
+    d.querySelectorAll("[aria-describedby=nouveau-ticket-erreur]").forEach(function (f) { f.removeAttribute("aria-describedby"); });
     // Le refus abandonné ne retient plus la page (data-keep venait de lui).
     if (d.hasAttribute("data-open")) {
       d.removeAttribute("data-open");
@@ -454,7 +457,11 @@
   // Après un envoi refusé par le serveur, la page arrive avec la modale à rouvrir.
   (function () {
     var d = document.querySelector("dialog[data-open]");
-    if (d && !d.open) d.showModal();
+    if (!d || d.open) return;
+    d.showModal();
+    // The kept title is completed, not prefixed: the cursor goes to its end.
+    var title = d.querySelector("input[name=title]");
+    if (title) title.setSelectionRange(title.value.length, title.value.length);
   })();
 
   document.addEventListener("click", function (e) {

@@ -69,6 +69,9 @@ func Get(name string) (Def, error) {
 	return d, nil
 }
 
+// FixReviewModel is the Reviewer's model when it reviews the fix of a CI failure or of a conflict.
+const FixReviewModel = "sonnet"
+
 // DefaultModel renvoie le modèle par défaut d'un agent pour un type de ticket ("feature" ou "bug").
 func DefaultModel(agent, kind string) string {
 	switch agent {
