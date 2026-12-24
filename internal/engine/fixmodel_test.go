@@ -10,6 +10,7 @@ import (
 	"newton/internal/forge"
 	"newton/internal/mesures"
 	"newton/internal/runner"
+	"newton/internal/store"
 )
 
 var (
@@ -157,4 +158,46 @@ func TestResumedFixReviewKeepsSonnet(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReviewOutsideFixUsesOpus(t *testing.T) {
+	t.Run("retour du Testeur", func(t *testing.T) {
+		// Not parallel: gitIdentity changes the environment of the process.
+		b, _ := reviewBench(t)
+		b.f.set("testeur", out(`,"verdict":"retour"`), out(`,"verdict":"ok"`))
+		b.ticket(t, "feature", "Filtre")
+		b.drain()
+		wantReviewModels(t, b, "opus", "opus")
+	})
+	t.Run("renvoi depuis la recette", func(t *testing.T) {
+		// Not parallel: gitIdentity changes the environment of the process.
+		b, _ := reviewBench(t)
+		b.s.SetProjectAutonomous(1, false)
+		tk := b.ticket(t, "feature", "Filtre")
+		b.toRecetteGate(t, tk.ID)
+		if err := b.e.SendBack(tk.ID, "trop petit"); err != nil {
+			t.Fatal(err)
+		}
+		b.drain()
+		wantReviewModels(t, b, "opus", "opus")
+	})
+	t.Run("après un correctif relu", func(t *testing.T) {
+		// Not parallel: gitIdentity changes the environment of the process.
+		b, _ := reviewBench(t)
+		b.ff.set(redCI, open("pending"))
+		tk := b.ticket(t, "feature", "Filtre")
+		b.drain()
+		b.poll()
+		wantReviewModels(t, b, "opus", "sonnet")
+		if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || got.CIFix {
+			t.Fatalf("%+v", got)
+		}
+		// As the integration does when it finds changed CI files.
+		b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.State = "cifiles" })
+		if err := b.e.SendBack(tk.ID, "à revoir"); err != nil {
+			t.Fatal(err)
+		}
+		b.drain()
+		wantReviewModels(t, b, "opus", "sonnet", "opus")
+	})
 }
