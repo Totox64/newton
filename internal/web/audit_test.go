@@ -52,12 +52,131 @@ func TestAuditButtonOnlyOnNewton(t *testing.T) {
 	h, _, _ := auditApp(t)
 	body := proposalPage(t, h, "/projets/1")
 	wantAll(t, body, launchButton, `action="/projets/1/audit"`, `aria-label="Audit"`, "Aucun audit pour l'instant")
-	if strings.Contains(body, "disabled") {
-		t.Fatal("bouton désactivé sans audit")
-	}
+	wantAll(t, body, `<button class="quiet">Lancer un audit</button>`, selectionButton(emptyReserveReason))
 	other := proposalPage(t, h, "/projets/2")
-	if strings.Contains(other, "Lancer un audit") || strings.Contains(other, `aria-label="Audit"`) {
+	if strings.Contains(other, "Lancer un audit") || strings.Contains(other, "Nouvelle sélection") || strings.Contains(other, `aria-label="Audit"`) {
 		t.Fatal("audit proposé sur un projet ordinaire")
+	}
+}
+
+const (
+	emptyReserveReason = "La réserve est vide."
+	selectionTooltip   = "L'Auditeur revérifie les candidats en réserve et crée au plus 5 propositions, sans rejouer les passes."
+)
+
+// selectionButton is the button of the selection alone, disabled for this reason; "" : enabled.
+func selectionButton(disabled string) string {
+	if disabled == "" {
+		return `<button class="quiet" title="` + selectionTooltip + `">Nouvelle sélection dans la réserve</button>`
+	}
+	return `<button class="quiet" disabled title="` + disabled + `">Nouvelle sélection dans la réserve</button>`
+}
+
+// fillReserve leaves these candidates in reserve, through an abandoned audit.
+func fillReserve(t *testing.T, s *store.Store, cands []store.Candidate) {
+	t.Helper()
+	a, ok, err := s.CreateAudit(1, false, time.Now())
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	playPass(t, s, a.ID, cands)
+	stopAudit(t, s, a.ID)
+	if ok, err := s.AbandonAudit(a.ID, time.Now()); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+}
+
+func stopAudit(t *testing.T, s *store.Store, id int64) {
+	t.Helper()
+	s.ClaimAudit(id)
+	if err := s.FailPass(id, "boum", false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// startSelection creates a selection alone on the reserve.
+func startSelection(t *testing.T, s *store.Store, at time.Time) store.Audit {
+	t.Helper()
+	a, ok, err := s.CreateSelection(1, at)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	return a
+}
+
+// Both buttons are disabled together, with a reason that names what is open.
+func TestSelectionButtonStates(t *testing.T) {
+	t.Parallel()
+	h, s, _ := auditApp(t)
+	fillReserve(t, s, found("a"))
+	page := func() string { return proposalPage(t, h, "/projets/1") }
+	wantAll(t, page(), `<button class="quiet">Lancer un audit</button>`, selectionButton(""), `action="/projets/1/audit/selection"`)
+
+	both := func(reason string) {
+		t.Helper()
+		wantAll(t, page(), `<button class="quiet" disabled title="`+reason+`">Lancer un audit</button>`, selectionButton(reason))
+	}
+	check := func(a store.Audit, running, waiting, stopped string) {
+		t.Helper()
+		both(waiting)
+		s.ClaimAudit(a.ID)
+		both(running)
+		stopAudit(t, s, a.ID)
+		both(stopped)
+		if ok, err := s.AbandonAudit(a.ID, time.Now()); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	a, _, _ := s.CreateAudit(1, false, time.Now())
+	check(a, "Un audit est déjà en cours.", "Un audit est déjà en attente.",
+		"Un audit est arrêté : relance-le ou abandonne-le dans « À traiter ».")
+	check(startSelection(t, s, time.Now()), "Une sélection est déjà en cours.", "Une sélection est déjà en attente.",
+		"Une sélection est arrêtée : relance-la ou abandonne-la dans « À traiter ».")
+}
+
+func TestSelectionLaunchAndRefusals(t *testing.T) {
+	t.Parallel()
+	h, s, sink := auditApp(t)
+	refused := func(path, message string) {
+		t.Helper()
+		rec := doAs(h, "POST", path, nil, nav)
+		if rec.Code != 422 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		wantAll(t, rec.Body.String(), `<p class="msg error" role="alert">`+message+`</p>`)
+	}
+	refused("/projets/1/audit/selection", emptyReserveReason)
+	refused("/projets/2/audit/selection", "Un audit ne porte que sur le projet Newton.")
+	if _, ok, _ := s.OpenAudit(); ok {
+		t.Fatal("une demande refusée a lancé quelque chose")
+	}
+	fillReserve(t, s, found("a"))
+	rec := doAs(h, "POST", "/projets/1/audit/selection", nil, nav)
+	if rec.Code != 303 || rec.Header().Get("Location") != "/projets/1" {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	a, ok, _ := s.OpenAudit()
+	if !ok || !a.SelectionOnly || a.ProjectID != 1 {
+		t.Fatalf("%+v", a)
+	}
+	refused("/projets/1/audit/selection", "Une sélection est déjà en cours ou arrêtée.")
+	refused("/projets/1/audit", "Une sélection est déjà en cours ou arrêtée.")
+	stopAudit(t, s, a.ID)
+	s.AbandonAudit(a.ID, time.Now())
+	s.CreateAudit(1, false, time.Now())
+	refused("/projets/1/audit/selection", "Un audit est déjà en cours ou arrêté.")
+
+	var got []string
+	for _, u := range sink.all() {
+		if u.Screen != store.ScreenKanban {
+			t.Errorf("%+v", u)
+		}
+		got = append(got, fmt.Sprintf("%s %s %d", u.Action, u.Result, u.ProjectID))
+	}
+	want := "lancer_selection refusee 1,lancer_selection refusee 2,lancer_selection acceptee 1," +
+		"lancer_selection refusee 1,lancer_audit refusee 1,lancer_selection refusee 1"
+	if strings.Join(got, ",") != want {
+		t.Fatal(got)
 	}
 }
 

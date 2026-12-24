@@ -64,6 +64,8 @@ func capitalize(s string) string {
 // auditView est le bloc « Audit » de la page du projet Newton et le bouton qui le lance.
 type auditView struct {
 	Disabled string // pourquoi le bouton est désactivé ; "" : il est actif
+	// SelectionDisabled says why the button of the selection alone is disabled; "": enabled.
+	SelectionDisabled string
 
 	Audit      *store.Audit // nil : jamais d'audit
 	Kind       string       // "running", "waiting", "done", "failed" ou "abandoned"
@@ -88,13 +90,16 @@ func (s *server) auditBlock(p store.Project, wc waitCtx) (*auditView, error) {
 		return nil, err
 	}
 	if ok {
-		switch open.State {
-		case store.AuditRunning:
-			v.Disabled = "Un audit est déjà en cours."
-		case store.AuditIdle:
-			v.Disabled = "Un audit est déjà en attente."
-		default:
-			v.Disabled = "Un audit est arrêté : relance-le ou abandonne-le dans « À traiter »."
+		v.Disabled = openReason(open)
+	}
+	v.SelectionDisabled = v.Disabled
+	if !ok {
+		n, err := s.d.Store.ReserveCount(p.ID)
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			v.SelectionDisabled = "La réserve est vide."
 		}
 	}
 	a, ok, err := s.d.Store.LastAudit(p.ID)
@@ -122,6 +127,21 @@ func (s *server) auditBlock(p store.Project, wc waitCtx) (*auditView, error) {
 		v.Kind, v.Badge, v.BadgeClass, v.When = "abandoned", "abandonné", "pause", date("abandonné", a.EndedAt)
 	}
 	return v, nil
+}
+
+// openReason says why nothing else can start while this audit, or selection alone, is open.
+func openReason(a store.Audit) string {
+	what, stopped := "Un audit", "arrêté : relance-le ou abandonne-le"
+	if a.SelectionOnly {
+		what, stopped = "Une sélection", "arrêtée : relance-la ou abandonne-la"
+	}
+	switch a.State {
+	case store.AuditRunning:
+		return what + " est déjà en cours."
+	case store.AuditIdle:
+		return what + " est déjà en attente."
+	}
+	return what + " est " + stopped + " dans « À traiter »."
 }
 
 // auditWait dit ce qu'attend la passe en attente du projet, avec les mêmes raisons qu'un ticket ; "" si elle
@@ -167,6 +187,10 @@ func (s *server) auditAction(w http.ResponseWriter, r *http.Request, act func(pr
 
 func (s *server) startAudit(w http.ResponseWriter, r *http.Request) {
 	s.auditAction(w, r, s.d.Engine.StartAudit)
+}
+
+func (s *server) startSelection(w http.ResponseWriter, r *http.Request) {
+	s.auditAction(w, r, s.d.Engine.StartSelection)
 }
 
 func (s *server) retryAudit(w http.ResponseWriter, r *http.Request) {

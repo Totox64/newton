@@ -10,6 +10,9 @@
   <form class="inline" method="post" action="/projets/{{$.Project.ID}}/audit">
     <button class="quiet"{{if .Disabled}} disabled title="{{.Disabled}}"{{end}}>Lancer un audit</button>
   </form>
+  <form class="inline" method="post" action="/projets/{{$.Project.ID}}/audit/selection">
+    <button class="quiet"{{if .SelectionDisabled}} disabled title="{{.SelectionDisabled}}"{{else}} title="L'Auditeur revérifie les candidats en réserve et crée au plus 5 propositions, sans rejouer les passes."{{end}}>Nouvelle sélection dans la réserve</button>
+  </form>
   {{end}}
   <form class="inline" method="post" action="/projets/{{.Project.ID}}/fusion">
     <label title="Comment Newton fusionne les PR de ce projet.">Fusion
