@@ -163,11 +163,17 @@ func (e *Engine) Retry(ticketID int64) error {
 	return e.transition(ticketID, workflow.Retry)
 }
 
+// ErrDone is returned when an action would change a finished ticket.
+var ErrDone = errors.New("le ticket est terminé : cette action n'est plus possible")
+
 // SetPaused met un ticket en pause ou le reprend. L'exécution en cours, s'il y en a une, se termine.
 func (e *Engine) SetPaused(ticketID int64, paused bool) error {
 	return e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) {
 		if t.Step == store.StepPropositions {
 			return t, workflow.ErrProposal
+		}
+		if t.Step == "termine" {
+			return t, ErrDone
 		}
 		t.Paused = paused
 		return t, nil
@@ -189,6 +195,9 @@ func (e *Engine) SetTicketAutonomous(ticketID int64, mode string) error {
 		return fmt.Errorf("mode autonome %q inconnu", mode)
 	}
 	return e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) {
+		if t.Step == "termine" {
+			return t, ErrDone
+		}
 		t.Autonomous = value
 		return t, nil
 	})
@@ -238,6 +247,9 @@ func (e *Engine) MoveFirst(ticketID int64) error {
 	t, err := e.activeTicket(ticketID)
 	if err != nil {
 		return err
+	}
+	if t.Step == "termine" {
+		return ErrDone
 	}
 	if err := e.d.Store.MoveFirst(ticketID); err != nil {
 		return err
@@ -307,8 +319,19 @@ func (e *Engine) Cancel(ctx context.Context, ticketID int64) error {
 		return workflow.ErrProposal
 	}
 	// Archivé d'abord : dès cet instant, plus rien n'est lancé ni écrit pour ce ticket.
-	if _, err := e.d.Store.UpdateTicket(ticketID, func(x *store.Ticket) { x.Archived = true }); err != nil {
+	// The step is checked in the same write: the ticket may finish after the read above.
+	done := false
+	if _, err := e.d.Store.UpdateTicket(ticketID, func(x *store.Ticket) {
+		if x.Step == "termine" {
+			done = true
+			return
+		}
+		x.Archived = true
+	}); err != nil {
 		return err
+	}
+	if done {
+		return ErrDone
 	}
 	e.mu.Lock()
 	r, running := e.runs[ticketID]

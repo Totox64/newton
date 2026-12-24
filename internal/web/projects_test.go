@@ -155,7 +155,7 @@ func TestKanbanColumnsAndCards(t *testing.T) {
 	if strings.Contains(body, "<b>Export</b>") || strings.Contains(body, "Annulé") || strings.Contains(body, "Ailleurs") {
 		t.Fatal("titre non échappé, ticket annulé ou ticket d'un autre projet affiché")
 	}
-	if !strings.Contains(column(t, body, "backlog"), `href="/tickets/1"`) {
+	if !strings.Contains(column(t, body, "backlog"), `href="/tickets/1?de=kanban"`) {
 		t.Fatal("la carte ne mène pas à la fiche")
 	}
 	// Quota atteint : les tickets qui attendent leur tour le disent.
@@ -332,7 +332,7 @@ func colonne(t *testing.T, h http.Handler, projectID int64, step string) (string
 		t.Fatal("colonne non fermée")
 	}
 	var ids []int64
-	for _, m := range regexp.MustCompile(`href="/tickets/(\d+)"`).FindAllStringSubmatch(col, -1) {
+	for _, m := range regexp.MustCompile(`href="/tickets/(\d+)\?de=kanban"`).FindAllStringSubmatch(col, -1) {
 		id, _ := strconv.ParseInt(m[1], 10, 64)
 		ids = append(ids, id)
 	}

@@ -91,7 +91,7 @@ func cardState(t store.Ticket, wait waitView) (label, class string) {
 		return "✕ arrêté", "stop"
 	case t.WaitsParent:
 		return wait.Label, wait.Class // says « en pause » too
-	case t.Paused:
+	case t.Paused && t.Step != "termine":
 		return "en pause", "muted"
 	case wait.blocked() && wait.Label != "":
 		return wait.Label, wait.Class
@@ -406,17 +406,18 @@ func weightRows(subs []store.Subscription, weights map[int64]int, typed map[int6
 
 // renderBoard affiche le Kanban d'un projet.
 func (s *server) renderBoard(w http.ResponseWriter, status int, p store.Project, errMsg string, form ticketForm) {
-	s.renderBoardWith(w, status, p, errMsg, form, nil, "")
+	s.renderBoardWith(w, status, p, errMsg, form, nil, "", nil)
 }
 
 // renderBoardWith affiche le Kanban avec, en plus, les poids saisis puis refusés (typed) ou un message de succès.
-func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Project, errMsg string, form ticketForm, typed map[int64]string, note string) {
+func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Project, errMsg string, form ticketForm, typed map[int64]string, note string, done *confirmation) {
 	frame, err := s.projectFrame(p.Name, p, errMsg)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	frame.Keep = frame.Keep || form.Error != "" // la modale refusée garde sa saisie
+	frame.Done = done
 	if form.AutonomousDefault == "" {
 		form.Autonomous, form.AutonomousDefault = p.Autonomous, "0"
 		if p.Autonomous {
@@ -570,7 +571,7 @@ func (s *server) board(w http.ResponseWriter, r *http.Request) {
 		note = "Poids enregistrés. Ils s'appliqueront au prochain lancement."
 	}
 	s.consult(r, p.ID)
-	s.renderBoardWith(w, http.StatusOK, p, "", ticketForm{}, nil, note)
+	s.renderBoardWith(w, http.StatusOK, p, "", ticketForm{}, nil, note, s.confirmationOf(r, p))
 }
 
 // projectWeights règle le poids de chaque abonnement pour un projet : tout est enregistré, ou rien.
@@ -601,7 +602,7 @@ func (s *server) projectWeights(w http.ResponseWriter, r *http.Request) {
 		values[sub.ID] = n
 	}
 	if bad != "" {
-		s.renderBoardWith(w, http.StatusUnprocessableEntity, p, bad, ticketForm{}, typed, "")
+		s.renderBoardWith(w, http.StatusUnprocessableEntity, p, bad, ticketForm{}, typed, "", nil)
 		return
 	}
 	if err := s.d.Store.SetWeights(p.ID, values); err != nil {
@@ -609,7 +610,7 @@ func (s *server) projectWeights(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		s.renderBoardWith(w, http.StatusUnprocessableEntity, p, err.Error()+" Aucun poids n'a été modifié.", ticketForm{}, typed, "")
+		s.renderBoardWith(w, http.StatusUnprocessableEntity, p, err.Error()+" Aucun poids n'a été modifié.", ticketForm{}, typed, "", nil)
 		return
 	}
 	s.d.Engine.Wake() // des tickets attendaient peut-être un abonnement

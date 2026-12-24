@@ -139,7 +139,7 @@ func TestProjectAndTicketFlow(t *testing.T) {
 	if home := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(home, "boutique") || !strings.Contains(home, `href="/projets/1"`) {
 		t.Fatal(home)
 	}
-	if board := do(h, "GET", "/projets/1", nil).Body.String(); !strings.Contains(board, `href="/tickets/1"`) {
+	if board := do(h, "GET", "/projets/1", nil).Body.String(); !strings.Contains(board, `href="/tickets/1?de=kanban"`) {
 		t.Fatal(board)
 	}
 	body := do(h, "GET", "/tickets/1", nil).Body.String()

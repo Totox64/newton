@@ -17,6 +17,8 @@ type actionView struct {
 	Question  *store.Question
 	HasDesign bool
 	Retour    string // page où revenir après l'action ; vide = la fiche du ticket
+	FromBoard bool   // the sheet was opened from the board: its forms say so
+	Typed     typedText
 }
 
 // actionFor prépare le bloc d'action d'un ticket.

@@ -62,12 +62,14 @@ function check(control, pass, detail) {
 const measure = `(() => {
   const box = e => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
   const head = document.querySelector('#ticket > .head');
+  // A done ticket has no « ⋯ » menu.
+  const optional = selector => { const e = head.querySelector(selector); return e && box(e); };
   return {
     commands: [...head.querySelectorAll('form.switch, a[href$="/journal"], details.menu > summary')].map(box),
-    summary: box(head.querySelector('details.menu > summary')),
+    summary: optional('details.menu > summary'),
     title: box(head.firstElementChild),
     head: box(head),
-    menu: box(head.querySelector('.menu-body')),
+    menu: optional('.menu-body'),
     text: head.querySelector('h1').textContent,
     scroll: document.documentElement.scrollWidth,
     width: document.documentElement.clientWidth,
@@ -86,13 +88,14 @@ try {
       await page.goto(url);
       const at = what => `${width} px · ${what}`;
       const closed = await page.js(measure);
-      const count = prio ? 4 : 3;
+      // Without PRIO the ticket is done: only « Journal » is left.
+      const count = prio ? 4 : 1;
       check(at("page attendue : titre et commandes"), closed.text.includes(titre) && closed.commands.length === count,
         `${nom} : ${closed.commands.length} commandes`);
       const summary = closed.summary;
       if (width >= 1280)
-        check(at("critère 1, commandes sur une même ligne"), closed.commands.every(c => sameLine(c, closed.commands[0])), `${nom}, « ⋯ » à ${round(summary)}`);
-      else
+        check(at("critère 1, commandes sur une même ligne"), closed.commands.every(c => sameLine(c, closed.commands[0])), `${nom}, « ⋯ » à ${summary ? round(summary) : "aucun"}`);
+      else if (prio)
         check(at("critères 2 et 4, « ⋯ » jamais seul sur sa ligne"), closed.commands.filter(c => sameLine(c, summary)).length >= 2, `${nom}, « ⋯ » à ${round(summary)}`);
       if (genre === "court" && width === 1280) {
         check(at("critère 8, titre court : commandes à droite du titre, sur la première ligne"),
@@ -101,6 +104,12 @@ try {
       }
       check(at("critère 7, pas de défilement horizontal, menu fermé"), closed.scroll <= closed.width, `${nom} : ${closed.scroll} / ${closed.width}`);
 
+      if (!prio) {
+        check(at("ticket terminé : pas de menu « ⋯ »"), closed.summary === null && closed.menu === null, nom);
+        check(at("ticket terminé : « Journal » dans la fenêtre"), closed.commands.every(c => c.left >= 0 && c.right <= closed.width),
+          `${nom} : ${JSON.stringify(closed.commands.map(round))} dans ${closed.width}`);
+        continue;
+      }
       await page.js("document.querySelector('#ticket details.menu').open = true; 1");
       for (const unfolded of [false, true]) {
         if (unfolded) await page.js("document.querySelector('#ticket details.menu details').open = true; 1");

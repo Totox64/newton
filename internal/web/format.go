@@ -116,7 +116,7 @@ func ticketStatus(t store.Ticket) string {
 		return "intégration en cours"
 	case t.State == "running":
 		return "en cours — " + agentName(t.Agent)
-	case t.Paused:
+	case t.Paused && t.Step != "termine":
 		return "en pause"
 	case t.State == "question":
 		return "question"
