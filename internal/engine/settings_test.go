@@ -23,6 +23,7 @@ func denyRules(t *testing.T, b []byte) []string {
 }
 
 func TestAgentSettingsDeniesNewtonData(t *testing.T) {
+	t.Parallel()
 	b, err := engine.AgentSettingsForTest("/srv/essai", "/home/u")
 	if err != nil {
 		t.Fatal(err)
@@ -49,6 +50,7 @@ func TestAgentSettingsDeniesNewtonData(t *testing.T) {
 }
 
 func TestRunGetsSettings(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.ticket(t, "feature", "Filtre")
@@ -67,6 +69,7 @@ func TestRunGetsSettings(t *testing.T) {
 }
 
 func TestAgentSettingsProtectsItself(t *testing.T) {
+	t.Parallel()
 	b, _ := engine.AgentSettingsForTest("/srv/essai", "/home/u")
 	deny := denyRules(t, b)
 	for _, want := range []string{"Read(//srv/essai/agent-settings.json)", "Edit(//srv/essai/agent-settings.json)"} {
@@ -77,6 +80,7 @@ func TestAgentSettingsProtectsItself(t *testing.T) {
 }
 
 func TestSettingsFileRetriesAfterError(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	path := filepath.Join(b.data, "agent-settings.json")
 	if err := os.Mkdir(path, 0o755); err != nil {

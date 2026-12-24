@@ -14,6 +14,7 @@ import (
 )
 
 func TestMoveRoute(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	_, tk, _ := seed(t, s)
 	path := fmt.Sprintf("/tickets/%d/deplacer", tk.ID)
@@ -55,6 +56,7 @@ func TestMoveRoute(t *testing.T) {
 }
 
 func TestMoveUsage(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s, fe := usageApp(t, sink)
 	p, tk, _ := seed(t, s)
@@ -89,6 +91,7 @@ func TestMoveUsage(t *testing.T) {
 // Every card of the Kanban can be dragged, except those of the done column; the link of a proposal is never dragged
 // on its own.
 func TestKanbanCardsDraggable(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("newton", "u", "main")
 	s.SetNewton(p.ID, true)

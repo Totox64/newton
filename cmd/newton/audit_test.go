@@ -70,6 +70,8 @@ func (in *testInstance) start(t *testing.T) {
 	t.Helper()
 	in.cmd = exec.Command(in.bin, "serve", "--test", "--data", in.data, "--addr", in.addr)
 	in.cmd.Env = in.env
+	startMu.Lock()
+	defer startMu.Unlock()
 	if err := in.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +139,7 @@ func (in *testInstance) cleanedAfterPass(t *testing.T) {
 }
 
 func TestTestInstanceReplaysAudit(t *testing.T) {
+	// Not parallel: the audit copy listens on the port range shared by all instances.
 	in, source := newTestInstance(t)
 	base := in.base
 	post(t, base, "/projets", url.Values{"name": {"source"}, "remote_url": {source}})
@@ -205,6 +208,7 @@ func TestTestInstanceReplaysAudit(t *testing.T) {
 
 // Après un arrêt brutal pendant la passe, le dossier de la copie disparaît au démarrage suivant.
 func TestAuditDirRemovedAfterBrutalStop(t *testing.T) {
+	// Not parallel: the audit copy listens on the port range shared by all instances.
 	in, source := newTestInstance(t)
 	post(t, in.base, "/projets", url.Values{"name": {"source"}, "remote_url": {source}})
 	waitPage(t, in.base+"/projets/1", "écrite")
@@ -236,6 +240,7 @@ func TestAuditDirRemovedAfterBrutalStop(t *testing.T) {
 
 // Newton arrêté pendant une action du navigateur : rien ne reste de la copie ni du profil, même un instant après.
 func TestStopDuringBrowsingRemovesAuditDir(t *testing.T) {
+	// Not parallel: the audit copy listens on the port range shared by all instances.
 	// Arrêt à des moments différents de la navigation, chacun sur une instance neuve.
 	for _, delay := range []time.Duration{0, 200 * time.Millisecond, 500 * time.Millisecond} {
 		t.Run(delay.String(), func(t *testing.T) {

@@ -87,6 +87,7 @@ func asked(t *testing.T, n int, results ...runner.Result) (*bench, store.Ticket)
 
 // Critère 1 : session neuve, le coût du CLI tel quel.
 func TestCostOfFreshSession(t *testing.T) {
+	t.Parallel()
 	b, tk := asked(t, 0, costOf(0.6123))
 	if r := b.wantCosts(t, tk.ID, "analyste", 0.6123); r[0].CostUSD != 0.6123 {
 		t.Fatal(r[0].CostUSD)
@@ -95,6 +96,7 @@ func TestCostOfFreshSession(t *testing.T) {
 
 // Critères 2 et 11 : une reprise après une question ; le reste est enregistré comme rendu.
 func TestCostOfResume(t *testing.T) {
+	t.Parallel()
 	last := costOf(0.7)
 	last.DurationMS, last.Usage = 4321, runner.Usage{Input: 1, Output: 2, CacheRead: 3, CacheCreation: 4}
 	b, tk := asked(t, 1, asks(0.6), last)
@@ -107,6 +109,7 @@ func TestCostOfResume(t *testing.T) {
 
 // Critère 3 : deux reprises de suite ; la somme est le dernier cumul.
 func TestCostOfTwoResumes(t *testing.T) {
+	t.Parallel()
 	b, tk := asked(t, 2, asks(0.6), asks(0.7), costOf(1.0))
 	sum := 0.0
 	for _, r := range b.wantCosts(t, tk.ID, "analyste", 0.6, 0.1, 0.3) {
@@ -119,6 +122,7 @@ func TestCostOfTwoResumes(t *testing.T) {
 
 // Critère 4 : reprise après une coupure de quota sur le même abonnement.
 func TestCostOfResumeAfterQuota(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.set("analyste", b.cutAt(0.6), costOf(0.7))
@@ -134,6 +138,7 @@ func TestCostOfResumeAfterQuota(t *testing.T) {
 
 // Critère 5 : bascule d'abonnement, que le CLI rende un cumul ou reparte de zéro.
 func TestCostOfSwitchedResume(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ total, want float64 }{
 		"cumul":           {0.7, 0.1},
 		"reparti de zéro": {0.05, 0.05},
@@ -159,6 +164,7 @@ func TestCostOfSwitchedResume(t *testing.T) {
 
 // Critère 6 : une reprise coupée qui rend 0 $, ou le cumul précédent, ne fausse pas la suivante.
 func TestCostAfterRunWithoutCost(t *testing.T) {
+	t.Parallel()
 	for name, cut := range map[string]float64{"zéro": 0, "cumul précédent": 0.6} {
 		t.Run(name, func(t *testing.T) {
 			b := newBench(t)
@@ -179,6 +185,7 @@ func TestCostAfterRunWithoutCost(t *testing.T) {
 
 // Critère 7 : une session neuve garde le coût entier, même sous le même identifiant de session.
 func TestCostOfNewSessionAfterAnother(t *testing.T) {
+	t.Parallel()
 	t.Run("retour du Relecteur", func(t *testing.T) {
 		b := newBench(t)
 		b.happy()
@@ -219,12 +226,14 @@ func TestCostOfNewSessionAfterAnother(t *testing.T) {
 
 // Critère 8 : un coût rendu inférieur au cumul est gardé tel quel, puis sert de cumul.
 func TestCostNeverNegative(t *testing.T) {
+	t.Parallel()
 	b, tk := asked(t, 2, asks(0.6), asks(0.2), costOf(0.5))
 	b.wantCosts(t, tk.ID, "analyste", 0.6, 0.2, 0.3)
 }
 
 // Critère 9 : une session notée en cumul avant la correction, puis reprise.
 func TestCostAcrossUpdate(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.set("analyste", asks(0.6), costOf(1.0))

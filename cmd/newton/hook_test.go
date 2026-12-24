@@ -29,6 +29,7 @@ func runBin(t *testing.T, bin, stdin string, env []string, args ...string) (code
 
 // Le sous-programme hook, avec et sans instance joignable : toujours 0, la sortie attendue.
 func TestHookSubcommand(t *testing.T) {
+	t.Parallel()
 	bin := buildNewton(t)
 	_, sock := recorder(t)
 	code, out, errOut := runBin(t, bin, hookInput, []string{"NEWTON_RUN=a-1"}, "hook", sock)
@@ -63,6 +64,7 @@ func TestHookSubcommand(t *testing.T) {
 }
 
 func TestStartCmdSubcommandIsSilent(t *testing.T) {
+	t.Parallel()
 	bin := buildNewton(t)
 	for _, args := range [][]string{{"start-cmd", filepath.Join(t.TempDir(), "absent.sock"), "tok"}, {"start-cmd"}} {
 		if code, out, errOut := runBin(t, bin, "", nil, args...); code != 0 || out != "" || errOut != "" {

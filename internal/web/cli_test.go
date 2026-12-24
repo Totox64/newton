@@ -38,6 +38,7 @@ func cliSection(t *testing.T, edit func(*web.Deps)) string {
 }
 
 func TestCLISectionStates(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 12, 22, 14, 5, 0, 0, time.Local)
 	const (
 		unknown  = `En service : <span class="muted">inconnue</span>`
@@ -91,6 +92,7 @@ func TestCLISectionStates(t *testing.T) {
 
 // Un nouveau résultat fait se rafraîchir les pages ouvertes.
 func TestCLIResultChangesPageVersion(t *testing.T) {
+	t.Parallel()
 	_, s, fe, data := app(t)
 	cli := &fakeCLI{}
 	h := web.New(web.Deps{Store: s, Engine: fe, DataDir: data, ClaudeCLI: cli})

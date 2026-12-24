@@ -42,6 +42,7 @@ func versionPage(t *testing.T, edit func(*web.Deps)) (string, *store.Store, http
 }
 
 func TestVersionSectionStates(t *testing.T) {
+	t.Parallel()
 	ok := &store.Update{Commit: "9e1f7a2bbbb", From: "4c359b0", OK: true, At: time.Date(2026, 12, 22, 14, 5, 0, 0, time.Local)}
 	rolled := &store.Update{Commit: "9e1f7a2bbbb", From: "4c359b0aaaa", Stage: store.StageControle, Error: "41 tickets attendus, 0 retrouvés",
 		RolledBack: true, TicketID: 31, At: ok.At}
@@ -99,6 +100,7 @@ func TestVersionSectionStates(t *testing.T) {
 
 // Sur la copie de l'audit et sans pilote, rien n'est actionnable.
 func TestVersionSectionWithoutPilot(t *testing.T) {
+	t.Parallel()
 	for copied, want := range map[bool]string{true: "Copie isolée de l&#39;audit.", false: "Démarré sans le lanceur"} {
 		page, _, h := versionPage(t, func(d *web.Deps) { d.Copy = copied })
 		if !strings.Contains(page, want) || !strings.Contains(page, "indisponible") || strings.Count(page, "disabled") != 2 {
@@ -113,6 +115,7 @@ func TestVersionSectionWithoutPilot(t *testing.T) {
 }
 
 func TestUpdateActions(t *testing.T) {
+	t.Parallel()
 	f := &fakeUpdates{}
 	_, _, h := versionPage(t, func(d *web.Deps) { d.Updates = f })
 	for _, c := range []struct {
@@ -133,6 +136,7 @@ func TestUpdateActions(t *testing.T) {
 
 // La page dit à son script la version en service et si une mise à jour est en cours ; le compteur suit le pilote.
 func TestVersionEndpointAndBanner(t *testing.T) {
+	t.Parallel()
 	f := &fakeUpdates{}
 	control := false
 	_, _, h := versionPage(t, func(d *web.Deps) { d.Updates, d.Control = f, func() bool { return control } })

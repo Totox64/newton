@@ -37,6 +37,7 @@ func sheetOf(h http.Handler, tk store.Ticket) string {
 }
 
 func TestScarceWaitShownOnCardSheetAndOverview(t *testing.T) { // critère 19
+	t.Parallel()
 	h, _, _, b := scarce(t)
 	board := page(h, "/projets/2")
 	if !strings.Contains(board, "attend : perso en rareté, boutique d'abord") {
@@ -57,6 +58,7 @@ func TestScarceWaitShownOnCardSheetAndOverview(t *testing.T) { // critère 19
 }
 
 func TestScarceStrongerProjectNotBlocked(t *testing.T) { // critère 11
+	t.Parallel()
 	h, _, a, _ := scarce(t)
 	if strings.Contains(sheetOf(h, a), "En attente") {
 		t.Error("le projet le plus fort n'attend pas")
@@ -64,6 +66,7 @@ func TestScarceStrongerProjectNotBlocked(t *testing.T) { // critère 11
 }
 
 func TestScarceNoFalseReasonWithFallback(t *testing.T) { // critère 20
+	t.Parallel()
 	h, s, _, b := scarce(t)
 	s.AddSubscription("pro", "tok2", day(100))
 	s.SetWeights(1, map[int64]int{1: 5, 2: 0})
@@ -74,6 +77,7 @@ func TestScarceNoFalseReasonWithFallback(t *testing.T) { // critère 20
 }
 
 func TestScarceGoneWhenSituationEnds(t *testing.T) { // critère 21
+	t.Parallel()
 	h, s, a, b := scarce(t)
 	before := do(h, "GET", "/version", nil).Body.String()
 	s.UpdateTicket(a.ID, func(x *store.Ticket) { x.Paused = true })
@@ -86,6 +90,7 @@ func TestScarceGoneWhenSituationEnds(t *testing.T) { // critère 21
 }
 
 func TestScarceInSettings(t *testing.T) { // critères 16 à 18
+	t.Parallel()
 	h, s, _, _ := scarce(t)
 	raw := do(h, "GET", "/reglages", nil).Body.String()
 	text := plain(raw)
@@ -114,6 +119,7 @@ func TestScarceInSettings(t *testing.T) { // critères 16 à 18
 }
 
 func TestScarceInWeightsPanel(t *testing.T) { // critère 17
+	t.Parallel()
 	h, s, _, _ := scarce(t)
 	if text := page(h, "/projets/2"); !strings.Contains(text, "en rareté 5 h : 85 % · boutique (5) d'abord") {
 		t.Errorf("projet plus faible : %s", text)
@@ -130,6 +136,7 @@ func TestScarceInWeightsPanel(t *testing.T) { // critère 17
 }
 
 func TestScarceBarSignal(t *testing.T) {
+	t.Parallel()
 	h, _, _, _ := scarce(t)
 	body := do(h, "GET", "/projets", nil).Body.String()
 	if !strings.Contains(body, `class="sub scarce"`) || !strings.Contains(plain(body), "perso : rareté") {
@@ -138,6 +145,7 @@ func TestScarceBarSignal(t *testing.T) {
 }
 
 func TestBelowThresholdShowsNothingNew(t *testing.T) { // critère 1
+	t.Parallel()
 	h, s, _, b := scarce(t)
 	s.UpdateQuota(1, store.QuotaUpdate{Status: "allowed", FiveHourUtil: 0.79})
 	for _, pg := range []string{sheetOf(h, b), page(h, "/projets/2"), page(h, "/reglages")} {
@@ -148,6 +156,7 @@ func TestBelowThresholdShowsNothingNew(t *testing.T) { // critère 1
 }
 
 func TestScarceReasonShownWhateverInProgress(t *testing.T) { // aucune limite de tickets en cours ne masque la rareté
+	t.Parallel()
 	h, s, _, b := scarce(t)
 	for i := 0; i < 3; i++ {
 		waiting(t, s, b.ProjectID, "en cours "+strconv.Itoa(i), "developpement", "running", "claude")
@@ -158,6 +167,7 @@ func TestScarceReasonShownWhateverInProgress(t *testing.T) { // aucune limite de
 }
 
 func TestScarceBarSignalWithAllowedWarning(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := scarce(t)
 	s.UpdateQuota(1, store.QuotaUpdate{Status: "allowed_warning", FiveHourUtil: 0.85, FiveHourResetsAt: time.Now().Add(time.Hour).Unix()})
 	text := plain(do(h, "GET", "/projets", nil).Body.String())
@@ -167,6 +177,7 @@ func TestScarceBarSignalWithAllowedWarning(t *testing.T) {
 }
 
 func TestWeightsPanelExhaustedBeforeForbidden(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := scarce(t)
 	s.SetWeights(2, map[int64]int{1: 0})
 	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())

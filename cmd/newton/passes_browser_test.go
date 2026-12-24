@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"newton/internal/engine"
-	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
 // A pass unfolded by the user stays unfolded when a new pass updates the page: tried in a real Chrome.
 func TestPassesInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}
@@ -37,7 +38,7 @@ func TestPassesInBrowser(t *testing.T) {
 	}
 
 	data := t.TempDir()
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

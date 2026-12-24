@@ -40,6 +40,7 @@ func (b *bench) tickOnce() {
 // A run recorded as cut for exceeding its maximum duration (before the limit was removed) is not reported to the next
 // ones: their prompt is the usual one. Its error stays readable.
 func TestOldTimeoutIsNotReported(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.set("analyste", cut(3_611_000), cut(3_820_000), out(""))
@@ -69,6 +70,7 @@ func TestOldTimeoutIsNotReported(t *testing.T) {
 
 // No agent, on a ticket or on a project, is launched with a maximum duration.
 func TestAgentRunsHaveNoTimeout(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.sheetless()
@@ -99,6 +101,7 @@ func TestAgentRunsHaveNoTimeout(t *testing.T) {
 // The real launcher and a fake CLI, two hours of which are already elapsed (simulated through Waited): the run goes
 // to its end. The Auditor shares the Scout's path (projectrun.go).
 func TestLongRunIsNotCut(t *testing.T) {
+	// Not parallel: the test changes the environment of the process.
 	bin := filepath.Join(t.TempDir(), "fakeclaude")
 	if out, err := exec.Command("go", "build", "-o", bin, "newton/cmd/fakeclaude").CombinedOutput(); err != nil {
 		t.Fatalf("%s", out)

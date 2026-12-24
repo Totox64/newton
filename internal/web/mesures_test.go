@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -22,7 +23,7 @@ func mesApp(t *testing.T) (http.Handler, *store.Store, *sql.DB) {
 	t.Helper()
 	data := t.TempDir()
 	path := filepath.Join(data, "newton.db")
-	s, err := store.Open(path)
+	s, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +85,7 @@ func mesData(t *testing.T) (http.Handler, *store.Store, *sql.DB) {
 }
 
 func TestMesuresTabInBar(t *testing.T) {
+	t.Parallel()
 	h, _, _ := mesData(t)
 	tab := regexp.MustCompile(`<a class="tab[^"]*" href="/projets">Projets</a>\s*<a class="tab( on)?" href="/mesures">Mesures</a>`)
 	for _, p := range []string{"/a-traiter", "/projets", "/reglages", "/mesures", "/mesures/technique", "/mesures/usage", "/mesures/poids"} {
@@ -102,6 +104,7 @@ func TestMesuresTabInBar(t *testing.T) {
 }
 
 func TestHomeRuleUnchanged(t *testing.T) {
+	t.Parallel()
 	h, _, _ := mesApp(t)
 	if rec := getPage(h, "/"); rec.Code != 302 || rec.Header().Get("Location") != "/projets" {
 		t.Fatal(rec.Code, rec.Header().Get("Location"))
@@ -109,6 +112,7 @@ func TestHomeRuleUnchanged(t *testing.T) {
 }
 
 func TestMesuresDefaultsAndParams(t *testing.T) {
+	t.Parallel()
 	h, _, _ := mesData(t)
 	body := getPage(h, "/mesures").Body.String()
 	if !strings.Contains(body, `class="on" href="/mesures?axe=projet&amp;periode=7j"`) && !strings.Contains(body, `href="/mesures?axe=projet&amp;periode=7j" class="on"`) {
@@ -134,6 +138,7 @@ func TestMesuresDefaultsAndParams(t *testing.T) {
 }
 
 func TestMesuresSynthesis(t *testing.T) {
+	t.Parallel()
 	h, _, _ := mesData(t)
 	body := getPage(h, "/mesures?axe=agent").Body.String()
 	for _, want := range []string{"Développeur", "Relecteur", "Éclaireur", "Total", "<tfoot>"} {
@@ -167,6 +172,7 @@ func TestMesuresSynthesis(t *testing.T) {
 }
 
 func TestMesuresReturnsNote(t *testing.T) {
+	t.Parallel()
 	h, _, _ := mesData(t)
 	for axe, want := range map[string]bool{"projet": false, "agent": true, "modele": true, "abonnement": true} {
 		body := getPage(h, "/mesures?axe="+axe).Body.String()
@@ -177,6 +183,7 @@ func TestMesuresReturnsNote(t *testing.T) {
 }
 
 func TestMesuresDetailAndLinks(t *testing.T) {
+	t.Parallel()
 	h, _, db := mesData(t)
 	body := getPage(h, "/mesures?axe=agent&valeur=developpeur").Body.String()
 	if !strings.Contains(body, `href="/tickets/1"`) {
@@ -217,6 +224,7 @@ func TestMesuresDetailAndLinks(t *testing.T) {
 }
 
 func TestMesuresEmptyStates(t *testing.T) {
+	t.Parallel()
 	h, _, db := mesApp(t)
 	for _, p := range []string{"/mesures", "/mesures/technique", "/mesures/usage"} {
 		body := getPage(h, p).Body.String()
@@ -251,6 +259,7 @@ var allKinds = map[string][2]string{
 }
 
 func TestMesuresTechnique(t *testing.T) {
+	t.Parallel()
 	h, s, _ := mesData(t)
 	i := 0
 	for kind := range allKinds {
@@ -286,6 +295,7 @@ func TestMesuresTechnique(t *testing.T) {
 }
 
 func TestMesuresTechniqueOrderAndPages(t *testing.T) {
+	t.Parallel()
 	h, s, _ := mesData(t)
 	for i := 0; i < 120; i++ {
 		s.AddEvent(store.Event{Kind: store.EventEchec, Message: fmt.Sprintf("evt-%03d", i), At: time.Now().Add(-time.Duration(120-i) * time.Minute)})
@@ -313,6 +323,7 @@ var allActions = []string{store.ActOuvrirEcran, store.ActOuvrirPiece, store.ActO
 var allScreens = []string{store.ScreenATraiter, store.ScreenProjets, store.ScreenKanban, store.ScreenFiche, store.ScreenJournal, store.ScreenReglages, store.ScreenMesures}
 
 func TestMesuresUsage(t *testing.T) {
+	t.Parallel()
 	h, s, _ := mesData(t)
 	add := func(screen, action string, n, clicks int) {
 		for i := 0; i < n; i++ {
@@ -360,6 +371,7 @@ func TestMesuresUsage(t *testing.T) {
 }
 
 func TestMesuresUsageEmpty(t *testing.T) {
+	t.Parallel()
 	h, s, _ := mesApp(t)
 	s.AddUsage(store.Usage{At: time.Now().AddDate(0, 0, -40), Screen: store.ScreenProjets, Action: store.ActOuvrirEcran, Result: store.UsageAcceptee})
 	body := getPage(h, "/mesures/usage?periode=7j").Body.String()
@@ -374,6 +386,7 @@ func TestMesuresUsageEmpty(t *testing.T) {
 // Ni le token d'un abonnement, ni un texte de commande, d'erreur, de question, de réponse ou de fiche de lancement
 // n'apparaît dans l'onglet.
 func TestMesuresNeverShowSecrets(t *testing.T) {
+	t.Parallel()
 	h, _, db := mesData(t)
 	const token = "sk-ant-oat01-ZQXJWKVBNMLPRTYU9876"
 	mustExec(t, db, `UPDATE subscriptions SET token = ? WHERE id = 1`, token)
@@ -415,6 +428,7 @@ func TestMesuresNeverShowSecrets(t *testing.T) {
 
 // Les trois vues se signalent comme l'écran « mesures » ; un appel sans navigateur n'enregistre rien.
 func TestMesuresUsageCollection(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s, _ := usageApp(t, sink)
 	seed(t, s)
@@ -435,7 +449,14 @@ func TestMesuresUsageCollection(t *testing.T) {
 }
 
 // Avec un gros historique, chaque vue répond en moins d'une seconde.
+//
+// .github/workflows/ci.yml runs this test by name: rename it there too, otherwise that step succeeds without
+// running anything.
 func TestMesuresUnderOneSecond(t *testing.T) {
+	// Not parallel: this test measures a duration.
+	if raceEnabled {
+		t.Skip("lancé sans -race, dans une étape de CI à part : le détecteur de courses le ralentit plus de vingt fois")
+	}
 	h, _, db := mesApp(t)
 	for _, q := range []string{
 		`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('alpha','u','main','x'), ('beta','u','main','x'), ('gamma','u','main','x')`,
@@ -491,11 +512,7 @@ func TestMesuresUnderOneSecond(t *testing.T) {
 	for _, axe := range []string{"projet", "agent", "modele", "abonnement"} {
 		paths = append(paths, "/mesures?axe="+axe+"&periode=tout")
 	}
-	// Une seconde sans détecteur de courses ; sous -race, SQLite est environ 50 fois plus lent : budget élargi.
 	budget := time.Second
-	if raceEnabled {
-		budget = 10 * time.Second
-	}
 	for _, p := range paths {
 		start := time.Now()
 		rec := getPage(h, p)
@@ -543,6 +560,7 @@ func keepsView(t *testing.T, h http.Handler, path, want string) {
 }
 
 func TestMesuresLiveUpdateKeepsView(t *testing.T) {
+	t.Parallel()
 	const model = "modèle & co ? #1 100%+"
 	// filled ajoute à mesData de quoi remplir trois pages de liste et des actions d'usage d'âges différents.
 	filled := func(t *testing.T) (http.Handler, *sql.DB) {
@@ -627,6 +645,7 @@ func TestMesuresLiveUpdateKeepsView(t *testing.T) {
 
 // Each action row shows both averages with their label; each one is "inconnu" independently of the other.
 func TestMesuresUsageScreenClicks(t *testing.T) {
+	t.Parallel()
 	h, s, _ := mesApp(t)
 	for _, u := range []store.Usage{
 		{Screen: store.ScreenReglages, Action: store.ActOuvrirEcran, Journey: "a", Rank: 1, Clicks: 45},

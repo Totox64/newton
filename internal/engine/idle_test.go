@@ -6,6 +6,7 @@ import (
 )
 
 func TestIdleStreak(t *testing.T) {
+	t.Parallel()
 	const s, m = time.Second, time.Minute
 	// done is a finished command, running one the agent is still waiting for. Both have a read CPU.
 	done := func(start, end, cpu time.Duration) *idleCmd {
@@ -47,6 +48,7 @@ func TestIdleStreak(t *testing.T) {
 
 // A second wait shorter than the longest one: the pages show it, so each new whole minute must refresh them.
 func TestIdleCheckRefreshesShorterSecondWait(t *testing.T) {
+	t.Parallel()
 	const m = time.Minute
 	// An active command ended at 100 min, then an idle one: the current wait is its duration.
 	idle := &idleCmd{start: 100 * m, known: true}
