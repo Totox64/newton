@@ -1,9 +1,13 @@
 package web_test
 
 import (
+	"html"
+	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
+	"newton/internal/engine"
 	"newton/internal/store"
 )
 
@@ -51,4 +55,48 @@ func TestDoneSheetHidesActions(t *testing.T) {
 			t.Errorf("%s : journal %d", c.name, rec.Code)
 		}
 	}
+}
+
+func TestDoneTicketRefusesRequests(t *testing.T) {
+	t.Parallel()
+	h, s := proposalApp(t, nil) // the real engine
+	tk := sheet(t, s)
+	neighbour := finished(t, s, tk.ProjectID, "Voisin", 1000, 0)
+	yes := true
+	before, err := s.UpdateTicket(tk.ID, func(x *store.Ticket) {
+		x.Step, x.State, x.MergedAt, x.Paused, x.Autonomous = "termine", "idle", 2000, true, &yes
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(path string, form url.Values, message string) {
+		t.Helper()
+		rec := do(h, "POST", "/tickets/1/"+path, form)
+		if rec.Code != 422 {
+			t.Errorf("%s %v : code %d", path, form, rec.Code)
+			return
+		}
+		if b := html.UnescapeString(main(t, rec.Body.String())); !strings.Contains(b, message) {
+			t.Errorf("%s %v : message absent %q", path, form, b)
+		}
+		wantColumn(t, h, tk.ProjectID, "termine", 2, tk.ID, neighbour.ID)
+		if after, err := s.Ticket(tk.ID); err != nil || !reflect.DeepEqual(after, before) {
+			t.Errorf("%s %v : ticket modifié (%v)\n%+v\n%+v", path, form, err, before, after)
+		}
+	}
+	for _, c := range []struct {
+		path string
+		form url.Values
+	}{
+		{"pause", url.Values{"on": {"1"}}},
+		{"pause", url.Values{"on": {"0"}}},
+		{"autonome", url.Values{"mode": {"oui"}}},
+		{"autonome", url.Values{"mode": {"non"}}},
+		{"autonome", url.Values{"mode": {"projet"}}},
+		{"premier", nil},
+		{"annuler", nil},
+	} {
+		refused(c.path, c.form, engine.ErrDone.Error())
+	}
+	refused("prio", url.Values{"on": {"1"}}, "le ticket est terminé : son tag PRIO ne se change plus")
 }
