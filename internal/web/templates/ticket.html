@@ -3,7 +3,7 @@
   <div class="head">
     <div>
       <p class="crumb"><a href="/projets">Projets</a> › <a href="/projets/{{.Project.ID}}">{{.Project.Name}}</a> ›</p>
-      <h1><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</h1>
+      <h1>{{if .Ticket.Prio}}{{template "prio"}} {{end}}<span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</h1>
       <p class="muted">#{{.Ticket.ID}} · {{step .Ticket.Step}} · <span class="s {{.StatusClass}}">{{.Status}}</span>
         {{- if .PRLink}} · <a href="{{.PRLink}}" rel="noopener noreferrer" data-usage="ouvrir_pr">PR #{{.Ticket.PRNumber}}</a>
         {{- else if .Ticket.PRNumber}} · PR #{{.Ticket.PRNumber}}
@@ -15,6 +15,13 @@
         {{- end}}</p>{{end}}
     </div>
     <span class="grow"></span>
+    {{if ne .Ticket.Step "termine"}}
+    <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/prio">
+      <input type="hidden" name="on" value="{{if .Ticket.Prio}}0{{else}}1{{end}}">
+      <button class="toggle prio{{if .Ticket.Prio}} on{{end}}" role="switch" aria-checked="{{if .Ticket.Prio}}true{{else}}false{{end}}"
+        title="{{if eq .Ticket.Step "propositions"}}Ne prend effet qu'après validation.{{else}}Passe devant tous les tickets : agents et file des commandes, même au-dessus de la limite d'agents.{{end}}"><i aria-hidden="true"></i>PRIO</button>
+    </form>
+    {{end}}
     <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/autonome">
       <input type="hidden" name="mode" value="{{if .Autonomous}}non{{else}}oui{{end}}">
       <button class="toggle{{if .Autonomous}} on{{end}}" role="switch" aria-checked="{{if .Autonomous}}true{{else}}false{{end}}"

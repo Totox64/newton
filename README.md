@@ -63,12 +63,26 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   card says « attend le parent #n » and its sheet links to the parent. Once the parent is merged (by Newton or by hand),
   or cancelled, the child starts on its own, from the main branch, under the usual rules (a paused child stays paused).
   One ticket can be the parent of several, and a child can itself be a parent.
+- **PRIO tag**: for a blocking ticket that has to be merged fast. Tick « Ticket prioritaire » in the « Nouveau ticket »
+  window, or use the « PRIO » switch on the ticket sheet at any time before « Terminé »; the same switch removes it.
+  Several tickets can be PRIO, in one or several projects. A « PRIO » mark shows on the Kanban card, on the sheet and in
+  the command queue.
+  - **Agents**: a PRIO ticket starts before every other ticket, the Éclaireurs and the pending audit pass, and it starts
+    even when the agent limit is reached. Its agent counts: nothing else starts until the number of agents is back under
+    the limit. Between PRIO tickets, the usual order applies.
+  - **Commands**: its commands rank before all others. One that does not fit in the free points holds every weighted
+    command of non PRIO tickets at once, without waiting 10 minutes. Setting or removing the tag applies to the commands
+    already waiting.
+  - **What it does not change**: nothing that runs is stopped or paused; the 10 points are not exceeded for it; the
+    machine cap, the subscriptions (quota, expired token, weight 0, scarcity), the validations and questions, a pause, a
+    parent ticket, launches suspended for an update (see « Suspended launches »), the integration step (CI and merge) and the order of the Kanban column stay as they are. It is never
+    set by an agent.
 - **Mode autonome** : réglable par projet et par ticket, à tout moment. Il saute les deux validations, jamais les questions.
 - **Limites** : un nombre d'agents en même temps réglable dans les Réglages (5 par défaut, de 1 à 20 ; tickets,
   Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (de 1 à 5
   points par commande, aucun pour un agent) ; 3 retours au plus du Relecteur ou du Testeur vers le
   Développeur. Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
-  voie. The queue follows a priority order (Scouts, ticket closest to the end, projects in turn, then the order of the
+  voie. The queue follows a priority order (PRIO tickets, Scouts, ticket closest to the end, projects in turn, then the order of the
   cards in their Kanban column; bug or feature makes no difference), but a command that fits in the free points
   overtakes those that do not. After 10 minutes of waiting, a command is protected: no weighted command ranked behind
   it passes before it, so free points build up until it fits. Higher-priority commands may still pass first if they fit
@@ -101,12 +115,12 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 
 ### Propositions (projet Newton seulement)
 
-Le Kanban du projet Newton a une colonne « Propositions », avant le Backlog. Une proposition y attend ta décision : elle
-ne démarre jamais seule et ne compte ni dans les tickets en cours ni dans les places d'agent. Depuis le Kanban, la fiche
-ou « À traiter », tu la **valides** (elle entre au Backlog, en dernier) ou tu la **rejettes** avec un motif obligatoire.
-Une proposition rejetée est archivée avec son motif et sa date, jamais effacée. Elle n'a ni pause ni annulation ;
-« Passer en premier » la met en tête de la colonne, et le mode autonome ne prend effet qu'après validation. Les
-propositions viennent de l'Auditeur.
+The Kanban of the Newton project has a « Propositions » column, before the Backlog. A proposal waits there for your
+decision: it never starts on its own and counts neither in the tickets in progress nor in the agent slots. From the
+Kanban, the sheet or « À traiter », you **accept** it (it enters the Backlog, last) or **reject** it with a mandatory
+reason. A rejected proposal is archived with its reason and date, never deleted. It has neither pause nor cancellation;
+« Passer en premier » puts it at the top of the column, and the autonomous mode and the PRIO tag only take effect once
+it is accepted. Proposals come from the Auditor.
 
 ### L'audit (projet Newton seulement)
 
@@ -451,9 +465,9 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | Écran | Ce qu'on y fait |
 |---|---|
 | À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés, audit arrêté. La liste à gauche, le détail et la réponse à droite. Pour une spec, le détail donne la spec, le design (s'il existe) avec ses maquettes et fichiers, et l'architecture, en parties repliables ; pour une recette, le verdict du Testeur, le texte et les captures. C'est l'accueil dès qu'il y a quelque chose à traiter. |
-| Projets | Une ligne par projet : le nombre de tickets à chaque étape et ce qui tourne en ce moment. Dans le bloc « Machine », chaque commande tient sur une ligne coupée par « … » : un clic la déplie. C'est l'accueil quand rien ne t'attend. |
-| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n ». Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total. Tickets are created there (with an optional parent ticket): the « Autonome » box of the « Nouveau ticket » dialog opens in the project's mode; left as is, the ticket follows the project, and changed, the ticket gets its own mode. The launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. |
-| Fiche d'un ticket | The six parts as tabs, opened on the current step. A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A ticket whose agent only waits shows a « L'agent ne fait qu'attendre » box (see « Idle wait warning »). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. |
+| Projets | One line per project: the number of tickets at each step and what is running now. In the « Machine » block, each command fits on one line cut with « … »: a click unfolds it. A waiting command of a PRIO ticket carries the « PRIO » mark, and the agent count shows the real number, even above the limit. This is the home page when nothing waits for you. |
+| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n », and a PRIO ticket carries the « PRIO » mark and a coloured left edge, without moving in its column. Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total. Tickets are created there (with an optional parent ticket and the « Ticket prioritaire » box): the « Autonome » box of the « Nouveau ticket » dialog opens in the project's mode; left as is, the ticket follows the project, and changed, the ticket gets its own mode. The launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. |
+| Fiche d'un ticket | The six parts as tabs, opened on the current step. A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « PRIO » switch (absent on a finished ticket, which keeps its mark), the « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A ticket whose agent only waits shows a « L'agent ne fait qu'attendre » box (see « Idle wait warning »). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. |
 | Journal d'un ticket | Each run with its duration, tokens and cost, the totals, and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 

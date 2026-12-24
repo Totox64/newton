@@ -397,6 +397,9 @@ func (c waitCtx) ticket(t store.Ticket, p store.Project) (waitView, error) {
 	if w := c.scarceWait(p); w.blocked() {
 		return w, nil
 	}
+	if t.Prio {
+		return waitView{}, nil // a PRIO ticket does not wait for a free agent
+	}
 	return agentsWait(c.sched), nil
 }
 
