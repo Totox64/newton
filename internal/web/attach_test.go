@@ -236,10 +236,14 @@ func TestKanbanModalMarkup(t *testing.T) {
 	s.CreateProject("boutique", "u", "main")
 	body := do(h, "GET", "/projets/1", nil).Body.String()
 	for _, want := range []string{`id="nouveau-ticket-ouvrir"`, `<dialog id="nouveau-ticket"`, `enctype="multipart/form-data"`, `type="file" name="pieces" multiple`,
-		"10 fichiers", "50 Mo", "png", "pdf", `data-max-files="10"`, `data-max-size="52428800"`, "Créer le ticket", "Annuler", "Fermer", "autofocus"} {
+		"10 fichiers", "50 Mo", "png", "pdf", `data-max-files="10"`, `data-max-size="52428800"`, "Créer le ticket", "Annuler", "Fermer", `<input name="title" required maxlength="200" value="" autofocus>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("%q absent", want)
 		}
+	}
+	// The title alone takes the focus when the dialog opens.
+	if n := strings.Count(body, "autofocus"); n != 1 {
+		t.Errorf("autofocus présent %d fois", n)
 	}
 	if strings.Contains(body, `<details id="nouveau-ticket"`) {
 		t.Fatal("ancien bloc dépliable")

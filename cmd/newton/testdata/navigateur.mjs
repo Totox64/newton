@@ -186,6 +186,67 @@ try {
     check(`modale : « ${nom} » ferme et rend le focus au bouton`, !(await page.js(`${D}.open`)) && (await page.js(`document.activeElement === ${OPEN}`)));
   }
 
+  // The cursor is in the title as soon as the dialog opens, and the keyboard order around it is unchanged.
+  const TITLE = `${D}.querySelector('[name=title]')`;
+  const titleValue = () => page.js(`${TITLE}.value`);
+  const onTitle = () => page.js(`${D}.open && document.activeElement === ${TITLE}`);
+  const active = () => page.js("document.activeElement.getAttribute('name') || document.activeElement.innerText");
+  // Enter and Space need their text to act on a button or a field.
+  const press = async (k, code, vk, text) => {
+    await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code, text, windowsVirtualKeyCode: vk });
+    await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: k, code, windowsVirtualKeyCode: vk });
+  };
+  const activations = [["Entrée", "Enter", "Enter", 13, "\r"], ["Espace", " ", "Space", 32, " "]];
+  const shiftTab = async () => {
+    for (const type of ["rawKeyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
+  };
+  // The dialog is emptied on the close event, which is deferred: reopening before it would keep the input.
+  const closedBy = async fermer => {
+    await page.js(`window.__closed = false; ${D}.addEventListener('close', () => (window.__closed = true), { once: true }); 1`);
+    await fermer();
+    await page.waitFor("événement close", "window.__closed", 5000).catch(() => {});
+  };
+  const close = () => closedBy(() => page.js(`${D}.close(); 1`));
+  await page.js(`${OPEN}.click(); 1`);
+  check("titre : actif après un clic", await onTitle(), await active());
+  await page.send("Input.insertText", { text: "Sans autre geste" });
+  check("titre : le texte tapé s'y inscrit", (await titleValue()) === "Sans autre geste", await titleValue());
+  await close();
+  for (const [nom, k, code, vk, text] of activations) {
+    await page.js(`${OPEN}.focus(); 1`);
+    await press(k, code, vk, text);
+    check(`titre : actif et vide après ouverture par ${nom}`, (await onTitle()) && (await titleValue()) === "", await active());
+    await close();
+  }
+  for (const [nom, k, code, vk, text] of activations) {
+    await page.js(`${OPEN}.click(); 1`);
+    await press(k, code, vk, text);
+    await sleep(300);
+    check(`titre : ${nom} juste après l'ouverture ne ferme pas la fenêtre`, await page.js(`${D}.open`));
+    await close();
+  }
+  for (const [nom, fermer] of [
+    ["Fermer", () => page.js(`${D}.querySelector('.modal-h [data-modal-close]').click(); 1`)],
+    ["Annuler", () => page.js(`${D}.querySelector('.actions [data-modal-close]').click(); 1`)],
+    ["Échap", () => key("Escape", 27)],
+  ]) {
+    await page.js(`${OPEN}.click(); 1`);
+    await closedBy(fermer);
+    check(`titre, « ${nom} » : le focus revient sur « Nouveau ticket »`, await page.js(`!${D}.open && document.activeElement === ${OPEN}`));
+    await page.js(`${OPEN}.click(); 1`);
+    check(`titre, « ${nom} » : actif à la réouverture`, await onTitle(), await active());
+    await close();
+  }
+  await page.js(`${OPEN}.click(); 1`);
+  const back = [];
+  for (let i = 0; i < 3; i++) { await shiftTab(); back.push(await active()); }
+  check("titre : Maj + Tab atteint la priorité, le type puis « Fermer »", back.join(",") === "prio,kind,✕ Fermer", back.join(","));
+  check("titre : « Fermer » montre son contour au clavier", await page.js(`document.activeElement.matches('.modal-h [data-modal-close]:focus-visible') && getComputedStyle(document.activeElement).outlineStyle !== 'none'`));
+  await page.js(`${TITLE}.focus(); 1`);
+  await key("Tab", 9);
+  check("titre : Tab atteint la description", (await active()) === "description", await active());
+  await close();
+
   await page.js(`${OPEN}.click(); document.querySelector('#nouveau-ticket [name=title]').value = 'Titre saisi'; document.querySelector('#nouveau-ticket [name=description]').value = 'Texte saisi'; 1`);
   await choose(f1);
   await choose(f2);
