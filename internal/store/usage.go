@@ -53,6 +53,7 @@ const (
 	ActLancerMaj             = "lancer_maj"
 	ActReprendreLancements   = "reprendre_lancements"
 	ActReordonner            = "reordonner"
+	ActReglerPrioTicket      = "regler_prio_ticket"
 )
 
 // Résultats d'une action.

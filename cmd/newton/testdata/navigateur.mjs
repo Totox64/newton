@@ -288,6 +288,27 @@ try {
   }
   await post("/projets/1/autonome", { on: "0" });
 
+  // The PRIO box: a tick left in a closed modal does not freeze the board, and the modal reopens unticked.
+  await page.goto("/projets/1");
+  const prioBox = `${D}.querySelector('[name=prio]')`;
+  await page.js(`${OPEN}.click(); 1`);
+  check("PRIO : la case est décochée au départ", !(await page.js(`${prioBox}.checked`)));
+  await page.js(`${prioBox}.click(); 1`);
+  await closers["Annuler"]();
+  await post("/projets/1/tickets", { kind: "feature", title: "Ticket après PRIO", description: "d" });
+  await page.waitFor("kanban après la case PRIO", `${board}.includes('Ticket après PRIO')`, 8000).catch(() => {});
+  check("PRIO : case cochée puis modale fermée, le kanban suit", (await page.js(board)).includes("Ticket après PRIO"));
+  await page.js(`${OPEN}.click(); 1`);
+  check("PRIO : la modale rouvre case décochée", !(await page.js(`${prioBox}.checked`)));
+  // Same after a refusal, where the server renders the box ticked.
+  await page.js(`${prioBox}.click(); const titre = ${D}.querySelector('[name=title]'); titre.removeAttribute('maxlength'); titre.value = 'é'.repeat(201); ${D}.querySelector('form').requestSubmit(); 1`);
+  await page.waitFor("refus avec la case PRIO", `!!document.querySelector('#nouveau-ticket .msg.error') && ${D}.open`, 10000);
+  check("PRIO : après un refus, la case reste cochée", await page.js(`${prioBox}.checked`));
+  await closers["Annuler"]();
+  await page.js(`${OPEN}.click(); 1`);
+  check("PRIO : après un refus abandonné, la modale rouvre case décochée", !(await page.js(`${prioBox}.checked`)));
+  await page.js(`${D}.close(); 1`);
+
   // 5. Le bouton « Nouveau ticket » est aligné avec les autres commandes de l'en-tête.
   // En dernier : changer la taille de la fenêtre perturbe les contrôles de focus qui suivraient.
   await page.goto("/projets/1");

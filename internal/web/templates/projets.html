@@ -30,7 +30,7 @@
       {{if .Queue}}
       <ol>
         {{range .Queue}}
-        <li><span class="what">{{if .TicketID}}<a href="/tickets/{{.TicketID}}">{{.Ticket}}</a>{{else}}<span>{{.Ticket}}</span>{{end}} <button type="button" class="cmdline" id="cmd-attente-{{.Key}}" aria-expanded="false"><code>{{.Command}}</code></button>{{if .Next}} <span class="badge ok next">prochaine</span>{{end}}{{if .Protected}} <span class="badge pause next">seules les plus prioritaires passent devant</span>{{end}}</span><span><span class="w w{{.Weight}}">{{.Weight}}</span> <span class="since">{{.Since}}</span></span>{{if .Why}}
+        <li><span class="what">{{if .Prio}}{{template "prio"}} {{end}}{{if .TicketID}}<a href="/tickets/{{.TicketID}}">{{.Ticket}}</a>{{else}}<span>{{.Ticket}}</span>{{end}} <button type="button" class="cmdline" id="cmd-attente-{{.Key}}" aria-expanded="false"><code>{{.Command}}</code></button>{{if .Next}} <span class="badge ok next">prochaine</span>{{end}}{{if or .Protected .Prio}} <span class="badge pause next">seules les plus prioritaires passent devant</span>{{end}}</span><span><span class="w w{{.Weight}}">{{.Weight}}</span> <span class="since">{{.Since}}</span></span>{{if .Why}}
           <span class="why">{{.Why}}</span>{{end}}</li>
         {{end}}
       </ol>
