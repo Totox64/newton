@@ -37,6 +37,11 @@ type Brief struct {
 	ReviewAfter     string
 	ReviewUnchanged bool
 
+	// Tester only, after its own "retour": the commit of the previous pass (empty for a full recette) and whether
+	// nothing changed since that commit.
+	RecetteBase      string
+	RecetteUnchanged bool
+
 	// Run fixing a CI failure or a conflict only: the file holding the whole sheet, which makes the brief carry just
 	// the useful parts, and whether the Reviewer returned this fix.
 	SheetFile   string
@@ -170,6 +175,22 @@ func writeReviewAfterFix(s *strings.Builder, b Brief) {
 		"Le verdict porte sur tout le travail : une remarque bloquante non corrigée est rappelée et donne « retour ».\n")
 }
 
+// writeRecetteAfterFix writes the section that limits a recette to the criteria the fix can have changed.
+func writeRecetteAfterFix(s *strings.Builder, b Brief) {
+	s.WriteString("\n# Recette après correction\n\n")
+	fmt.Fprintf(s, "Commit vérifié à la passe précédente : %s.\n\n", b.RecetteBase)
+	s.WriteString("1. Revérifie d'abord chaque critère en échec à la passe précédente.\n")
+	if b.RecetteUnchanged {
+		s.WriteString("2. Rien n'a changé depuis ce commit : les critères en échec sont quand même à revérifier.\n")
+	} else {
+		fmt.Fprintf(s, "2. Regarde ce qui a changé depuis ce commit : `git diff %s..HEAD`. Ce qui vient de la branche principale "+
+			"compte aussi. Revérifie ensuite chaque critère que ces changements peuvent toucher.\n", b.RecetteBase)
+	}
+	s.WriteString("3. En cas de doute, revérifie le critère.\n")
+	s.WriteString("\nPour chaque critère non revérifié, cite la passe de recette qui l'a réellement prouvé et dis pourquoi " +
+		"la correction ne le touche pas. Le verdict porte sur tous les critères.\n")
+}
+
 // BuildPrompt rédige la consigne d'une exécution à partir de la fiche du ticket.
 func BuildPrompt(b Brief) string {
 	var s strings.Builder
@@ -230,6 +251,9 @@ func BuildPrompt(b Brief) string {
 	}
 	if b.ReviewBase != "" {
 		writeReviewAfterFix(&s, b)
+	}
+	if b.RecetteBase != "" {
+		writeRecetteAfterFix(&s, b)
 	}
 	if t.PortBase != 0 {
 		fmt.Fprintf(&s, "\nPorts réservés à ce ticket : %d à %d. N'en utilise pas d'autres.\n", t.PortBase, t.PortBase+9)

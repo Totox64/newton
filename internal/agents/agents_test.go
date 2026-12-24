@@ -331,7 +331,13 @@ func TestSheetAgentsReturnOnlyWhatChanged(t *testing.T) {
 	specific := map[string][]string{
 		"developpeur": {"dernière passe de la revue ou de la recette"},
 		"relecteur":   {"Le verdict porte sur tout le travail", "à chaque passe, même déjà justifiés"},
-		"testeur":     {"Revérifie tous les critères à chaque passe", "Le verdict porte sur tous les critères"},
+		"testeur": {
+			"Sans section « Recette après correction » dans la consigne, revérifie tous les critères, même à partir de la passe 2",
+			"revérifie d'abord chaque critère en échec à la passe précédente",
+			"puis chaque critère que la correction peut toucher d'après le diff", "En cas de doute, revérifie le critère",
+			"ta partie cite tous les critères", "pas une passe qui le citait déjà",
+			"N'écris jamais « revérifié » ni « vérifié » à cette passe pour un critère qui ne l'a pas été",
+			"Le verdict porte sur tous les critères"},
 	}
 	for _, name := range []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"} {
 		d, err := agents.Get(name)

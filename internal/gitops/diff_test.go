@@ -297,3 +297,34 @@ func TestChangedSince(t *testing.T) {
 	commitAll(t, wt, "conflit résolu")
 	check(reviewed, true)
 }
+
+// Unlike ChangedSince, DiffersFrom counts what comes from the main branch: the tested application contains it too.
+func TestDiffersFrom(t *testing.T) {
+	bare, repo, wt := ticketRepo(t)
+	write(t, wt, "a.txt", "ticket\n")
+	commitAll(t, wt, "ticket")
+	head := func() string { return sh(t, wt, "rev-parse", "HEAD") }
+	check := func(sha string, want bool) {
+		t.Helper()
+		if got, err := gitops.DiffersFrom(bg, wt, sha); err != nil || got != want {
+			t.Fatalf("%v %v", got, err)
+		}
+	}
+	tested := head()
+	check(tested, false)
+	write(t, wt, "c.txt", "correction\n")
+	commitAll(t, wt, "correction")
+	check(tested, true)
+
+	tested = head()
+	other := filepath.Join(t.TempDir(), "other")
+	sh(t, "", "clone", bare, other)
+	write(t, other, "b.txt", "principale\n")
+	commitAll(t, other, "principale")
+	sh(t, other, "push", "origin", "main")
+	if err := gitops.Fetch(bg, repo); err != nil {
+		t.Fatal(err)
+	}
+	sh(t, wt, "merge", "--no-edit", "origin/main")
+	check(tested, true)
+}

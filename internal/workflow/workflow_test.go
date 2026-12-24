@@ -339,3 +339,45 @@ func TestReviewedSHA(t *testing.T) {
 		t.Error("Retry :", got.ReviewedSHA, err)
 	}
 }
+
+// A user send back or a rewritten sheet makes the next recette check every criterion again; everything else keeps
+// the tested commit.
+func TestTestedSHA(t *testing.T) {
+	tested := func(step, state, agent string) store.Ticket {
+		x := tk(step, state, agent)
+		x.TestedSHA = "abc"
+		return x
+	}
+	nocommit := tested("integration", "failed", "")
+	nocommit.Error = workflow.NoCommitPrefix
+	for name, in := range map[string]store.Ticket{
+		"recette": tested("recette", "validation", ""),
+		"cifiles": tested("developpement", "cifiles", "developpeur"),
+		"commit":  nocommit,
+	} {
+		if got, err := workflow.SendBack(in, "c"); err != nil || got.TestedSHA != "" {
+			t.Errorf("SendBack %s : %q %v", name, got.TestedSHA, err)
+		}
+	}
+	for _, agent := range []string{"analyste", "designer", "architecte"} {
+		if got := workflow.Done(tested("specification", "running", agent), done(""), false); got.TestedSHA != "" {
+			t.Errorf("%s : commit gardé", agent)
+		}
+	}
+	for _, c := range []struct{ step, agent, verdict string }{
+		{"developpement", "developpeur", ""},
+		{"revue", "relecteur", "ok"},
+		{"revue", "relecteur", "retour"},
+		{"recette", "testeur", "retour"},
+	} {
+		if got := workflow.Done(tested(c.step, "running", c.agent), done(c.verdict), false); got.TestedSHA != "abc" {
+			t.Errorf("%s %s : commit perdu", c.agent, c.verdict)
+		}
+	}
+	if got, err := workflow.AllowCIFiles(tested("developpement", "cifiles", "developpeur")); err != nil || got.TestedSHA != "abc" {
+		t.Error("AllowCIFiles :", got.TestedSHA, err)
+	}
+	if got, err := workflow.Retry(tested("developpement", "failed", "developpeur")); err != nil || got.TestedSHA != "abc" {
+		t.Error("Retry :", got.TestedSHA, err)
+	}
+}
