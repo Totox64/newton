@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -41,6 +42,10 @@ type Ticket struct {
 	CIPending   string // empreinte des fichiers de CI modifiés, en attente d'autorisation
 	CIApproved  string // empreinte des fichiers de CI modifiés autorisée par l'utilisateur
 	PushedSHA   string // dernier commit poussé par Newton sur la branche du ticket
+	// CIRerunSHA is the commit that already had its CI rerun; never cleared, so that it gets only one.
+	CIRerunSHA string
+	// CIRerunChecks are the checks of the rerun still waiting for its outcome, as they were before it; empty otherwise.
+	CIRerunChecks CIRerunChecks
 
 	CleanupTries int // essais ratés du nettoyage distant (PR, branche distante) d'un ticket annulé ou terminé
 	PortBase     int // premier port de la plage réservée au ticket, 0 si aucune
@@ -57,6 +62,33 @@ type Ticket struct {
 	Parent int64
 	// WaitsParent is computed on each read: in the Backlog, with a parent neither done nor cancelled.
 	WaitsParent bool
+}
+
+// CIRerunCheck is a failed check Newton asked to run again: its link tells the old run from the new one.
+type CIRerunCheck struct {
+	Name string `json:"name"`
+	Link string `json:"link"`
+}
+
+// CIRerunChecks is a list of CIRerunCheck in its stored JSON form, empty for none. A string keeps Ticket comparable.
+type CIRerunChecks string
+
+// NewCIRerunChecks encodes a list of checks.
+func NewCIRerunChecks(checks []CIRerunCheck) CIRerunChecks {
+	if len(checks) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(checks) // strings only: cannot fail
+	return CIRerunChecks(b)
+}
+
+// List decodes the checks. The value only comes from NewCIRerunChecks: an unreadable one counts as none.
+func (c CIRerunChecks) List() []CIRerunCheck {
+	var out []CIRerunCheck
+	if json.Unmarshal([]byte(c), &out) != nil {
+		return nil
+	}
+	return out
 }
 
 // CanBeParent reports whether a new ticket of the same project may wait for t.
@@ -76,6 +108,8 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 		WHERE tp.ticket_id = tickets.id AND parent.archived = 0 AND parent.step != 'termine'),
 	EXISTS (SELECT 1 FROM ticket_prios WHERE ticket_id = tickets.id),
 	COALESCE((SELECT sha FROM ticket_reviews WHERE ticket_id = tickets.id), ''),
+	COALESCE((SELECT sha FROM ticket_ci_reruns WHERE ticket_id = tickets.id), ''),
+	COALESCE((SELECT checks FROM ticket_ci_reruns WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT sha FROM ticket_recettes WHERE ticket_id = tickets.id), '')`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
@@ -85,7 +119,7 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	)
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
-		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio, &t.ReviewedSHA, &t.TestedSHA)
+		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio, &t.ReviewedSHA, &t.CIRerunSHA, &t.CIRerunChecks, &t.TestedSHA)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -278,6 +312,11 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 	}
 	if t.ReviewedSHA != frozen.ReviewedSHA {
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO ticket_reviews (ticket_id, sha) VALUES (?, ?)`, id, t.ReviewedSHA); err != nil {
+			return Ticket{}, err
+		}
+	}
+	if t.CIRerunSHA != frozen.CIRerunSHA || t.CIRerunChecks != frozen.CIRerunChecks {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO ticket_ci_reruns (ticket_id, sha, checks) VALUES (?, ?, ?)`, id, t.CIRerunSHA, t.CIRerunChecks); err != nil {
 			return Ticket{}, err
 		}
 	}

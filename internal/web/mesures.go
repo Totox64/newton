@@ -130,6 +130,11 @@ var eventLabels = map[string]eventLabel{
 	store.EventMajEchec:          {"Mise à jour en échec", "err"},
 	store.EventRetourArriere:     {"Retour arrière", "warn"},
 	store.EventAttenteInactive:   {"Attente sans activité", "warn"},
+
+	store.EventRelanceCI:           {"Relance CI", "info"},
+	store.EventRelanceCIVerte:      {"CI verte après relance", "ok"},
+	store.EventRelanceCIEchec:      {"CI en échec après relance", "err"},
+	store.EventRelanceCIImpossible: {"Relance CI impossible", "warn"},
 }
 
 var actionLabels = map[string]string{
