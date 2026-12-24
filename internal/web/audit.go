@@ -26,11 +26,14 @@ func stepLabel(pass string) string {
 }
 
 // passChips renders the steps of an audit: done, current (running, waiting or failed), to come or not run.
-// An audit closed before the selection existed only shows its passes.
+// An audit closed before the selection existed only shows its passes; a selection alone only shows its selection.
 func passChips(a store.Audit) []passChip {
 	steps := store.AuditPasses
 	if a.WithSelection {
 		steps = append(slices.Clone(steps), store.PassSelection)
+	}
+	if a.SelectionOnly {
+		steps = []string{store.PassSelection}
 	}
 	current := slices.Index(steps, a.Pass)
 	out := make([]passChip, len(steps))
@@ -48,7 +51,7 @@ func passChips(a store.Audit) []passChip {
 		case !a.Open() || a.State == store.AuditFailed:
 			c.Class, c.State = "skip", "non lancée"
 		}
-		if pass == store.PassSelection {
+		if pass == store.PassSelection && !a.SelectionOnly { // « sel » draws the arrow after the passes
 			c.Class = strings.TrimSpace(c.Class + " sel")
 		}
 		out[i] = c
@@ -64,6 +67,8 @@ func capitalize(s string) string {
 // auditView est le bloc « Audit » de la page du projet Newton et le bouton qui le lance.
 type auditView struct {
 	Disabled string // pourquoi le bouton est désactivé ; "" : il est actif
+	// SelectionDisabled says why the button of the selection alone is disabled; "": enabled.
+	SelectionDisabled string
 
 	Audit      *store.Audit // nil : jamais d'audit
 	Kind       string       // "running", "waiting", "done", "failed" ou "abandoned"
@@ -88,13 +93,16 @@ func (s *server) auditBlock(p store.Project, wc waitCtx) (*auditView, error) {
 		return nil, err
 	}
 	if ok {
-		switch open.State {
-		case store.AuditRunning:
-			v.Disabled = "Un audit est déjà en cours."
-		case store.AuditIdle:
-			v.Disabled = "Un audit est déjà en attente."
-		default:
-			v.Disabled = "Un audit est arrêté : relance-le ou abandonne-le dans « À traiter »."
+		v.Disabled = openReason(open)
+	}
+	v.SelectionDisabled = v.Disabled
+	if !ok {
+		n, err := s.d.Store.ReserveCount(p.ID)
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			v.SelectionDisabled = "La réserve est vide."
 		}
 	}
 	a, ok, err := s.d.Store.LastAudit(p.ID)
@@ -107,21 +115,40 @@ func (s *server) auditBlock(p store.Project, wc waitCtx) (*auditView, error) {
 		return nil, err
 	}
 	date := func(verb string, t time.Time) string { return verb + " le " + t.Local().Format("02/01 à 15:04") }
+	e := "" // « sélection » is feminine
+	if a.SelectionOnly {
+		e = "e"
+	}
 	switch a.State {
 	case store.AuditRunning:
-		v.Kind, v.Badge, v.BadgeClass, v.When = "running", "en cours", "ok", date("lancé", a.StartedAt)
+		v.Kind, v.Badge, v.BadgeClass, v.When = "running", "en cours", "ok", date("lancé"+e, a.StartedAt)
 	case store.AuditIdle:
-		v.Kind, v.Badge, v.BadgeClass, v.When = "waiting", "en attente", "pause", date("lancé", a.StartedAt)
+		v.Kind, v.Badge, v.BadgeClass, v.When = "waiting", "en attente", "pause", date("lancé"+e, a.StartedAt)
 		v.Why, v.WhyClass = wc.auditWait(p)
 	case store.AuditDone:
-		v.Kind, v.Badge, v.BadgeClass, v.When = "done", "terminé", "ok", date("terminé", a.EndedAt)
+		v.Kind, v.Badge, v.BadgeClass, v.When = "done", "terminé"+e, "ok", date("terminé"+e, a.EndedAt)
 		v.Capped = !a.WithSelection && a.Created >= engine.MaxAuditProposals && a.Pass != store.AuditPasses[len(store.AuditPasses)-1]
 	case store.AuditFailed:
-		v.Kind, v.Badge, v.BadgeClass, v.When = "failed", "arrêté", "stopf", date("arrêté", a.EndedAt)
+		v.Kind, v.Badge, v.BadgeClass, v.When = "failed", "arrêté"+e, "stopf", date("arrêté"+e, a.EndedAt)
 	default:
-		v.Kind, v.Badge, v.BadgeClass, v.When = "abandoned", "abandonné", "pause", date("abandonné", a.EndedAt)
+		v.Kind, v.Badge, v.BadgeClass, v.When = "abandoned", "abandonné"+e, "pause", date("abandonné"+e, a.EndedAt)
 	}
 	return v, nil
+}
+
+// openReason says why nothing else can start while this audit, or selection alone, is open.
+func openReason(a store.Audit) string {
+	what, stopped := "Un audit", "arrêté : relance-le ou abandonne-le"
+	if a.SelectionOnly {
+		what, stopped = "Une sélection", "arrêtée : relance-la ou abandonne-la"
+	}
+	switch a.State {
+	case store.AuditRunning:
+		return what + " est déjà en cours."
+	case store.AuditIdle:
+		return what + " est déjà en attente."
+	}
+	return what + " est " + stopped + " dans « À traiter »."
 }
 
 // auditWait dit ce qu'attend la passe en attente du projet, avec les mêmes raisons qu'un ticket ; "" si elle
@@ -167,6 +194,10 @@ func (s *server) auditAction(w http.ResponseWriter, r *http.Request, act func(pr
 
 func (s *server) startAudit(w http.ResponseWriter, r *http.Request) {
 	s.auditAction(w, r, s.d.Engine.StartAudit)
+}
+
+func (s *server) startSelection(w http.ResponseWriter, r *http.Request) {
+	s.auditAction(w, r, s.d.Engine.StartSelection)
 }
 
 func (s *server) retryAudit(w http.ResponseWriter, r *http.Request) {

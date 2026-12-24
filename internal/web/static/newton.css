@@ -574,3 +574,16 @@ label.check.prio-field { align-items: flex-start; justify-self: stretch; }
 label.check.prio-field input { margin: .25rem 0 0; }
 label.check.prio-field .muted { display: block; font-size: .82rem; }
 .toggle.prio.on i { background: var(--warn); }
+
+/* Confirmation of a decision on the board (ticket #76). Outside <main>: the live update does not replace it. */
+.toast { position: fixed; left: 50%; bottom: 1.25rem; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: .9rem;
+  width: max-content; max-width: min(36rem, calc(100vw - 1.8rem)); margin: 0; padding: .7rem 1rem; background: var(--ok-bg);
+  border: 1px solid var(--ok); border-radius: var(--radius); box-shadow: 0 6px 20px rgba(0,0,0,.2); transition: opacity .3s; }
+.toast.gone { opacity: 0; visibility: hidden; transition: opacity .3s, visibility 0s .3s; }
+.toast > div { min-width: 0; overflow-wrap: anywhere; }
+.toast b { display: block; color: var(--ok); }
+.toast a { flex: none; font-weight: 600; white-space: nowrap; }
+@media (max-width: 760px) { .toast { left: .9rem; right: .9rem; bottom: .9rem; transform: none; width: auto; max-width: none; } }
+/* Text of a form that is no longer shown, kept readable and copyable. */
+.unsent { white-space: pre-wrap; overflow-wrap: anywhere; margin: .4rem 0 0; padding: .6rem .8rem; background: var(--sunk); border-radius: 6px; }
+@media (prefers-reduced-motion: reduce) { .toast, .toast.gone { transition: none; } }

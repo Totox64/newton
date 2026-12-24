@@ -70,12 +70,11 @@ func (b Builder) Build(parent context.Context, commit string) error {
 	}
 
 	const unreachable = "Dépôt distant injoignable."
-	url, err := command(ctx, "", "git", "-C", b.SourceDir, "remote", "get-url", "origin")
+	url, err := originURL(ctx, b.SourceDir)
 	if err != nil {
 		return failed("Adresse du dépôt distant introuvable.", url, err)
 	}
-	url = strings.TrimSpace(url)
-	if !strings.Contains(url, ":") && !filepath.IsAbs(url) {
+	if relativePath(url) {
 		url = filepath.Join(b.SourceDir, url)
 	}
 	if _, err := os.Stat(filepath.Join(src, ".git")); err != nil {
@@ -114,6 +113,18 @@ func (b Builder) Build(parent context.Context, commit string) error {
 	}
 	return nil
 }
+
+// originURL reads the address of origin in the source repository. On error it returns the output of git.
+func originURL(ctx context.Context, sourceDir string) (string, error) {
+	out, err := command(ctx, "", "git", "-C", sourceDir, "remote", "get-url", "origin")
+	if err != nil {
+		return out, err
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// relativePath says an address of remote is a path relative to the repository.
+func relativePath(url string) bool { return !strings.Contains(url, ":") && !filepath.IsAbs(url) }
 
 // command lance une commande et rend la fin de sa sortie. L'annulation arrête tout son groupe de processus.
 func command(ctx context.Context, dir, name string, args ...string) (string, error) {

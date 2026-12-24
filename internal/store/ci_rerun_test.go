@@ -9,20 +9,20 @@ import (
 
 var rerunEvents = []string{"relance_ci", "relance_ci_verte", "relance_ci_echec", "relance_ci_impossible"}
 
-// A version 31 database keeps its events and tickets and accepts the CI rerun kinds; the list of kinds stays closed.
-func TestMigration032AddsCIRerun(t *testing.T) {
+// A version 32 database keeps its events and tickets and accepts the CI rerun kinds; the list of kinds stays closed.
+func TestMigration033AddsCIRerun(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range migrations[:31] {
+	for _, m := range migrations[:32] {
 		if _, err := db.Exec(m); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, q := range []string{
-		`PRAGMA user_version = 31`,
+		`PRAGMA user_version = 32`,
 		`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p', 'u', 'main', '2026-12-01T00:00:00Z')`,
 		`INSERT INTO tickets (project_id, kind, title, description, created_at, position) VALUES (1, 'bug', 'ancien ticket', '', '2026-12-01T00:00:00Z', 1)`,
 		`INSERT INTO events (at, kind, message) VALUES ('2026-12-01T00:00:00Z', 'attente_inactive', 'ancien')`,

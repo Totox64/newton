@@ -20,7 +20,7 @@ import (
 // MaxAuditProposals is the number of proposals an audit can create, at its selection.
 const MaxAuditProposals = 5
 
-// AuditInterval sépare un audit automatique de la fin du dernier audit, automatique ou à la demande.
+// AuditInterval separates an automatic audit from the end of the last full audit, automatic or on demand.
 const AuditInterval = 7 * 24 * time.Hour
 
 var (
@@ -30,6 +30,10 @@ var (
 	ErrAuditNotNewton = errors.New("Un audit ne porte que sur le projet Newton.")
 	// ErrAuditNotFailed : relancer et abandonner ne concernent qu'un audit arrêté.
 	ErrAuditNotFailed = errors.New("Aucun audit arrêté sur ce projet.")
+	// ErrSelectionOpen : une sélection seule est en cours ou arrêtée.
+	ErrSelectionOpen = errors.New("Une sélection est déjà en cours ou arrêtée.")
+	// ErrReserveEmpty : une sélection seule n'a rien à choisir.
+	ErrReserveEmpty = errors.New("La réserve est vide.")
 )
 
 // StartAudit lance un audit à la demande sur le projet Newton, même si son tableau n'est pas vide.
@@ -46,10 +50,44 @@ func (e *Engine) StartAudit(projectID int64) error {
 		return err
 	}
 	if !ok {
-		return ErrAuditOpen
+		return e.openError(ErrAuditOpen)
 	}
 	e.Wake()
 	return nil
+}
+
+// StartSelection starts a selection on the reserve of the Newton project alone, without playing any pass.
+func (e *Engine) StartSelection(projectID int64) error {
+	p, err := e.d.Store.Project(projectID)
+	if err != nil {
+		return err
+	}
+	if !p.IsNewton {
+		return ErrAuditNotNewton
+	}
+	_, ok, err := e.d.Store.CreateSelection(p.ID, e.d.Now())
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return e.openError(ErrReserveEmpty)
+	}
+	e.Wake()
+	return nil
+}
+
+// openError says why a creation was refused: what is open on the instance, or else none.
+func (e *Engine) openError(none error) error {
+	a, ok, err := e.d.Store.OpenAudit()
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return none
+	case a.SelectionOnly:
+		return ErrSelectionOpen
+	}
+	return ErrAuditOpen
 }
 
 // RetryAudit reprend l'audit arrêté du projet à la passe en échec.
@@ -83,9 +121,9 @@ func (e *Engine) onFailedAudit(projectID int64, act func(auditID int64) (bool, e
 	return nil
 }
 
-// autoAudit crée l'audit automatique quand il est dû : aucun audit ouvert, le dernier fini depuis AuditInterval
-// (ou aucun), le tableau du projet Newton vide et un abonnement utilisable à cet instant — sinon il attendrait en
-// base et partirait plus tard sur un tableau qui n'est plus vide.
+// autoAudit creates the automatic audit when it is due: nothing open, the last full audit (selections alone ignored)
+// finished for AuditInterval or absent, the board of the Newton project empty and a subscription usable right now.
+// Otherwise it would wait in the database and start later on a board that is no longer empty.
 func (e *Engine) autoAudit(projects []store.Project, subs []store.Subscription, weights map[int64]map[int64]int, now time.Time) {
 	if e.d.NoAutoAudit {
 		return
@@ -103,7 +141,7 @@ next:
 		if _, ok := subpick.Choose(subs, weights[p.ID], now); !ok {
 			continue
 		}
-		last, ok, err := st.LastAudit(p.ID)
+		last, ok, err := st.LastFullAudit(p.ID)
 		if err != nil {
 			e.logErr("lecture de l'audit", err)
 			continue

@@ -61,6 +61,7 @@ func (f *fakeEngine) RejectProposal(id int64, reason string) error {
 	return f.log("RejectProposal %d %s", id, reason)
 }
 func (f *fakeEngine) StartAudit(id int64) error      { return f.log("StartAudit %d", id) }
+func (f *fakeEngine) StartSelection(id int64) error  { return f.log("StartSelection %d", id) }
 func (f *fakeEngine) RetryAudit(id int64) error      { return f.log("RetryAudit %d", id) }
 func (f *fakeEngine) AbandonAudit(id int64) error    { return f.log("AbandonAudit %d", id) }
 func (f *fakeEngine) Retry(id int64) error           { return f.log("Retry %d", id) }
@@ -138,7 +139,7 @@ func TestProjectAndTicketFlow(t *testing.T) {
 	if home := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(home, "boutique") || !strings.Contains(home, `href="/projets/1"`) {
 		t.Fatal(home)
 	}
-	if board := do(h, "GET", "/projets/1", nil).Body.String(); !strings.Contains(board, `href="/tickets/1"`) {
+	if board := do(h, "GET", "/projets/1", nil).Body.String(); !strings.Contains(board, `href="/tickets/1?de=kanban"`) {
 		t.Fatal(board)
 	}
 	body := do(h, "GET", "/tickets/1", nil).Body.String()

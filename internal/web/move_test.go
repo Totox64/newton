@@ -105,11 +105,11 @@ func TestKanbanCardsDraggable(t *testing.T) {
 
 	body := getPage(h, fmt.Sprintf("/projets/%d", p.ID)).Body.String()
 	for _, want := range []string{
-		fmt.Sprintf(`<a class="card" href="/tickets/%d" draggable="true" data-carte="%d">`, ids["backlog"], ids["backlog"]),
-		fmt.Sprintf(`<a class="card" href="/tickets/%d" draggable="true" data-carte="%d">`, ids["integration"], ids["integration"]),
-		fmt.Sprintf(`<a class="card" href="/tickets/%d" draggable="false">`, ids["termine"]),
+		fmt.Sprintf(`<a class="card" href="/tickets/%d?de=kanban" draggable="true" data-carte="%d">`, ids["backlog"], ids["backlog"]),
+		fmt.Sprintf(`<a class="card" href="/tickets/%d?de=kanban" draggable="true" data-carte="%d">`, ids["integration"], ids["integration"]),
+		fmt.Sprintf(`<a class="card" href="/tickets/%d?de=kanban" draggable="false">`, ids["termine"]),
 		fmt.Sprintf(`<div class="card proposition" draggable="true" data-carte="%d">`, prop.ID),
-		fmt.Sprintf(`<a class="t" href="/tickets/%d" draggable="false">`, prop.ID),
+		fmt.Sprintf(`<a class="t" href="/tickets/%d?de=kanban" draggable="false">`, prop.ID),
 		"<div id=\"ordre-erreur\"></div>\n<div class=\"board\">",
 	} {
 		if !strings.Contains(body, want) {

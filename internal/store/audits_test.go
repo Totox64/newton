@@ -265,3 +265,84 @@ func TestInterruptRunningReleasesAudit(t *testing.T) {
 		t.Fatal(m, err)
 	}
 }
+
+// reserve leaves one candidate of the project in reserve, through an abandoned audit.
+func reserve(t *testing.T, s *Store, projectID int64) {
+	t.Helper()
+	a, ok, err := s.CreateAudit(projectID, false, auditAt)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	claim(t, s, a.ID)
+	if err := s.FinishPass(a.ID, found("réservé"), auditAt); err != nil {
+		t.Fatal(err)
+	}
+	claim(t, s, a.ID)
+	if err := s.FailPass(a.ID, "x", false, auditAt); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.AbandonAudit(a.ID, auditAt); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+}
+
+func TestCreateSelection(t *testing.T) {
+	s := auditStore(t)
+	refused := func(why string) {
+		t.Helper()
+		if _, ok, err := s.CreateSelection(1, auditAt); err != nil || ok {
+			t.Fatal(why, ok, err)
+		}
+	}
+	refused("réserve vide")
+	reserve(t, s, 2)
+	refused("réserve d'un autre projet")
+	if n, err := s.ReserveCount(1); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	reserve(t, s, 1)
+	if n, err := s.ReserveCount(1); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	a := newAudit(t, s)
+	refused("audit en attente")
+	claim(t, s, a.ID)
+	refused("audit en cours")
+	if err := s.FailPass(a.ID, "x", false, auditAt); err != nil {
+		t.Fatal(err)
+	}
+	refused("audit arrêté")
+	if ok, err := s.AbandonAudit(a.ID, auditAt); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+
+	got, ok, err := s.CreateSelection(1, auditAt)
+	if err != nil || !ok || !got.SelectionOnly || got.Auto || got.State != AuditIdle || got.Pass != PassSelection || got.ProjectID != 1 || !got.WithSelection {
+		t.Fatalf("%+v %v %v", got, ok, err)
+	}
+	refused("sélection déjà ouverte")
+	if _, ok, err := s.CreateAudit(1, false, auditAt); err != nil || ok {
+		t.Fatal("audit créé pendant une sélection seule", ok, err)
+	}
+	if last, _, err := s.LastAudit(1); err != nil || last.ID != got.ID {
+		t.Fatal(last.ID, err)
+	}
+	if full, ok, err := s.LastFullAudit(1); err != nil || !ok || full.ID != a.ID {
+		t.Fatal(full.ID, ok, err)
+	}
+	sub, err := s.CreateSubscription("perso", "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.StartProjectRun(1, sub.ID, "auditeur", "opus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddAuditRun(got.ID, run.ID, PassSelection); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := s.AuditRuns(1)
+	if err != nil || runs[run.ID] != (AuditRun{Audit: got.ID, Pass: PassSelection, SelectionOnly: true}) {
+		t.Fatal(runs, err)
+	}
+}

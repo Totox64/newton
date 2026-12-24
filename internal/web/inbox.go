@@ -17,6 +17,8 @@ type actionView struct {
 	Question  *store.Question
 	HasDesign bool
 	Retour    string // page où revenir après l'action ; vide = la fiche du ticket
+	FromBoard bool   // the sheet was opened from the board: its forms say so
+	Typed     typedText
 }
 
 // actionFor prépare le bloc d'action d'un ticket.
@@ -112,9 +114,11 @@ type inboxAudit struct {
 	Passes       []passChip
 	Pass, Origin string // Pass: name of the failed pass
 	Selection    bool   // the failed step is the selection
-	Started      time.Time
-	Created      int // proposals already created, by an audit open during the update
-	Found        int // candidates found by this audit
+	// SelectionOnly: a selection on the reserve alone, not an audit.
+	SelectionOnly bool
+	Started       time.Time
+	Created       int // proposals already created, by an audit open during the update
+	Found         int // candidates found by this audit
 }
 
 // inbox affiche ce qui bloque sur l'utilisateur : la liste, et le détail d'un élément.
@@ -152,7 +156,8 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			data.Audit = &inboxAudit{Passes: passChips(*a), Pass: store.PassName(a.Pass), Selection: a.Pass == store.PassSelection,
-				Origin: origin, Started: a.StartedAt, Created: a.Created, Found: found}
+				SelectionOnly: a.SelectionOnly,
+				Origin:        origin, Started: a.StartedAt, Created: a.Created, Found: found}
 		} else {
 			sections, err := s.d.Store.Sections(selected.Ticket.ID)
 			if err != nil {

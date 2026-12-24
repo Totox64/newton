@@ -23,13 +23,13 @@ import (
 type headerSheet struct {
 	Name  string `json:"nom"`
 	URL   string `json:"url"`
-	Prio  bool   `json:"prio"` // the PRIO switch is expected: the ticket is not done
+	Prio  bool   `json:"prio"` // false for a done ticket: no switch and no menu, only « Journal »
 	Title string `json:"titre"`
 	Kind  string `json:"genre"` // "court", "200" (ordinary words), "sans-espace", "57" or empty
 }
 
-// The header commands of a ticket sheet stay together and the « ⋯ » menu opens inside the window, whatever the title
-// length: tried in a real Chrome.
+// The header commands of a ticket sheet stay together and, unless the ticket is done, the « ⋯ » menu opens inside the
+// window, whatever the title length: tried in a real Chrome.
 func TestSheetHeaderInBrowser(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {

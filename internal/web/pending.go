@@ -35,6 +35,8 @@ type chrome struct {
 	Suspended    bool       // launches are held for an update: the bar says so
 	Waiting      string     // what the suspended update still waits for, "" if nothing
 
+	Done *confirmation // decision the board has just been sent back from, nil on other pages
+
 	// Projet du lien de la barre, nil sans lien. Pas « Project » : les données des pages ont déjà un champ de ce nom.
 	BarProject *store.Project
 
@@ -61,10 +63,21 @@ type pendingItem struct {
 
 // Title est le titre de la ligne.
 func (i pendingItem) Title() string {
+	if i.Audit != nil && i.Audit.SelectionOnly {
+		return "Sélection dans la réserve"
+	}
 	if i.Audit != nil {
 		return fmt.Sprintf("Audit %d : %s en échec", i.Audit.ID, stepLabel(i.Audit.Pass))
 	}
 	return i.Ticket.Title
+}
+
+// Label says what the item waits for.
+func (i pendingItem) Label() string {
+	if i.Audit != nil && i.Audit.SelectionOnly {
+		return "Sélection arrêtée"
+	}
+	return label(pendingLabels, i.Kind)
 }
 
 // URL est l'adresse qui affiche l'élément dans « À traiter ».

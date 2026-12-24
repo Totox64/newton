@@ -26,9 +26,32 @@ func (b *bench) state(t *testing.T, id int64, state string) {
 	}
 }
 
-func TestPrioStartsOverAgentLimit(t *testing.T) {
-	t.Parallel()
-	b, gate := gatedOne(t, 3)
+// prioOverLimit returns a bench with a limit of one agent, where the agent of ticket 1 runs and ticket 3, tagged
+// PRIO, has started over the limit. Each ticket has its own gate: finish(id) ends the agent of ticket id, then
+// waits until a single agent is left.
+func prioOverLimit(t *testing.T) (b *bench, finish func(id int64)) {
+	t.Helper()
+	// Filled before any agent starts, then only read.
+	gates := map[int64]chan struct{}{}
+	for id := range int64(3) {
+		gates[id+1] = make(chan struct{})
+	}
+	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		select {
+		case <-gates[ticketOfSpec(sp)]:
+		case <-ctx.Done():
+		}
+	})
+	for _, title := range []string{"A", "B", "C"} {
+		b.ticket(t, "feature", title)
+	}
+	// Registered after the cleanups of scripted, so run before them.
+	t.Cleanup(func() {
+		for _, gate := range gates {
+			close(gate)
+		}
+		b.e.Wait()
+	})
 	b.maxAgents(t, 1)
 	b.tick(t, 1)
 	b.setPrio(t, 3)
@@ -38,9 +61,30 @@ func TestPrioStartsOverAgentLimit(t *testing.T) {
 
 	// The PRIO agent counts: nothing else starts until the number is back under the limit.
 	b.tick(t, 0)
-	gate <- struct{}{}
-	waitFor(t, "end of an agent", func() bool { return b.e.SchedForTest().Agents == 1 })
+	return b, func(id int64) {
+		t.Helper()
+		gates[id] <- struct{}{}
+		waitFor(t, "end of an agent", func() bool { return b.e.SchedForTest().Agents == 1 })
+	}
+}
+
+func TestPrioStartsOverAgentLimit(t *testing.T) {
+	t.Parallel()
+	b, finish := prioOverLimit(t)
+	finish(1)
+	b.state(t, 3, "running")
 	b.tick(t, 0)
+}
+
+// The PRIO agent ends first: its ticket starts again at once, still over the limit.
+func TestPrioRestartsOverAgentLimit(t *testing.T) {
+	t.Parallel()
+	b, finish := prioOverLimit(t)
+	finish(3)
+	b.state(t, 3, "idle")
+	b.tick(t, 1)
+	b.state(t, 3, "running")
+	b.state(t, 2, "idle")
 }
 
 func TestPrioStartsBeforeAdvancedTicketsAndScout(t *testing.T) {

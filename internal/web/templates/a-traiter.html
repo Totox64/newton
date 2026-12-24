@@ -14,7 +14,7 @@
   <ul class="inbox-list" aria-label="Ce qui attend ta décision">
     {{range .Items}}
     <li><a class="item{{if eq .URL $.Selected.URL}} on{{end}}" href="{{.URL}}"{{if eq .URL $.Selected.URL}} aria-current="true"{{end}}>
-      <span class="k {{.Kind}}">{{pendingLabel .Kind}} · {{.Project.Name}}</span>
+      <span class="k {{.Kind}}">{{.Label}} · {{.Project.Name}}</span>
       <b>{{.Title}}</b>
     </a></li>
     {{end}}
@@ -22,12 +22,13 @@
   <section class="inbox-detail">
     {{if .Audit}}
     <h1>{{.Selected.Title}}</h1>
-    <p class="muted">{{.Selected.Project.Name}} · lancé {{.Audit.Origin}} le {{.Audit.Started.Local.Format "02/01 à 15:04"}} · Auditeur</p>
+    <p class="muted">{{.Selected.Project.Name}} · {{if .Audit.SelectionOnly}}lancée à la main{{else}}lancé {{.Audit.Origin}}{{end}} le {{.Audit.Started.Local.Format "02/01 à 15:04"}} · Auditeur</p>
     {{template "passes" .Audit.Passes}}
     <section class="callout stop">
-      <h2>Audit arrêté</h2>
+      <h2>{{.Selected.Label}}</h2>
       <p class="msg error">{{if .Audit.Selection}}Sélection{{else}}Passe {{.Audit.Pass}}{{end}} : {{.Selected.Audit.Error}}</p>
-      <p class="muted">« Relancer » reprend à la {{if .Audit.Selection}}sélection, sans rejouer les passes{{else}}passe {{.Audit.Pass}}{{if eq .Audit.Found 1}} et garde le candidat déjà trouvé{{else if .Audit.Found}} et garde les {{.Audit.Found}} candidats déjà trouvés{{end}}{{end}}. « Abandonner » clôt l'audit sans créer {{if .Audit.Created}}d'autre{{else}}de{{end}} proposition{{if .Audit.Found}} : {{if .Audit.Selection}}{{if eq .Audit.Found 1}}le candidat trouvé va{{else}}les {{.Audit.Found}} candidats trouvés vont{{end}}{{else}}{{if eq .Audit.Found 1}}ce candidat va{{else}}ces {{.Audit.Found}} candidats vont{{end}}{{end}} dans la réserve{{end}}.{{if .Audit.Created}} Les propositions déjà créées ({{.Audit.Created}}) restent.{{end}} Tant que l'audit est arrêté, aucun autre ne peut partir.</p>
+      {{if .Audit.SelectionOnly}}<p class="muted">« Relancer » rejoue la sélection. « Abandonner » la clôt sans créer de proposition : la réserve reste intacte. Tant qu'elle est arrêtée, aucun audit ni autre sélection ne peut partir.</p>
+      {{else}}<p class="muted">« Relancer » reprend à la {{if .Audit.Selection}}sélection, sans rejouer les passes{{else}}passe {{.Audit.Pass}}{{if eq .Audit.Found 1}} et garde le candidat déjà trouvé{{else if .Audit.Found}} et garde les {{.Audit.Found}} candidats déjà trouvés{{end}}{{end}}. « Abandonner » clôt l'audit sans créer {{if .Audit.Created}}d'autre{{else}}de{{end}} proposition{{if .Audit.Found}} : {{if .Audit.Selection}}{{if eq .Audit.Found 1}}le candidat trouvé va{{else}}les {{.Audit.Found}} candidats trouvés vont{{end}}{{else}}{{if eq .Audit.Found 1}}ce candidat va{{else}}ces {{.Audit.Found}} candidats vont{{end}}{{end}} dans la réserve{{end}}.{{if .Audit.Created}} Les propositions déjà créées ({{.Audit.Created}}) restent.{{end}} Tant que l'audit est arrêté, aucun autre ne peut partir.</p>{{end}}
       <div class="pair">
         <form method="post" action="/projets/{{.Selected.Project.ID}}/audit/relancer"><input type="hidden" name="retour" value="/a-traiter"><button>Relancer</button></form>
         <form method="post" action="/projets/{{.Selected.Project.ID}}/audit/abandonner"><input type="hidden" name="retour" value="/a-traiter"><button class="quiet">Abandonner</button></form>

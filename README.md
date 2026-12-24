@@ -163,18 +163,24 @@ before the selection ends.
   not, duplicates, and subjects already rejected, pending or open. A title identical to a rejected proposal (case and
   surrounding spaces ignored) is never created. Without any candidate, new or reserved, the audit ends without a selection
   (« Rien à proposer. »).
-- **Reserve.** Every relevant candidate that is not selected is kept for the next audit, without limit of number or age. The
-  reserve is invisible: the « Audit » block only gives counts (created, kept for the next audit, discarded), and no action
-  reads, promotes or removes a candidate.
-- **Lancement.** Le bouton « Lancer un audit » de la page du projet marche même si le tableau n'est pas vide ; il est
-  désactivé tant qu'un audit est en cours, en attente ou arrêté.
-- **Automatique.** Au plus un audit par semaine : au plus tôt 7 jours après la fin (ou l'abandon) du dernier audit, quel
-  qu'il soit, et seulement quand aucun ticket non archivé du projet n'est entre Backlog et Intégration (en pause compris,
-  propositions exclues). S'il n'y a jamais eu d'audit, il part dès que le tableau est vide.
+- **Reserve.** Every relevant candidate that is not selected is kept for the next selection, without limit of number or age.
+  The reserve is invisible: the « Audit » block only gives counts (created, kept, discarded), and only a selection takes
+  candidates out of it, either the one that ends an audit or a selection alone.
+- **Lancement.** The « Lancer un audit » button of the project page works even if the board is not empty; it is disabled
+  while an audit or a selection alone is running, waiting or stopped.
+- **Selection alone.** Next to it, « Nouvelle sélection dans la réserve » runs the selection on the reserve only: one run of
+  the Auditeur, no pass and no new candidate. It follows the rules of the selection above (5 proposals at most, stale
+  candidates discarded, the others kept). The button is disabled while the reserve is empty, and while an audit or a selection
+  alone is running, waiting or stopped. The « Audit » block then shows « Sélection seule » and its single step.
+- **Automatique.** At most one audit a week: at the earliest 7 days after the end (or abandonment) of the last full audit,
+  automatic or on demand, and only when no non-archived ticket of the project is between Backlog and Intégration (paused ones
+  included, proposals excluded). A selection alone does not count for this delay, but no automatic audit starts while one is
+  open. If there has never been an audit, it starts as soon as the board is empty.
 - **Usual rules.** Subscriptions, quota, points, machine cap; a quota cut or a stop of Newton is not a failure. A failed pass
   or selection is retried once; on the second failure the audit stops and « À traiter » offers « Relancer » (from the failed
   step, without replaying the successful passes) or « Abandonner ». An abandoned audit creates no proposal: the candidates of
-  its successful passes join the reserve.
+  its successful passes join the reserve. A selection alone follows the same rules; abandoning it creates no proposal and
+  leaves the reserve intact.
 
 **Comment Newton reconnaît son projet.** Le dépôt du projet est le même que l'`origin` du dossier source inscrit dans
 l'exécutable par `make build`. Les écritures `git@hôte:chemin`, `https://` et `ssh://`, avec ou sans `.git` ou barre
@@ -194,10 +200,13 @@ Makefile, dossier absent ou sans `origin`), aucun projet n'est reconnu.
   first failure does not count in the three failures in a row. When the rerun is impossible (a failed check does not
   come from GitHub Actions, or GitHub refuses the request), the ticket goes back at once, and that failure counts.
   Every rerun and its outcome are written to the technical journal, with the check names, to spot flaky tests.
-- **Red CI or conflict**: back to the Developer with the logs of the failed checks (or the instruction to integrate
-  the main branch), then the Reviewer reads only the fix, then back to the CI, without redoing the acceptance tests.
-  These returns do not count in the 3 round trips. Three failures in a row on the same checks, or three conflicts in a
-  row, stop the ticket. Newton waits for all checks to finish before handling a red CI.
+- **Red CI or conflict**: the ticket goes back to the Developer with the logs of the failing checks (or the
+  instruction to integrate the main branch), then the Reviewer reviews only the fix, then it goes back to CI, without
+  redoing the acceptance test. These returns do not count in the 3 round trips. Three failures in a row on the same
+  checks, or three conflicts in a row, stop the ticket. Newton waits for all checks to finish before sending back a red
+  CI. For these fixes, the Developer and the Reviewer get a reduced brief: the whole spec, the last pass of the
+  development and, for the Reviewer or after it returned the fix, of the review. The other parts and earlier passes are
+  left out; the agent can still read the full sheet in `pieces/<ticket>/newton/fiche.md`.
 - **Commit étranger** : si quelqu'un a poussé sur la branche du ticket, Newton ne l'écrase pas ; le ticket s'arrête
   avec un message.
 - **Projet sans CI** : si aucun contrôle n'apparaît 3 minutes après l'ouverture de la PR, Newton fusionne quand même
@@ -508,8 +517,8 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 |---|---|
 | À traiter | Everything waiting for your decision, across all projects: questions from agents, specs and acceptance reports to approve, proposals to approve or reject, modified CI files to authorize, stopped tickets, stopped audit. The list on the left, the detail and the answer on the right. For a spec, the detail shows the spec, the design (if any) with its mockups and files, and the architecture, in collapsible parts; for an acceptance report, the Tester's verdict, the text and the screenshots. For a ticket, a link at the top (« À toi : valider la spec », for instance) leads to the block where you decide; below 760 px it sits above the list and names the ticket. It is the home page as soon as there is something to handle. |
 | Projets | One line per project: the number of tickets at each step and what is running now. In the « Machine » block, each command fits on one line cut with « … »: a click unfolds it. A waiting command of a PRIO ticket carries the « PRIO » mark, and the agent count shows the real number, even above the limit. This is the home page when nothing waits for you. |
-| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n », and a PRIO ticket carries the « PRIO » mark and a coloured left edge, without moving in its column. Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total. Tickets are created there (with an optional parent ticket and the « Ticket prioritaire » box): the « Autonome » box of the « Nouveau ticket » dialog opens in the project's mode; left as is, the ticket follows the project, and changed, the ticket gets its own mode. The launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. |
-| Fiche d'un ticket | The six parts as tabs, opened on the current step. A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « PRIO » switch (absent on a finished ticket, which keeps its mark), the « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A ticket whose agent only waits shows a « L'agent ne fait qu'attendre » box (see « Idle wait warning »). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. When the ticket waits for your decision, a link under its status leads to the action block at the bottom of the page, whatever the tab; with nothing to decide, there is no link. |
+| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n », and a PRIO ticket carries the « PRIO » mark and a coloured left edge, without moving in its column. Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total. Tickets are created there (with an optional parent ticket and the « Ticket prioritaire » box): the « Autonome » box of the « Nouveau ticket » dialog opens in the project's mode; left as is, the ticket follows the project, and changed, the ticket gets its own mode. The launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit or a selection alone in the reserve (« Nouvelle sélection dans la réserve ») is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. After a decision taken on a sheet opened from one of its cards, a box at the bottom of the board says which one, on which ticket (number and title), with a « Voir la fiche » link. It goes away by itself after 8 seconds (the mouse or the focus on it holds it) and is not shown again when the board is reloaded or reopened. |
+| Fiche d'un ticket | The six parts as tabs, opened on the current step. A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « PRIO » switch (absent on a finished ticket, which keeps its mark), the « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A ticket whose agent only waits shows a « L'agent ne fait qu'attendre » box (see « Idle wait warning »). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. When the ticket waits for your decision, a link under its status leads to the action block at the bottom of the page, whatever the tab; with nothing to decide, there is no link. When the sheet was opened from a card of the board, an accepted decision (validating, answering, restarting, asking for a change, sending back, allowing the CI changes, validating a proposal) goes back to that board; settings (pause, resume, « Passer en premier », « Autonome », « PRIO ») stay on the sheet, which keeps that origin across settings, refusals and tabs. Opened any other way (address, « Projets », « À traiter », the journal, a parent ticket link, the board's confirmation), the sheet reloads as before. A refused action stays on the sheet and keeps the typed text: its form comes back unfolded and filled, or, if the ticket no longer offers it, the text is shown under the error to be copied. A finished ticket has no « Autonome » switch, no « ⋯ » menu and no pause box, even if it was paused before; it keeps the journal and the link to its PR. |
 | Journal d'un ticket | Each run with its duration, tokens and cost, the totals, and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 
@@ -535,7 +544,7 @@ Tout est dans le dossier de données, lisible par toi seul :
 | `subs/<id>/` | Dossier de configuration Claude propre à chaque abonnement |
 | `repos/<projet>/` | Clone du dépôt, propre à Newton |
 | `worktrees/<projet>/<ticket>/` | Worktree de chaque ticket (`eclaireur/` et `auditeur/` : temporaires) |
-| `pieces/<ticket>/` | Maquettes et captures d'écran du ticket |
+| `pieces/<ticket>/` | Mockups and screenshots of the ticket; `newton/fiche.md` is the full sheet given to the fixes of a CI failure or a conflict |
 | `agent-settings.json` | Règles d'accès passées aux agents |
 | `docker-config/` | Configuration Docker vide donnée aux agents |
 | `maj/` | Mise à jour de Newton : voir plus bas |
@@ -560,8 +569,8 @@ L'instance de test (`--test`) et la copie isolée de l'audit ne mettent jamais l
 
 ## Mise à jour
 
-Toutes les 15 minutes, et juste après avoir fusionné un ticket du projet Newton, Newton compare sa version avec
-`main` du dépôt distant. Si `main` est en avance, la barre affiche « ⬆ nouvelle version ».
+Every 15 minutes, and right after merging a ticket of the Newton project, Newton compares its version with `main` of
+the remote repository. When `main` is ahead, the top bar shows « ⬆ nouvelle version ».
 
 Lancé à la main (`newton serve`, `make essai`), Newton ne fait que le signaler : `git pull && make build`, puis
 redémarrer. Pour qu'il se mette à jour seul, il faut le faire lancer par son lanceur.
@@ -595,20 +604,54 @@ Le service doit trouver `git`, `go` et `make` : le `PATH` d'un service utilisate
 Go (`Environment=PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin`, avec aussi les dossiers de `claude` et `gh`).
 Sinon les réglages affichent « reportée » avec l'outil introuvable. Garder `Restart=on-failure`.
 
+Newton reads the CI of `main` with `gh`: it must be in the `PATH` of the service and logged in (`gh auth login`).
+
 L'interrupteur « Mise à jour automatique » des réglages est coupé au départ : lancer la première mise à jour par le
 bouton, la surveiller, puis l'activer.
+
+### Which version is installed
+
+Newton installs **the newest commit of `main` whose CI is green**, not the head of `main` whatever its state. A CI is
+green when all the checks of the commit are done, at least one succeeded and the others succeeded or were skipped.
+Newton never goes back to a commit older than the running version, and looks at the 50 newest commits at most.
+
+- **Merges in a row.** A merge during the CI of the previous commit does not hold it back: that commit is installed
+  once green, without waiting for the newer one, which follows if it turns green too. A newer commit turning green
+  while Newton waits for a calm moment replaces the target.
+- **CI running.** The update waits, and no launch is suspended meanwhile. The CI is read again every minute. A commit
+  just pushed counts as running for 3 minutes while no check has appeared.
+- **CI red or cancelled.** The version is not installed: « Réglages » › « Version » says so, with a link to the CI.
+  It is not a failed update, and no ticket is created. A CI started again that turns green, or a newer green commit, is
+  picked up (15 minutes at most).
+- **CI unreadable** (`gh` missing or logged out, no network, invalid answer, more than 100 checks on the head):
+  nothing is installed automatically, the settings give the reason, and Newton tries again at the next check.
+- **Repository without CI** (no check on any recent commit of `main`): the head of `main` is installed, once no check
+  appeared within 3 minutes. In a repository with a CI, a commit without any check (`[skip ci]`) is never installed
+  automatically. A local remote repository has no CI to read: its head is installed, without `gh`.
+
+A target whose installation failed is not retried on its own, and Newton does not fall back to an older commit.
+
+**« Mettre à jour maintenant »**, whether the automatic update is on or off:
+
+- with a green commit available, installs it at the first calm moment, even if the head is red or running;
+- else, while a CI is running, records the request: the first commit to turn green is installed. The request
+  survives new merges. If every commit ends without a green CI, it is dropped and the settings say so;
+- else (red, unreadable, or no check), shows a warning with the commit and the state of its CI. « Installer quand
+  même » installs that commit: the agreement covers it alone, and only a newer green commit replaces it. The same
+  warning appears if the CI becomes unreadable while a request waits.
 
 ### Ce que fait une mise à jour
 
 An update waits for a calm moment (no running agent, no queued command, no integration) and interrupts nothing.
-Newton then builds `main` in `<données>/maj/source` and stops; the launcher backs up the database, starts the new
+Newton then builds the chosen commit in `<données>/maj/source` and stops; the launcher backs up the database, starts the new
 version and checks it (2 minutes at most). If it does not start or fails the check, the launcher restores the database
 and restarts the previous version. A failure creates a bug ticket in the Newton project, and that version is not
 retried on its own. The repository you develop in is only read.
 
 **Suspended launches.** When an update, automatic or requested with « Mettre à jour maintenant », has waited 10 minutes
-for a calm moment, Newton launches no new agent: no ticket run, no Éclaireur, no audit pass (a newer commit on `main`
-does not restart the delay, and is the one installed). Nothing else is suspended: running agents finish, their queued
+for a calm moment, Newton launches no new agent: no ticket run, no Éclaireur, no audit pass (a newer green commit does
+not restart the delay, and is the one installed). The delay starts only once there is a commit to install: waiting for
+the CI never suspends anything. Nothing else is suspended: running agents finish, their queued
 commands are served, integrations run, and your actions are accepted (what needs an agent waits, nothing is lost).
 The update starts as soon as nothing is running. There is no limit to the suspension itself: a run that never ends
 keeps it until you resume.
@@ -691,6 +734,9 @@ follow each other (four passes, then the selection). The passes find 7 candidate
 ergonomie with its screenshot; usage finds nothing): 5 proposals are created and the block says « 5 propositions créées, 2
 gardées pour le prochain audit, aucune écartée. » Launch a second audit: the 2 kept candidates are created, the ergonomics
 one with its screenshot and its origin « audit 1 », and the 7 subjects found again are discarded. Chrome must be installed.
+Instead of this second audit, click « Nouvelle sélection dans la réserve »: a single run of the Auditeur creates the 2 kept
+candidates, the block says « 2 propositions créées, aucun candidat gardé en réserve, aucun écarté. » and the button becomes
+disabled.
 The fake CLI computes the selection from its prompt. Two witness files in `<données>/scenario/`, valid as long as they exist:
 
 - `touch <données>/scenario/audit-vide`: no pass finds anything (« Rien à proposer » when the reserve is empty; otherwise the

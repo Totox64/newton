@@ -35,8 +35,9 @@ type Engine interface {
 	Retry(ticketID int64) error
 	AllowCIFiles(ticketID int64) error
 	RedoLaunchSheet(projectID int64) error
-	// StartAudit, RetryAudit et AbandonAudit pilotent l'audit du projet Newton.
+	// StartAudit, StartSelection, RetryAudit and AbandonAudit drive the audit of the Newton project.
 	StartAudit(projectID int64) error
+	StartSelection(projectID int64) error
 	RetryAudit(projectID int64) error
 	AbandonAudit(projectID int64) error
 	SetMergeMethod(projectID int64, method string) error
@@ -172,6 +173,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /projets/{id}/fiche", s.track(fixedAction(store.ActRefaireFicheLancement), store.ScreenKanban, s.redoLaunchSheet))
 	mux.HandleFunc("POST /projets/{id}/poids", s.track(fixedAction(store.ActReglerPoids), store.ScreenKanban, s.projectWeights))
 	mux.HandleFunc("POST /projets/{id}/audit", s.track(fixedAction(store.ActLancerAudit), store.ScreenKanban, s.startAudit))
+	mux.HandleFunc("POST /projets/{id}/audit/selection", s.track(fixedAction(store.ActLancerSelection), store.ScreenKanban, s.startSelection))
 	mux.HandleFunc("POST /projets/{id}/audit/relancer", s.track(fixedAction(store.ActRelancerAudit), store.ScreenKanban, s.retryAudit))
 	mux.HandleFunc("POST /projets/{id}/audit/abandonner", s.track(fixedAction(store.ActAbandonnerAudit), store.ScreenKanban, s.abandonAudit))
 	mux.HandleFunc("GET /tickets/{id}", s.ticket)
@@ -202,6 +204,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /reglages", s.settings)
 	mux.HandleFunc("POST /reglages/maj", s.track(fixedAction(store.ActReglerMajAuto), store.ScreenReglages, s.setAutoUpdate))
 	mux.HandleFunc("POST /reglages/maj/lancer", s.track(fixedAction(store.ActLancerMaj), store.ScreenReglages, s.requestUpdate))
+	mux.HandleFunc("POST /reglages/maj/forcer", s.track(fixedAction(store.ActLancerMaj), store.ScreenReglages, s.forceUpdate))
 	mux.HandleFunc("POST /reglages/maj/reprendre", s.track(fixedAction(store.ActReprendreLancements), store.ScreenReglages, s.resumeLaunches))
 	mux.HandleFunc("POST /reglages/part-machine", s.track(fixedAction(store.ActReglerPartMachine), store.ScreenReglages, s.setMachineShare))
 	mux.HandleFunc("POST /reglages/agents", s.track(fixedAction(store.ActReglerLimiteAgents), store.ScreenReglages, s.setMaxAgents))
