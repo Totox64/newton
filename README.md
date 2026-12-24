@@ -163,18 +163,24 @@ before the selection ends.
   not, duplicates, and subjects already rejected, pending or open. A title identical to a rejected proposal (case and
   surrounding spaces ignored) is never created. Without any candidate, new or reserved, the audit ends without a selection
   (« Rien à proposer. »).
-- **Reserve.** Every relevant candidate that is not selected is kept for the next audit, without limit of number or age. The
-  reserve is invisible: the « Audit » block only gives counts (created, kept for the next audit, discarded), and no action
-  reads, promotes or removes a candidate.
-- **Lancement.** Le bouton « Lancer un audit » de la page du projet marche même si le tableau n'est pas vide ; il est
-  désactivé tant qu'un audit est en cours, en attente ou arrêté.
-- **Automatique.** Au plus un audit par semaine : au plus tôt 7 jours après la fin (ou l'abandon) du dernier audit, quel
-  qu'il soit, et seulement quand aucun ticket non archivé du projet n'est entre Backlog et Intégration (en pause compris,
-  propositions exclues). S'il n'y a jamais eu d'audit, il part dès que le tableau est vide.
+- **Reserve.** Every relevant candidate that is not selected is kept for the next selection, without limit of number or age.
+  The reserve is invisible: the « Audit » block only gives counts (created, kept, discarded), and only a selection takes
+  candidates out of it, either the one that ends an audit or a selection alone.
+- **Lancement.** The « Lancer un audit » button of the project page works even if the board is not empty; it is disabled
+  while an audit or a selection alone is running, waiting or stopped.
+- **Selection alone.** Next to it, « Nouvelle sélection dans la réserve » runs the selection on the reserve only: one run of
+  the Auditeur, no pass and no new candidate. It follows the rules of the selection above (5 proposals at most, stale
+  candidates discarded, the others kept). The button is disabled while the reserve is empty, and while an audit or a selection
+  alone is running, waiting or stopped. The « Audit » block then shows « Sélection seule » and its single step.
+- **Automatique.** At most one audit a week: at the earliest 7 days after the end (or abandonment) of the last full audit,
+  automatic or on demand, and only when no non-archived ticket of the project is between Backlog and Intégration (paused ones
+  included, proposals excluded). A selection alone does not count for this delay, but no automatic audit starts while one is
+  open. If there has never been an audit, it starts as soon as the board is empty.
 - **Usual rules.** Subscriptions, quota, points, machine cap; a quota cut or a stop of Newton is not a failure. A failed pass
   or selection is retried once; on the second failure the audit stops and « À traiter » offers « Relancer » (from the failed
   step, without replaying the successful passes) or « Abandonner ». An abandoned audit creates no proposal: the candidates of
-  its successful passes join the reserve.
+  its successful passes join the reserve. A selection alone follows the same rules; abandoning it creates no proposal and
+  leaves the reserve intact.
 
 **Comment Newton reconnaît son projet.** Le dépôt du projet est le même que l'`origin` du dossier source inscrit dans
 l'exécutable par `make build`. Les écritures `git@hôte:chemin`, `https://` et `ssh://`, avec ou sans `.git` ou barre
@@ -501,7 +507,7 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 |---|---|
 | À traiter | Everything waiting for your decision, across all projects: questions from agents, specs and acceptance reports to approve, proposals to approve or reject, modified CI files to authorize, stopped tickets, stopped audit. The list on the left, the detail and the answer on the right. For a spec, the detail shows the spec, the design (if any) with its mockups and files, and the architecture, in collapsible parts; for an acceptance report, the Tester's verdict, the text and the screenshots. For a ticket, a link at the top (« À toi : valider la spec », for instance) leads to the block where you decide; below 760 px it sits above the list and names the ticket. It is the home page as soon as there is something to handle. |
 | Projets | One line per project: the number of tickets at each step and what is running now. In the « Machine » block, each command fits on one line cut with « … »: a click unfolds it. A waiting command of a PRIO ticket carries the « PRIO » mark, and the agent count shows the real number, even above the limit. This is the home page when nothing waits for you. |
-| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n », and a PRIO ticket carries the « PRIO » mark and a coloured left edge, without moving in its column. Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total. Tickets are created there (with an optional parent ticket and the « Ticket prioritaire » box): the « Autonome » box of the « Nouveau ticket » dialog opens in the project's mode; left as is, the ticket follows the project, and changed, the ticket gets its own mode. The launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. |
+| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n », and a PRIO ticket carries the « PRIO » mark and a coloured left edge, without moving in its column. Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total. Tickets are created there (with an optional parent ticket and the « Ticket prioritaire » box): the « Autonome » box of the « Nouveau ticket » dialog opens in the project's mode; left as is, the ticket follows the project, and changed, the ticket gets its own mode. The launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit or a selection alone in the reserve (« Nouvelle sélection dans la réserve ») is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. |
 | Fiche d'un ticket | The six parts as tabs, opened on the current step. A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « PRIO » switch (absent on a finished ticket, which keeps its mark), the « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A ticket whose agent only waits shows a « L'agent ne fait qu'attendre » box (see « Idle wait warning »). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. When the ticket waits for your decision, a link under its status leads to the action block at the bottom of the page, whatever the tab; with nothing to decide, there is no link. |
 | Journal d'un ticket | Each run with its duration, tokens and cost, the totals, and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
@@ -684,6 +690,9 @@ follow each other (four passes, then the selection). The passes find 7 candidate
 ergonomie with its screenshot; usage finds nothing): 5 proposals are created and the block says « 5 propositions créées, 2
 gardées pour le prochain audit, aucune écartée. » Launch a second audit: the 2 kept candidates are created, the ergonomics
 one with its screenshot and its origin « audit 1 », and the 7 subjects found again are discarded. Chrome must be installed.
+Instead of this second audit, click « Nouvelle sélection dans la réserve »: a single run of the Auditeur creates the 2 kept
+candidates, the block says « 2 propositions créées, aucun candidat gardé en réserve, aucun écarté. » and the button becomes
+disabled.
 The fake CLI computes the selection from its prompt. Two witness files in `<données>/scenario/`, valid as long as they exist:
 
 - `touch <données>/scenario/audit-vide`: no pass finds anything (« Rien à proposer » when the reserve is empty; otherwise the
