@@ -66,6 +66,7 @@ func gatedOne(t *testing.T, n int) (b *bench, gate chan struct{}) {
 
 // Un seul projet : quand un des 5 agents se termine, un autre démarre au tour suivant.
 func TestSingleProjectRefillsFreedAgent(t *testing.T) {
+	t.Parallel()
 	b, gate := gatedOne(t, 6)
 	b.tick(t, 5)
 	b.tick(t, 0)
@@ -76,6 +77,7 @@ func TestSingleProjectRefillsFreedAgent(t *testing.T) {
 
 // Aucun autre plafond par projet : la limite réglée à 8 donne 8 agents sur un seul projet.
 func TestSingleProjectFollowsRaisedAgentLimit(t *testing.T) {
+	t.Parallel()
 	b, _ := gatedOne(t, 8)
 	b.maxAgents(t, 8)
 	b.tick(t, 8)
@@ -83,6 +85,7 @@ func TestSingleProjectFollowsRaisedAgentLimit(t *testing.T) {
 
 // Des tickets qui attendent l'utilisateur ne retiennent pas le Backlog de leur projet.
 func TestTicketsWaitingForUserDoNotHoldBacklog(t *testing.T) {
+	t.Parallel()
 	b, _ := gatedOne(t, 11)
 	all, err := b.s.ActiveTickets()
 	if err != nil {
@@ -99,6 +102,7 @@ func TestTicketsWaitingForUserDoNotHoldBacklog(t *testing.T) {
 
 // Critère 1 : un agent en cours n'occupe aucun point.
 func TestRunningAgentsTakeNoPoints(t *testing.T) {
+	t.Parallel()
 	b, _ := gated(t)
 	b.tick(t, 5)
 	if s := b.e.SchedForTest(); s.Agents != 5 || s.MaxAgents != 5 || s.Used != 0 || s.Free != 10 {
@@ -108,6 +112,7 @@ func TestRunningAgentsTakeNoPoints(t *testing.T) {
 
 // Critères 3 et 5 : deux commandes de poids 5 passent ensemble, et un agent démarre avec 10 points utilisés.
 func TestAgentStartsWithAllPointsTaken(t *testing.T) {
+	t.Parallel()
 	gate := make(chan struct{})
 	var b *bench
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
@@ -135,6 +140,7 @@ func TestAgentStartsWithAllPointsTaken(t *testing.T) {
 
 // Critères 6 et 11 : la limite réglée est tenue, et une hausse s'applique au tour suivant.
 func TestAgentLimitSettingAppliesAtNextTick(t *testing.T) {
+	t.Parallel()
 	b, _ := gated(t)
 	b.maxAgents(t, 2)
 	b.tick(t, 2)
@@ -149,6 +155,7 @@ func TestAgentLimitSettingAppliesAtNextTick(t *testing.T) {
 
 // Critère 12 : une baisse n'arrête personne et aucun agent ne démarre avant de repasser sous la limite.
 func TestLoweredAgentLimitStopsNobody(t *testing.T) {
+	t.Parallel()
 	b, gate := gated(t)
 	b.maxAgents(t, 4)
 	b.tick(t, 4)
@@ -169,6 +176,7 @@ func TestLoweredAgentLimitStopsNobody(t *testing.T) {
 
 // Critère 6 : l'Éclaireur et l'Auditeur comptent dans la limite réglée.
 func TestAgentLimitCountsScoutAndAudit(t *testing.T) {
+	t.Parallel()
 	b := auditBench(t)
 	b.happy()
 	b.f.set("auditeur", audited())

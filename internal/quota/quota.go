@@ -618,5 +618,15 @@ func (g *Group) Wait(ctx context.Context) (Usage, error) {
 	return u, nil
 }
 
+// CPU reads the CPU time used so far by the processes of the group, false when it cannot be read.
+func (g *Group) CPU() (time.Duration, bool) {
+	b, err := os.ReadFile(filepath.Join(g.dir, "cpu.stat"))
+	if err != nil {
+		return 0, false
+	}
+	us, ok := parseUsageUsec(string(b))
+	return time.Duration(us) * time.Microsecond, ok
+}
+
 // Remove supprime le groupe, vide.
 func (g *Group) Remove() { os.Remove(g.dir) }

@@ -2,5 +2,5 @@
 
 package web_test
 
-// Le détecteur de courses ralentit SQLite d'environ 50 fois.
+// The race detector slows SQLite down about 50 times: time budgets are not checked under it.
 const raceEnabled = true

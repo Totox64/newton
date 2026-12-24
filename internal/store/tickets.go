@@ -86,24 +86,40 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	return t, mapErr(err)
 }
 
-// CreateTicket crée un ticket en dernier du Backlog de son projet. kind vaut "feature" ou "bug".
+// CreateTicket creates a ticket, last in the Backlog of its project, following the project's autonomous mode.
+// kind is "feature" or "bug".
 func (s *Store) CreateTicket(projectID int64, kind, title, description string) (Ticket, error) {
-	return s.CreateChildTicket(projectID, 0, kind, title, description)
+	return s.CreateTicketWithMode(projectID, kind, title, description, nil)
+}
+
+// CreateTicketWithMode is CreateTicket with the ticket's own autonomous mode; nil follows the project.
+func (s *Store) CreateTicketWithMode(projectID int64, kind, title, description string, autonomous *bool) (Ticket, error) {
+	return s.CreateChildTicketWithMode(projectID, 0, kind, title, description, autonomous)
 }
 
 // CreateChildTicket is CreateTicket with a parent ticket, 0 for none. The parent is checked in the same transaction:
 // if it cannot be one (see CanBeParent) or belongs to another project, nothing is created and ErrBadParent is returned.
 func (s *Store) CreateChildTicket(projectID, parentID int64, kind, title, description string) (Ticket, error) {
-	return s.createTicket(projectID, parentID, false, kind, title, description)
+	return s.CreateChildTicketWithMode(projectID, parentID, kind, title, description, nil)
 }
 
-// CreatePrioTicket is CreateChildTicket for a PRIO ticket: the tag is written with the ticket, which therefore can
-// never start without it.
-func (s *Store) CreatePrioTicket(projectID, parentID int64, kind, title, description string) (Ticket, error) {
-	return s.createTicket(projectID, parentID, true, kind, title, description)
+// CreateChildTicketWithMode is CreateChildTicket with the ticket's own autonomous mode; nil follows the project. The
+// mode is written by the same insert as the ticket, so no agent can ever see the ticket with another one.
+func (s *Store) CreateChildTicketWithMode(projectID, parentID int64, kind, title, description string, autonomous *bool) (Ticket, error) {
+	return s.createTicket(projectID, parentID, false, kind, title, description, autonomous)
 }
 
-func (s *Store) createTicket(projectID, parentID int64, prio bool, kind, title, description string) (Ticket, error) {
+// CreatePrioTicket is CreateChildTicketWithMode for a PRIO ticket: the tag is written with the ticket, which therefore
+// can never start without it.
+func (s *Store) CreatePrioTicket(projectID, parentID int64, kind, title, description string, autonomous *bool) (Ticket, error) {
+	return s.createTicket(projectID, parentID, true, kind, title, description, autonomous)
+}
+
+func (s *Store) createTicket(projectID, parentID int64, prio bool, kind, title, description string, autonomous *bool) (Ticket, error) {
+	var auto any
+	if autonomous != nil {
+		auto = *autonomous
+	}
 	var id int64
 	err := s.inTx(func(tx *sql.Tx) error {
 		if parentID != 0 {
@@ -115,9 +131,9 @@ func (s *Store) createTicket(projectID, parentID int64, prio bool, kind, title, 
 				return err
 			}
 		}
-		res, err := tx.Exec(`INSERT INTO tickets (project_id, kind, title, description, created_at, position)
-			VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tickets WHERE project_id = ?))`,
-			projectID, kind, title, description, now(), projectID)
+		res, err := tx.Exec(`INSERT INTO tickets (project_id, kind, title, description, autonomous, created_at, position)
+			VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tickets WHERE project_id = ?))`,
+			projectID, kind, title, description, auto, now(), projectID)
 		if err != nil {
 			return err
 		}

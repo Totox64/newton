@@ -38,6 +38,15 @@ func (e *Engine) Freeze() (Activity, bool) {
 	return a, a.Calm()
 }
 
+// Hold stops (or resumes) new agent launches: tickets, Scouts and audit passes. Unlike Freeze, integrations and
+// the runs in progress carry on.
+func (e *Engine) Hold(on bool) {
+	e.held.Store(on)
+	if !on {
+		e.Wake()
+	}
+}
+
 // Thaw rend les lancements possibles après un Freeze resté sans suite.
 func (e *Engine) Thaw() {
 	e.tick.Lock()

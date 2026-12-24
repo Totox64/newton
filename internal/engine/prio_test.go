@@ -27,6 +27,7 @@ func (b *bench) state(t *testing.T, id int64, state string) {
 }
 
 func TestPrioStartsOverAgentLimit(t *testing.T) {
+	t.Parallel()
 	b, gate := gatedOne(t, 3)
 	b.maxAgents(t, 1)
 	b.tick(t, 1)
@@ -43,6 +44,7 @@ func TestPrioStartsOverAgentLimit(t *testing.T) {
 }
 
 func TestPrioStartsBeforeAdvancedTicketsAndScout(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	release := b.f.hold()
 	t.Cleanup(func() { release(); b.e.Wait() })
@@ -59,6 +61,7 @@ func TestPrioStartsBeforeAdvancedTicketsAndScout(t *testing.T) {
 }
 
 func TestPrioStartsBeforeAudit(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	release := b.f.hold()
 	t.Cleanup(func() { release(); b.e.Wait() })
@@ -80,6 +83,7 @@ func TestPrioStartsBeforeAudit(t *testing.T) {
 
 // Between PRIO tickets the usual order applies: the most advanced first.
 func TestPrioTicketsFollowUsualOrder(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	release := b.f.hold()
 	t.Cleanup(func() { release(); b.e.Wait() })
@@ -100,6 +104,7 @@ func TestPrioTicketsFollowUsualOrder(t *testing.T) {
 
 // The tag changes the order and the agent limit, nothing else.
 func TestPrioDoesNotStartWaitingTickets(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	forbidden := b.project(t, "second")
 	b.weights(t, forbidden.ID, map[int64]int{1: 0})
@@ -126,6 +131,22 @@ func TestPrioDoesNotStartWaitingTickets(t *testing.T) {
 	b.tick(t, 0)
 }
 
+// The tag does not override the launches suspended for an update.
+func TestPrioIsHeldWithOtherLaunches(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	release := b.f.hold()
+	t.Cleanup(func() { release(); b.e.Wait() })
+	urgent := b.ticket(t, "feature", "urgent")
+	b.setPrio(t, urgent.ID)
+	b.e.Hold(true)
+	b.tick(t, 0)
+	b.state(t, urgent.ID, "idle")
+	b.e.Hold(false)
+	b.tick(t, 1)
+	b.state(t, urgent.ID, "running")
+}
+
 func (b *bench) queued() (ids []int64) {
 	for _, c := range b.e.SchedForTest().Queue {
 		ids = append(ids, c.TicketID)
@@ -143,6 +164,7 @@ func (b *bench) prio(t *testing.T, id int64, on bool) {
 // Setting and removing the tag applies to the commands already waiting, and to those sent afterwards by an agent
 // that was already running.
 func TestQueueFollowsPrio(t *testing.T) {
+	t.Parallel()
 	var b *bench
 	send := make(chan struct{})   // ticket 4 sends its command
 	finish := make(chan struct{}) // ticket 1 ends, freeing the points
@@ -196,6 +218,7 @@ func TestQueueFollowsPrio(t *testing.T) {
 
 // Removing the tag frees at once a command that the PRIO one was holding.
 func TestRemovingPrioFreesHeldCommand(t *testing.T) {
+	t.Parallel()
 	var b *bench
 	finish := make(chan struct{})
 	passed := make(chan struct{})
@@ -238,6 +261,7 @@ func TestRemovingPrioFreesHeldCommand(t *testing.T) {
 }
 
 func TestSetTicketPrioRefusals(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	done := b.ticket(t, "feature", "done")
 	b.s.UpdateTicket(done.ID, func(x *store.Ticket) { x.Step = "termine" })

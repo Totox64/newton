@@ -11,6 +11,7 @@ import (
 
 	"newton/internal/engine"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -20,7 +21,7 @@ var nowForTest = time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
 func auditAppData(t *testing.T) (http.Handler, *store.Store, *memSink, string) {
 	t.Helper()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +73,7 @@ func captured(t *testing.T, s *store.Store, data string) (with, without store.Ti
 }
 
 func TestCaptureShownAndServed(t *testing.T) {
+	t.Parallel()
 	h, s, _, data := auditAppData(t)
 	with, without := captured(t, s, data)
 	src := "/tickets/" + itoa(with.ID) + "/auditeur/capture.png"
@@ -116,6 +118,7 @@ func TestCaptureShownAndServed(t *testing.T) {
 }
 
 func TestCaptureStaysWithRejectedProposal(t *testing.T) {
+	t.Parallel()
 	h, s, _, data := auditAppData(t)
 	with, _ := captured(t, s, data)
 	do(h, "POST", "/tickets/"+itoa(with.ID)+"/rejeter-proposition", url.Values{"reason": {"non"}})
@@ -129,6 +132,7 @@ func TestCaptureStaysWithRejectedProposal(t *testing.T) {
 }
 
 func TestFourthPassChip(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := auditAppData(t)
 	do(h, "POST", "/projets/1/audit", nil)
 	a, _, _ := s.OpenAudit()

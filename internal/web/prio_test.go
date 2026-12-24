@@ -19,6 +19,7 @@ func (f *fakeEngine) SetTicketPrio(id int64, on bool) error {
 const prioBadge = `<span class="badge prio" title="Passe devant tous les autres tickets">PRIO</span>`
 
 func TestPrioRoute(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	p, _ := s.CreateProject("p", "u", "main")
 	s.CreateTicket(p.ID, "feature", "t", "d")
@@ -37,11 +38,12 @@ func TestPrioRoute(t *testing.T) {
 }
 
 func TestPrioShownOnBoardAndSheet(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("p", "u", "main")
 	s.SetNewton(p.ID, true)
 	plain := waiting(t, s, p.ID, "ordinaire", "backlog", "idle", "")
-	urgent, err := s.CreatePrioTicket(p.ID, 0, "bug", "urgent", "d")
+	urgent, err := s.CreatePrioTicket(p.ID, 0, "bug", "urgent", "d", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +84,7 @@ func TestPrioShownOnBoardAndSheet(t *testing.T) {
 }
 
 func TestPrioAtCreation(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("p", "u", "main")
 	s.SetLaunch(p.ID, "done", "", "")
@@ -108,6 +111,19 @@ func TestPrioAtCreation(t *testing.T) {
 	}
 }
 
+// The PRIO box and the « Autonome » box of the creation window both apply to the same ticket.
+func TestPrioAndAutonomousAtCreation(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	s.SetLaunch(p.ID, "done", "", "")
+	rec := do(h, "POST", "/projets/1/tickets", url.Values{"kind": {"bug"}, "title": {"t"}, "prio": {"1"}, "autonome": {"1"}, "autonome_defaut": {"0"}})
+	tk, err := s.Ticket(1)
+	if rec.Code != 303 || err != nil || !tk.Prio || tk.Autonomous == nil || !*tk.Autonomous {
+		t.Fatalf("%d %+v %v", rec.Code, tk, err)
+	}
+}
+
 // prioQueue is a queue where the PRIO command of urgent has just arrived and does not fit, and holds the command of
 // other, which would fit.
 func prioQueue(urgent, other store.Ticket) engine.SchedState {
@@ -119,6 +135,7 @@ func prioQueue(urgent, other store.Ticket) engine.SchedState {
 }
 
 func TestPrioCommandInQueue(t *testing.T) {
+	t.Parallel()
 	h, _, fe, running, ready := schedScene(t)
 	fe.setSched(prioQueue(running, ready))
 	raw := do(h, "GET", "/projets", nil).Body.String()
@@ -144,6 +161,7 @@ func TestPrioCommandInQueue(t *testing.T) {
 
 // Between PRIO commands, only the usual 10 minute protection holds.
 func TestPrioCommandHeldByProtectedPrio(t *testing.T) {
+	t.Parallel()
 	h, _, fe, running, ready := schedScene(t)
 	st := prioQueue(running, ready)
 	st.Queue[1].Prio = true
@@ -163,6 +181,7 @@ func TestPrioCommandHeldByProtectedPrio(t *testing.T) {
 
 // A ready PRIO ticket never waits for a free agent.
 func TestPrioTicketDoesNotWaitForAnAgent(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _, ready := schedScene(t)
 	fe.setSched(engine.SchedState{Capacity: 10, Free: 10, Agents: 5, MaxAgents: 5})
 	if sheet := sheetOf(h, ready); !strings.Contains(sheet, "En attente d'un agent libre") {

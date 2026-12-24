@@ -14,6 +14,7 @@ import (
 // Chrome, puis relues dans la base. Newton et le débogage de Chrome prennent des ports
 // libres : des essais lancés en même temps ne se gênent pas. L'essai est sauté là où Node (24 ou plus) ou Chrome manquent.
 func TestUsageInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}
@@ -31,9 +32,8 @@ func TestUsageInBrowser(t *testing.T) {
 	if chrome == "" {
 		t.Skip("Chrome absent")
 	}
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
 	data := t.TempDir()
-	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
+	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t))})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()

@@ -35,6 +35,8 @@ type SchedState struct {
 	// Stalled est la durée depuis laquelle la file n'avance plus : aucune commande pesée n'est passée depuis au moins
 	// StallAfter alors que des commandes attendent. 0 si la file n'est pas bloquée.
 	Stalled time.Duration
+	// Idle lists the running runs reported for waiting without activity.
+	Idle []IdleRun
 }
 
 // Sched rend l'état des points : en cours, file d'attente, dépassement.

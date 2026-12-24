@@ -15,10 +15,10 @@ import (
 	"newton/internal/store"
 )
 
-// L'onglet « Mesures » lit les trois familles de la section 13 du design. Chaque vue est une page GET : l'axe, la
-// période et la page sont dans l'adresse, rien n'est un formulaire. Tout paramètre absent ou hors liste prend sa valeur
-// par défaut. Aucun texte de l'adresse n'entre dans le SQL, et aucune vue ne lit une commande, une erreur d'exécution,
-// une question, une réponse, une fiche de lancement ni un token.
+// The « Mesures » tab reads the three families of section 13 of the design, plus the accuracy of the learned weights
+// (accuracy.go). Each view is a GET page: axis, period and page are in the address, nothing is a form. A missing or
+// unknown parameter takes its default. No text of the address goes into the SQL, and no view reads an execution error,
+// a question, an answer or a launch sheet. Only the accuracy view shows command texts, with the tokens masked.
 
 // pageSize est le nombre de lignes d'une page des listes.
 const pageSize = 50
@@ -129,6 +129,7 @@ var eventLabels = map[string]eventLabel{
 	store.EventMajReussie:        {"Mise à jour réussie", "info"},
 	store.EventMajEchec:          {"Mise à jour en échec", "err"},
 	store.EventRetourArriere:     {"Retour arrière", "warn"},
+	store.EventAttenteInactive:   {"Attente sans activité", "warn"},
 }
 
 var actionLabels = map[string]string{
@@ -144,7 +145,8 @@ var actionLabels = map[string]string{
 	store.ActValiderProposition: "Valider une proposition", store.ActRejeterProposition: "Rejeter une proposition",
 	store.ActLancerAudit: "Lancer un audit", store.ActRelancerAudit: "Relancer un audit", store.ActAbandonnerAudit: "Abandonner un audit",
 	store.ActReglerMajAuto: "Régler la mise à jour automatique", store.ActLancerMaj: "Lancer une mise à jour",
-	store.ActReordonner: "Réordonner une colonne",
+	store.ActReprendreLancements: "Reprendre les lancements",
+	store.ActReordonner:          "Réordonner une colonne",
 }
 
 var screenLabels = map[string]string{
@@ -217,7 +219,7 @@ type rankView struct {
 
 type mesuresData struct {
 	chrome
-	Family      string // "runs", "tech" ou "usage"
+	Family      string // "runs", "tech", "usage" or "weights"
 	FamLinks    []mlink
 	Empty       string // "", "new" (rien en base) ou "period" (rien sur la période)
 	AxisLinks   []mlink
@@ -236,6 +238,7 @@ type mesuresData struct {
 	Pager       pager
 	Actions     []rankView
 	Screens     []rankView
+	Weights     *weightsData
 }
 
 // formatters de cellule
@@ -346,6 +349,7 @@ func famLinks(active string) []mlink {
 		{"Exécutions et actions", "/mesures", active == "runs"},
 		{"Technique", "/mesures/technique", active == "tech"},
 		{"Usage de l'interface", "/mesures/usage", active == "usage"},
+		{"Apprentissage des poids", "/mesures/poids", active == "weights"},
 	}
 }
 

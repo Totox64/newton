@@ -32,6 +32,8 @@ type chrome struct {
 	Commit       string     // commit en service : le script recharge la page quand il change
 	Updating     bool       // une mise à jour est en cours : une coupure est alors un redémarrage
 	Control      bool       // nouvelle version en contrôle : actions suspendues
+	Suspended    bool       // launches are held for an update: the bar says so
+	Waiting      string     // what the suspended update still waits for, "" if nothing
 
 	// Projet du lien de la barre, nil sans lien. Pas « Project » : les données des pages ont déjà un champ de ce nom.
 	BarProject *store.Project
@@ -157,17 +159,18 @@ func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, err
 		c.Newer = s.d.Update()
 	}
 	c.Commit, c.Control = s.d.Version, s.controlling()
-	st, err := s.updateStatus()
-	if err != nil {
-		return c, nil, err
-	}
-	c.Updating = updating(st)
 	// Lue avant le reste : au pire la page se rafraîchit une fois de trop, jamais une fois de moins.
 	version, err := s.changes()
 	if err != nil {
 		return c, nil, err
 	}
 	c.Version = version
+	// Read after the change counter: a change in between then refreshes the page once more.
+	st, err := s.updateStatus()
+	if err != nil {
+		return c, nil, err
+	}
+	c.Updating, c.Suspended, c.Waiting = updating(st), st.Suspended, st.Waiting
 	items, err := s.pending()
 	if err != nil {
 		return c, nil, err

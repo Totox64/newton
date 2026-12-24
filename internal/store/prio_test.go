@@ -7,21 +7,21 @@ import (
 	"testing"
 )
 
-// A version 27 database keeps its tickets, none of them PRIO, and its usage actions.
-func TestMigration028AddsPrio(t *testing.T) {
+// A version 29 database keeps its tickets, none of them PRIO, and its usage actions.
+func TestMigration030AddsPrio(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range migrations[:27] {
+	for _, m := range migrations[:29] {
 		if _, err := db.Exec(m); err != nil {
 			t.Fatal(err)
 		}
 	}
 	insert := `INSERT INTO usage_actions (at, screen, action, result) VALUES ('2026-12-20T10:00:00Z', 'fiche', ?, 'acceptee')`
 	for _, q := range []string{
-		`PRAGMA user_version = 27`,
+		`PRAGMA user_version = 29`,
 		`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`,
 		`INSERT INTO tickets (project_id, kind, title, description, created_at) VALUES (1,'bug','t','d','x')`,
 	} {
@@ -47,8 +47,10 @@ func TestMigration028AddsPrio(t *testing.T) {
 	if kept != 1 {
 		t.Fatal("kept rows:", kept)
 	}
-	if _, err := s.db.Exec(insert, ActReglerPrioTicket); err != nil {
-		t.Fatal(err)
+	for _, action := range []string{ActReglerPrioTicket, ActReprendreLancements} {
+		if _, err := s.db.Exec(insert, action); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err := s.db.Exec(insert, "inconnue"); err == nil {
 		t.Fatal("unknown action accepted")
@@ -65,7 +67,7 @@ func TestMigration028AddsPrio(t *testing.T) {
 
 func TestPrioIsStored(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
-	s, err := Open(path)
+	s, err := OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,11 +76,11 @@ func TestPrioIsStored(t *testing.T) {
 	if err != nil || plain.Prio {
 		t.Fatalf("%+v %v", plain, err)
 	}
-	urgent, err := s.CreatePrioTicket(p.ID, 0, "bug", "urgent", "d")
+	urgent, err := s.CreatePrioTicket(p.ID, 0, "bug", "urgent", "d", nil)
 	if err != nil || !urgent.Prio || urgent.Position != plain.Position+1 {
 		t.Fatalf("%+v %v", urgent, err)
 	}
-	child, err := s.CreatePrioTicket(p.ID, plain.ID, "bug", "child", "d")
+	child, err := s.CreatePrioTicket(p.ID, plain.ID, "bug", "child", "d", nil)
 	if err != nil || !child.Prio || child.Parent != plain.ID {
 		t.Fatalf("%+v %v", child, err)
 	}

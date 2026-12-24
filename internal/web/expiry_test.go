@@ -12,6 +12,7 @@ import (
 var today = time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
 
 func TestExpiryOf(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		on    string
 		state string
@@ -40,6 +41,7 @@ func TestExpiryOf(t *testing.T) {
 }
 
 func TestParseExpiry(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []string{"", "  ", "abc", "2026-12-20", "2026-13-40"} {
 		if _, err := parseExpiry(bad, today); err == nil || err.Error() == "" {
 			t.Errorf("%q accepté", bad)
@@ -57,6 +59,7 @@ func TestParseExpiry(t *testing.T) {
 }
 
 func TestDefaultExpiryAndDay(t *testing.T) {
+	t.Parallel()
 	if got := defaultExpiry(today); got != "2027-12-21" {
 		t.Fatal(got)
 	}
@@ -69,6 +72,7 @@ func TestDefaultExpiryAndDay(t *testing.T) {
 }
 
 func TestExpiryAlerts(t *testing.T) {
+	t.Parallel()
 	subs := []store.Subscription{
 		{Name: "a", ExpiresOn: "2027-06-01"},
 		{Name: "b", ExpiresOn: "2026-12-26"},
@@ -81,6 +85,7 @@ func TestExpiryAlerts(t *testing.T) {
 }
 
 func TestChangesFollowsTheDay(t *testing.T) {
+	t.Parallel()
 	s := &server{}
 	a := s.dayNumber(today)
 	b := s.dayNumber(today.AddDate(0, 0, 1))
@@ -93,6 +98,7 @@ func TestChangesFollowsTheDay(t *testing.T) {
 }
 
 func TestSubscriptionViewExpiry(t *testing.T) {
+	t.Parallel()
 	ok := store.Subscription{Name: "premier", ExpiresOn: "2027-12-21"}
 	soon := store.Subscription{Name: "second", ExpiresOn: "2026-12-24"}
 	gone := store.Subscription{Name: "ancien", ExpiresOn: "2026-12-10"}

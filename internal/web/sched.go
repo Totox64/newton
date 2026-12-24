@@ -133,6 +133,24 @@ func agentsWait(st engine.SchedState) waitView {
 			plural(st.Agents, "agent", "agents"), verb, st.MaxAgents)}
 }
 
+// idleView is the warning of a sheet whose agent waited without activity; empty Text: none.
+type idleView struct{ Text string }
+
+// idleWarning tells whether the running run of the ticket has been reported for waiting without activity.
+func idleWarning(st engine.SchedState, ticketID int64) idleView {
+	for _, r := range st.Idle {
+		if r.TicketID != ticketID || ticketID == 0 {
+			continue
+		}
+		minutes := int(r.For.Minutes())
+		if r.Ongoing {
+			return idleView{fmt.Sprintf("L'agent attend depuis %d min sans activité. Newton ne l'arrête pas : tu peux le laisser finir ou annuler le ticket.", minutes)}
+		}
+		return idleView{fmt.Sprintf("L'agent a attendu %d min d'affilée sans activité, puis a repris.", minutes)}
+	}
+	return idleView{}
+}
+
 // commandWait dit qu'une commande du ticket attend dans la file des points.
 func commandWait(st engine.SchedState, ticketID int64, now time.Time) waitView {
 	for i, c := range st.Queue {

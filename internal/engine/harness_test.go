@@ -17,6 +17,7 @@ import (
 	"newton/internal/quota"
 	"newton/internal/runner"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 // remote crée un dépôt nu avec un commit sur main et renvoie son chemin.
@@ -167,7 +168,7 @@ func (b *bench) advance(d time.Duration) {
 func newBench(t *testing.T) *bench {
 	t.Helper()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/usage"
 	"newton/internal/web"
 )
@@ -42,7 +43,7 @@ func (m *memSink) all() []store.Usage {
 func usageApp(t *testing.T, sink web.UsageSink) (http.Handler, *store.Store, *fakeEngine) {
 	t.Helper()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +80,7 @@ func seed(t *testing.T, s *store.Store) (store.Project, store.Ticket, store.Subs
 }
 
 func TestEveryActionIsRecordedOnce(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s, _ := usageApp(t, sink)
 	p, tk, sub := seed(t, s)
@@ -134,6 +136,7 @@ func TestEveryActionIsRecordedOnce(t *testing.T) {
 }
 
 func TestActionCarriesScreenAndCountersFromTheirParameter(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s, _ := usageApp(t, sink)
 	_, tk, _ := seed(t, s)
@@ -153,6 +156,7 @@ func TestActionCarriesScreenAndCountersFromTheirParameter(t *testing.T) {
 }
 
 func TestRefusedAndAcceptedResults(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s, _ := usageApp(t, sink)
 	_, tk, _ := seed(t, s)
@@ -175,6 +179,7 @@ func TestRefusedAndAcceptedResults(t *testing.T) {
 }
 
 func TestActionWithoutBrowserRunsButLeavesNothing(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s, fe := usageApp(t, sink)
 	_, tk, _ := seed(t, s)
@@ -199,6 +204,7 @@ func (blockedSink) PurgeUsage(time.Time) (int64, error) { return 0, nil }
 
 // Quand l'enregistrement échoue ou se bloque, les pages et les actions répondent comme sans collecte.
 func TestBrokenOrBlockedRecordingChangesNothing(t *testing.T) {
+	t.Parallel()
 	requests := func(h http.Handler, s *store.Store) []string {
 		p, tk, _ := seed(t, s)
 		var out []string
@@ -251,6 +257,7 @@ func TestBrokenOrBlockedRecordingChangesNothing(t *testing.T) {
 
 // Aucun texte saisi, ni token, n'arrive dans les lignes d'usage.
 func TestNoTypedTextReachesUsage(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s, _ := usageApp(t, sink)
 	p, tk, _ := seed(t, s)
@@ -272,6 +279,7 @@ func TestNoTypedTextReachesUsage(t *testing.T) {
 func bodyOf(h http.Handler, path string) string { return doAs(h, "GET", path, nil, nav).Body.String() }
 
 func TestPagesDescribeThemselves(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s, _ := usageApp(t, sink)
 	p, tk, _ := seed(t, s)
@@ -314,6 +322,7 @@ func TestPagesDescribeThemselves(t *testing.T) {
 }
 
 func TestPieceAndPRLinksAreMarked(t *testing.T) {
+	t.Parallel()
 	h, s, fe := usageApp(t, &memSink{})
 	_, tk, _ := seed(t, s)
 	dir := fe.PiecesDir(tk.ID)
@@ -337,6 +346,7 @@ func beacon(h http.Handler, form url.Values, hdr map[string]string) *httptest.Re
 var same = map[string]string{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "no-cors"}
 
 func TestBeacon(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s, _ := usageApp(t, sink)
 	p, tk, _ := seed(t, s)
@@ -392,6 +402,7 @@ func TestBeacon(t *testing.T) {
 }
 
 func TestNonActionRequestsLeaveNothing(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s, _ := usageApp(t, sink)
 	_, tk, _ := seed(t, s)
@@ -410,6 +421,7 @@ func TestNonActionRequestsLeaveNothing(t *testing.T) {
 
 // Une balise de l'écran « mesures » est enregistrée avec son parcours, son rang et ses clics.
 func TestBeaconMesures(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, _, _ := usageApp(t, sink)
 	form := url.Values{"a": {"ouvrir_ecran"}, "u": {"0123456789abcdef.3.2.mesures"}}
@@ -424,6 +436,7 @@ func TestBeaconMesures(t *testing.T) {
 
 // La balise d'ouverture d'un kanban, d'une fiche ou d'un journal note le projet, même sans GET (retour arrière).
 func TestBeaconNotesLastProject(t *testing.T) {
+	t.Parallel()
 	sink := &memSink{}
 	h, s, _ := usageApp(t, sink)
 	a, _ := s.CreateProject("a", "u", "main")
@@ -468,6 +481,7 @@ func TestBeaconNotesLastProject(t *testing.T) {
 
 // Dans « À traiter », les pièces sont marquées, et la page dit l'écran, le projet et le ticket de l'ouverture.
 func TestInboxPieceLinksAreMarked(t *testing.T) {
+	t.Parallel()
 	h, s, fe := usageApp(t, &memSink{})
 	p, tk, _ := seed(t, s)
 	writePieces(t, fe, tk.ID, "maquette.html", "capture.png")
@@ -482,5 +496,22 @@ func TestInboxPieceLinksAreMarked(t *testing.T) {
 				t.Errorf("%s : %q absent", step, want)
 			}
 		}
+	}
+}
+
+// Choosing the mode at creation is part of creating: one action, never a mode setting.
+func TestCreationWithModeIsASingleAction(t *testing.T) {
+	t.Parallel()
+	sink := &memSink{}
+	h, s, _ := usageApp(t, sink)
+	p, _, _ := seed(t, s)
+	rec := doAs(h, "POST", fmt.Sprintf("/projets/%d/tickets", p.ID),
+		url.Values{"kind": {"bug"}, "title": {"x"}, "autonome_defaut": {"0"}, "autonome": {"1"}}, nav)
+	if tk, _ := s.Ticket(2); rec.Code != 303 || tk.Autonomous == nil || !*tk.Autonomous {
+		t.Fatal(rec.Code, tk.Autonomous)
+	}
+	rows := sink.all()
+	if len(rows) != 1 || rows[0].Action != store.ActCreerTicket || rows[0].Result != store.UsageAcceptee {
+		t.Fatalf("%+v", rows)
 	}
 }

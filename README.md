@@ -75,7 +75,7 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
     already waiting.
   - **What it does not change**: nothing that runs is stopped or paused; the 10 points are not exceeded for it; the
     machine cap, the subscriptions (quota, expired token, weight 0, scarcity), the validations and questions, a pause, a
-    parent ticket, the integration step (CI and merge) and the order of the Kanban column stay as they are. It is never
+    parent ticket, launches suspended for an update (see « Suspended launches »), the integration step (CI and merge) and the order of the Kanban column stay as they are. It is never
     set by an agent.
 - **Mode autonome** : réglable par projet et par ticket, à tout moment. Il saute les deux validations, jamais les questions.
 - **Limites** : un nombre d'agents en même temps réglable dans les Réglages (5 par défaut, de 1 à 20 ; tickets,
@@ -86,9 +86,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   cards in their Kanban column; bug or feature makes no difference), but a command that fits in the free points
   overtakes those that do not. After 10 minutes of waiting, a command is protected: no weighted command ranked behind
   it passes before it, so free points build up until it fits. Higher-priority commands may still pass first if they fit
-  in the free points. Par ailleurs,
-  l'attente n'est comptée ni dans la durée de la commande ni dans les 60 minutes d'une exécution, le délai du hook
-  est de 24 heures et une commande qui attendrait jusque-là passe de force. Les points sont rendus à la fin du shell de
+  in the free points. Waiting time does not
+  count in the measured duration of a command, and an agent run has no maximum duration. The hook timeout is 24 hours,
+  and a command that would wait that long is forced through. Les points sont rendus à la fin du shell de
   la commande, même s'il reste des processus d'arrière-plan ; une commande `run_in_background` attend son tour puis ne
   tient plus de points (la mesure, elle, attend le groupe vide, et le plafond dur s'applique à l'arrière-plan). La page Projets montre les points et la file.
   Trois règles évitent qu'elle reste bloquée :
@@ -103,9 +103,7 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 
   Si des commandes attendent et qu'aucune n'est passée depuis 10 minutes, la page Projets affiche un avertissement avec
   les commandes qui tiennent des points. Rien n'est ajouté dans « À traiter ».
-- **Failure**: a failed run is retried once. On the second failure, the ticket stops and waits for you to retry it. When
-  a run was cut for exceeding its maximum duration, the next run of the same agent (automatic or manual retry) starts a
-  fresh session and is told so: how long the previous attempt lasted, and not to do the same thing again.
+- **Failure**: a failed run is retried once. On the second failure, the ticket stops and waits for you to retry it.
 - **Quota atteint** : plus rien ne démarre jusqu'à la réinitialisation, puis tout reprend seul.
 - **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
   Après un arrêt brutal, les agents restés seuls sont arrêtés au démarrage suivant.
@@ -128,15 +126,15 @@ four passes, each a separate run, in this order: **fiabilité**, **usage**, **to
 **selection**. A pass has no limit on what it finds: each subject is a *candidate*, and nothing appears in « Propositions »
 before the selection ends.
 
-- **Ergonomie.** L'Auditeur parcourt l'interface dans un navigateur sans affichage et joint une capture d'écran à chaque
-  proposition ; elle s'affiche sous « À traiter » et sur la fiche, et les agents du ticket la lisent. Il ne parcourt pas
-  l'instance en service mais une **copie isolée**, que Newton fabrique au début de la passe et sert lui-même sur un port
-  de l'exécution : aucun agent, aucune intégration, ni `gh` ni `git push`, et un bandeau qui le dit. La copie montre les
-  projets, tickets, mesures et propositions réels, **titres et descriptions compris** (les captures peuvent en contenir,
-  elles restent sur ta machine) ; elle ne contient ni token, ni dossier du CLI, ni fiche de lancement, ni réponse à une
-  question. Elle est supprimée à la fin de la passe (`<données>/audit/`), ou au démarrage suivant après un arrêt brutal.
-  Le navigateur est le Chrome installé, piloté par `newton navigateur` (`newton navigateur --aide`), sans Node ni
-  téléchargement. Sans Chrome, la passe échoue en le disant.
+- **Ergonomie.** The Auditor browses the interface in a headless browser and attaches a screenshot to each proposal; it
+  is shown under « À traiter » and on the ticket sheet, and the agents of the ticket read it. It does not browse the
+  running instance but an **isolated copy**, which Newton builds when the pass starts and serves itself on a port of the
+  run: no agent, no integration, neither `gh` nor `git push`, and a banner saying so. The copy shows the real projects,
+  tickets, measures and proposals, **titles and descriptions included** (the screenshots may contain them, they stay on
+  your machine); it holds no token (tokens are also masked in the texts of the measured commands), no CLI folder, no
+  launch sheet and no answer to a question. It is removed at the end of the pass (`<données>/audit/`), or at the next
+  start after a crash. The browser is the installed Chrome, driven by `newton navigateur` (`newton navigateur --aide`),
+  without Node or any download. Without Chrome, the pass fails and says so.
 
 - **Selection.** After the fourth pass, the Auditeur chooses among the candidates of this audit and those in reserve: at most
   5 proposals are created per audit, the most interesting first. A proposal keeps the audit and the pass that found it, and
@@ -204,9 +202,9 @@ ouverts en PR et fusionnés automatiquement. Le CLI `gh` doit donc être install
   le Testeur la reçoivent ; le Testeur la corrige quand elle ne marche plus. L'Éclaireur compte dans la limite des agents.
 - **Ports** : chaque ticket reçoit 10 ports entre 20000 et 29999, libres sur la machine et propres au ticket,
   donnés aux agents (`NEWTON_PORTS=20000-20009` et dans la consigne). Ils sont gardés jusqu'à la fin du ticket.
-- **Rien ne survit à une exécution** : à la fin de chaque agent, réussite, échec ou délai dépassé, Newton arrête
-  son groupe de processus, puis tout processus qui porte son marqueur (`NEWTON_RUN`), même détaché (`setsid`, `nohup`,
-  un navigateur), puis supprime les conteneurs et réseaux Docker qu'il a créés.
+- **Nothing survives a run**: when an agent ends (success, failure or stop), Newton kills its process group, then
+  every process carrying its marker (`NEWTON_RUN`), even detached (`setsid`, `nohup`, a browser), then removes the
+  Docker containers and networks it created.
 
 ### Part de machine : le plafond des agents
 
@@ -260,10 +258,10 @@ trouvé, et Newton fonctionne en attendant. Pour y remédier, avec cgroup v2 : m
 
 ### Mesure des commandes des agents
 
-Chaque commande Bash d'un agent est mesurée : durée, pic de RAM, temps CPU et arrêts forcés par le plafond. Les mesures
-sont enregistrées avec la commande d'origine, l'exécution, le ticket et le projet. Elles servent au poids des commandes,
-et leur synthèse se lit dans l'onglet « Mesures » de l'interface et par `newton mesures` (voir « Lecture des mesures par
-les agents »).
+Each Bash command of an agent is measured: duration, peak RAM, CPU time and stops forced by the cap. The measures are
+saved with the original command, the run, the ticket and the project. They give the commands their weight, and they are
+summed up in the « Mesures » tab of the interface and by `newton mesures` (see « Lecture des mesures par les agents »).
+Its « Apprentissage des poids » tab shows whether the weights are right (see « Poids des commandes et rejeu »).
 
 **Mécanisme.** Les réglages passés aux agents déclarent un hook `PreToolUse` sur l'outil Bash, délai de 900 s
 (`engine.HookTimeout`). Le hook (`newton hook <socket>`) demande un jeton à Newton par un socket Unix de l'instance
@@ -304,15 +302,56 @@ donne une entrée JSON `{"tool_name":"Bash","tool_input":{"command":"…"}}` à 
 `sh -c` le champ `hookSpecificOutput.updatedInput.command` de sa réponse. La mesure compte dans l'onglet « Mesures » (colonnes
 CPU et RAM max).
 
+### Idle wait warning
+
+An agent can spend its whole run waiting for something that cannot happen in time, then fail at the maximal duration.
+When a running agent has waited **20 minutes in a row** without activity, Newton reports it while the run is still
+going: a « L'agent ne fait qu'attendre » box on the ticket sheet, saying for how long, and one « Attente sans
+activité » event in the technical journal (« Mesures » page and `newton mesures journal`), with the duration and never
+the text of a command. A run without a ticket (Éclaireur, Auditeur) only gets the event. The box stays until the run
+ends; it then says whether the agent is still waiting or has resumed. Newton stops nothing and does not change the
+ticket: you decide.
+
+- An **idle command** is one the agent is waiting for, running for at least 1 minute, with less than 1 s of CPU time.
+  Idle commands running together count once. A short cheap command (`date`, `curl`) does not reset the count.
+- A command with at least 1 s of CPU time (tests, build) resets it.
+- Not counted: the time spent in the command queue; a command the agent does not wait for (`run_in_background`, a
+  server left behind a finished shell, a command moved to the background at the Bash tool delay); a command whose CPU
+  time cannot be read.
+
+**Limits.** The CPU of Docker containers is not part of the command that started them: a long Docker build can be
+reported wrongly. On a machine where no cap can be set (see above), there is no per-command CPU reading, hence no
+warning at all.
+
 ### Poids des commandes et rejeu
 
 Le poids d'une commande est **appris** des mesures de la même commande, sinon **estimé** d'après les commandes proches du
 même projet (même programme et même sous-commande, par exemple `go test`), sinon le poids de **départ** 3.
 
+A measured weight depends only on the RAM peak and on the average number of busy cores (CPU time ÷ duration), whichever
+takes the larger share of the machine share. Duration never adds weight: a short, hungry command weighs heavy, a long,
+light one weighs little. A long command that uses the CPU only in bursts has a low CPU average, so its weight then comes
+mostly from its RAM peak.
+
 `./bin/newton rejeu` compare cette règle à l'ancienne (commande identique ou 3) sur les commandes enregistrées : origines
 des poids, commandes sous-estimées et surestimées, répartition des poids 3 enregistrés. Il lit la base de l'instance
 (`--data dossier` pour une autre) sans la modifier, travaille sur une copie temporaire sans secrets et ne donne aucun
 texte de commande. Il peut tourner pendant que Newton sert.
+
+**« Mesures » › « Apprentissage des poids »** (`/mesures/poids`) tells whether the learning works, over a period:
+« Aujourd'hui », « 7 jours » (default), « 30 jours », « 90 jours » or « Tout ». A command counts by its start date.
+
+- A **weighed command** was recorded with a counted weight of 1 to 5. Its **real weight** is the band (1 to 5) of its
+  measured load, computed with the machine share set **today**: changing the share changes the figures of the past.
+- It is **evaluable** (« évaluable ») if its load is known. It is then **right** (« juste ») if the counted weight equals
+  the real one, **under-estimated** (« sous-estimée ») if it is lower, **over-estimated** (« surestimée ») if it is higher.
+  Commands that are not evaluable are counted apart; without any evaluable command a percentage is « inconnu », not 0 %.
+
+The tab shows the percentage of right commands; the right, under- and over-estimated ones (with the under-estimated of
+real weight 4 or 5); the same figures by origin of the weight (learned, estimated, start, unknown for old measures) and
+by project; how the percentage evolves, by day (7 and 30 days) or by week from Monday (90 days and all history); and the
+most often misweighed actions, 50 per page. That last list is the only place of « Mesures » showing command texts
+(normalized command), with subscription tokens masked. The tab only reads: no weight, measure or queue is changed.
 
 ### Lecture des mesures par les agents
 
@@ -336,7 +375,7 @@ toujours sur toute la période) et `--json` (une ligne JSON compacte). « Par é
 l'agent (spec, design, architecture, développement, revue, recette) ; l'Éclaireur et l'Auditeur sont comptés « hors étape ». Part de
 cache : cache lu sur (entrée + cache lu + cache créé). Une période sans donnée le dit et rend le code 0.
 
-**Incomplete costs.** A run cut before the CLI returns its result (maximum duration, Newton stopping, ticket canceled,
+**Incomplete costs.** A run cut before the CLI returns its result (Newton stopping, ticket canceled,
 CLI killed or crashed) keeps the tokens of the messages received, for ticket and project runs alike. Its cost in dollars
 is not estimated:
 
@@ -415,8 +454,8 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 |---|---|
 | À traiter | Tout ce qui attend ta décision, tous projets confondus : questions des agents, specs et recettes à valider, propositions à valider ou rejeter, fichiers de CI modifiés à autoriser, tickets arrêtés, audit arrêté. La liste à gauche, le détail et la réponse à droite. Pour une spec, le détail donne la spec, le design (s'il existe) avec ses maquettes et fichiers, et l'architecture, en parties repliables ; pour une recette, le verdict du Testeur, le texte et les captures. C'est l'accueil dès qu'il y a quelque chose à traiter. |
 | Projets | One line per project: the number of tickets at each step and what is running now. In the « Machine » block, each command fits on one line cut with « … »: a click unfolds it. A waiting command of a PRIO ticket carries the « PRIO » mark, and the agent count shows the real number, even above the limit. This is the home page when nothing waits for you. |
-| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n », and a PRIO ticket carries the « PRIO » mark and a coloured left edge, without moving in its column. Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total. Tickets are created there (with an optional parent ticket and the « Ticket prioritaire » box), the launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. |
-| Fiche d'un ticket | The six parts as tabs, opened on the current step. A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « PRIO » switch (absent on a finished ticket, which keeps its mark), the « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. |
+| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n », and a PRIO ticket carries the « PRIO » mark and a coloured left edge, without moving in its column. Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total. Tickets are created there (with an optional parent ticket and the « Ticket prioritaire » box): the « Autonome » box of the « Nouveau ticket » dialog opens in the project's mode; left as is, the ticket follows the project, and changed, the ticket gets its own mode. The launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. |
+| Fiche d'un ticket | The six parts as tabs, opened on the current step. A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « PRIO » switch (absent on a finished ticket, which keeps its mark), the « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A ticket whose agent only waits shows a « L'agent ne fait qu'attendre » box (see « Idle wait warning »). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. |
 | Journal d'un ticket | Each run with its duration, tokens and cost, the totals, and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 
@@ -500,11 +539,30 @@ bouton, la surveiller, puis l'activer.
 
 ### Ce que fait une mise à jour
 
-Elle attend un moment calme (aucun agent, aucune commande en attente, aucune intégration), sans rien interrompre.
-Newton construit `main` dans `<données>/maj/source` et s'arrête ; le lanceur sauvegarde la base, démarre la nouvelle
-version et la contrôle (2 minutes au plus). Si elle ne démarre pas ou échoue au contrôle, il restaure la base et
-relance l'ancienne. Un échec crée un ticket de bug dans le projet Newton, et la version n'est plus retentée seule.
-Le dépôt où tu développes n'est que lu.
+An update waits for a calm moment (no running agent, no queued command, no integration) and interrupts nothing.
+Newton then builds `main` in `<données>/maj/source` and stops; the launcher backs up the database, starts the new
+version and checks it (2 minutes at most). If it does not start or fails the check, the launcher restores the database
+and restarts the previous version. A failure creates a bug ticket in the Newton project, and that version is not
+retried on its own. The repository you develop in is only read.
+
+**Suspended launches.** When an update, automatic or requested with « Mettre à jour maintenant », has waited 10 minutes
+for a calm moment, Newton launches no new agent: no ticket run, no Éclaireur, no audit pass (a newer commit on `main`
+does not restart the delay, and is the one installed). Nothing else is suspended: running agents finish, their queued
+commands are served, integrations run, and your actions are accepted (what needs an agent waits, nothing is lost).
+The update starts as soon as nothing is running. There is no limit to the suspension itself: a run that never ends
+keeps it until you resume.
+
+Launches resume on their own:
+
+- after a successful update, in the new version;
+- after a failed one (build, or rollback);
+- when the update is postponed (the build could not be tried); the retry waits a new 10 minutes;
+- when you switch « Mise à jour automatique » off (for an automatic update);
+- whenever no update is pending any more.
+
+Meanwhile, every page shows a banner in the top bar (« Lancements suspendus pour une mise à jour ») with what Newton
+still waits for, and « Réglages » › « Version » shows the same. **« Reprendre les lancements »**, on both, lets agents
+start again at once: the update stays pending, and suspends them again after 10 more minutes without a calm moment.
 
 | Chemin, sous `<données>/maj/` | Contenu |
 |---|---|
@@ -529,7 +587,7 @@ Le dépôt où tu développes n'est que lu.
 ```bash
 make test   # tests
 make lint   # formatage (gofmt) et analyse statique (go vet)
-make check  # lint, tests, test des scripts et construction : ce que lance la CI
+make check  # lint, tests, test des scripts et construction
 make essai  # instance de test
 ```
 
@@ -579,8 +637,14 @@ The fake CLI computes the selection from its prompt. Two witness files in `<donn
 - `touch <données>/scenario/audit-echec`: every step fails; `echo usage > <données>/scenario/audit-echec` fails the usage pass
   only (`fiabilite`, `usage`, `tokens`, `ergonomie` or `selection`). After the second failure, remove the file and click
   « Relancer » in « À traiter ».
-La CI du dépôt (GitHub Actions, `.github/workflows/ci.yml`) lance le lint, les tests avec le détecteur de
-concurrence et la construction, à chaque push sur `main` et sur chaque pull request.
+The repository CI (GitHub Actions, `.github/workflows/ci.yml`) runs on each push to `main` and on each pull request:
+`make lint`, `make test-scripts`, `make build` and two test steps:
+
+1. `go test -race -short ./...`: race detector, long tests (browser tests among them) skipped;
+2. `go test -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web`: this test checks a response time on a large
+   history, so it skips itself under `-race` and runs here without it.
+
+Unlike the CI, `make check` runs every test, without the race detector.
 
 ## Documentation
 
