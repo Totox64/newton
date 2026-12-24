@@ -1,7 +1,7 @@
 {{/* Blocs d'action d'un ticket, partagés par « À traiter » et la fiche. Donnée : actionView. */}}
 {{define "retour"}}{{if .Retour}}<input type="hidden" name="retour" value="{{.Retour}}">{{end}}{{end}}
 
-{{define "proof"}}{{if .Capture}}<figure class="proof"><a href="/tickets/{{.ID}}/auditeur/{{.Capture}}" target="_blank" rel="noopener" title="Ouvrir en grand" data-usage="ouvrir_piece"><img src="/tickets/{{.ID}}/auditeur/{{.Capture}}" alt="Capture d'écran jointe à la proposition"></a><figcaption>Capture prise par l'Auditeur · {{.Capture}} · cliquer pour agrandir</figcaption></figure>{{end}}{{end}}
+{{define "proof"}}{{if .Capture}}<figure class="proof"><a href="/tickets/{{.ID}}/auditeur/{{.Capture}}" target="_blank" rel="noopener" title="Ouvrir en grand" data-usage="ouvrir_piece"><img src="/tickets/{{.ID}}/auditeur/{{.Capture}}" alt="Capture d'écran jointe à la proposition"></a><figcaption>Capture prise par l'Auditeur · {{.Capture}} · cliquer pour l'afficher en grand</figcaption></figure>{{end}}{{end}}
 {{/* The PRIO tag mark, the same everywhere. */}}
 {{define "prio"}}<span class="badge prio" title="Passe devant tous les autres tickets">PRIO</span>{{end}}
 {{define "origine"}}{{if or .Audit .Pass}}<p class="origin">Origine : <b>audit {{.Audit}}</b> · passe <b>{{.Pass}}</b></p>{{end}}{{end}}
@@ -157,7 +157,11 @@
 </section>
 {{end}}
 
+{{/* The link to the action block, at the top of the sheet and of the inbox. */}}
+{{define "goto"}}{{with .Goto}}<a class="goto{{with .Class}} {{.}}{{end}}" href="#decision"><span>{{.Label}}<span class="goto-id"> · #{{.TicketID}}</span></span><span aria-hidden="true">↓</span></a>{{end}}{{end}}
+
 {{define "action"}}
+{{if .Goto}}<div id="decision" tabindex="-1">{{end}}
 {{if eq .Kind "question"}}{{if .Question}}{{template "action-question" .}}{{end}}
 {{else if eq .Kind "proposition"}}{{template "action-proposition" .}}
 {{else if eq .Kind "spec"}}{{template "action-gate1" .}}
@@ -166,6 +170,7 @@
 {{else if eq .Kind "nocommit"}}{{template "action-nocommit" .}}
 {{else if eq .Kind "arrete"}}{{template "action-retry" .}}
 {{end}}
+{{if .Goto}}</div>{{end}}
 {{end}}
 
 {{define "passes"}}
