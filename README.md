@@ -418,10 +418,10 @@ connaître le chemin d'installation. `newton mesures --aide` donne le mode d'emp
 | Vue | Ce qu'elle rend |
 |---|---|
 | `journal` | nombre d'événements techniques par type, puis les événements (date, type, identifiants du projet, du ticket, de l'exécution et de l'abonnement) |
-| `executions` | number of runs by state, then the runs: agent, model, state, verdict, duration, tokens (input, output, cache read, cache created), cost (possibly unknown or a minimum, see « Incomplete costs »), stops by the cap, questions |
+| `executions` | number of runs by state, then the runs: agent, model, state, verdict, duration, tokens (input, output, cache read, cache created), cost (possibly unknown or a minimum, see « Incomplete costs »), stops by the cap, questions, `cause` and `motif` of the launch (see « Why a run was launched ») |
 | `commandes` | durée, pic de RAM, temps CPU, arrêts par le plafond, attente, poids des commandes et origine de ce poids (`appris`, `estimé`, `départ` ; `aucune` pour une commande non pesée) ; « inconnu » (`null` en JSON) reste distinct de zéro |
 | `usage` | interface actions by screen, then by action, share of refused ones, and two average click counts: journey clicks (everything since the previous action) and screen clicks (since the last screen opening); rows with an unknown value are left out of each average and counted separately |
-| `tokens` | totals by `--par agent` (default), `etape`, `modele` or `projet`: runs, tokens, cache share, cost (with the number of incomplete costs), returns to the Développeur by origin, restarts |
+| `tokens` | totals by `--par agent` (default), `etape`, `modele`, `projet`, `cause` or `motif`: runs, tokens, cache share, cost (with the number of incomplete costs), returns to the Développeur by origin, restarts |
 
 Options : `--depuis` et `--jusqu-a` (date `AAAA-MM-JJ` ou RFC 3339 en UTC, ou durée en arrière comme `24h` ou `7j` ; début
 compris, fin exclue ; **par défaut les 7 derniers jours**, rappelés dans la sortie), `--projet <id|courant>` (`courant` :
@@ -430,6 +430,49 @@ le projet de l'exécution qui appelle), `--agent <nom>` (pas pour `usage`), `--p
 toujours sur toute la période) et `--json` (une ligne JSON compacte). « Par étape » désigne la partie de fiche de
 l'agent (spec, design, architecture, développement, revue, recette) ; l'Éclaireur et l'Auditeur sont comptés « hors étape ». Part de
 cache : cache lu sur (entrée + cache lu + cache créé). Une période sans donnée le dit et rend le code 0.
+
+**Why a run was launched.** Each run keeps two values, set when it starts and never changed afterwards: its **cause**,
+the cycle of work it belongs to, and its **motive** (`motif`), what started it at that moment. `executions` shows them on
+every line (`cause=…`, `motif=…`; `"cause"` and `"motif"` in JSON).
+
+| `cause` | The run belongs to |
+|---|---|
+| `premiere` | the first realisation: everything launched on a ticket before a first return or change request |
+| `relecteur` | the fix after a return of the Relecteur |
+| `testeur` | the fix after a return of the Testeur |
+| `ci` | the fix after a CI failure |
+| `conflit` | the fix after a conflict with the main branch |
+| `utilisateur` | the fix after you sent the ticket back to the Développeur |
+| `modification` | a part of the specification redone at your request at the first stop |
+| `hors ticket` | a run without a ticket (Éclaireur, Auditeur) |
+| `inconnue` | nothing known: run recorded before causes existed |
+
+| `motif` | The run started |
+|---|---|
+| `normal` | because the ticket reached the agent in the ordinary course |
+| `question` | after your answer to a question of the agent |
+| `relance` | after a failure, by the automatic restart or by « Relancer » |
+| `reprise` | after a quota, a stop of Newton, or a session resume refused by the CLI |
+| `inconnu` | nothing known: run recorded before motives existed |
+
+- A return of the Testeur, the CI, a conflict or you opens a cycle of that cause. The run of the Développeur that follows
+  carries it, and so do the review and the acceptance test of that fix, until the next cycle.
+- A return of the Relecteur during the first realisation opens a `relecteur` cycle. On the review of a fix it opens none:
+  a conflict fix refused by the Relecteur stays `conflit`.
+- A change requested at the first stop gives `modification` to the part redone and to the parts downstream redone after
+  it. The Développeur launched once that stop is validated is `premiere`.
+- The motive never changes the cause.
+- When a cap stopped the ticket instead of returning it and you restart it, the run carries the cause of that return,
+  with the motive `relance`.
+- Nothing is estimated for the runs recorded before: they read `inconnue` and `inconnu`. A ticket already in progress at
+  the update keeps the cause `inconnue` until an event sets one (return of the Testeur, the CI, a conflict or you, change
+  request, specification handed to the Développeur); a return of the Relecteur is not enough.
+
+`tokens --par cause` groups runs, tokens and cost by cause, and `tokens --par motif` by motive; the groups add up to the
+total. By cause, each return counts in the group of its origin (`conflit`, `ci`, `utilisateur`, `relecteur`, `testeur`),
+and an automatic restart in the cause of the run it is attached to. By motive, a return or a restart follows its run.
+Without an attached run they count as « hors exécution ». The `relances` figure counts automatic restarts only, so it can
+be lower than the number of runs with the motive `relance`, which also includes « Relancer ».
 
 **Incomplete costs.** A run cut before the CLI returns its result (Newton stopping, ticket canceled,
 CLI killed or crashed) keeps the tokens of the messages received, for ticket and project runs alike. Its cost in dollars
