@@ -116,7 +116,7 @@ func fill(st *store.Store, r *Report, f store.MesuresFilter, q Query) error {
 			r.Executions = append(r.Executions, RunLine{ID: x.ID, Date: fmtTime(x.StartedAt), Projet: x.ProjectID, Ticket: idp(x.TicketID), Agent: x.Agent,
 				Modele: x.Model, Etat: x.Status, Verdict: x.Verdict, DureeMS: x.DurationMS, Entree: x.InputTokens, Sortie: x.OutputTokens,
 				CacheLu: x.CacheReadTokens, CacheCree: x.CacheCreationTokens, CoutUSD: x.CostUSD,
-				CoutMinimum: x.CostKind == store.CostMinimum, CoutInconnu: x.CostKind == store.CostUnknown, ArretsPlafond: x.OOMKills, Questions: x.Questions})
+				CoutMinimum: x.CostKind == store.CostMinimum, CoutInconnu: x.CostKind == store.CostUnknown, ArretsPlafond: x.OOMKills, Questions: x.Questions, Cause: x.Cause, Motif: x.Motive})
 		}
 	case ViewCommandes:
 		rows, total, err := st.MesuresCommands(f)

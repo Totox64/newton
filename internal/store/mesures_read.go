@@ -115,6 +115,7 @@ type RunRow struct {
 	CostUSD                                                                     float64
 	CostKind                                                                    string // "", CostUnknown or CostMinimum
 	OOMKills, Questions                                                         int
+	Cause, Motive                                                               string
 }
 
 // MesuresRuns rend le nombre d'exécutions par état, puis les exécutions de la plus récente à la plus ancienne.
@@ -129,8 +130,10 @@ func (s *Store) MesuresRuns(f MesuresFilter) (counts []MesuresCount, rows []RunR
 	}
 	q, err2 := s.db.Query(`SELECT r.id, r.project_id, COALESCE(r.ticket_id, 0), r.started_at, r.agent, r.model, r.status, r.verdict, r.duration_ms,
 		r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_creation_tokens, r.cost_usd, r.oom_kills, COALESCE(q.questions, 0),
-		COALESCE((SELECT kind FROM partial_costs WHERE run_id = r.id), '')`+
-		from+` ORDER BY julianday(r.started_at) DESC, r.id DESC LIMIT ?`, append(args, f.Limit)...)
+		COALESCE((SELECT kind FROM partial_costs WHERE run_id = r.id), ''),
+		COALESCE((SELECT cause FROM run_launches WHERE run_id = r.id), ?),
+		COALESCE((SELECT motive FROM run_launches WHERE run_id = r.id), ?)`+
+		from+` ORDER BY julianday(r.started_at) DESC, r.id DESC LIMIT ?`, append(append([]any{CauseUnknown, MotiveUnknown}, args...), f.Limit)...)
 	if err2 != nil {
 		return nil, nil, 0, err2
 	}
@@ -139,7 +142,7 @@ func (s *Store) MesuresRuns(f MesuresFilter) (counts []MesuresCount, rows []RunR
 		var r RunRow
 		var at string
 		if err = q.Scan(&r.ID, &r.ProjectID, &r.TicketID, &at, &r.Agent, &r.Model, &r.Status, &r.Verdict, &r.DurationMS,
-			&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.CostUSD, &r.OOMKills, &r.Questions, &r.CostKind); err != nil {
+			&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.CostUSD, &r.OOMKills, &r.Questions, &r.CostKind, &r.Cause, &r.Motive); err != nil {
 			return
 		}
 		r.StartedAt, _ = time.Parse(time.RFC3339, at)
