@@ -81,8 +81,9 @@
         var unfolded = [];
         document.querySelectorAll(".cmdline[aria-expanded=true]").forEach(function (b) { unfolded.push(b.id); });
         // Les parties à lire d'« À traiter » peuvent arriver ouvertes : une partie refermée doit le rester.
+        // Same for a sheet's original request, which arrives unfolded when there is no part to read.
         var closed = [];
-        document.querySelectorAll("details.lire[id]:not([open])").forEach(function (d) { closed.push(d.id); });
+        document.querySelectorAll("details.lire[id]:not([open]), details.request[id]:not([open])").forEach(function (d) { closed.push(d.id); });
         var board = document.querySelector(".board");
         var left = board ? board.scrollLeft : 0;
         var top = window.scrollY;
