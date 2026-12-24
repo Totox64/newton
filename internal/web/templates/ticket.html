@@ -118,13 +118,13 @@
   <section class="part">
     {{template "verdict" .}}
     {{with .Pass}}<p class="pass-label"><b>Passe {{.Number}}</b> · {{when .At}} · {{.Changes}}</p>{{end}}
-    {{if .Content}}<div class="prose">{{markdown .Content}}</div>
+    {{if .Content}}<div class="prose">{{partMarkdown .Content .Pieces}}</div>
     {{else if .Working}}<p class="muted">{{articleLe .Working}} y travaille. La page se mettra à jour toute seule.</p>
     {{else}}<p class="muted">Pas encore écrite.</p>{{end}}
     {{if .OldPasses}}<div class="passes-old">
       {{range .OldPasses}}<details class="pass" id="passe-{{$.Ticket.ID}}-{{$.Part}}-{{.Number}}">
         <summary>Passe {{.Number}} · {{when .At}} · {{.Changes}}</summary>
-        <div class="prose">{{markdown .Content}}</div>
+        <div class="prose">{{partMarkdown .Content $.Pieces}}</div>
       </details>
       {{end}}
     </div>{{end}}
