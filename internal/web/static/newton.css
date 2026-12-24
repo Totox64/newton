@@ -202,6 +202,10 @@ h1 .total { font-weight: 400; }
 .prose pre code { background: none; padding: 0; }
 .prose blockquote { margin-left: 0; padding-left: .9rem; border-left: 3px solid var(--line); color: var(--muted); }
 .prose table { display: block; width: max-content; max-width: 100%; overflow-x: auto; }
+/* A piece named in the text: the underline, so that the link does not rest on colour alone among other code. */
+.prose a.piece > code { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
+.prose a.piece:hover > code { text-decoration-thickness: 2px; }
+.prose a.piece[data-image] { cursor: zoom-in; }
 
 @media (max-width: 760px) {
   .bar { padding: .5rem .9rem; gap: .25rem .5rem; }

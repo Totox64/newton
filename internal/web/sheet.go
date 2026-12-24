@@ -96,6 +96,7 @@ type ticketData struct {
 	UserShots   []string   // user attachments that are images, shown as thumbnails
 	Files       []string   // pièces qui ne sont pas des images (maquettes), montrées avec le design
 	Shots       []string   // images des pièces (captures), montrées avec la recette
+	Pieces      pieceSet   // pieces the names written in the text of the parts link to
 	Verdict     string
 	VerdictOK   bool
 	Action      actionView
@@ -326,6 +327,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		}
 	}
 	files, shots := s.pieces(t.ID)
+	data.Pieces = newPieceSet(t.ID, files, shots)
 	switch part {
 	case "design":
 		data.Files = files

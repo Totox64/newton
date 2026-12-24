@@ -49,13 +49,13 @@
     <details class="lire" id="lire-{{.Key}}-{{$.Read.Ticket.ID}}"{{if eq .Key "spec"}} open{{end}}>
       <summary><b>{{.Title}}</b>{{if eq .Key "design"}}{{with len $.Read.Files}}<span class="muted">{{.}} {{if eq . 1}}maquette ou fichier{{else}}maquettes et fichiers{{end}}</span>{{end}}{{end}}</summary>
       <div class="lire-body">
-        <div class="prose">{{markdown .Content}}</div>
+        <div class="prose">{{partMarkdown .Content $.Read.Pieces}}</div>
         {{if eq .Key "design"}}{{template "fichiers" $.Read}}{{end}}
       </div>
     </details>
     {{end}}
     {{template "verdict" .Read}}
-    {{if .Read.Content}}<div class="prose">{{markdown .Read.Content}}</div>{{end}}
+    {{if .Read.Content}}<div class="prose">{{partMarkdown .Read.Content .Read.Pieces}}</div>{{end}}
     {{template "captures" .Read}}
     {{template "action" .Action}}
     <p><a href="/tickets/{{.Selected.Ticket.ID}}">Ouvrir la fiche</a></p>

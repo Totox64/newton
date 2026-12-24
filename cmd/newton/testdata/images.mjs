@@ -75,8 +75,15 @@ async function open() {
     await send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", key, code, windowsVirtualKeyCode, text });
     await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode });
   };
-  const tabs = async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).filter(t => t.type === "page").length;
-  return { js, goto, view, shot, send, click, clickAt, press, tabs };
+  const pages = async () => (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).filter(t => t.type === "page").map(t => t.id);
+  const tabs = async () => (await pages()).length;
+  // Closes the tabs opened since pages() gave kept, and brings this one back to the front.
+  const closeNew = async kept => {
+    for (const id of await pages()) if (!kept.includes(id)) await fetch(`http://127.0.0.1:${port}/json/close/${id}`);
+    await until("fermeture des nouveaux onglets", async () => (await tabs()) === kept.length, 3000);
+    await send("Page.bringToFront");
+  };
+  return { js, goto, view, shot, send, click, clickAt, press, tabs, pages, closeNew };
 }
 
 let failed = 0;
@@ -96,7 +103,10 @@ const AGENT = i => `document.querySelectorAll('h2 + .shots a')[${i}]`;
 const AUDITOR = `document.querySelector('.proof a')`;
 const userNames = ["a-haute.png", "b-large.png", "bug #12.png"];
 const long = "03-une-capture-au-nom-" + "vraiment-".repeat(14) + "long.png";
-const agentNames = ["01-haute.png", "02-large.png", long, "04-petite.png", "05-ecran.png"];
+const agentNames = ["01-haute.png", "02-large.png", long, "04-petite.png", "05-ecran.png", "bug #12.png"];
+
+// A link written in the text of the recette, by the name of its piece.
+const LINK = name => `[...document.querySelectorAll('.prose a.piece')].find(a => a.textContent === '${name}')`;
 
 // What the full-window view shows, or null when it is closed.
 const VIEW = `(() => { const d = document.querySelector('dialog.lightbox'); if (!d || !d.open) return null;
@@ -220,6 +230,80 @@ try {
     check("la vue et sa position ont un nom pour le lecteur d'écran", await page.js(
       `(() => { const d = document.querySelector('.lightbox'); const t = document.getElementById(d.getAttribute('aria-labelledby'));
         return t.getAttribute('aria-live') === 'polite' && t.contains(d.querySelector('.lb-pos')) && d.querySelector('[data-modal-close]').getAttribute('aria-label') === 'Fermer'; })()`));
+  });
+
+  // Before the live update, which replaces the text of the recette.
+  await scenario("liens du texte", async () => {
+    await page.view(1200);
+    for (const [screen, path, code] of [["fiche", fiche, "fiche"], ["à traiter", inbox, "a_traiter"]]) {
+      await page.goto(path);
+      await page.js(UNFOLD);
+      await sleep(300);
+      const kept = await page.pages(), tabsBefore = kept.length;
+      const screens = async () => (await (await fetch(control + "/screens")).text()).split(" ").filter(Boolean);
+      const counted = async (what, act) => {
+        const before = (await screens()).length;
+        await act();
+        await until("balise d'ouverture", async () => (await screens()).length > before, 3000);
+        await sleep(300);
+        same(`${screen}, ${what} : une ouverture comptée, sur cet écran`, (await screens()).slice(before), [code]);
+      };
+      same(`${screen} : les noms de pièces sont des liens`, await page.js(`[...document.querySelectorAll('.prose a.piece')].map(a => a.textContent)`),
+        ["04-petite.png", "bug #12.png", "cahier.txt"]);
+      for (const name of ["04-petite.png", "bug #12.png"]) {
+        const link = LINK(name);
+        await counted(name, () => page.click(link));
+        const v = await view();
+        same(`${screen}, ${name} : l'image citée seule, sans compteur ni boutons`, v, { name, pos: "", file: name, nav: [] });
+        for (const key of ["ArrowRight", "ArrowLeft"]) await page.press(key);
+        same(`${screen}, ${name} : les flèches sont sans effet`, await view(), v);
+        await close();
+      }
+      const link = LINK("04-petite.png");
+      const ways = {
+        "le bouton Fermer": () => page.click("document.querySelector('.lightbox [data-modal-close]')"),
+        "Échap": () => page.press("Escape"),
+        "un clic hors de l'image": () => page.clickAt(4, 350),
+      };
+      for (const [way, act] of Object.entries(ways)) {
+        await page.js(`${link}.scrollIntoView({ block: 'center' })`);
+        const before = await page.js(PAGE);
+        await page.click(link);
+        check(`${screen}, ${way} : la vue est ouverte`, !!(await view()));
+        await act();
+        await until("fermeture par " + way, async () => (await view()) === null, 3000);
+        await sleep(100);
+        same(`${screen}, ${way} : page dans le même état`, await page.js(PAGE), before);
+        check(`${screen}, ${way} : focus sur le lien`, await page.js(`document.activeElement === ${link}`));
+      }
+      await page.press("Tab");
+      check(`${screen} : Tab passe au lien suivant`, await page.js(`document.activeElement === ${LINK("bug #12.png")}`));
+      await counted("Entrée", () => page.press("Enter"));
+      check(`${screen} : Entrée ouvre la vue`, (await view())?.file === "bug #12.png");
+      await close();
+      check(`${screen} : aucun nouvel onglet, même adresse`,
+        (await page.tabs()) === tabsBefore && (await page.js("location.pathname + location.search")) === path);
+
+      for (const [what, element, modifiers] of [["Ctrl + clic sur une image", link, 2], ["un fichier non image", LINK("cahier.txt"), 0]]) {
+        await counted(what, () => page.click(element, modifiers));
+        await until("nouvel onglet : " + screen + ", " + what, async () => (await page.tabs()) === tabsBefore + 1, 3000);
+        check(`${screen}, ${what} : nouvel onglet, sans vue en grand, même adresse`,
+          (await view()) === null && (await page.js("location.pathname + location.search")) === path);
+        await page.closeNew(kept);
+      }
+    }
+    for (const width of [1200, 420]) {
+      for (const theme of ["light", "dark"]) {
+        await page.view(width, theme);
+        await page.goto(fiche);
+        await page.js(`${LINK("04-petite.png")}.scrollIntoView({ block: 'center' })`);
+        await page.shot(`liens-${width}-${theme}`);
+        await page.click(LINK("04-petite.png"));
+        await page.js("document.querySelector('.lightbox img').decode()");
+        await page.shot(`vue-lien-${width}-${theme}`);
+        await close();
+      }
+    }
   });
 
   await scenario("mise à jour en direct et mesures d'usage", async () => {
