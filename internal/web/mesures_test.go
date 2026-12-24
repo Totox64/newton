@@ -782,3 +782,58 @@ func TestMesuresDetailPeriodLinks(t *testing.T) {
 		}
 	}
 }
+
+func TestMesuresDetailEmptyPeriod(t *testing.T) {
+	t.Parallel()
+	h, _, db := mesData(t)
+	const model = "org/vieux modèle & co"
+	mustExec(t, db, `INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('gamma','u','main','x')`)
+	mustExec(t, db, `INSERT INTO subscriptions (name, token, created_at) VALUES ('ancien','tok-ancien-0123456789','x')`)
+	mustExec(t, db, `INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at) VALUES (NULL,3,3,'architecte',?,'done',?)`,
+		model, stamp(time.Now().AddDate(0, 0, -20)))
+	for _, c := range []struct{ axis, value, title string }{
+		{"projet", "3", "gamma"}, {"agent", "architecte", "Architecte"}, {"modele", model, model}, {"abonnement", "3", "ancien"},
+	} {
+		at := func(period string) string {
+			return getPage(h, "/mesures?"+url.Values{"axe": {c.axis}, "periode": {period}, "valeur": {c.value}}.Encode()).Body.String()
+		}
+		if got := titleOf(at("30j")); got != c.title {
+			t.Fatalf("%s sur 30 jours : titre = %q", c.axis, got)
+		}
+		for period, offered := range map[string]map[string]string{"7j": {"Tout": "tout"}, "jour": {"7 jours": "7j", "Tout": "tout"}} {
+			body := at(period)
+			if !strings.Contains(body, "Aucune exécution sur cette période (") {
+				t.Fatalf("%s %s : message de période vide attendu", c.axis, period)
+			}
+			if got := titleOf(body); got != c.title {
+				t.Fatalf("%s %s : titre = %q", c.axis, period, got)
+			}
+			checkCrumb(t, body, c.axis, period)
+			links := pageLinks(t, body, emptyBlock)
+			if len(links) != len(offered) {
+				t.Fatalf("%s %s : liens du message = %v", c.axis, period, links)
+			}
+			for name, key := range offered {
+				if links[name] == nil {
+					t.Fatalf("%s %s : lien « %s » absent", c.axis, period, name)
+				}
+				checkKeepsLine(t, name, links[name], c.axis, c.value, key)
+			}
+			pills := pageLinks(t, body, periodPills)
+			if len(pills) != len(periodKeys) {
+				t.Fatalf("%s %s : liens de période = %v", c.axis, period, pills)
+			}
+			for name, u := range pills {
+				checkKeepsLine(t, name, u, c.axis, c.value, periodKeys[name])
+			}
+		}
+	}
+	for _, c := range []struct{ axis, value string }{
+		{"projet", "999"}, {"projet", "abc"}, {"projet", "03"}, {"abonnement", "999"}, {"abonnement", "abc"}, {"agent", "personne"},
+	} {
+		rec := getPage(h, "/mesures?"+url.Values{"axe": {c.axis}, "valeur": {c.value}}.Encode())
+		if got := titleOf(rec.Body.String()); rec.Code != 200 || got != c.value {
+			t.Fatalf("%s %s : code %d, titre = %q", c.axis, c.value, rec.Code, got)
+		}
+	}
+}
