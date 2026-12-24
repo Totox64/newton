@@ -3,6 +3,7 @@ package forge_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -325,5 +326,54 @@ func TestFailedLogsKeepsOtherRuns(t *testing.T) {
 	})
 	if err != nil || !strings.Contains(logs, "erreur du run 11") || !strings.Contains(logs, "still in progress") {
 		t.Fatalf("%q %v", logs, err)
+	}
+}
+
+func TestRerunFailedOnly(t *testing.T) {
+	g, rec := gh(t, nil)
+	err := g.Rerun(bg, t.TempDir(), []forge.Check{
+		{Name: "test", Bucket: "fail", Link: "https://github.com/a/b/actions/runs/9/job/1"},
+		{Name: "lint", Bucket: "fail", Link: "https://github.com/a/b/actions/runs/9/job/2"},
+		{Name: "build", Bucket: "cancel", Link: "https://github.com/a/b/actions/runs/11/job/3"},
+		{Name: "ok", Bucket: "pass", Link: "https://github.com/a/b/actions/runs/12/job/4"},
+		{Name: "externe-vert", Bucket: "pass", Link: "https://ci.example.com/1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cs := calls(t, rec)
+	if len(cs) != 2 || !has(cs[0].Args, "run", "rerun", "9", "--failed") || !has(cs[1].Args, "run", "rerun", "11", "--failed") {
+		t.Fatalf("%+v", cs)
+	}
+}
+
+// A single external check among the failed ones: nothing is asked, the CI could not turn green.
+func TestRerunExternalCheck(t *testing.T) {
+	g, rec := gh(t, nil)
+	err := g.Rerun(bg, t.TempDir(), []forge.Check{
+		{Name: "test", Bucket: "fail", Link: "https://github.com/a/b/actions/runs/9/job/1"},
+		{Name: "sonar", Bucket: "fail", Link: "https://ci.example.com/2"},
+	})
+	var ext forge.ExternalCheckError
+	if !errors.As(err, &ext) || ext.Name != "sonar" {
+		t.Fatal(err)
+	}
+	if cs := calls(t, rec); len(cs) != 0 {
+		t.Fatalf("%+v", cs)
+	}
+}
+
+func TestRerunRefused(t *testing.T) {
+	g, rec := gh(t, map[string]string{"run-rerun.err": "HTTP 403: Resource not accessible\n", "run-rerun.code": "1"})
+	err := g.Rerun(bg, t.TempDir(), []forge.Check{
+		{Name: "test", Bucket: "fail", Link: "https://github.com/a/b/actions/runs/9/job/1"},
+		{Name: "lint", Bucket: "fail", Link: "https://github.com/a/b/actions/runs/11/job/2"},
+	})
+	var ext forge.ExternalCheckError
+	if err == nil || errors.As(err, &ext) || !strings.Contains(err.Error(), "403") {
+		t.Fatal(err)
+	}
+	if cs := calls(t, rec); len(cs) != 1 {
+		t.Fatalf("%+v", cs)
 	}
 }
