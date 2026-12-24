@@ -116,9 +116,13 @@
 
   {{if .Part}}
   <section class="part">
+    {{with .Step}}<p class="step-line">
+      {{- if .Agent}}<span class="run" aria-hidden="true">● </span>{{articleLe .Agent}} travaille sur la partie {{.Part}}
+      {{- else}}{{.Part}} : <span{{if .Class}} class="s {{.Class}}"{{end}}>{{.Status}}</span>{{end}}</p>{{end}}
     {{template "verdict" .}}
     {{with .Pass}}<p class="pass-label"><b>Passe {{.Number}}</b> · {{when .At}} · {{.Changes}}</p>{{end}}
     {{if .Content}}<div class="prose">{{markdown .Content}}</div>
+    {{else if and .Step .Step.Shown}}
     {{else if .Working}}<p class="muted">{{articleLe .Working}} y travaille. La page se mettra à jour toute seule.</p>
     {{else}}<p class="muted">Pas encore écrite.</p>{{end}}
     {{if .OldPasses}}<div class="passes-old">

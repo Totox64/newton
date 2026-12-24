@@ -64,6 +64,15 @@ type tabView struct {
 	Note       string // précision au survol
 }
 
+// stepView is the line saying where the ticket stands while the part of its current step is empty.
+type stepView struct {
+	Part   string // title of the current part
+	Agent  string // the agent working on it, "" if none does
+	Status string // otherwise the status of the ticket
+	Class  string // colour of the status, "" if it has none
+	Shown  bool   // the current part is the displayed one: the line replaces its empty message
+}
+
 type ticketData struct {
 	chrome
 	Ticket      store.Ticket
@@ -75,6 +84,7 @@ type ticketData struct {
 	Autonomous  bool     // mode effectif
 	Mode        string   // "oui", "non" ou "projet"
 	Tabs        []tabView
+	Step        *stepView  // nil when the current part is written, or when there is none
 	Part        string     // partie affichée, vide au Backlog
 	RequestOpen bool       // the original request is unfolded: there is no part to read
 	Content     string     // son contenu, en Markdown
@@ -273,6 +283,22 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		data.Path = ticketPath(t.ID) + "?partie=" + part
 		if state.FromBoard {
 			data.Path += "&de=" + boardOrigin
+		}
+	}
+	if current != "" && sections[current] == "" {
+		data.Step = &stepView{Shown: part == current}
+		for _, p := range sheetParts {
+			if p.key == current {
+				data.Step.Part = p.title
+			}
+		}
+		switch {
+		case current == working:
+			data.Step.Agent = agentName(t.Agent)
+		case data.Status == "en attente":
+			data.Step.Status = "pas encore commencée"
+		default:
+			data.Step.Status, data.Step.Class = data.Status, data.StatusClass
 		}
 	}
 	for _, p := range sheetParts {

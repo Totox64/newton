@@ -90,7 +90,7 @@ func TestSheetPartToRedoKeepsItsPasses(t *testing.T) {
 	tab := regexp.MustCompile(`<a class="tab todo[^"]*" href="/tickets/1\?partie=architecture"`)
 	for _, c := range []struct{ state, agent, wait string }{
 		{"idle", "", "Pas encore écrite."},
-		{"running", "architecte", "y travaille"},
+		{"running", "architecte", "travaille sur la partie Architecture"},
 	} {
 		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "specification", c.state, c.agent })
 		b := main(t, do(h, "GET", "/tickets/1?partie=architecture", nil).Body.String())

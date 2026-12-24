@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"newton/internal/store"
 )
@@ -100,4 +101,84 @@ func TestSheetUnfoldsRequestWhenNothingIsWritten(t *testing.T) {
 	check("une partie écrite", "", false)
 	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "backlog", "idle", "" })
 	check("backlog", "", true)
+}
+
+var stepLine = regexp.MustCompile(`(?s)<p class="step-line">(.*?)</p>`)
+
+func TestSheetStepLine(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name               string
+		written            []string
+		step, state, agent string
+		paused, quota      bool
+		query              string
+		want               string // "" when there is no line
+	}{
+		{name: "développeur au travail", step: "developpement", state: "running", agent: "developpeur",
+			want: `<span class="run" aria-hidden="true">● </span>Le Développeur travaille sur la partie Développement`},
+		{name: "analyste au travail", step: "specification", state: "running", agent: "analyste",
+			want: `<span class="run" aria-hidden="true">● </span>L&#39;Analyste travaille sur la partie Spec`},
+		{name: "en attente", step: "revue", state: "idle", agent: "relecteur", want: `Revue : <span>pas encore commencée</span>`},
+		{name: "question", step: "specification", state: "question", agent: "analyste", want: `Spec : <span class="s wait">question</span>`},
+		{name: "arrêté", step: "developpement", state: "failed", agent: "developpeur", want: `Développement : <span class="s stop">arrêté</span>`},
+		{name: "en pause", step: "revue", state: "idle", agent: "relecteur", paused: true, want: `en pause</span>`},
+		{name: "quota", step: "revue", state: "idle", agent: "relecteur", quota: true, want: `⏳ quota atteint, reprise `},
+		{name: "autre onglet", written: []string{"spec"}, step: "revue", state: "idle", agent: "relecteur", query: "?partie=spec", want: `pas encore commencée`},
+		{name: "partie écrite", written: []string{"revue"}, step: "revue", state: "idle", agent: "relecteur"},
+		{name: "partie écrite, autre onglet", written: []string{"spec", "revue"}, step: "revue", state: "running", agent: "relecteur", query: "?partie=spec"},
+		{name: "backlog", step: "backlog", state: "idle"},
+		{name: "proposition", step: store.StepPropositions, state: "idle"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, s, _, _ := app(t)
+			tk := sheet(t, s)
+			for _, part := range c.written {
+				s.PutSection(tk.ID, part, "contenu "+part)
+			}
+			if c.quota {
+				s.CreateSubscription("perso", "tok")
+				s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
+			}
+			s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent, x.Paused = c.step, c.state, c.agent, c.paused })
+			b := main(t, do(h, "GET", "/tickets/1"+c.query, nil).Body.String())
+			lines := stepLine.FindAllStringSubmatch(b, -1)
+			switch {
+			case c.want == "" && len(lines) != 0:
+				t.Fatal("ligne d'état inattendue :", lines[0][1])
+			case c.want != "" && (len(lines) != 1 || !strings.Contains(lines[0][1], c.want)):
+				t.Fatalf("ligne d'état %q, attendue %q", lines, c.want)
+			}
+		})
+	}
+}
+
+func TestSheetStepLineReplacesTheEmptyPartMessage(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	page := func(q string) string { return main(t, do(h, "GET", "/tickets/1"+q, nil).Body.String()) }
+	both := []string{"Pas encore écrite", "y travaille"}
+	without := func(name, body string) {
+		t.Helper()
+		for _, bad := range both {
+			if strings.Contains(body, bad) {
+				t.Errorf("%s : %q redit la ligne d'état", name, bad)
+			}
+		}
+	}
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "revue", "idle", "relecteur" })
+	without("en attente", page(""))
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.State = "running" })
+	without("au travail", page("?partie=revue"))
+	// Another empty part keeps its own message.
+	if b := page("?partie=recette"); !strings.Contains(b, "Pas encore écrite.") {
+		t.Error("partie vide hors de l'étape en cours : message attendu")
+	}
+	// Older passes of a part to redo stay under the line.
+	s.PutSection(tk.ID, "revue", "ancienne revue")
+	s.DeleteSections(tk.ID, "revue")
+	b := page("?partie=revue")
+	inOrder(t, b, `<p class="step-line">`, `id="passe-1-revue-1"`, "ancienne revue")
+	without("à refaire", b)
 }

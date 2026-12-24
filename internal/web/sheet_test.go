@@ -94,7 +94,7 @@ func TestSheetTabs(t *testing.T) {
 		t.Fatal("partie en cours vide : la dernière partie écrite est attendue, pas", got)
 	}
 	b = main(t, do(h, "GET", "/tickets/1?partie=developpement", nil).Body.String())
-	if !strings.Contains(b, "Le Développeur y travaille") || !regexp.MustCompile(`class="tab[^"]*\bnow\b`).MatchString(b) {
+	if !strings.Contains(b, "Le Développeur travaille sur la partie Développement") || !regexp.MustCompile(`class="tab[^"]*\bnow\b`).MatchString(b) {
 		t.Fatal(b)
 	}
 	if b = main(t, do(h, "GET", "/tickets/1?partie=recette", nil).Body.String()); !strings.Contains(b, "Pas encore écrite") {
