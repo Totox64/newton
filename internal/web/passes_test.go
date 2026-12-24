@@ -26,6 +26,7 @@ func inOrder(t *testing.T, body string, want ...string) {
 var passDate = `\d\d/\d\d \d\d:\d\d`
 
 func TestSheetShowsEveryPass(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	for _, c := range []string{"**premier** texte", "**deuxième** texte", "**troisième** texte"} {
@@ -49,6 +50,7 @@ func TestSheetShowsEveryPass(t *testing.T) {
 }
 
 func TestSheetSinglePassIsUnchanged(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	s.PutSection(tk.ID, "spec", "Texte.")
@@ -61,6 +63,7 @@ func TestSheetSinglePassIsUnchanged(t *testing.T) {
 }
 
 func TestSheetAcceptancePasses(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	tk := sheet(t, s)
 	s.CreateSubscription("perso", "tok")
@@ -78,6 +81,7 @@ func TestSheetAcceptancePasses(t *testing.T) {
 }
 
 func TestSheetPartToRedoKeepsItsPasses(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	s.PutSection(tk.ID, "spec", "spec")
@@ -101,6 +105,7 @@ func TestSheetPartToRedoKeepsItsPasses(t *testing.T) {
 }
 
 func TestSheetPassIdsAreUniqueAndStable(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	s.PutSection(tk.ID, "revue", "un")

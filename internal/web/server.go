@@ -199,6 +199,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /reglages", s.settings)
 	mux.HandleFunc("POST /reglages/maj", s.track(fixedAction(store.ActReglerMajAuto), store.ScreenReglages, s.setAutoUpdate))
 	mux.HandleFunc("POST /reglages/maj/lancer", s.track(fixedAction(store.ActLancerMaj), store.ScreenReglages, s.requestUpdate))
+	mux.HandleFunc("POST /reglages/maj/reprendre", s.track(fixedAction(store.ActReprendreLancements), store.ScreenReglages, s.resumeLaunches))
 	mux.HandleFunc("POST /reglages/part-machine", s.track(fixedAction(store.ActReglerPartMachine), store.ScreenReglages, s.setMachineShare))
 	mux.HandleFunc("POST /reglages/agents", s.track(fixedAction(store.ActReglerLimiteAgents), store.ScreenReglages, s.setMaxAgents))
 	mux.HandleFunc("POST /reglages/abonnements", s.track(fixedAction(store.ActAjouterAbonnement), store.ScreenReglages, s.addSubscription))

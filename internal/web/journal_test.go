@@ -11,14 +11,16 @@ import (
 	"testing"
 
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
 // Une réponse 500 laisse un événement « erreur du serveur » sans le token d'abonnement.
 func TestHTTP500IsJournaled(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	path := filepath.Join(data, "newton.db")
-	s, err := store.Open(path)
+	s, err := storetest.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,8 +53,9 @@ func TestHTTP500IsJournaled(t *testing.T) {
 
 // Un échec de rendu de page est une erreur du serveur : sortie d'erreur et journal technique.
 func TestRenderFailureIsJournaled(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

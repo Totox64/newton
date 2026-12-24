@@ -47,6 +47,7 @@ var errCLIKilled = fmt.Errorf("%w : %w", runner.ErrKilled, runner.ErrNoResult)
 // Critère 3 : l'arrêt dû au plafond d'une instance imbriquée ne laisse ni compteur (le badge n'en dépend que de lui)
 // ni événement.
 func TestNestedCapKillLeavesNoTrace(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	q.happy()
 	q.withKill(false, nil)
@@ -68,6 +69,7 @@ func TestNestedCapKillLeavesNoTrace(t *testing.T) {
 
 // Critère 10, ticket : CLI tué pour une autre raison, seuls des arrêts imbriqués : pas de diagnostic « plafond ».
 func TestNestedCapKillKeepsCLIError(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	q.happy()
 	q.withKill(false, errCLIKilled)
@@ -86,6 +88,7 @@ func TestNestedCapKillKeepsCLIError(t *testing.T) {
 
 // Critère 10, exécution de projet.
 func TestNestedCapKillKeepsProjectCLIError(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	q.sheetless()
 	q.f.set("eclaireur", runner.Result{SessionID: "s", Structured: json.RawMessage(`{"status":"done","section":"x"}`)})
@@ -99,6 +102,7 @@ func TestNestedCapKillKeepsProjectCLIError(t *testing.T) {
 
 // Le plafond de l'instance, lui, est compté, journalisé et nommé dans l'erreur du CLI tué.
 func TestOwnCapKillIsReported(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	q.sheetless()
 	q.withKill(true, errCLIKilled)

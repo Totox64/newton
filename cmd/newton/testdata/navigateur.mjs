@@ -248,6 +248,46 @@ try {
     await choose(f1);
     await closedThenLive(nom, "après une saisie");
   }
+  // The « Autonome » box: keyboard, and closing drops the choice, both on a plain and on an autonomous project.
+  const BOX = `${D}.querySelector('input[name=autonome]')`;
+  const boxState = () => page.js(`${BOX}.checked`);
+  for (const autonomous of [false, true]) {
+    const projet = autonomous ? "projet autonome" : "projet non autonome";
+    await post("/projets/1/autonome", { on: autonomous ? "1" : "0" });
+    await page.goto("/projets/1");
+    await page.js(`${OPEN}.click(); 1`);
+    check(`case, ${projet} : elle s'ouvre dans l'état du projet`, (await boxState()) === autonomous);
+    for (let i = 0; i < 12 && !(await page.js(`document.activeElement === ${BOX}`)); i++) await key("Tab", 9);
+    check(`case, ${projet} : Tab lui donne le focus`, await page.js(`document.activeElement === ${BOX}`));
+    await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", text: " ", windowsVirtualKeyCode: 32 });
+    await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+    check(`case, ${projet} : Espace la bascule`, (await boxState()) === !autonomous);
+    const size = await page.js(`(r => [r.width, r.height])(${BOX}.getBoundingClientRect())`);
+    check(`case, ${projet} : taille normale`, size.every(v => v >= 10 && v <= 24), size.join(" × "));
+    await page.js(`${D}.close(); 1`);
+    for (const nom of Object.keys(closers)) {
+      for (const refus of [false, true]) {
+        const contexte = `case, ${projet}, « ${nom} » après ${refus ? "un refus" : "une saisie"}`;
+        await page.goto("/projets/1");
+        await page.js(`${OPEN}.click(); ${BOX}.click(); 1`);
+        if (refus) {
+          await page.js(`const t = document.querySelector('#nouveau-ticket [name=title]'); t.removeAttribute('maxlength'); t.value = 'é'.repeat(201); ${D}.querySelector('form').requestSubmit(); 1`);
+          await page.waitFor("refus du serveur", `!!document.querySelector('#nouveau-ticket .msg.error') && ${D}.open`, 10000);
+          check(`${contexte} : le choix est conservé après le refus`, (await boxState()) === !autonomous);
+        }
+        await closers[nom]();
+        await page.waitFor("fermeture par " + nom, `!${D}.open`, 5000).catch(() => {});
+        // The close event is deferred: wait for the focus to be back before judging.
+        await focusRendu();
+        await page.js(`${OPEN}.click(); 1`);
+        check(`${contexte} : elle revient à l'état du projet`, (await boxState()) === autonomous);
+        await page.js(`${D}.close(); 1`);
+        await focusRendu();
+      }
+    }
+  }
+  await post("/projets/1/autonome", { on: "0" });
+
   // 5. Le bouton « Nouveau ticket » est aligné avec les autres commandes de l'en-tête.
   // En dernier : changer la taille de la fenêtre perturbe les contrôles de focus qui suivraient.
   await page.goto("/projets/1");

@@ -17,6 +17,7 @@ func refused(t *testing.T, b *bench, what string, want engine.Activity) {
 }
 
 func TestFreezeWaitsForAgents(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.ticket(t, "feature", "A")
@@ -31,6 +32,7 @@ func TestFreezeWaitsForAgents(t *testing.T) {
 }
 
 func TestFreezeWaitsForScoutAndAudit(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.s.SetLaunch(1, "", "", "")
@@ -51,6 +53,7 @@ func TestFreezeWaitsForScoutAndAudit(t *testing.T) {
 }
 
 func TestFreezeWaitsForQueuedCommand(t *testing.T) {
+	t.Parallel()
 	var b *bench
 	var seen engine.Activity
 	var ok bool
@@ -77,6 +80,7 @@ func TestFreezeWaitsForQueuedCommand(t *testing.T) {
 }
 
 func TestFreezeWaitsForIntegration(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pass"))
 	b.toCI(t, "Filtre")
@@ -89,6 +93,7 @@ func TestFreezeWaitsForIntegration(t *testing.T) {
 }
 
 func TestNothingStartsOnceFrozen(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	if _, ok := b.e.Freeze(); !ok {
@@ -106,6 +111,7 @@ func TestNothingStartsOnceFrozen(t *testing.T) {
 }
 
 func TestMergedOnlyForNewton(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	for _, newton := range []bool{true, false} {
 		b := newBench(t)
 		merged := 0

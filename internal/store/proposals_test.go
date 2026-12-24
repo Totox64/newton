@@ -7,9 +7,20 @@ import (
 	"testing"
 )
 
-func openStore(t *testing.T, path string) *Store {
+// openFresh really runs the migrations: migration tests compare an upgraded database with a new one.
+func openFresh(t *testing.T, path string) *Store {
 	t.Helper()
 	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func openStore(t *testing.T, path string) *Store {
+	t.Helper()
+	s, err := OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +95,7 @@ func TestMigration014KeepsData(t *testing.T) {
 			t.Fatal(a, err)
 		}
 	}
-	fresh := openStore(t, filepath.Join(t.TempDir(), "neuve.db"))
+	fresh := openFresh(t, filepath.Join(t.TempDir(), "neuve.db"))
 	if a, b := dumpSchema(t, s.db), dumpSchema(t, fresh.db); fmt.Sprint(a) != fmt.Sprint(b) {
 		t.Fatalf("schémas différents :\n%v\n%v", a, b)
 	}

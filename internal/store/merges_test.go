@@ -61,7 +61,7 @@ func TestMigration021KeepsDoneTickets(t *testing.T) {
 
 // La date de fusion s'écrit par UpdateTicket et se relit, sans être effacée par les écritures suivantes.
 func TestMergedAtIsKept(t *testing.T) {
-	s, err := Open(filepath.Join(t.TempDir(), "newton.db"))
+	s, err := OpenSeededForTest(filepath.Join(t.TempDir(), "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

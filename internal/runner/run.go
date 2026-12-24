@@ -27,13 +27,11 @@ const stderrTail = 2000
 // lisible n'est pas une erreur : le résultat porte IsError. La durée du résultat est mesurée ici, du lancement
 // du CLI à sa fin, attente dans la file comprise, y compris quand l'exécution échoue ou est coupée.
 func Run(ctx context.Context, s Spec) (Result, error) {
-	timeout := s.Timeout
-	if timeout == 0 {
-		timeout = DefaultTimeout
-	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	go watchDeadline(ctx, cancel, timeout, s.Waited)
+	if s.Timeout > 0 {
+		go watchDeadline(ctx, cancel, s.Timeout, s.Waited)
+	}
 
 	cmd := Command(ctx, s, os.Environ())
 	// Groupe de processus propre, pour arrêter aussi ce que l'agent a lancé.
@@ -62,7 +60,7 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 	KillMarked(s.Mark)
 
 	if errors.Is(context.Cause(ctx), errDeadline) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return res, fmt.Errorf("%w (%s)", ErrTimeout, timeout)
+		return res, fmt.Errorf("%w (%s)", ErrTimeout, s.Timeout)
 	}
 	if ctx.Err() != nil {
 		return res, ErrCanceled

@@ -13,6 +13,7 @@ import (
 // La mise à jour en direct vit dans le navigateur : elle est essayée dans un vrai Chrome.
 // L'essai est sauté là où Node ou Chrome manquent.
 func TestLiveUpdateInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}
@@ -30,9 +31,8 @@ func TestLiveUpdateInBrowser(t *testing.T) {
 	if chrome == "" {
 		t.Skip("Chrome absent")
 	}
-	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
 	data := t.TempDir()
-	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})
+	base := serve(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t, "FAKECLAUDE_SCRIPT_DIR="+scripts(t))})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()

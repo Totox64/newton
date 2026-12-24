@@ -51,6 +51,7 @@ func pages(h http.Handler, tk store.Ticket) (overview, board, sheet string) {
 }
 
 func TestAllWeightsZeroShownEverywhere(t *testing.T) { // critère 31
+	t.Parallel()
 	h, s, p, tk := twoSubs(t)
 	s.SetWeights(p.ID, map[int64]int{1: 0, 2: 0})
 	o, b, f := pages(h, tk)
@@ -65,6 +66,7 @@ func TestAllWeightsZeroShownEverywhere(t *testing.T) { // critère 31
 }
 
 func TestAllowedExpiredShownEverywhere(t *testing.T) { // critère 32
+	t.Parallel()
 	h, s, p, tk := twoSubs(t)
 	s.ReplaceToken(1, "tok1", day(-3))
 	s.SetWeights(p.ID, map[int64]int{1: 3, 2: 0})
@@ -77,6 +79,7 @@ func TestAllowedExpiredShownEverywhere(t *testing.T) { // critère 32
 }
 
 func TestAllAllowedExhaustedShowsNearestResume(t *testing.T) { // critère 33
+	t.Parallel()
 	h, s, p, tk := twoSubs(t)
 	soon, later := time.Now().Add(time.Hour).Unix(), time.Now().Add(3*time.Hour).Unix()
 	s.SetExhaustedUntil(1, later)
@@ -97,6 +100,7 @@ func TestAllAllowedExhaustedShowsNearestResume(t *testing.T) { // critère 33
 
 // Critère 13 : une session coupée alors qu'un autre abonnement est utilisable n'affiche pas de pause pour quota.
 func TestCutSessionWithUsableSubscriptionShowsNoPause(t *testing.T) {
+	t.Parallel()
 	h, s, p, _ := twoSubs(t)
 	tk := waiting(t, s, p.ID, "coupé", "specification", "idle", "analyste")
 	run, _ := s.StartRun(tk.ID, 1, "analyste", "opus")
@@ -112,6 +116,7 @@ func TestCutSessionWithUsableSubscriptionShowsNoPause(t *testing.T) {
 
 // Critère 12 : sans abonnement libre, la fiche donne l'heure la plus proche et le nom de l'abonnement ; la carte son libellé.
 func TestCutSessionWaitsForNearestResume(t *testing.T) {
+	t.Parallel()
 	h, s, p, _ := twoSubs(t)
 	tk := waiting(t, s, p.ID, "coupé", "specification", "idle", "analyste")
 	run, _ := s.StartRun(tk.ID, 1, "analyste", "opus")
@@ -134,6 +139,7 @@ func TestCutSessionWaitsForNearestResume(t *testing.T) {
 }
 
 func TestUsableSubscriptionShowsNoPause(t *testing.T) { // critère 35
+	t.Parallel()
 	h, s, _, tk := twoSubs(t)
 	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
 	o, b, f := pages(h, tk)
@@ -144,6 +150,7 @@ func TestUsableSubscriptionShowsNoPause(t *testing.T) { // critère 35
 }
 
 func TestBarNamesExhaustedSubscription(t *testing.T) { // critère 36
+	t.Parallel()
 	h, s, _, tk := twoSubs(t)
 	until := time.Now().Add(time.Hour).Unix()
 	s.SetExhaustedUntil(2, until)
@@ -154,6 +161,7 @@ func TestBarNamesExhaustedSubscription(t *testing.T) { // critère 36
 }
 
 func TestNoSubscriptionKeepsCurrentMessages(t *testing.T) { // critère 39
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	tk := waiting(t, s, p.ID, "panier", "backlog", "idle", "")
@@ -169,6 +177,7 @@ func TestNoSubscriptionKeepsCurrentMessages(t *testing.T) { // critère 39
 }
 
 func TestWeightsPanel(t *testing.T) { // critères 5, 9
+	t.Parallel()
 	h, s, p, _ := twoSubs(t)
 	s.SetWeights(p.ID, map[int64]int{2: 5})
 	body := do(h, "GET", "/projets/1", nil).Body.String()
@@ -180,6 +189,7 @@ func TestWeightsPanel(t *testing.T) { // critères 5, 9
 }
 
 func TestSetWeightsOK(t *testing.T) { // critères 5, 40
+	t.Parallel()
 	h, s, p, _ := twoSubs(t)
 	before := plain(do(h, "GET", "/version", nil).Body.String())
 	rec := do(h, "POST", "/projets/1/poids", url.Values{"w-1": {"0"}, "w-2": {"5"}})
@@ -198,6 +208,7 @@ func TestSetWeightsOK(t *testing.T) { // critères 5, 40
 }
 
 func TestSetWeightsRefused(t *testing.T) { // critère 6
+	t.Parallel()
 	for _, bad := range []string{"7", "2.5", "abc", "", "-1"} {
 		h, s, p, _ := twoSubs(t)
 		s.SetWeights(p.ID, map[int64]int{1: 4, 2: 4})
@@ -217,6 +228,7 @@ func TestSetWeightsRefused(t *testing.T) { // critère 6
 }
 
 func TestSettingsAvailability(t *testing.T) { // critères 22, 37, 38
+	t.Parallel()
 	h, s, _, _ := twoSubs(t)
 	until := time.Now().Add(time.Hour).Unix()
 	s.SetExhaustedUntil(1, until)

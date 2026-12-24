@@ -12,6 +12,7 @@ import (
 // Revue finale : deux instances (réelle et de test) ont toutes deux une exécution n° 1 ; leurs marqueurs ne doivent
 // jamais coïncider, sinon la fin de l'une arrête les agents de l'autre.
 func TestRunMarkUniquePerInstance(t *testing.T) {
+	t.Parallel()
 	var marks []string
 	for i := 0; i < 2; i++ {
 		b := newBench(t)
@@ -31,6 +32,7 @@ func TestRunMarkUniquePerInstance(t *testing.T) {
 
 // Revue finale : chaque instance a son propre dossier de sockets, supprimé à l'arrêt.
 func TestRunDirPerInstance(t *testing.T) {
+	// Not parallel: the test changes the environment of the process.
 	base := shortTemp(t)
 	t.Setenv("XDG_RUNTIME_DIR", base)
 	a := engine.New(engine.Deps{DataDir: t.TempDir()})

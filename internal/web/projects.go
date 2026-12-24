@@ -310,7 +310,11 @@ type boardColumn struct {
 
 type ticketForm struct {
 	Kind, Title, Description, Error string
-	Parent                          int64 // chosen parent ticket, 0 for none
+	// Autonomous is the state of the « Autonome » box; AutonomousDefault is the project's mode when the page was
+	// loaded, "0" or "1", sent back in a hidden field. Empty, the board takes the project's current mode for both.
+	Autonomous        bool
+	AutonomousDefault string
+	Parent            int64 // chosen parent ticket, 0 for none
 }
 
 // parentOption is a ticket offered as parent in the creation window.
@@ -412,6 +416,12 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		return
 	}
 	frame.Keep = frame.Keep || form.Error != "" // la modale refusée garde sa saisie
+	if form.AutonomousDefault == "" {
+		form.Autonomous, form.AutonomousDefault = p.Autonomous, "0"
+		if p.Autonomous {
+			form.AutonomousDefault = "1"
+		}
+	}
 	tickets, err := s.d.Store.TicketsByProject(p.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -616,6 +626,22 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	form := ticketForm{Kind: r.FormValue("kind"), Title: strings.TrimSpace(r.FormValue("title")),
 		Description: strings.TrimSpace(r.FormValue("description"))}
+	// The ticket gets its own mode only when the box was changed from what the project showed.
+	box, shown := r.FormValue("autonome"), r.FormValue("autonome_defaut")
+	knownShown := shown == "0" || shown == "1"
+	validMode := (box == "" || box == "1") && (shown == "" || knownShown)
+	var autonomous *bool
+	if knownShown {
+		// An invalid box is not shown back: it takes the project's mode again.
+		form.AutonomousDefault, form.Autonomous = shown, shown == "1"
+		if validMode {
+			on := box == "1"
+			form.Autonomous = on
+			if on != (shown == "1") {
+				autonomous = &on
+			}
+		}
+	}
 	// An empty field means no parent; anything else must name an acceptable ticket.
 	badParent := false
 	if raw := r.FormValue("parent"); raw != "" {
@@ -656,6 +682,9 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 	case form.Kind != "feature" && form.Kind != "bug":
 		refuse("Type de ticket invalide.")
 		return
+	case !validMode:
+		refuse("Mode autonome invalide.")
+		return
 	case form.Title == "":
 		refuse("Le titre du ticket est obligatoire.")
 		return
@@ -694,7 +723,7 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	t, err := s.d.Store.CreateChildTicket(p.ID, form.Parent, form.Kind, form.Title, form.Description)
+	t, err := s.d.Store.CreateChildTicketWithMode(p.ID, form.Parent, form.Kind, form.Title, form.Description, autonomous)
 	if err != nil {
 		if stage != "" {
 			os.RemoveAll(stage)

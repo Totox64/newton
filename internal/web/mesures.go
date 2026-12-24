@@ -129,6 +129,7 @@ var eventLabels = map[string]eventLabel{
 	store.EventMajReussie:        {"Mise à jour réussie", "info"},
 	store.EventMajEchec:          {"Mise à jour en échec", "err"},
 	store.EventRetourArriere:     {"Retour arrière", "warn"},
+	store.EventAttenteInactive:   {"Attente sans activité", "warn"},
 }
 
 var actionLabels = map[string]string{
@@ -143,7 +144,8 @@ var actionLabels = map[string]string{
 	store.ActValiderProposition: "Valider une proposition", store.ActRejeterProposition: "Rejeter une proposition",
 	store.ActLancerAudit: "Lancer un audit", store.ActRelancerAudit: "Relancer un audit", store.ActAbandonnerAudit: "Abandonner un audit",
 	store.ActReglerMajAuto: "Régler la mise à jour automatique", store.ActLancerMaj: "Lancer une mise à jour",
-	store.ActReordonner: "Réordonner une colonne",
+	store.ActReprendreLancements: "Reprendre les lancements",
+	store.ActReordonner:          "Réordonner une colonne",
 }
 
 var screenLabels = map[string]string{

@@ -58,6 +58,7 @@ func remoteHas(t *testing.T, b *bench, branch string) bool {
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 func TestIntegrationGreenMerges(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"), open("pass"))
 	tk := b.toCI(t, "Filtre")
@@ -97,6 +98,7 @@ func TestIntegrationGreenMerges(t *testing.T) {
 }
 
 func TestIntegrationUsesProjectMergeMethod(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.s.SetMergeMethod(1, "rebase")
 	b.ff.set(open("pass"))
@@ -108,6 +110,7 @@ func TestIntegrationUsesProjectMergeMethod(t *testing.T) {
 }
 
 func TestIntegrationDoesNotUseAgentSlots(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	for _, title := range []string{"a", "b"} {
@@ -125,6 +128,7 @@ func TestIntegrationDoesNotUseAgentSlots(t *testing.T) {
 }
 
 func TestPollingIsThrottled(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	b.toCI(t, "Filtre")
@@ -148,6 +152,7 @@ func TestPollingIsThrottled(t *testing.T) {
 }
 
 func TestRedCIGoesBackThenReturns(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.logs = "JOURNAL-CI : test cassé"
 	b.ff.set(forge.Status{State: "OPEN", Mergeable: "MERGEABLE", HeadSHA: "sha-rouge",
@@ -176,6 +181,7 @@ func TestRedCIGoesBackThenReturns(t *testing.T) {
 }
 
 func TestRedCIThreeTimesStops(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("fail"))
 	tk := b.toCI(t, "Filtre")
@@ -189,6 +195,7 @@ func TestRedCIThreeTimesStops(t *testing.T) {
 }
 
 func TestConflictGoesBack(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(forge.Status{State: "OPEN", Mergeable: "CONFLICTING"}, open("pass"))
 	tk := b.toCI(t, "Filtre")
@@ -204,6 +211,7 @@ func TestConflictGoesBack(t *testing.T) {
 }
 
 func TestNoChecksMergesAfterGrace(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open())
 	tk := b.toCI(t, "Filtre")
@@ -232,6 +240,7 @@ func TestNoChecksMergesAfterGrace(t *testing.T) {
 }
 
 func TestNoCommitStops(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.s.SetProjectAutonomous(1, true)
@@ -244,6 +253,7 @@ func TestNoCommitStops(t *testing.T) {
 }
 
 func TestPausedDuringCIDoesNotMerge(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pass"))
 	tk := b.toCI(t, "Filtre")
@@ -260,6 +270,7 @@ func TestPausedDuringCIDoesNotMerge(t *testing.T) {
 }
 
 func TestMergedOutside(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(forge.Status{State: "MERGED"})
 	tk := b.toCI(t, "Filtre")
@@ -271,6 +282,7 @@ func TestMergedOutside(t *testing.T) {
 }
 
 func TestClosedOutsideThenRetry(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(forge.Status{State: "CLOSED"})
 	tk := b.toCI(t, "Filtre")
@@ -291,6 +303,7 @@ func TestClosedOutsideThenRetry(t *testing.T) {
 }
 
 func TestRestartDuringIntegration(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
@@ -317,6 +330,7 @@ func TestRestartDuringIntegration(t *testing.T) {
 }
 
 func TestOpenPRErrorStops(t *testing.T) {
+	// Not parallel: gitIdentity changes the environment of the process.
 	gitIdentity(t)
 	b := newBench(t)
 	b.happy()
@@ -332,6 +346,7 @@ func TestOpenPRErrorStops(t *testing.T) {
 }
 
 func TestStatusErrorsStop(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
@@ -355,6 +370,7 @@ func TestStatusErrorsStop(t *testing.T) {
 }
 
 func TestCancelClosesPR(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
@@ -369,6 +385,7 @@ func TestCancelClosesPR(t *testing.T) {
 }
 
 func TestCancelCleanupRetried(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
@@ -394,6 +411,7 @@ func TestCancelCleanupRetried(t *testing.T) {
 
 // Review Focus 1 : la PR a été fusionnée, mais Newton n'a pas pu le noter (arrêt brutal pendant la fusion).
 func TestRestartAfterMergeDoesNotReopen(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
@@ -410,6 +428,7 @@ func TestRestartAfterMergeDoesNotReopen(t *testing.T) {
 
 // gh rend une erreur alors que la fusion a eu lieu (coupure réseau, délai dépassé).
 func TestMergeErrorButMerged(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pass"), forge.Status{State: "MERGED"})
 	tk := b.toCI(t, "Filtre")
@@ -423,6 +442,7 @@ func TestMergeErrorButMerged(t *testing.T) {
 
 // Méthode « merge » : après une fusion non notée, la branche n'a plus d'avance sur main ; ce n'est pas « aucun commit ».
 func TestRestartAfterMergeWithMergeMethod(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
@@ -438,6 +458,7 @@ func TestRestartAfterMergeWithMergeMethod(t *testing.T) {
 
 // Review Focus 3 : un commit poussé par quelqu'un d'autre sur la branche du ticket n'est jamais écrasé.
 func TestForeignCommitIsNotOverwritten(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
@@ -463,6 +484,7 @@ func TestForeignCommitIsNotOverwritten(t *testing.T) {
 
 // Arrêt juste après un push, avant qu'il soit noté : la branche distante est déjà à jour, rien n'est refusé.
 func TestRepushAfterCrashIsAccepted(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
@@ -475,6 +497,7 @@ func TestRepushAfterCrashIsAccepted(t *testing.T) {
 
 // Avant de renvoyer un conflit au Développeur, Newton met à jour origin/main : sinon l'agent intègre une version périmée.
 func TestConflictFetchesMainFirst(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	b.toCI(t, "Filtre")
@@ -498,6 +521,7 @@ func TestConflictFetchesMainFirst(t *testing.T) {
 
 // Un ticket annulé entre la lecture des tickets par la boucle et le lancement de son intégration n'est pas intégré.
 func TestCancelledBeforeIntegrationIsNotIntegrated(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
@@ -535,6 +559,7 @@ func (b *bench) toCIAfterOneFailure(t *testing.T) store.Ticket {
 
 // Un push raté puis réussi ne laisse pas de relance consommée : un échec de fusion est relancé une fois.
 func TestRetriesResetOnOpenedPRMerge(t *testing.T) {
+	// Not parallel: toCIAfterOneFailure changes the environment of the process.
 	b := newBench(t)
 	tk := b.toCIAfterOneFailure(t)
 	if tk.Retries != 0 {
@@ -556,6 +581,7 @@ func TestRetriesResetOnOpenedPRMerge(t *testing.T) {
 
 // Une PR mise à jour après une CI rouge : un premier échec puis la réussite rendent la relance, comme pour une PR nouvelle.
 func TestRetriesResetOnPushAfterRedCI(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	red := forge.Status{State: "OPEN", Mergeable: "MERGEABLE", HeadSHA: "sha-rouge",
 		Checks: []forge.Check{{Name: "test", Bucket: "fail"}}}
@@ -577,6 +603,7 @@ func TestRetriesResetOnPushAfterRedCI(t *testing.T) {
 }
 
 func TestRetriesResetOnOpenedPRStatusErrors(t *testing.T) {
+	// Not parallel: toCIAfterOneFailure changes the environment of the process.
 	b := newBench(t)
 	tk := b.toCIAfterOneFailure(t)
 	b.ff.statusErr = errors.New("réseau coupé")
@@ -592,6 +619,7 @@ func TestRetriesResetOnOpenedPRStatusErrors(t *testing.T) {
 
 // Newton s'arrête pendant la lecture des journaux d'une CI rouge : rien n'est appliqué, la CI est relue au redémarrage.
 func TestShutdownDuringRedCIApplyingNothing(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("fail"))
 	tk := b.toCI(t, "Filtre")
@@ -618,6 +646,7 @@ func TestShutdownDuringRedCIApplyingNothing(t *testing.T) {
 
 // Une CI « en attente » depuis plus de 2 heures arrête le ticket, sans relance automatique ; « Relancer » repart à zéro.
 func TestCIPendingForeverStops(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
@@ -644,6 +673,7 @@ func TestCIPendingForeverStops(t *testing.T) {
 
 // Un appel gh lent pour un ticket ne bloque pas les opérations git d'un autre ticket du même projet.
 func TestSlowForgeDoesNotHoldCloneLock(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	a := b.toCI(t, "A")
@@ -691,6 +721,7 @@ func (l *logBuffer) String() string {
 
 // Quand la partie distante échoue, le worktree et la branche locale sont quand même supprimés.
 func TestCleanupLocalPartDespiteRemoteFailure(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	for name, set := range map[string]func(*fakeForge){
 		"état illisible":  func(f *fakeForge) { f.stateErr = errors.New("dépôt introuvable") },
 		"fermeture ratée": func(f *fakeForge) { f.closeErr = errors.New("gh pr close : réseau coupé") },
@@ -718,6 +749,7 @@ func TestCleanupLocalPartDespiteRemoteFailure(t *testing.T) {
 
 // La partie distante est retentée toutes les 10 minutes, 6 essais au plus ; Newton abandonne alors, une seule fois.
 func TestCleanupRemoteGivesUpAfterSixTries(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	logs := &logBuffer{}
 	d := b.deps()
@@ -754,6 +786,7 @@ func TestCleanupRemoteGivesUpAfterSixTries(t *testing.T) {
 
 // Le nettoyage ne lit que l'état de la PR : pas de lecture des contrôles.
 func TestCleanupReadsOnlyPRState(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
@@ -767,6 +800,7 @@ func TestCleanupReadsOnlyPRState(t *testing.T) {
 
 // Les tables en mémoire sont vidées une fois le ticket terminé ou annulé, et nettoyé.
 func TestMemoryForgottenWhenDone(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pass"))
 	merged := b.toCI(t, "A")
@@ -789,6 +823,7 @@ func TestMemoryForgottenWhenDone(t *testing.T) {
 
 // L'annulation rend la main sans attendre la plateforme ni git ; le nettoyage se fait ensuite en tâche de fond.
 func TestCancelDoesNotWaitForForge(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
@@ -813,6 +848,7 @@ func TestCancelDoesNotWaitForForge(t *testing.T) {
 
 // Le Relecteur d'un correctif de conflit ne relit que les fichiers du ticket, pas ce qui arrive de main.
 func TestConflictReviewLimitedToTicketFiles(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pending"))
 	b.toCI(t, "Filtre")
@@ -839,6 +875,7 @@ func TestConflictReviewLimitedToTicketFiles(t *testing.T) {
 
 // Un ticket arrêté faute de commit repart au Développeur avec un commentaire, puis suit le chemin normal.
 func TestNoCommitSentBackToDeveloper(t *testing.T) {
+	// Not parallel: gitIdentity changes the environment of the process.
 	b := newBench(t)
 	b.happy()
 	b.s.SetProjectAutonomous(1, true)
@@ -869,6 +906,7 @@ func TestNoCommitSentBackToDeveloper(t *testing.T) {
 
 // La proposition de titre du Développeur ouvre la PR, puis sert de message à la fusion.
 func TestIntegrationUsesAgentPRTitle(t *testing.T) {
+	// Not parallel: toCIWith changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pass"))
 	b.toCIWith(t, "Filtre", `,"pr_title":"ci(lint): corrige la config"`)
@@ -883,6 +921,7 @@ func TestIntegrationUsesAgentPRTitle(t *testing.T) {
 
 // Une proposition invalide donne le titre de secours, sans échec du ticket.
 func TestIntegrationInvalidPRTitleFallsBack(t *testing.T) {
+	// Not parallel: toCIWith changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pass"))
 	tk := b.toCIWith(t, "Filtre", `,"pr_title":"#1 Filtre"`)
@@ -897,6 +936,7 @@ func TestIntegrationInvalidPRTitleFallsBack(t *testing.T) {
 
 // La date de fusion est notée à l'heure de l'horloge, que Newton fusionne ou que la PR l'ait été sans lui.
 func TestMergeDateIsNoted(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	for name, status := range map[string]forge.Status{"par Newton": open("pass"), "hors de Newton": {State: "MERGED"}} {
 		t.Run(name, func(t *testing.T) {
 			b := newBench(t)
@@ -916,6 +956,7 @@ func TestMergeDateIsNoted(t *testing.T) {
 
 // Le nettoyage retenté après la fusion ne déplace pas la date de fusion.
 func TestCleanupKeepsMergeDate(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("pass"))
 	tk := b.toCI(t, "Filtre")

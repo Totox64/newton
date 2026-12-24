@@ -8,6 +8,7 @@ import (
 )
 
 func TestSettingsShowsExpiry(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.AddSubscription("stable", "t1", day(300))
 	s.AddSubscription("perso", "t2", day(5))
@@ -30,6 +31,7 @@ func TestSettingsShowsExpiry(t *testing.T) {
 }
 
 func TestAddSubscriptionDate(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	def := time.Now().AddDate(1, 0, 0).Format("2006-01-02")
 	if rec := do(h, "POST", "/reglages/abonnements", url.Values{"name": {"a"}, "token": {"tok"}, "expires": {def}}); rec.Code != 303 {
@@ -45,6 +47,7 @@ func TestAddSubscriptionDate(t *testing.T) {
 }
 
 func TestAddSubscriptionBadDate(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []string{"", "x", day(-1)} {
 		h, s, _, _ := app(t)
 		rec := do(h, "POST", "/reglages/abonnements", url.Values{"name": {"a"}, "token": {"sk-envoye-777"}, "expires": {bad}})
@@ -62,6 +65,7 @@ func TestAddSubscriptionBadDate(t *testing.T) {
 }
 
 func TestReplaceToken(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	sub, _ := s.AddSubscription("perso", "sk-ancien-111", day(5))
 	p, _ := s.CreateProject("p", "u", "main")
@@ -91,6 +95,7 @@ func TestReplaceToken(t *testing.T) {
 }
 
 func TestReplaceTokenRefused(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ token, expires string }{
 		{"", day(365)}, {"sk-nouveau-222", ""}, {"sk-nouveau-222", "x"}, {"sk-nouveau-222", day(-3)},
 	} {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -36,7 +37,11 @@ func cutBench(t *testing.T, timeout time.Duration, lines []string) (b *bench, ma
 	marker = filepath.Join(dir, "written")
 	bin := filepath.Join(dir, "claude")
 	script := "#!/bin/sh\ncat <<'FIN'\n" + strings.Join(lines, "\n") + "\nFIN\ntouch " + marker + "\nsleep 30\n"
-	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+	// ForkLock: a process forked meanwhile by a parallel test would keep the file open ("text file busy").
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(bin, []byte(script), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	d := b.deps()
@@ -78,6 +83,7 @@ func lastRunOf(t *testing.T, b *bench, ticket int64) store.Run {
 }
 
 func TestTicketRunTimeoutKeepsConsumption(t *testing.T) {
+	t.Parallel()
 	for name, c := range cuts {
 		t.Run(name, func(t *testing.T) {
 			b, _ := cutBench(t, time.Second, c.lines)
@@ -89,6 +95,7 @@ func TestTicketRunTimeoutKeepsConsumption(t *testing.T) {
 }
 
 func TestProjectRunTimeoutKeepsConsumption(t *testing.T) {
+	t.Parallel()
 	for name, c := range cuts {
 		t.Run(name, func(t *testing.T) {
 			b, _ := cutBench(t, time.Second, c.lines)
@@ -104,6 +111,7 @@ func TestProjectRunTimeoutKeepsConsumption(t *testing.T) {
 }
 
 func TestStoppedOrCanceledRunKeepsConsumption(t *testing.T) {
+	t.Parallel()
 	for name, stop := range map[string]func(t *testing.T, b *bench, ticket int64, shutdown context.CancelFunc){
 		"Newton stops": func(_ *testing.T, _ *bench, _ int64, shutdown context.CancelFunc) { shutdown() },
 		"ticket canceled": func(t *testing.T, b *bench, ticket int64, _ context.CancelFunc) {
@@ -128,6 +136,7 @@ func TestStoppedOrCanceledRunKeepsConsumption(t *testing.T) {
 
 // Nothing was launched: the cost is known to be zero.
 func TestRunNotLaunchedCostsNothing(t *testing.T) {
+	t.Parallel()
 	b, _ := cutBench(t, time.Second, nil)
 	d := b.deps()
 	d.ClaudeBin = filepath.Join(t.TempDir(), "absent")
