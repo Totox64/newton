@@ -65,8 +65,8 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   One ticket can be the parent of several, and a child can itself be a parent.
 - **Mode autonome** : réglable par projet et par ticket, à tout moment. Il saute les deux validations, jamais les questions.
 - **Limites** : un nombre d'agents en même temps réglable dans les Réglages (5 par défaut, de 1 à 20 ; tickets,
-  Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (de 1 à 5
-  points par commande, aucun pour un agent) ; 3 retours au plus du Relecteur ou du Testeur vers le
+  Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (0 to 5 points per
+  command, see « Poids des commandes et rejeu », aucun pour un agent) ; 3 retours au plus du Relecteur ou du Testeur vers le
   Développeur. Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
   voie. The queue follows a priority order (Scouts, ticket closest to the end, projects in turn, then the order of the
   cards in their Kanban column; bug or feature makes no difference), but a command that fits in the free points
@@ -292,8 +292,17 @@ CPU et RAM max).
 
 ### Poids des commandes et rejeu
 
-Le poids d'une commande est **appris** des mesures de la même commande, sinon **estimé** d'après les commandes proches du
-même projet (même programme et même sous-commande, par exemple `go test`), sinon le poids de **départ** 3.
+A command weighs 0 to 5 points. Its weight is **learned** (« appris ») from the measures of the same command, else
+**estimated** (« estimé ») from close commands of the same project (same program and subcommand, for instance
+`go test`), else it is the **start** (« départ ») weight 3.
+
+A measure is **light** if it meets all three fixed thresholds, bounds included: duration ≤ 2 s, peak RAM ≤ 100 MB and
+CPU time ≤ 1 s. A command whose latest usable measure is light, and so are 9 out of 10 of its last 10 usable measures
+(all of them when it has fewer than 10), has a **learned weight of 0**: it passes at once, even when the 10 points are
+taken, and holds none. It is still measured at each launch; as soon as these conditions stop being met, it weighs 1 to 5
+again. A weight of 0 is never estimated nor given at the start: it only comes from the command's own measures (the
+commands that are never weighed, such as `ls`, have 0 with the origin `aucune`). A measure whose peak RAM or CPU time is
+unknown is not usable.
 
 `./bin/newton rejeu` compare cette règle à l'ancienne (commande identique ou 3) sur les commandes enregistrées : origines
 des poids, commandes sous-estimées et surestimées, répartition des poids 3 enregistrés. Il lit la base de l'instance
@@ -303,8 +312,9 @@ texte de commande. Il peut tourner pendant que Newton sert.
 **« Mesures » › « Apprentissage des poids »** (`/mesures/poids`) tells whether the learning works, over a period:
 « Aujourd'hui », « 7 jours » (default), « 30 jours », « 90 jours » or « Tout ». A command counts by its start date.
 
-- A **weighed command** was recorded with a counted weight of 1 to 5. Its **real weight** is the band (1 to 5) of its
-  measured load, computed with the machine share set **today**: changing the share changes the figures of the past.
+- A **weighed command** was recorded with a counted weight of 1 to 5, or a learned weight of 0. Its **real weight** is 0
+  if its measure is light, else the band (1 to 5) of its measured load, computed with the machine share set **today**:
+  changing the share changes the figures of the past.
 - It is **evaluable** (« évaluable ») if its load is known. It is then **right** (« juste ») if the counted weight equals
   the real one, **under-estimated** (« sous-estimée ») if it is lower, **over-estimated** (« surestimée ») if it is higher.
   Commands that are not evaluable are counted apart; without any evaluable command a percentage is « inconnu », not 0 %.
