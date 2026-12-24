@@ -592,3 +592,89 @@ func TestMachineNamesTheAuditeur(t *testing.T) {
 	}}
 	wantAll(t, proposalPage(t, h, "/projets"), "Auditeur · newton", "Éclaireur · newton")
 }
+
+// noPasses fails if the block shows one of the four passes, or the arrow of the selection of a full audit.
+func noPasses(t *testing.T, body string) {
+	t.Helper()
+	for _, pass := range []string{"Fiabilité", "Usage", "Tokens", "Ergonomie"} {
+		if strings.Contains(body, `aria-label="`+pass+` : `) {
+			t.Fatal("passe affichée :", pass)
+		}
+	}
+	if strings.Contains(body, `sel" title=`) {
+		t.Fatal("flèche de la sélection d'un audit complet")
+	}
+}
+
+func TestSelectionBlockStates(t *testing.T) {
+	t.Parallel()
+	h, s, _ := auditApp(t)
+	fillReserve(t, s, many(4))
+	at := time.Date(2026, 12, 24, 10, 5, 0, 0, time.Local)
+	a := startSelection(t, s, at)
+	page := func(wants ...string) {
+		t.Helper()
+		body := proposalPage(t, h, "/projets/1")
+		wantAll(t, body, wants...)
+		noPasses(t, body)
+		if strings.Contains(body, fmt.Sprintf("Audit %d ·", a.ID)) {
+			t.Fatal("numéro d'audit affiché")
+		}
+	}
+	page(`<span class="badge pause">en attente</span><span class="muted">Sélection seule · lancée le 24/12 à 10:05</span>`,
+		chip("Sélection", "wait", "en attente"), "La <b>sélection</b> part au prochain passage. Elle partira seule.")
+	s.SetExhaustedUntil(1, time.Now().Add(time.Hour).Unix())
+	page("La <b>sélection</b> attend", "⏳ quota, reprise")
+	s.SetExhaustedUntil(1, 0)
+
+	s.ClaimAudit(a.ID)
+	page(`<span class="badge ok">en cours</span>`, chip("Sélection", "now", "en cours"),
+		"<p><b>Sélection</b> en cours · 4 candidats en réserve à revérifier.</p>")
+	s.FailPass(a.ID, "boum", true, at)
+	s.ClaimAudit(a.ID)
+	page("<p><b>Sélection</b> relancée après un échec · 4 candidats en réserve à revérifier.</p>")
+	s.FailPass(a.ID, "boum", false, at.Add(14*time.Minute))
+	page(`<span class="badge stopf">arrêtée</span><span class="muted">Sélection seule · arrêtée le 24/12 à 10:19</span>`,
+		chip("Sélection", "fail", "en échec"),
+		`<p><b>Sélection</b> en échec deux fois · aucune proposition créée, la réserve est intacte. <a href="/a-traiter?audit=2">Voir dans « À traiter » →</a></p>`)
+	s.AbandonAudit(a.ID, at.Add(25*time.Minute))
+	page(`<span class="badge pause">abandonnée</span><span class="muted">Sélection seule · abandonnée le 24/12 à 10:30</span>`,
+		chip("Sélection", "fail", "en échec"), "<p>Aucune proposition créée. La réserve est intacte.</p>")
+
+	a = startSelection(t, s, at)
+	playSelection(t, s, a.ID, 2, 1, at.Add(7*time.Minute))
+	page(`<span class="badge ok">terminée</span><span class="muted">Sélection seule · terminée le 24/12 à 10:12</span>`,
+		chip("Sélection", "done", "faite"), "<p><b>2 propositions créées</b>, 1 candidat gardé en réserve, 1 écarté.</p>")
+
+	a = startSelection(t, s, at)
+	playSelection(t, s, a.ID, 0, 1, at)
+	page("<p><b>Aucune proposition créée</b>, aucun candidat gardé en réserve, 1 écarté.</p>", selectionButton(emptyReserveReason))
+
+	fillReserve(t, s, many(3))
+	a = startSelection(t, s, at)
+	playSelection(t, s, a.ID, 1, 0, at)
+	page("<p><b>1 proposition créée</b>, 2 candidats gardés en réserve, aucun écarté.</p>")
+}
+
+func TestSelectionRunNote(t *testing.T) {
+	t.Parallel()
+	h, s, _ := auditApp(t)
+	fillReserve(t, s, found("a"))
+	a := startSelection(t, s, time.Now())
+	run, err := s.StartProjectRun(1, 1, "auditeur", "opus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddAuditRun(a.ID, run.ID, store.PassSelection); err != nil {
+		t.Fatal(err)
+	}
+	body := proposalPage(t, h, "/projets/1")
+	_, table, ok := strings.Cut(body, "<h2>Exécutions de l'Auditeur</h2>")
+	if !ok {
+		t.Fatal(body)
+	}
+	wantAll(t, table, "<td>Auditeur</td>", "Sélection seule")
+	if strings.Contains(table, fmt.Sprintf("Audit %d · ", a.ID)) {
+		t.Fatal("numéro d'audit affiché")
+	}
+}

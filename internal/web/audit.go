@@ -26,11 +26,14 @@ func stepLabel(pass string) string {
 }
 
 // passChips renders the steps of an audit: done, current (running, waiting or failed), to come or not run.
-// An audit closed before the selection existed only shows its passes.
+// An audit closed before the selection existed only shows its passes; a selection alone only shows its selection.
 func passChips(a store.Audit) []passChip {
 	steps := store.AuditPasses
 	if a.WithSelection {
 		steps = append(slices.Clone(steps), store.PassSelection)
+	}
+	if a.SelectionOnly {
+		steps = []string{store.PassSelection}
 	}
 	current := slices.Index(steps, a.Pass)
 	out := make([]passChip, len(steps))
@@ -48,7 +51,7 @@ func passChips(a store.Audit) []passChip {
 		case !a.Open() || a.State == store.AuditFailed:
 			c.Class, c.State = "skip", "non lancée"
 		}
-		if pass == store.PassSelection {
+		if pass == store.PassSelection && !a.SelectionOnly { // « sel » draws the arrow after the passes
 			c.Class = strings.TrimSpace(c.Class + " sel")
 		}
 		out[i] = c
@@ -112,19 +115,23 @@ func (s *server) auditBlock(p store.Project, wc waitCtx) (*auditView, error) {
 		return nil, err
 	}
 	date := func(verb string, t time.Time) string { return verb + " le " + t.Local().Format("02/01 à 15:04") }
+	e := "" // « sélection » is feminine
+	if a.SelectionOnly {
+		e = "e"
+	}
 	switch a.State {
 	case store.AuditRunning:
-		v.Kind, v.Badge, v.BadgeClass, v.When = "running", "en cours", "ok", date("lancé", a.StartedAt)
+		v.Kind, v.Badge, v.BadgeClass, v.When = "running", "en cours", "ok", date("lancé"+e, a.StartedAt)
 	case store.AuditIdle:
-		v.Kind, v.Badge, v.BadgeClass, v.When = "waiting", "en attente", "pause", date("lancé", a.StartedAt)
+		v.Kind, v.Badge, v.BadgeClass, v.When = "waiting", "en attente", "pause", date("lancé"+e, a.StartedAt)
 		v.Why, v.WhyClass = wc.auditWait(p)
 	case store.AuditDone:
-		v.Kind, v.Badge, v.BadgeClass, v.When = "done", "terminé", "ok", date("terminé", a.EndedAt)
+		v.Kind, v.Badge, v.BadgeClass, v.When = "done", "terminé"+e, "ok", date("terminé"+e, a.EndedAt)
 		v.Capped = !a.WithSelection && a.Created >= engine.MaxAuditProposals && a.Pass != store.AuditPasses[len(store.AuditPasses)-1]
 	case store.AuditFailed:
-		v.Kind, v.Badge, v.BadgeClass, v.When = "failed", "arrêté", "stopf", date("arrêté", a.EndedAt)
+		v.Kind, v.Badge, v.BadgeClass, v.When = "failed", "arrêté"+e, "stopf", date("arrêté"+e, a.EndedAt)
 	default:
-		v.Kind, v.Badge, v.BadgeClass, v.When = "abandoned", "abandonné", "pause", date("abandonné", a.EndedAt)
+		v.Kind, v.Badge, v.BadgeClass, v.When = "abandoned", "abandonné"+e, "pause", date("abandonné"+e, a.EndedAt)
 	}
 	return v, nil
 }
