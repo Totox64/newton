@@ -366,3 +366,15 @@ func TestAnswerUsageScreenClicks(t *testing.T) {
 		}
 	}
 }
+
+// CI reruns are counted apart from the reruns of a failed run.
+func TestAnswerJournalCountsCIRerunApart(t *testing.T) {
+	w := seed(t)
+	if err := w.s.AddEvent(store.Event{Kind: store.EventRelanceCI, Message: "m", RunID: w.r1.ID}); err != nil {
+		t.Fatal(err)
+	}
+	out, _, _ := run(t, w, "journal", "--json")
+	if got := fmt.Sprint(decode(t, out).Comptes); !strings.Contains(got, "{relance 1}") || !strings.Contains(got, "{relance_ci 1}") {
+		t.Fatal(got)
+	}
+}

@@ -20,6 +20,11 @@ const (
 	EventMajEchec          = "maj_echec"
 	EventRetourArriere     = "retour_arriere"
 	EventAttenteInactive   = "attente_inactive"
+	// CI rerun: asked, then its outcome. Kept apart from EventRelance to be counted on their own.
+	EventRelanceCI           = "relance_ci"
+	EventRelanceCIVerte      = "relance_ci_verte"
+	EventRelanceCIEchec      = "relance_ci_echec"
+	EventRelanceCIImpossible = "relance_ci_impossible"
 )
 
 // EventRetention est la durée de conservation des événements du journal technique.
