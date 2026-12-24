@@ -90,7 +90,10 @@ func TestSheetTabs(t *testing.T) {
 	}
 	// L'agent au travail : sa partie est signalée et consultable, même vide.
 	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "developpement", "running", "developpeur" })
-	b = main(t, do(h, "GET", "/tickets/1", nil).Body.String())
+	if got := shown(main(t, do(h, "GET", "/tickets/1", nil).Body.String())); got != "Architecture" {
+		t.Fatal("partie en cours vide : la dernière partie écrite est attendue, pas", got)
+	}
+	b = main(t, do(h, "GET", "/tickets/1?partie=developpement", nil).Body.String())
 	if !strings.Contains(b, "Le Développeur y travaille") || !regexp.MustCompile(`class="tab[^"]*\bnow\b`).MatchString(b) {
 		t.Fatal(b)
 	}

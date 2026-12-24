@@ -116,6 +116,20 @@ func defaultPart(t store.Ticket) string {
 	return workflow.PartOf(t.Agent)
 }
 
+// openingPart is the part the sheet opens on when none is asked for: the current step's one if it is written,
+// else the last written one in the order of the tabs, else the current one.
+func openingPart(current string, sections map[string]string) string {
+	if current == "" || sections[current] != "" {
+		return current
+	}
+	for i := len(sheetParts) - 1; i >= 0; i-- {
+		if key := sheetParts[i].key; sections[key] != "" {
+			return key
+		}
+	}
+	return current
+}
+
 // verdict annonce l'avis du dernier passage réussi du Testeur, gardé en base.
 func verdict(v string) (label string, ok bool) {
 	switch v {
@@ -241,8 +255,9 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	for _, p := range sheetParts {
 		known = known || p.key == part
 	}
+	current := defaultPart(t)
 	if !known || t.Step == store.StepPropositions {
-		part = defaultPart(t)
+		part = openingPart(current, sections)
 	}
 	data.Part = part
 	data.usage(store.ScreenFiche, part, t.ProjectID, t.ID)
