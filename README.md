@@ -80,6 +80,14 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
     parent ticket, launches suspended for an update (see « Suspended launches »), the integration step (CI and merge) and the order of the Kanban column stay as they are. It is never
     set by an agent.
 - **Mode autonome** : réglable par projet et par ticket, à tout moment. Il saute les deux validations, jamais les questions.
+- **Review after a fix**: Newton records the branch commit covered by each review pass. When the Reviewer runs again
+  after a return from the Reviewer or the Tester, it first checks that each blocking remark of the previous pass, or
+  each failure of the recette, is fixed, then reviews only the branch's own changes since that commit (what comes from
+  merging the main branch is left out), reading the rest of the code if the fix touches it. The verdict still covers
+  the whole work, and the list of modified or deleted existing tests still covers the whole ticket. The review covers
+  the whole diff again if that commit is no longer in the branch (rebase), if the spec, design or architecture changed
+  since, after a return you decided (recette, CI files, no commit), or when no commit was recorded (ticket already in
+  progress at update time). CI and conflict fixes keep their own limited review.
 - **Limites** : un nombre d'agents en même temps réglable dans les Réglages (5 par défaut, de 1 à 20 ; tickets,
   Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (0 to 5 points per
   command, see « Poids des commandes et rejeu », aucun pour un agent) ; 3 retours au plus du Relecteur ou du Testeur vers le
