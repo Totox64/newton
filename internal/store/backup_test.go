@@ -53,7 +53,7 @@ func TestMigration017KeepsData(t *testing.T) {
 	if on, err := s.AutoUpdate(); err != nil || on {
 		t.Fatal("l'interrupteur doit être coupé par défaut", on, err)
 	}
-	fresh := openStore(t, filepath.Join(t.TempDir(), "neuve.db"))
+	fresh := openFresh(t, filepath.Join(t.TempDir(), "neuve.db"))
 	a, b := dumpSchema(t, s.db), dumpSchema(t, fresh.db)
 	if len(a) != len(b) {
 		t.Fatalf("schémas différents :\n%v\n%v", a, b)
@@ -82,7 +82,7 @@ func userVersion(t *testing.T, path string) (v int) {
 func TestBackupAndRestore(t *testing.T) {
 	dir := t.TempDir()
 	path, saved := filepath.Join(dir, "newton.db"), filepath.Join(dir, "sauvegarde.db")
-	s, err := Open(path)
+	s, err := OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}

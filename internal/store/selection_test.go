@@ -53,7 +53,7 @@ func TestMigration023AddsSelection(t *testing.T) {
 	if _, err := s.db.Exec(`UPDATE audits SET pass = 'selection' WHERE id = 2`); err != nil {
 		t.Fatal(err)
 	}
-	fresh := openStore(t, filepath.Join(t.TempDir(), "neuve.db"))
+	fresh := openFresh(t, filepath.Join(t.TempDir(), "neuve.db"))
 	if a, b := dumpSchema(t, s.db), dumpSchema(t, fresh.db); fmt.Sprint(a) != fmt.Sprint(b) {
 		t.Fatalf("schémas différents :\n%v\n%v", a, b)
 	}

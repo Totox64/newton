@@ -32,6 +32,8 @@ type chrome struct {
 	Commit       string     // commit en service : le script recharge la page quand il change
 	Updating     bool       // une mise à jour est en cours : une coupure est alors un redémarrage
 	Control      bool       // nouvelle version en contrôle : actions suspendues
+	Suspended    bool       // launches are held for an update: the bar says so
+	Waiting      string     // what the suspended update still waits for, "" if nothing
 
 	// Projet du lien de la barre, nil sans lien. Pas « Project » : les données des pages ont déjà un champ de ce nom.
 	BarProject *store.Project
@@ -157,17 +159,18 @@ func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, err
 		c.Newer = s.d.Update()
 	}
 	c.Commit, c.Control = s.d.Version, s.controlling()
-	st, err := s.updateStatus()
-	if err != nil {
-		return c, nil, err
-	}
-	c.Updating = updating(st)
 	// Lue avant le reste : au pire la page se rafraîchit une fois de trop, jamais une fois de moins.
 	version, err := s.changes()
 	if err != nil {
 		return c, nil, err
 	}
 	c.Version = version
+	// Read after the change counter: a change in between then refreshes the page once more.
+	st, err := s.updateStatus()
+	if err != nil {
+		return c, nil, err
+	}
+	c.Updating, c.Suspended, c.Waiting = updating(st), st.Suspended, st.Waiting
 	items, err := s.pending()
 	if err != nil {
 		return c, nil, err
@@ -214,7 +217,7 @@ func (s *server) noteProject(projectID int64) {
 
 // waitView est la raison pour laquelle un projet ou un ticket n'a pas d'agent.
 type waitView struct {
-	Reason string // "", "weights", "expired" ou "quota"
+	Reason string // "", "parent", "weights", "expired", "quota"…
 	Label  string // texte court, pour une carte ou une ligne de tableau
 	Class  string // couleur du texte court
 	Title  string // titre de l'encadré de la fiche
@@ -276,6 +279,20 @@ func ticketWait(t store.Ticket, p store.Project, last *store.Run, subs []store.S
 		w.Detail += ", dans la même session"
 	}
 	w.Detail += "."
+	return w
+}
+
+// parentWait says that a ticket waits for its parent ticket.
+func parentWait(t store.Ticket) waitView {
+	parent := "#" + strconv.FormatInt(t.Parent, 10)
+	w := waitView{Reason: "parent", Class: "parent",
+		Label:  "attend le parent " + parent,
+		Title:  "En attente du ticket parent",
+		Detail: "Ce ticket reste au Backlog tant que " + parent + " n'est pas terminé ou annulé. Ensuite il partira tout seul, depuis la branche principale."}
+	if t.Paused {
+		w.Label = "en pause · " + w.Label
+		w.Detail += " Il est aussi en pause : il faudra le reprendre."
+	}
 	return w
 }
 
@@ -352,6 +369,9 @@ func (c waitCtx) project(p store.Project) waitView {
 }
 
 func (c waitCtx) ticket(t store.Ticket, p store.Project) (waitView, error) {
+	if t.WaitsParent {
+		return parentWait(t), nil // whatever the agents and subscriptions say, the parent comes first
+	}
 	if w := commandWait(c.sched, t.ID, c.now); w.blocked() {
 		return w, nil
 	}

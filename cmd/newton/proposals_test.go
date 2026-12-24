@@ -9,6 +9,7 @@ import (
 
 	"newton/internal/config"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 // cloneOf clone un dépôt nu : le clone a ce dépôt pour origin.
@@ -24,7 +25,7 @@ func cloneOf(t *testing.T, bare string) string {
 // newtonState relit la base d'une instance arrêtée : reconnaissance et propositions de chaque projet, par nom.
 func newtonState(t *testing.T, data string) (known map[string]bool, proposals map[string][]store.Ticket) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +51,7 @@ func newtonState(t *testing.T, data string) (known map[string]bool, proposals ma
 }
 
 func TestTestInstanceRecognizesNewton(t *testing.T) {
+	// Not parallel: prepareTest changes the environment of the process.
 	t.Setenv("TMPDIR", t.TempDir())
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
 	bare := remote(t)
@@ -83,9 +85,10 @@ func TestTestInstanceRecognizesNewton(t *testing.T) {
 }
 
 func TestRealInstanceRecognizesNewtonAtStartup(t *testing.T) {
+	t.Parallel()
 	bare := remote(t)
 	data := t.TempDir()
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

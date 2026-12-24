@@ -162,6 +162,7 @@ func afterRunning(t *testing.T, b *bench, n int) {
 // Critères 6, 7, 10, 21, 33 : une commande qui ne rentre pas attend, puis passe quand la place se libère ;
 // le temps d'attente n'est pas dans sa durée mesurée.
 func TestCommandWaitsThenPasses(t *testing.T) {
+	t.Parallel()
 	var aEnd, bPass atomic.Int64
 	var queued atomic.Bool
 	var b *bench
@@ -204,6 +205,7 @@ func TestCommandWaitsThenPasses(t *testing.T) {
 
 // Critères 18, 34 : 5 agents qui demandent chacun une commande de poids 5 les voient toutes passer, deux à la fois au plus.
 func TestNoDeadlockFiveAgentsWeightFive(t *testing.T) {
+	t.Parallel()
 	var barrier sync.WaitGroup
 	barrier.Add(5)
 	var passed, overlap atomic.Int32
@@ -243,6 +245,7 @@ func TestNoDeadlockFiveAgentsWeightFive(t *testing.T) {
 
 // Critère 5 : une commande non pesée passe tout de suite, même avec une file qui attend.
 func TestUnweighedPassesWhileOthersWait(t *testing.T) {
+	t.Parallel()
 	var fast atomic.Bool
 	var b *bench
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
@@ -273,6 +276,7 @@ func TestUnweighedPassesWhileOthersWait(t *testing.T) {
 
 // Critère 13 : les points d'une commande tuée par un signal sont rendus.
 func TestPointsReturnedAfterKill(t *testing.T) {
+	t.Parallel()
 	var b *bench
 	var used atomic.Int32
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
@@ -291,6 +295,7 @@ func TestPointsReturnedAfterKill(t *testing.T) {
 
 // Critère 14 : ticket annulé avec une commande en cours : les points sont rendus.
 func TestPointsReturnedWhenTicketCanceled(t *testing.T) {
+	t.Parallel()
 	started := make(chan struct{})
 	var b *bench
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
@@ -314,6 +319,7 @@ func TestPointsReturnedWhenTicketCanceled(t *testing.T) {
 
 // Critère 15 : un jeton rendu mais jamais démarré ne reste pas compté après la fin de l'exécution.
 func TestTokenNeverStartedReleased(t *testing.T) {
+	t.Parallel()
 	var during atomic.Int32
 	var b *bench
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
@@ -333,6 +339,7 @@ func TestTokenNeverStartedReleased(t *testing.T) {
 
 // Critère 16 : une commande en attente dont le ticket est annulé sort de la file ; la suivante passe.
 func TestQueuedCommandOfCanceledTicketLeavesQueue(t *testing.T) {
+	t.Parallel()
 	var xRan, yRan atomic.Bool
 	var b *bench
 	xDone := make(chan struct{})
@@ -374,6 +381,7 @@ func TestQueuedCommandOfCanceledTicketLeavesQueue(t *testing.T) {
 
 // Critère 24 : une commande encore en attente à l'approche du délai passe de force, comptée et mesurée.
 func TestForcedPassOverCapacity(t *testing.T) {
+	t.Parallel()
 	var over atomic.Bool
 	var forced atomic.Bool
 	var b *bench
@@ -410,6 +418,7 @@ func TestForcedPassOverCapacity(t *testing.T) {
 
 // Critère 20 : si Newton s'arrête pendant qu'une commande attend, le hook ne reste pas bloqué.
 func TestCloseReleasesWaitingHook(t *testing.T) {
+	t.Parallel()
 	queued := make(chan struct{})
 	var passed atomic.Bool
 	var b *bench
@@ -445,6 +454,7 @@ func TestCloseReleasesWaitingHook(t *testing.T) {
 
 // Critère 19 : un moteur neuf repart sans commande comptée ni en attente.
 func TestFreshEngineHasEmptySched(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	s := b.e.SchedForTest()
 	if s.Used != 0 || s.Free != 10 || len(s.Running) != 0 || len(s.Queue) != 0 || s.Over {
@@ -454,6 +464,7 @@ func TestFreshEngineHasEmptySched(t *testing.T) {
 
 // Le temps d'attente cumulé d'une exécution est l'union des attentes : deux attentes qui se chevauchent comptent une fois.
 func TestWaitedIsUnionOfIntervals(t *testing.T) {
+	t.Parallel()
 	var got atomic.Int64
 	var b *bench
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
@@ -487,6 +498,7 @@ func TestWaitedIsUnionOfIntervals(t *testing.T) {
 
 // Étape 6 : Sched() montre la file et les commandes en cours, et sa version change à chaque événement.
 func TestSchedStateAndVersion(t *testing.T) {
+	t.Parallel()
 	var ok atomic.Bool
 	var b *bench
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
@@ -531,6 +543,7 @@ func TestSchedStateAndVersion(t *testing.T) {
 // Une commande non pesée a un poids de 0 et une attente de 0 ; une commande pesée qui passe tout de suite
 // garde son vrai poids et une attente proche de 0.
 func TestMeasureCarriesWeightAndWait(t *testing.T) {
+	t.Parallel()
 	b := scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		for _, c := range []string{"true", "true #w3"} {
 			if cmd := h.run(c); cmd != nil {
@@ -557,6 +570,7 @@ func TestMeasureCarriesWeightAndWait(t *testing.T) {
 
 // Une commande passée de force porte l'attente subie et laisse un événement sans son texte.
 func TestForcedCommandWaitAndEvent(t *testing.T) {
+	t.Parallel()
 	var b *bench
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		switch ticketOfSpec(sp) {
@@ -597,6 +611,7 @@ func TestForcedCommandWaitAndEvent(t *testing.T) {
 
 // Une mesure abandonnée (Newton s'arrête pendant l'attente) n'écrit aucune ligne, pas même pour l'attente.
 func TestAbandonedWaitWritesNoMeasure(t *testing.T) {
+	t.Parallel()
 	queued := make(chan struct{})
 	var b *bench
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
@@ -630,6 +645,7 @@ func TestAbandonedWaitWritesNoMeasure(t *testing.T) {
 
 // Une commande qui tient double une commande bloquée devant elle.
 func TestSmallCommandOvertakesBlockedOne(t *testing.T) {
+	t.Parallel()
 	var overtook atomic.Bool
 	var b *bench
 	var played sync.Map
@@ -666,6 +682,7 @@ func TestSmallCommandOvertakesBlockedOne(t *testing.T) {
 
 // Passé le seuil, la commande n'est plus doublée : la nouvelle petite attend et la grosse passe avant elle.
 func TestProtectedCommandIsNotOvertaken(t *testing.T) {
+	t.Parallel()
 	var bigAt, smallAt atomic.Int64
 	var held atomic.Bool
 	var b *bench
@@ -710,6 +727,7 @@ func TestProtectedCommandIsNotOvertaken(t *testing.T) {
 
 // Une commande protégée passée de force libère aussitôt celles qu'elle retenait, même si elle ne tient pas de points.
 func TestForcedPassReleasesHeldCommands(t *testing.T) {
+	t.Parallel()
 	var released atomic.Bool
 	smallDone := make(chan struct{})
 	var b *bench
@@ -751,6 +769,7 @@ func TestForcedPassReleasesHeldCommands(t *testing.T) {
 
 // Le franchissement du seuil n'est pas un événement : Sched() le montre et change la version une seule fois.
 func TestSchedShowsProtectedCommand(t *testing.T) {
+	t.Parallel()
 	var ok atomic.Bool
 	var b *bench
 	var played sync.Map

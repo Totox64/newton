@@ -72,6 +72,7 @@ func argAfter(args []string, flag string) string {
 
 // Critères 15 et 18 : coupure sur « essai », reprise aussitôt sur « essai 2 » par le chemin du transcript.
 func TestInstanceSwitchesSubscription(t *testing.T) {
+	// Not parallel: switchBench changes the environment of the process.
 	_, data := switchBench(t, map[string]string{"coupure": "300"}, nil)
 	first := waitCall(t, data, 1)
 	second := waitCall(t, data, 2)
@@ -88,6 +89,7 @@ func TestInstanceSwitchesSubscription(t *testing.T) {
 
 // Critère 16 : reprise refusée, puis session neuve sur le même abonnement.
 func TestInstanceFallsBackToFreshSession(t *testing.T) {
+	// Not parallel: switchBench changes the environment of the process.
 	_, data := switchBench(t, map[string]string{"coupure": "300", "refus": ""}, nil)
 	waitCall(t, data, 1)
 	refused := waitCall(t, data, 2)
@@ -100,6 +102,7 @@ func TestInstanceFallsBackToFreshSession(t *testing.T) {
 
 // Critère 16 : sans autre abonnement (poids 0), attente puis reprise seule sur le premier, par identifiant.
 func TestInstanceWaitsWithoutOtherSubscription(t *testing.T) {
+	// Not parallel: switchBench changes the environment of the process.
 	_, data := switchBench(t, map[string]string{"coupure": "3"}, url.Values{"w-1": {"3"}, "w-2": {"0"}})
 	waitCall(t, data, 1)
 	second := waitCall(t, data, 2)

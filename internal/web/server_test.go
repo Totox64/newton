@@ -8,6 +8,7 @@ import (
 )
 
 func TestHealthz(t *testing.T) {
+	t.Parallel()
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("GET", "/healthz", nil)
 	req.Host = "127.0.0.1:7777"

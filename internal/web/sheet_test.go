@@ -30,6 +30,7 @@ func sheet(t *testing.T, s *store.Store) store.Ticket {
 }
 
 func TestSheetOpensOnCurrentPart(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	for _, part := range []string{"spec", "architecture", "developpement", "revue", "recette"} {
@@ -64,6 +65,7 @@ func TestSheetOpensOnCurrentPart(t *testing.T) {
 }
 
 func TestSheetTabs(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	s.PutSection(tk.ID, "spec", "## Titre de la spec\n\nTexte de la spec.")
@@ -98,6 +100,7 @@ func TestSheetTabs(t *testing.T) {
 }
 
 func TestSheetActions(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	tk := sheet(t, s)
 	set := func(step, state, agent string) {
@@ -153,6 +156,7 @@ func TestSheetActions(t *testing.T) {
 }
 
 func TestSheetAutonomousSwitch(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	page := func() string { return main(t, do(h, "GET", "/tickets/1", nil).Body.String()) }
@@ -174,6 +178,7 @@ func TestSheetAutonomousSwitch(t *testing.T) {
 }
 
 func TestSheetPieces(t *testing.T) {
+	t.Parallel()
 	h, s, fe, data := app(t)
 	tk := sheet(t, s)
 	s.PutSection(tk.ID, "design", "## Design")
@@ -208,6 +213,7 @@ func TestSheetPieces(t *testing.T) {
 }
 
 func TestSheetShowsStoredVerdict(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	s.CreateSubscription("perso", "tok")
@@ -231,6 +237,7 @@ func TestSheetShowsStoredVerdict(t *testing.T) {
 }
 
 func TestJournal(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	sub, _ := s.CreateSubscription("a", "sk-secret-123")
@@ -268,6 +275,7 @@ func TestJournal(t *testing.T) {
 
 // Un nom de pièce qui contient « # » reste entier dans le lien, et le lien sert la pièce.
 func TestSheetPieceLinkKeepsSpecialCharacters(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	tk := sheet(t, s)
 	s.PutSection(tk.ID, "design", "## Design")

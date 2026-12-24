@@ -7,6 +7,7 @@ import (
 
 // Run 1 (developer) has a minimum cost, run 2 (developer) and run 3 (reviewer) an unknown one.
 func TestPagesShowIncompleteCosts(t *testing.T) {
+	t.Parallel()
 	h, _, db := mesData(t)
 	mustExec(t, db, `UPDATE runs SET cost_usd = 0 WHERE id IN (2, 3)`)
 	mustExec(t, db, `INSERT INTO partial_costs (run_id, kind) VALUES (1, 'minimum'), (2, 'inconnu'), (3, 'inconnu')`)

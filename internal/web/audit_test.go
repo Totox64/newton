@@ -48,6 +48,7 @@ func wantAll(t *testing.T, body string, wants ...string) {
 const launchButton = `>Lancer un audit</button>`
 
 func TestAuditButtonOnlyOnNewton(t *testing.T) {
+	t.Parallel()
 	h, _, _ := auditApp(t)
 	body := proposalPage(t, h, "/projets/1")
 	wantAll(t, body, launchButton, `action="/projets/1/audit"`, `aria-label="Audit"`, "Aucun audit pour l'instant")
@@ -61,6 +62,7 @@ func TestAuditButtonOnlyOnNewton(t *testing.T) {
 }
 
 func TestAuditLaunchAndRefusals(t *testing.T) {
+	t.Parallel()
 	h, s, sink := auditApp(t)
 	if rec := doAs(h, "POST", "/projets/2/audit", nil, nav); rec.Code != 422 || !strings.Contains(rec.Body.String(), "que sur le projet Newton") {
 		t.Fatal(rec.Code, rec.Body.String())
@@ -158,6 +160,7 @@ func emptyReserve(t *testing.T, s *store.Store) {
 }
 
 func TestAuditBlockStates(t *testing.T) {
+	t.Parallel()
 	h, s, _ := auditApp(t)
 	at := time.Date(2026, 12, 21, 9, 8, 0, 0, time.Local)
 	a, _, _ := s.CreateAudit(1, false, at)
@@ -263,6 +266,7 @@ func rawDB(t *testing.T, data string) *sql.DB {
 
 // An audit closed before the selection step is displayed as before.
 func TestAuditBlockBeforeSelection(t *testing.T) {
+	t.Parallel()
 	h, _, _, data := auditAppData(t)
 	db := rawDB(t, data)
 	page := func() string { return proposalPage(t, h, "/projets/1") }
@@ -292,6 +296,7 @@ func TestAuditBlockBeforeSelection(t *testing.T) {
 
 // An audit still open when Newton is updated may already have created proposals: the texts say so.
 func TestAuditOpenDuringUpdate(t *testing.T) {
+	t.Parallel()
 	h, s, _, data := auditAppData(t)
 	a, _, _ := s.CreateAudit(1, false, time.Now())
 	playPass(t, s, a.ID, found("a"))
@@ -310,6 +315,7 @@ func TestAuditOpenDuringUpdate(t *testing.T) {
 
 // The reserve is only a number: no screen shows a candidate.
 func TestReserveStaysInvisible(t *testing.T) {
+	t.Parallel()
 	h, s, _ := auditApp(t)
 	a, _, _ := s.CreateAudit(1, false, time.Now())
 	playPass(t, s, a.ID, []store.Candidate{{Kind: "bug", Title: "TITRE-CACHÉ", Description: "DESCRIPTION-CACHÉE"}})
@@ -329,6 +335,7 @@ func TestReserveStaysInvisible(t *testing.T) {
 }
 
 func TestAuditRunsTableApartFromScout(t *testing.T) {
+	t.Parallel()
 	h, s, _ := auditApp(t)
 	scout, _ := s.StartProjectRun(1, 1, "eclaireur", "haiku")
 	s.FinishRun(scout.ID, "done", store.RunOutcome{})
@@ -358,6 +365,7 @@ func TestAuditRunsTableApartFromScout(t *testing.T) {
 }
 
 func TestAuditInInbox(t *testing.T) {
+	t.Parallel()
 	h, s, sink := auditApp(t)
 	backlog, _ := s.CreateTicket(2, "bug", "Arrêté au Backlog", "d")
 	s.UpdateTicket(backlog.ID, func(x *store.Ticket) { x.State, x.Error = "failed", "x" })
@@ -428,6 +436,7 @@ func TestAuditInInbox(t *testing.T) {
 }
 
 func TestSelectionFailedInInbox(t *testing.T) {
+	t.Parallel()
 	h, s, _ := auditApp(t)
 	a, _, _ := s.CreateAudit(1, false, time.Now())
 	playPass(t, s, a.ID, many(13))
@@ -443,6 +452,7 @@ func TestSelectionFailedInInbox(t *testing.T) {
 }
 
 func TestAuditAloneRedirectsHome(t *testing.T) {
+	t.Parallel()
 	h, s, _ := auditApp(t)
 	a, _, _ := s.CreateAudit(1, false, time.Now())
 	s.ClaimAudit(a.ID)
@@ -454,6 +464,7 @@ func TestAuditAloneRedirectsHome(t *testing.T) {
 }
 
 func TestMachineNamesTheAuditeur(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	s.CreateProject("newton", "u", "main")
 	fe.sched = engine.SchedState{Capacity: 10, Used: 5, Free: 5, Agents: 2, MaxAgents: 5, Running: []engine.SchedCmd{

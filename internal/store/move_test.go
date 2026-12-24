@@ -24,7 +24,7 @@ func columns(t *testing.T, s *store.Store, project int64) map[string]string {
 
 func TestMoveBefore(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
-	s, err := store.Open(path)
+	s, err := store.OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestMoveBefore(t *testing.T) {
 	refused("archived target", id("x"), id("y"), "specification")
 
 	s.Close()
-	if s, err = store.Open(path); err != nil {
+	if s, err = store.OpenSeededForTest(path); err != nil {
 		t.Fatal(err)
 	}
 	if got := columns(t, s, p.ID)["backlog"]; got != "CBA" {

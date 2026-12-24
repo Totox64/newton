@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -32,6 +33,7 @@ func row(t *testing.T, body, project string) string {
 }
 
 func TestOverviewCounts(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.CreateSubscription("a", "tok")
 	a, _ := s.CreateProject("boutique", "u", "main")
@@ -74,6 +76,7 @@ func TestOverviewCounts(t *testing.T) {
 
 // Review Focus 5.
 func TestOverviewEmpty(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	body := main(t, do(h, "GET", "/projets", nil).Body.String())
 	if !strings.Contains(body, "Aucun projet") || !regexp.MustCompile(`<details[^>]*\sopen`).MatchString(body) {
@@ -105,6 +108,7 @@ func column(t *testing.T, body, step string) string {
 }
 
 func TestKanbanColumnsAndCards(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.CreateSubscription("a", "tok")
 	p, _ := s.CreateProject("boutique", "u", "main")
@@ -172,6 +176,7 @@ func TestKanbanColumnsAndCards(t *testing.T) {
 }
 
 func TestKanbanForms(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	s.CreateProject("boutique", "u", "main")
 	body := main(t, do(h, "GET", "/projets/1", nil).Body.String())
@@ -213,6 +218,7 @@ func TestKanbanForms(t *testing.T) {
 }
 
 func TestKanbanLaunchSheet(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	if b := main(t, do(h, "GET", "/projets/1", nil).Body.String()); !strings.Contains(b, "Fiche de lancement") || !strings.Contains(b, "pas encore écrite") {
@@ -241,7 +247,7 @@ func TestKanbanLaunchSheet(t *testing.T) {
 func testApp(t *testing.T) (http.Handler, *store.Store, *[]string) {
 	t.Helper()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,6 +266,7 @@ func testApp(t *testing.T) (http.Handler, *store.Store, *[]string) {
 
 // Revue finale : l'instance de test travaille sur un miroir dans ses données, jamais sur le dépôt donné.
 func TestTestModeMirrorsLocalRepo(t *testing.T) {
+	t.Parallel()
 	h, s, cloned := testApp(t)
 	if rec := do(h, "POST", "/projets", url.Values{"name": {"demo"}, "remote_url": {"/tmp/depot.git"}}); rec.Code != 303 {
 		t.Fatal(rec.Code)
@@ -273,6 +280,7 @@ func TestTestModeMirrorsLocalRepo(t *testing.T) {
 
 // Review Focus 4 : l'instance de test ne touche à aucun dépôt GitHub.
 func TestTestModeRefusesGitHub(t *testing.T) {
+	t.Parallel()
 	h, _, cloned := testApp(t)
 	for _, u := range []string{"git@github.com:a/b.git", "https://github.com/a/b", "ssh://git@exemple.org/b.git"} {
 		rec := do(h, "POST", "/projets", url.Values{"name": {"demo"}, "remote_url": {u}})
@@ -289,6 +297,7 @@ func TestTestModeRefusesGitHub(t *testing.T) {
 }
 
 func TestTestBanner(t *testing.T) {
+	t.Parallel()
 	h, _, _ := testApp(t)
 	if b := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(b, "Instance de test") {
 		t.Fatal("bandeau absent")
@@ -343,6 +352,7 @@ func wantColumn(t *testing.T, h http.Handler, projectID int64, step string, coun
 }
 
 func TestKanbanDoneShowsTheTenLastMerged(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	// 15 tickets fusionnés dans un ordre sans rapport avec leur numéro : le ticket n est fusionné au rang (n*7)%15.
@@ -356,6 +366,7 @@ func TestKanbanDoneShowsTheTenLastMerged(t *testing.T) {
 }
 
 func TestKanbanDoneEleventhMerge(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	late := waiting(t, s, p.ID, "Tardif", "integration", "idle", "")
@@ -368,6 +379,7 @@ func TestKanbanDoneEleventhMerge(t *testing.T) {
 }
 
 func TestKanbanDoneUpToTenAllShown(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	for n := int64(1); n <= 9; n++ {
@@ -380,6 +392,7 @@ func TestKanbanDoneUpToTenAllShown(t *testing.T) {
 
 // À date de fusion égale, le plus grand numéro passe devant, quelle que soit la date de la PR.
 func TestKanbanDoneSameMergeDate(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	finished(t, s, p.ID, "a", 1000, 900)
@@ -390,6 +403,7 @@ func TestKanbanDoneSameMergeDate(t *testing.T) {
 
 // Les tickets terminés avant l'enregistrement des dates viennent après, par dernière PR puis par numéro.
 func TestKanbanDoneUnknownMergeDates(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	finished(t, s, p.ID, "sans rien", 0, 0)
@@ -403,6 +417,7 @@ func TestKanbanDoneUnknownMergeDates(t *testing.T) {
 }
 
 func TestKanbanDoneHiddenTickets(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	for n := int64(1); n <= 12; n++ {
@@ -436,6 +451,7 @@ func TestKanbanDoneHiddenTickets(t *testing.T) {
 }
 
 func TestKanbanDonePerProject(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	a, _ := s.CreateProject("boutique", "u", "main")
 	b, _ := s.CreateProject("vitrine", "u", "main")
@@ -449,6 +465,7 @@ func TestKanbanDonePerProject(t *testing.T) {
 
 // La limite ne touche que « Terminé » : les autres colonnes gardent toutes leurs cartes, dans l'ordre choisi.
 func TestKanbanOtherColumnsAreNotLimited(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("newton", "u", "main")
 	s.SetNewton(p.ID, true)
