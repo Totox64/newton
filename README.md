@@ -522,6 +522,12 @@ of images (user attachments, screenshots, Auditor's capture) is browsed on its o
 or the left and right arrow keys, loop through it. « Fermer », Escape or a click outside the image closes the view.
 While it is open, the page content is not updated. Ctrl, Cmd or Shift + click still opens the image in a new tab.
 
+In the text of a part (all six, older passes included, on the ticket page as in « À traiter »), a file name written
+as inline code links to the piece of that name, when the agents' folder of the ticket holds it. The match is exact,
+case included: a pattern such as `critere-3-*.png`, a code span holding anything besides the name, a user attachment
+or the Auditor's capture stays plain text. A click on the name of an image shows that image alone in the full-window
+view, without « Précédente » or « Suivante », and closing returns to the link; any other file opens in a new tab.
+
 La barre du haut porte aussi un lien au nom du dernier projet consulté (kanban, fiche ou journal), qui ouvre son Kanban depuis n'importe quel écran. Tant qu'aucun projet n'a été consulté, il n'apparaît que s'il n'existe qu'un projet.
 
 Les pages se mettent à jour seules, environ toutes les 2 secondes, sans jamais écraser un texte en cours de saisie.
