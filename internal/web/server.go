@@ -151,7 +151,7 @@ func newServer(d Deps) *server {
 // New construit le routeur HTTP.
 func New(d Deps) http.Handler {
 	s := newServer(d)
-	for _, page := range []string{"a-traiter", "projets", "kanban", "ticket", "journal", "reglages", "mesures", "recharger"} {
+	for _, page := range []string{"a-traiter", "projets", "kanban", "termines", "ticket", "journal", "reglages", "mesures", "recharger"} {
 		s.pages[page] = template.Must(template.New("layout.html").Funcs(funcs).
 			ParseFS(templateFS, "templates/layout.html", "templates/actions.html", "templates/"+page+".html"))
 	}
@@ -166,6 +166,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("GET /a-traiter", s.inbox)
 	mux.HandleFunc("GET /projets", s.overview)
 	mux.HandleFunc("GET /projets/{id}", s.board)
+	mux.HandleFunc("GET /projets/{id}/termines", s.doneList)
 	mux.HandleFunc("POST /projets", s.track(fixedAction(store.ActCreerProjet), store.ScreenProjets, s.addProject))
 	mux.HandleFunc("POST /projets/{id}/tickets", s.track(fixedAction(store.ActCreerTicket), store.ScreenKanban, s.addTicket))
 	mux.HandleFunc("POST /projets/{id}/autonome", s.track(fixedAction(store.ActReglerAutonomeProjet), store.ScreenKanban, s.projectAutonomous))

@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +20,8 @@ func TestStalledQueueWarning(t *testing.T) {
 	if body := page(h, "/projets"); strings.Contains(body, "n'avance plus") {
 		t.Error("blocage signalé à tort")
 	}
-	inbox, top := main(t, do(h, "GET", "/a-traiter", nil).Body.String()), bar(t, do(h, "GET", "/a-traiter", nil).Body.String())
+	counter := regexp.MustCompile(`À traiter · \d+`)
+	inbox, top := main(t, do(h, "GET", "/a-traiter", nil).Body.String()), counter.FindString(bar(t, do(h, "GET", "/a-traiter", nil).Body.String()))
 
 	st.Stalled = 12*time.Minute + 5*time.Second
 	fe.setSched(st)
@@ -42,7 +44,7 @@ func TestStalledQueueWarning(t *testing.T) {
 	if got := main(t, do(h, "GET", "/a-traiter", nil).Body.String()); got != inbox {
 		t.Error("« À traiter » a changé")
 	}
-	if got := bar(t, do(h, "GET", "/a-traiter", nil).Body.String()); got != top {
+	if got := counter.FindString(bar(t, do(h, "GET", "/a-traiter", nil).Body.String())); got == "" || got != top {
 		t.Errorf("le compteur a changé : %s", got)
 	}
 

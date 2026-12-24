@@ -464,8 +464,8 @@ try {
       check(`${width} px, ${ecran} : la barre tient`, bar);
       // À 420 px, les tableaux de Mesures débordent d'eux-mêmes, avec ou sans lien de projet : seule la barre y est jugée.
       if (ecran !== "mesures" || width > 420) check(`${width} px, ${ecran} : pas de défilement horizontal`, m.scroll <= m.width, m.scroll + " / " + m.width);
-      // Newton, À traiter, le projet, Projets, Mesures, l'abonnement et ⚙.
-      check(`${width} px, ${ecran} : les 7 liens de la barre sont visibles et cliquables`, m.links.length === 7 && m.links.every(l => l.ok), JSON.stringify(m.links.filter(l => !l.ok)));
+      // Newton, À traiter, le projet, Projets, Mesures, le résumé de la machine, l'abonnement et ⚙.
+      check(`${width} px, ${ecran} : les 8 liens de la barre sont visibles et cliquables`, m.links.length === 8 && m.links.every(l => l.ok), JSON.stringify(m.links.filter(l => !l.ok)));
       await capture(`barre-${width}-${ecran}.png`);
     }
   }

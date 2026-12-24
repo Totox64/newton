@@ -43,6 +43,8 @@ type Outcome struct {
 	LaunchSheet string
 	// PRTitle : Développeur, titre de PR proposé (type(scope): description).
 	PRTitle string
+	// Steps is the total number of steps of the architecture in force, from the Architect; 0 or less when unknown.
+	Steps int
 }
 
 // ValidAgentLimit lit la saisie du nombre d'agents en même temps.
@@ -139,12 +141,20 @@ func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 	case "designer":
 		return to(t, "architecte")
 	case "architecte":
+		t.StepsTotal, t.StepsDone = max(0, o.Steps), 0
 		if autonomous {
 			return to(t, "developpeur")
 		}
 		t.Agent, t.State = "", "validation"
 		return t
 	case "developpeur":
+		// A group that is not the last one puts the ticket back in front of the Développeur: neither a return nor a
+		// restart.
+		if _, last, ok := StepGroup(t); ok && last < t.StepsTotal {
+			t.StepsDone = last
+			return to(t, "developpeur")
+		}
+		t.StepsTotal, t.StepsDone = 0, 0
 		// Un correctif de CI ne change pas la nature du ticket : sa proposition de titre est ignorée.
 		if p := strings.TrimSpace(o.PRTitle); p != "" && !t.CIFix {
 			t.PRTitle = p

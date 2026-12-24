@@ -152,6 +152,8 @@ func (s *server) renderOverview(w http.ResponseWriter, status int, errMsg string
 		return
 	}
 	data.Machine = pointsOf(wc.sched, wc.names, time.Now())
+	// One read for both: the bar and the block of this page never disagree.
+	data.Points = data.Machine
 	cmdWaiting := map[int64]int{}
 	for _, c := range wc.sched.Queue {
 		cmdWaiting[c.ProjectID]++
@@ -517,7 +519,8 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		}
 		col := boardColumn{Step: step, Count: len(inStep)}
 		if step == "termine" {
-			inStep = lastDone(inStep)
+			sortDone(inStep)
+			inStep = inStep[:min(len(inStep), maxDone)]
 		}
 		for _, t := range inStep {
 			tw, err := wc.ticket(t, p)
@@ -533,13 +536,12 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 	s.render(w, status, "kanban", data)
 }
 
-// maxDone : nombre de cartes de la colonne « Terminé ». Les tickets plus anciens ne sont plus au Kanban.
+// maxDone is the number of cards of the « Terminé » column. Older tickets are only in the list of finished tickets.
 const maxDone = 10
 
-// lastDone rend les maxDone derniers tickets terminés, le plus récemment fusionné d'abord. Une date de fusion
-// inconnue (0) passe après les dates connues, et ces tickets-là se départagent par la date de leur PR. À égalité,
-// le numéro le plus grand passe devant.
-func lastDone(tickets []store.Ticket) []store.Ticket {
+// sortDone sorts finished tickets in place, the most recently merged first. An unknown merge date (0) comes after
+// the known ones, and those tickets are ordered by the date of their PR. On a tie, the highest number comes first.
+func sortDone(tickets []store.Ticket) {
 	slices.SortFunc(tickets, func(a, b store.Ticket) int {
 		c := cmp.Compare(b.MergedAt, a.MergedAt)
 		if c == 0 && a.MergedAt == 0 {
@@ -547,7 +549,43 @@ func lastDone(tickets []store.Ticket) []store.Ticket {
 		}
 		return cmp.Or(c, cmp.Compare(b.ID, a.ID))
 	})
-	return tickets[:min(len(tickets), maxDone)]
+}
+
+// doneData feeds the list of the finished tickets of a project.
+type doneData struct {
+	chrome
+	Project store.Project
+	Tickets []store.Ticket
+}
+
+// doneList shows every finished ticket of a project, in the order of the « Terminé » column. The page is not one of
+// the screens of the usage measures: it records none.
+func (s *server) doneList(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.loadProject(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	s.consult(r, p.ID)
+	frame, err := s.projectFrame("Tickets terminés · "+p.Name, p, "")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	tickets, err := s.d.Store.TicketsByProject(p.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	data := doneData{chrome: frame, Project: p}
+	data.Path = "/projets/" + strconv.FormatInt(p.ID, 10) + "/termines"
+	for _, t := range tickets {
+		if t.Step == "termine" {
+			data.Tickets = append(data.Tickets, t)
+		}
+	}
+	sortDone(data.Tickets)
+	s.render(w, http.StatusOK, "termines", data)
 }
 
 // loadProject renvoie le projet désigné par la requête.
