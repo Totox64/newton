@@ -43,6 +43,7 @@ func (h *held) Revision() int64 {
 }
 func (h *held) SetAuto(bool) error { return nil }
 func (h *held) Request() error     { return nil }
+func (h *held) Force(string) error { return nil }
 func (h *held) Resume() {
 	h.mu.Lock()
 	defer h.mu.Unlock()

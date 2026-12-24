@@ -117,7 +117,7 @@
       <input type="hidden" name="on" value="{{if .Auto}}0{{else}}1{{end}}">
       <button class="toggle{{if .Auto}} on{{end}}" role="switch" aria-checked="{{if .Auto}}true{{else}}false{{end}}"{{if .Disabled}} disabled{{end}}><i></i>Mise à jour automatique</button>
     </form>
-    {{if .Unavailable}}<span class="badge warn">indisponible</span>{{else if eq .Phase "attente"}}<span class="badge pause">{{if .Suspended}}lancements suspendus{{else}}en attente d'un moment calme{{end}}</span>{{else if .Running}}<span class="badge t-info">en cours</span>{{end}}
+    {{if .Unavailable}}<span class="badge warn">indisponible</span>{{else if eq .Phase "attente"}}<span class="badge pause">{{if .Suspended}}lancements suspendus{{else}}en attente d'un moment calme{{end}}</span>{{else if .Running}}<span class="badge t-info">en cours</span>{{else if or (eq .Phase "ci") (and .Auto (eq .Phase "") (eq .HeadCI "en cours") (not .Goal))}}<span class="badge pause">en attente de la CI</span>{{end}}
   </div>
   {{if .Unavailable}}<p class="muted">{{.Unavailable}}</p>{{end}}
   {{if and .Suspended (eq .Phase "attente")}}<p class="msg warn">Les lancements sont suspendus : la mise à jour attend depuis plus de 10 minutes.{{if .Waiting}} Newton attend encore : {{.Waiting}}{{end}}</p>
@@ -126,9 +126,17 @@
   {{else if .Waiting}}<p class="muted">{{.Waiting}}</p>{{end}}
   {{if .Running}}{{if .Target}}<p>Vers <code>{{short .Target}}</code></p>{{end}}
   <ol class="passes">{{range .Steps}}<li class="{{.Class}}">{{.Label}}</li>{{end}}</ol>
-  {{else if .Newer}}<p>{{if .NewerFailed}}<span class="badge err">déjà en échec</span>{{else}}<span class="badge warn">nouvelle version</span>{{end}} <code>{{short .Newer}}</code> est sur main.</p>{{end}}
+  {{else if .Newer}}<p>{{if .NewerFailed}}<span class="badge err">déjà en échec</span>{{else}}<span class="badge warn">nouvelle version</span>{{end}} <code>{{short .Newer}}</code> est sur main.</p>
+  {{if and .HeadCI (ne .HeadCI "verte")}}<p>{{if eq .HeadCI "en cours"}}<span class="badge t-info">CI en cours</span>{{else if eq .HeadCI "rouge"}}<span class="badge err">CI rouge</span>{{if ne .Goal .Newer}} La version <code>{{short .Newer}}</code> n'est pas installée : sa CI est rouge.{{end}}{{else if eq .HeadCI "illisible"}}<span class="badge warn">CI illisible</span> {{.CIReason}}{{else}}<span class="badge warn">sans contrôle</span>{{end}}{{if .CILink}} <a href="{{.CILink}}" target="_blank" rel="noopener">Voir la CI</a>{{end}}</p>{{end}}
+  {{if and .Goal (ne .Goal .Newer)}}<p>{{if and .GoalFailed (eq .Phase "")}}Dernière version verte : <code>{{short .Goal}}</code>, déjà en échec.{{else}}Sera installée : <code>{{short .Goal}}</code>{{end}}</p>{{end}}{{end}}
+  {{if .Dropped}}<p class="msg warn" role="status">Demande abandonnée : la CI n'est verte sur aucun commit récent de main.</p>{{end}}
   {{if .Postponed}}<p class="msg warn" role="status"><span class="badge warn">reportée</span> {{.Postponed}}</p>{{end}}
-  <div class="row"><form method="post" action="/reglages/maj/lancer"><button{{if .ButtonOff}} disabled{{end}}>{{.Button}}</button></form></div>
+  {{if .Confirm}}<details id="forcer-{{.Confirm}}">
+    <summary>Mettre à jour maintenant</summary>
+    <p class="msg warn">{{if eq .HeadCI "rouge"}}La CI de <code>{{short .Confirm}}</code> est rouge.{{else if eq .HeadCI "illisible"}}La CI de <code>{{short .Confirm}}</code> est illisible.{{else}}Le commit <code>{{short .Confirm}}</code> n'a aucun contrôle de CI.{{end}} Cette version n'est pas vérifiée : elle peut casser Newton.</p>
+    <form method="post" action="/reglages/maj/forcer"><input type="hidden" name="commit" value="{{.Confirm}}"><button class="quiet">Installer quand même</button></form>
+  </details>
+  {{else}}<div class="row"><form method="post" action="/reglages/maj/lancer"><button{{if .ButtonOff}} disabled{{end}}>{{.Button}}</button></form></div>{{end}}
   {{if .Manual}}<p class="muted">À la main : <code>git switch main &amp;&amp; git pull &amp;&amp; make build</code></p>{{end}}
   {{if .Last}}
   <h3>Dernière mise à jour</h3>
