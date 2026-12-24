@@ -272,3 +272,35 @@ func TestBuildPromptReviewAfterFix(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestBuildPromptRecetteAfterFix(t *testing.T) {
+	t.Parallel()
+	const title, command = "# Recette après correction", "`git diff abc123..HEAD`"
+	b := brief("testeur")
+	b.RecetteBase = "abc123"
+	p := engine.BuildPrompt(b)
+	ordered := []string{title, "Commit vérifié à la passe précédente : abc123.",
+		"1. Revérifie d'abord chaque critère en échec à la passe précédente.",
+		"2. Regarde ce qui a changé depuis ce commit : " + command, "Revérifie ensuite chaque critère que ces changements peuvent toucher",
+		"3. En cas de doute, revérifie le critère.", "chaque critère non revérifié", "Le verdict porte sur tous les critères"}
+	last := -1
+	for _, s := range ordered {
+		i := strings.Index(p, s)
+		if i <= last {
+			t.Errorf("%q absent ou mal placé :\n%s", s, p)
+		}
+		last = i
+	}
+	if strings.Contains(p, "Rien n'a changé") {
+		t.Errorf("texte en trop :\n%s", p)
+	}
+	b.RecetteUnchanged = true
+	p = engine.BuildPrompt(b)
+	if strings.Contains(p, "git diff") ||
+		!strings.Contains(p, "2. Rien n'a changé depuis ce commit : les critères en échec sont quand même à revérifier.") {
+		t.Errorf("sans changement :\n%s", p)
+	}
+	if p := engine.BuildPrompt(brief("testeur")); strings.Contains(p, title) {
+		t.Fatal(p)
+	}
+}
