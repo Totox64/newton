@@ -1,0 +1,20 @@
+{{define "content"}}
+<p class="crumb"><a href="/projets">Projets</a> › <a href="/projets/{{.Project.ID}}">{{.Project.Name}}</a> ›</p>
+<h1>Tickets terminés <span class="muted total">· {{len .Tickets}}</span></h1>
+{{if .Tickets}}
+<p class="note">Du plus récemment fusionné au plus ancien.</p>
+<div class="scroll"><table class="journal done-list">
+  <thead><tr><th class="num">N°</th><th class="type">Type</th><th>Titre</th><th class="date">Fusionné le</th></tr></thead>
+  <tbody>
+  {{range .Tickets}}
+  <tr>
+    <td class="num muted">#{{.ID}}</td>
+    <td class="type"><span class="kind {{.Kind}}">{{.Kind}}</span></td>
+    <td class="title">{{if .Prio}}{{template "prio"}} {{end}}<a href="/tickets/{{.ID}}">{{.Title}}</a></td>
+    {{if .MergedAt}}<td class="date">{{mergeDay .MergedAt}}</td>{{else}}<td class="date muted">inconnue</td>{{end}}
+  </tr>
+  {{end}}
+  </tbody>
+</table></div>
+{{else}}<p class="muted">Aucun ticket terminé.</p>{{end}}
+{{end}}
