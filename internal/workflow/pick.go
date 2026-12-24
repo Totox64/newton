@@ -9,10 +9,11 @@ import (
 // stepRank classe les étapes : plus un ticket est proche de la fin, plus il passe tôt.
 var stepRank = map[string]int{"recette": 4, "revue": 3, "developpement": 2, "specification": 1, "backlog": 0}
 
-// isCandidate dit si un ticket attend un agent : à une étape connue, ni archivé ni en pause, à l'état « idle ».
+// isCandidate reports whether a ticket waits for an agent: known step, neither archived nor paused, state "idle",
+// and not waiting for its parent ticket.
 func isCandidate(t store.Ticket) bool {
 	_, known := stepRank[t.Step]
-	return known && !t.Archived && !t.Paused && t.State == "idle"
+	return known && !t.Archived && !t.Paused && !t.WaitsParent && t.State == "idle"
 }
 
 // Pending rend les tickets dont une exécution partirait dès qu'une place d'agent se libère : ceux qui attendent un agent.
@@ -53,12 +54,6 @@ func PickWhere(tickets []store.Ticket, lastServed map[int64]int64, slots int, ok
 		slices.SortStableFunc(candidates, func(a, b store.Ticket) int {
 			if d := stepRank[b.Step] - stepRank[a.Step]; d != 0 {
 				return d
-			}
-			if a.Kind != b.Kind {
-				if a.Kind == "bug" {
-					return -1
-				}
-				return 1
 			}
 			if d := served[a.ProjectID] - served[b.ProjectID]; d != 0 {
 				return sign(d)

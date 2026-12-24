@@ -67,9 +67,13 @@
     <label>Type <select name="kind"><option value="feature">Feature</option><option value="bug"{{if eq .Form.Kind "bug"}} selected{{end}}>Bug</option></select></label>
     <label>Titre <input name="title" required maxlength="200" value="{{.Form.Title}}"></label>
     <label>Description <textarea name="description" rows="5" maxlength="20000">{{.Form.Description}}</textarea></label>
+    <label>Ticket parent (facultatif) <select name="parent"><option value="">Aucun</option>{{range .Parents}}<option value="{{.ID}}"{{if eq .ID $.Form.Parent}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    <p class="hint field">Le ticket reste au Backlog tant que son parent n'est pas terminé ou annulé.</p>
     <label>Pièces jointes <input type="file" name="pieces" multiple accept="{{.AttachAccept}}" data-max-files="{{.MaxFiles}}" data-max-size="{{.MaxSize}}" data-ext="{{.AttachExt}}"></label>
     <p class="muted limits">{{.AttachLimits}}</p>
     <ul class="files" id="pieces-choisies" aria-live="polite"></ul>
+    <input type="hidden" name="autonome_defaut" value="{{.Form.AutonomousDefault}}">
+    <label class="check"><input type="checkbox" name="autonome" value="1"{{if .Form.Autonomous}} checked{{end}}> Autonome</label>
     <div class="actions"><button type="submit">Créer le ticket</button><button class="quiet" type="button" data-modal-close>Annuler</button></div>
   </form>
 </dialog>
@@ -95,6 +99,7 @@
 </section>
 {{end}}
 {{if not .Total}}<p class="muted">Aucun ticket. Crée le premier : il partira tout seul.</p>{{end}}
+<div id="ordre-erreur"></div>
 <div class="board">
   {{range .Columns}}
   <section class="col" data-step="{{.Step}}">
@@ -102,8 +107,8 @@
     {{range .Cards}}
     {{if eq .Ticket.Step "propositions"}}
     {{/* Un lien ne peut pas contenir de formulaire : la carte d'une proposition est un bloc, son titre un lien. */}}
-    <div class="card proposition">
-      <a class="t" href="/tickets/{{.Ticket.ID}}"><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</a>
+    <div class="card proposition" draggable="true" data-carte="{{.Ticket.ID}}">
+      <a class="t" href="/tickets/{{.Ticket.ID}}" draggable="false"><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</a>
       <span class="s {{.Class}}">{{.State}}</span>
       <div class="card-actions">
         <form method="post" action="/tickets/{{.Ticket.ID}}/valider-proposition">
@@ -121,7 +126,7 @@
       </div>
     </div>
     {{else}}
-    <a class="card" href="/tickets/{{.Ticket.ID}}">
+    <a class="card" href="/tickets/{{.Ticket.ID}}"{{if eq .Ticket.Step "termine"}} draggable="false"{{else}} draggable="true" data-carte="{{.Ticket.ID}}"{{end}}>
       <span class="t"><span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</span>
       {{if .Icon}}<span class="ic {{.Icon}}" title="{{.Hint}}" aria-label="{{.Hint}}">⏳</span>{{end}}
       {{if .State}}<span class="s {{.Class}}">{{.State}}</span>{{end}}

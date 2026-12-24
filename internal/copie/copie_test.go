@@ -15,6 +15,7 @@ import (
 
 	"newton/internal/copie"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -63,7 +64,7 @@ func TestCopyIsInert(t *testing.T) {
 	before := refs()
 
 	data := t.TempDir()
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

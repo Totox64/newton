@@ -19,6 +19,7 @@ import (
 	"newton/internal/engine"
 	"newton/internal/runner"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 	"newton/internal/workflow"
 )
@@ -68,7 +69,10 @@ func (f *fakeEngine) RedoLaunchSheet(id int64) error { return f.log("RedoLaunchS
 func (f *fakeEngine) SetMergeMethod(id int64, m string) error {
 	return f.log("SetMergeMethod %d %s", id, m)
 }
-func (f *fakeEngine) MoveFirst(id int64) error                 { return f.log("MoveFirst %d", id) }
+func (f *fakeEngine) MoveFirst(id int64) error { return f.log("MoveFirst %d", id) }
+func (f *fakeEngine) MoveBefore(id, before int64, step string) error {
+	return f.log("MoveBefore %d %d %s", id, before, step)
+}
 func (f *fakeEngine) SendBack(id int64, c string) error        { return f.log("SendBack %d %s", id, c) }
 func (f *fakeEngine) SetPaused(id int64, on bool) error        { return f.log("SetPaused %d %t", id, on) }
 func (f *fakeEngine) Cancel(_ context.Context, id int64) error { return f.log("Cancel %d", id) }
@@ -91,7 +95,7 @@ func (f *fakeEngine) PiecesDir(id int64) string {
 func app(t *testing.T) (http.Handler, *store.Store, *fakeEngine, string) {
 	t.Helper()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,6 +120,7 @@ func do(h http.Handler, method, path string, form url.Values) *httptest.Response
 }
 
 func TestProjectAndTicketFlow(t *testing.T) {
+	t.Parallel()
 	h, s, fe, data := app(t)
 	if rec := do(h, "POST", "/projets", url.Values{"name": {"boutique"}, "remote_url": {"git@github.com:x/boutique.git"}}); rec.Code != 303 || rec.Header().Get("Location") != "/projets/1" {
 		t.Fatal(rec.Code, rec.Header().Get("Location"), rec.Body.String())
@@ -150,6 +155,7 @@ func TestProjectAndTicketFlow(t *testing.T) {
 }
 
 func TestCreatingTicketWakesEngine(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	s.CreateProject("p", "u", "main")
 	do(h, "POST", "/projets/1/tickets", url.Values{"kind": {"bug"}, "title": {"t"}, "description": {"d"}})
@@ -159,6 +165,7 @@ func TestCreatingTicketWakesEngine(t *testing.T) {
 }
 
 func TestWorkflowActionsReachEngine(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	p, _ := s.CreateProject("p", "u", "main")
 	s.CreateTicket(p.ID, "feature", "t", "d")
@@ -194,6 +201,7 @@ func TestWorkflowActionsReachEngine(t *testing.T) {
 }
 
 func TestRefusedActionsAndLimits(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	p, _ := s.CreateProject("p", "u", "main")
 	s.CreateTicket(p.ID, "feature", "t", "d")
@@ -240,6 +248,7 @@ func TestRefusedActionsAndLimits(t *testing.T) {
 }
 
 func TestPiecesAreServedSafely(t *testing.T) {
+	t.Parallel()
 	h, s, fe, data := app(t)
 	p, _ := s.CreateProject("p", "u", "main")
 	s.CreateTicket(p.ID, "feature", "t", "d")
@@ -260,6 +269,7 @@ func TestPiecesAreServedSafely(t *testing.T) {
 }
 
 func TestNoFraming(t *testing.T) {
+	t.Parallel()
 	h, _, _, _ := app(t)
 	if rec := do(h, "GET", "/", nil); rec.Header().Get("X-Frame-Options") != "DENY" {
 		t.Fatal("X-Frame-Options absent")
@@ -267,6 +277,7 @@ func TestNoFraming(t *testing.T) {
 }
 
 func TestAddProjectCloneFailure(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	rec := do(h, "POST", "/projets", url.Values{"name": {"x"}, "remote_url": {"mauvais"}})
 	if rec.Code != 422 || !strings.Contains(rec.Body.String(), "dépôt introuvable") {
@@ -278,6 +289,7 @@ func TestAddProjectCloneFailure(t *testing.T) {
 }
 
 func TestInvalidInputs(t *testing.T) {
+	t.Parallel()
 	h, _, _, data := app(t)
 	do(h, "POST", "/projets", url.Values{"name": {"p"}, "remote_url": {"u"}})
 	for _, c := range []struct {
@@ -309,6 +321,7 @@ func TestInvalidInputs(t *testing.T) {
 }
 
 func TestSettingsNeverShowsToken(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	if rec := do(h, "POST", "/reglages/abonnements", url.Values{"name": {"perso"}, "token": {" sk-secret-123\n"}, "expires": {day(100)}}); rec.Code != 303 {
 		t.Fatal(rec.Code)
@@ -339,6 +352,7 @@ func TestSettingsNeverShowsToken(t *testing.T) {
 }
 
 func TestStaticFiles(t *testing.T) {
+	t.Parallel()
 	h, _, _, _ := app(t)
 	for _, f := range []string{"/static/newton.css", "/static/newton.js"} {
 		if rec := do(h, "GET", f, nil); rec.Code != 200 || rec.Body.Len() == 0 {
@@ -349,6 +363,7 @@ func TestStaticFiles(t *testing.T) {
 
 // Une page web ouverte ailleurs ne doit pas pouvoir piloter Newton.
 func TestRejectsCrossSitePost(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	req := httptest.NewRequest("POST", "/reglages/abonnements", strings.NewReader(url.Values{"name": {"x"}, "token": {"t"}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -367,6 +382,7 @@ func TestRejectsCrossSitePost(t *testing.T) {
 
 // Un nom de domaine qui pointe vers 127.0.0.1 ne doit pas donner accès à Newton.
 func TestRejectsForeignHost(t *testing.T) {
+	t.Parallel()
 	h, _, _, _ := app(t)
 	for host, want := range map[string]int{"127.0.0.1:7777": 200, "localhost:7777": 200, "[::1]:7777": 200, "exemple.invalid": 403, "exemple.invalid:7777": 403} {
 		req := httptest.NewRequest("GET", "/reglages", nil)
@@ -380,6 +396,7 @@ func TestRejectsForeignHost(t *testing.T) {
 }
 
 func TestSettingsShowsDocker(t *testing.T) {
+	t.Parallel()
 	h, _, _, _ := app(t)
 	b := do(h, "GET", "/reglages", nil).Body.String()
 	if !strings.Contains(b, "Docker réservé aux agents") || !strings.Contains(b, "scripts/docker-agents.sh install") {
@@ -388,8 +405,9 @@ func TestSettingsShowsDocker(t *testing.T) {
 }
 
 func TestBarShowsUpdate(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
-	s, _ := store.Open(filepath.Join(data, "newton.db"))
+	s, _ := storetest.Open(filepath.Join(data, "newton.db"))
 	t.Cleanup(func() { s.Close() })
 	newer := ""
 	h := web.New(web.Deps{Store: s, Engine: &fakeEngine{data: data}, DataDir: data, Version: "1234567abcdef",

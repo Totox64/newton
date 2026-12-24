@@ -45,6 +45,7 @@ func (b *bench) seed(t *testing.T, name, content string) {
 }
 
 func TestDeveloperTouchingCIStops(t *testing.T) {
+	// Not parallel: gitIdentity changes the environment of the process.
 	gitIdentity(t)
 	b := newBench(t)
 	b.happy()
@@ -84,6 +85,7 @@ func TestDeveloperTouchingCIStops(t *testing.T) {
 }
 
 func TestReviewerGetsTouchedTests(t *testing.T) {
+	// Not parallel: gitIdentity changes the environment of the process.
 	gitIdentity(t)
 	b := newBench(t)
 	b.happy()

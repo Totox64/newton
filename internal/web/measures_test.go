@@ -29,6 +29,7 @@ func noMeasures(t *testing.T, h http.Handler, url string, commands ...string) {
 
 // La fiche ne liste plus les commandes, qu'elles aient été mesurées ou non.
 func TestSheetHidesMeasures(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	s.CreateSubscription("perso", "tok")
@@ -51,6 +52,7 @@ func TestSheetHidesMeasures(t *testing.T) {
 
 // Sans exécution, pas de section.
 func TestSheetWithoutRunsHasNoMeasures(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	sheet(t, s)
 	if body := main(t, do(h, "GET", "/tickets/1", nil).Body.String()); strings.Contains(body, "Mesures des commandes") {
@@ -60,6 +62,7 @@ func TestSheetWithoutRunsHasNoMeasures(t *testing.T) {
 
 // La section est absente quel que soit l'onglet ouvert.
 func TestMeasuresHiddenOnEveryTab(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	s.CreateSubscription("perso", "tok")
@@ -79,6 +82,7 @@ func TestMeasuresHiddenOnEveryTab(t *testing.T) {
 
 // Afficher la fiche ne lit plus les mesures en base : elle s'affiche même sans leur table.
 func TestSheetDoesNotReadMeasures(t *testing.T) {
+	t.Parallel()
 	h, s, db := mesApp(t)
 	tk := sheet(t, s)
 	s.CreateSubscription("perso", "tok")

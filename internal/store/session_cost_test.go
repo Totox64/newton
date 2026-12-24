@@ -119,7 +119,7 @@ func TestMigration018KeepsRuns(t *testing.T) {
 	if got := sessionCost(t, s, 1, "s"); got != 0.7 {
 		t.Fatal(got)
 	}
-	fresh := openStore(t, filepath.Join(t.TempDir(), "neuve.db"))
+	fresh := openFresh(t, filepath.Join(t.TempDir(), "neuve.db"))
 	if a, b := dumpSchema(t, s.db), dumpSchema(t, fresh.db); fmt.Sprint(a) != fmt.Sprint(b) {
 		t.Fatalf("schémas différents :\n%v\n%v", a, b)
 	}

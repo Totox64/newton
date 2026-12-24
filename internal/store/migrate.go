@@ -72,11 +72,29 @@ var migration022 string
 //go:embed migrations/023_audit_selection.sql
 var migration023 string
 
+//go:embed migrations/024_reordonner.sql
+var migration024 string
+
+//go:embed migrations/025_passes.sql
+var migration025 string
+
+//go:embed migrations/026_couts_partiels.sql
+var migration026 string
+
+//go:embed migrations/027_ticket_parent.sql
+var migration027 string
+
+//go:embed migrations/028_attente_inactive.sql
+var migration028 string
+
+//go:embed migrations/029_reprise_lancements.sql
+var migration029 string
+
 // migrations liste les changements de schéma dans l'ordre. La version de la base
 // (PRAGMA user_version) est le nombre de migrations déjà appliquées.
 // La première est le schéma du plan 1/4 : ses IF NOT EXISTS la rendent sans effet
 // sur une base créée avant l'arrivée des versions.
-var migrations = []string{schema, migration002, migration003, migration004, migration005, migration006, migration007, migration008, migration009, migration010, migration011, migration012, migration013, migration014, migration015, migration016, migration017, migration018, migration019, migration020, migration021, migration022, migration023}
+var migrations = []string{schema, migration002, migration003, migration004, migration005, migration006, migration007, migration008, migration009, migration010, migration011, migration012, migration013, migration014, migration015, migration016, migration017, migration018, migration019, migration020, migration021, migration022, migration023, migration024, migration025, migration026, migration027, migration028, migration029}
 
 func migrate(db *sql.DB) error {
 	var version int

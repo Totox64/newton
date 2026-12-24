@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,6 +34,7 @@ func playOnce(t *testing.T, script func(b *bench, sp runner.Spec, h hooker)) *be
 // Critères 1, 2, 18 : les points d'une commande admise et jamais démarrée reviennent, l'agent tournant toujours, et la
 // commande en file passe sans autre événement.
 func TestNeverStartedCommandReturnsPoints(t *testing.T) {
+	t.Parallel()
 	var played atomic.Bool
 	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
 		admitted := time.Now()
@@ -64,6 +68,7 @@ func TestNeverStartedCommandReturnsPoints(t *testing.T) {
 
 // Critère 4 : de deux commandes admises en parallèle, seuls les points de celle qui ne démarre pas sont rendus.
 func TestOnlyNeverStartedParallelCommandReturnsPoints(t *testing.T) {
+	t.Parallel()
 	var played atomic.Bool
 	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
 		upd := h.hook("sleep 2 #w3")
@@ -91,6 +96,7 @@ func TestOnlyNeverStartedParallelCommandReturnsPoints(t *testing.T) {
 // Critères 3, 5 : une commande démarrée après la restitution de ses points est de nouveau comptée, même au-delà de la
 // capacité, et mesurée.
 func TestLateStartIsCountedAgain(t *testing.T) {
+	t.Parallel()
 	var played atomic.Bool
 	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
 		late := h.hook("sleep 0.5 #w9")
@@ -132,6 +138,7 @@ func TestLateStartIsCountedAgain(t *testing.T) {
 
 // Critère 3 : une commande démarrée normalement garde ses points au-delà du délai de démarrage.
 func TestStartedCommandKeepsPoints(t *testing.T) {
+	t.Parallel()
 	var played atomic.Bool
 	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
 		c := h.run("sleep 1 #w3")
@@ -186,6 +193,7 @@ func ended(done chan struct{}) bool {
 // Critères 6, 7, 8, 10 : à la fin du délai de l'appel, la commande rend ses points sans être arrêtée, la file avance,
 // et la mesure reste complète et unique.
 func TestBashTimeoutReturnsPoints(t *testing.T) {
+	t.Parallel()
 	var played atomic.Bool
 	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
 		upd := h.hookTimeout("sleep 1.5 #w7", 400*time.Millisecond)
@@ -231,6 +239,7 @@ func TestBashTimeoutReturnsPoints(t *testing.T) {
 // Critères 6, 9 : le délai est compté depuis le démarrage (l'attente dans la file n'en fait pas partie), et une
 // commande au délai plus long garde ses points quand une autre les a rendus.
 func TestBashTimeoutCountsFromStart(t *testing.T) {
+	t.Parallel()
 	var played atomic.Bool
 	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
 		first := h.run("sleep 1 #w9")
@@ -269,6 +278,7 @@ func TestBashTimeoutCountsFromStart(t *testing.T) {
 
 // Critère 8 avec le plafond : la mesure attend le groupe vide et porte le pic de RAM et le CPU.
 func TestQuotaBashTimeoutMeasure(t *testing.T) {
+	t.Parallel()
 	var q *qbench
 	var once, played atomic.Bool
 	q = scriptedQuota(t, func(ctx context.Context, sp runner.Spec, h hooker) {
@@ -318,9 +328,26 @@ func realWeigh(command string, ticketID int64) int {
 	return weightOf(command, ticketID)
 }
 
+// waitSleeping waits until the shell of a launched command runs its sleep, so that Newton has received its start:
+// a shell killed before that keeps its points until startGrace. The shell may or may not exec its last command.
+func waitSleeping(t *testing.T, c *exec.Cmd) {
+	t.Helper()
+	waitFor(t, "commande démarrée", func() bool {
+		pid := strconv.Itoa(c.Process.Pid)
+		kids, _ := os.ReadFile("/proc/" + pid + "/task/" + pid + "/children")
+		for _, p := range append(strings.Fields(string(kids)), pid) {
+			if comm, _ := os.ReadFile("/proc/" + p + "/comm"); string(comm) == "sleep\n" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 // Critères 11, 12, 18 : file pleine à cause d'une commande lente, son agent l'arrête, avant comme après son passage en
 // arrière-plan.
 func TestAgentStopsItsSlowCommandWithFullQueue(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name    string
 		timeout time.Duration
@@ -347,6 +374,7 @@ func TestAgentStopsItsSlowCommandWithFullQueue(t *testing.T) {
 				go func() { waiting <- h.hook("sleep 0.1 #w5") }()
 				waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
 
+				waitSleeping(t, slow)
 				asked := time.Now()
 				stop := h.hook(fmt.Sprintf("kill %d", slow.Process.Pid))
 				if stop == "" || time.Since(asked) > 2*time.Second || len(b.e.SchedForTest().Queue) != 1 || ended(done) {
@@ -361,6 +389,7 @@ func TestAgentStopsItsSlowCommandWithFullQueue(t *testing.T) {
 					return
 				}
 				if background { // la seconde commande lente tient toujours les points : arrêtée de même
+					waitSleeping(t, second)
 					runShell(t, h.hook(fmt.Sprintf("pkill -x nwt-absent || kill %d", second.Process.Pid)))
 				}
 				select {
@@ -388,6 +417,7 @@ func TestAgentStopsItsSlowCommandWithFullQueue(t *testing.T) {
 
 // Critères 14, 16 : la file qui n'avance plus est signalée après le seuil, et plus dès qu'une commande pesée passe.
 func TestStalledQueue(t *testing.T) {
+	t.Parallel()
 	var played atomic.Bool
 	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
 		slow := h.run("sleep 1.5 #w7")

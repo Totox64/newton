@@ -2,8 +2,10 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Ticket est une feature ou un bug d'un projet.
@@ -45,6 +47,16 @@ type Ticket struct {
 	Origin Origin
 	// Capture : nom de la capture jointe à la proposition, vide s'il n'y en a pas.
 	Capture string
+
+	// Parent is the parent ticket chosen at creation, 0 if none.
+	Parent int64
+	// WaitsParent is computed on each read: in the Backlog, with a parent neither done nor cancelled.
+	WaitsParent bool
+}
+
+// CanBeParent reports whether a new ticket of the same project may wait for t.
+func (t Ticket) CanBeParent() bool {
+	return !t.Archived && t.Step != "termine" && t.Step != StepPropositions
 }
 
 const ticketCols = `id, project_id, kind, title, description, step, state, branch, error,
@@ -53,7 +65,10 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 	COALESCE((SELECT origin_audit FROM proposals WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT origin_pass FROM proposals WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT capture FROM proposals WHERE ticket_id = tickets.id), ''),
-	COALESCE((SELECT at FROM ticket_merges WHERE ticket_id = tickets.id), 0)`
+	COALESCE((SELECT at FROM ticket_merges WHERE ticket_id = tickets.id), 0),
+	COALESCE((SELECT parent_id FROM ticket_parents WHERE ticket_id = tickets.id), 0),
+	step = 'backlog' AND EXISTS (SELECT 1 FROM ticket_parents tp JOIN tickets AS parent ON parent.id = tp.parent_id
+		WHERE tp.ticket_id = tickets.id AND parent.archived = 0 AND parent.step != 'termine')`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -62,22 +77,63 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	)
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
-		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt)
+		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
 	return t, mapErr(err)
 }
 
-// CreateTicket crée un ticket en dernier du Backlog de son projet. kind vaut "feature" ou "bug".
+// CreateTicket creates a ticket, last in the Backlog of its project, following the project's autonomous mode.
+// kind is "feature" or "bug".
 func (s *Store) CreateTicket(projectID int64, kind, title, description string) (Ticket, error) {
-	res, err := s.db.Exec(`INSERT INTO tickets (project_id, kind, title, description, created_at, position)
-		VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tickets WHERE project_id = ?))`,
-		projectID, kind, title, description, now(), projectID)
+	return s.CreateTicketWithMode(projectID, kind, title, description, nil)
+}
+
+// CreateTicketWithMode is CreateTicket with the ticket's own autonomous mode; nil follows the project.
+func (s *Store) CreateTicketWithMode(projectID int64, kind, title, description string, autonomous *bool) (Ticket, error) {
+	return s.CreateChildTicketWithMode(projectID, 0, kind, title, description, autonomous)
+}
+
+// CreateChildTicket is CreateTicket with a parent ticket, 0 for none. The parent is checked in the same transaction:
+// if it cannot be one (see CanBeParent) or belongs to another project, nothing is created and ErrBadParent is returned.
+func (s *Store) CreateChildTicket(projectID, parentID int64, kind, title, description string) (Ticket, error) {
+	return s.CreateChildTicketWithMode(projectID, parentID, kind, title, description, nil)
+}
+
+// CreateChildTicketWithMode is CreateChildTicket with the ticket's own autonomous mode; nil follows the project. The
+// mode is written by the same insert as the ticket, so no agent can ever see the ticket with another one.
+func (s *Store) CreateChildTicketWithMode(projectID, parentID int64, kind, title, description string, autonomous *bool) (Ticket, error) {
+	var auto any
+	if autonomous != nil {
+		auto = *autonomous
+	}
+	var id int64
+	err := s.inTx(func(tx *sql.Tx) error {
+		if parentID != 0 {
+			parent, err := scanTicket(tx.QueryRow(`SELECT `+ticketCols+` FROM tickets WHERE id = ?`, parentID))
+			if errors.Is(err, ErrNotFound) || (err == nil && (parent.ProjectID != projectID || !parent.CanBeParent())) {
+				return ErrBadParent
+			}
+			if err != nil {
+				return err
+			}
+		}
+		res, err := tx.Exec(`INSERT INTO tickets (project_id, kind, title, description, autonomous, created_at, position)
+			VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM tickets WHERE project_id = ?))`,
+			projectID, kind, title, description, auto, now(), projectID)
+		if err != nil {
+			return err
+		}
+		id, _ = res.LastInsertId()
+		if parentID != 0 {
+			_, err = tx.Exec(`INSERT INTO ticket_parents (ticket_id, parent_id) VALUES (?, ?)`, id, parentID)
+		}
+		return err
+	})
 	if err != nil {
 		return Ticket{}, fmt.Errorf("création du ticket : %w", mapErr(err))
 	}
-	id, _ := res.LastInsertId()
 	return s.Ticket(id)
 }
 
@@ -176,7 +232,8 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 	frozen := t
 	fn(&t)
 	t.ID, t.ProjectID, t.Kind, t.Title, t.Description = frozen.ID, frozen.ProjectID, frozen.Kind, frozen.Title, frozen.Description
-	t.Origin, t.Capture = frozen.Origin, frozen.Capture
+	t.Origin, t.Capture, t.Parent = frozen.Origin, frozen.Capture, frozen.Parent
+	t.WaitsParent = frozen.WaitsParent
 	var auto any
 	if t.Autonomous != nil {
 		auto = *t.Autonomous
@@ -207,15 +264,95 @@ func (s *Store) MoveFirst(ticketID int64) error {
 	return err
 }
 
-// PutSection écrit ou remplace une partie de la fiche.
+// archivePass copies the current pass of a part, if any, to section_passes, keeping its number.
+const archivePass = `INSERT INTO section_passes (ticket_id, part, number, content, written_at)
+	SELECT s.ticket_id, s.part,
+		1 + (SELECT COUNT(*) FROM section_passes p WHERE p.ticket_id = s.ticket_id AND p.part = s.part),
+		s.content, s.updated_at
+	FROM sections s WHERE s.ticket_id = ? AND s.part = ?`
+
+// MoveBefore places the ticket just before the ticket beforeID in the column step of its project, or at the bottom
+// of that column when beforeID is 0. The relative order of all other tickets is kept: the tickets of the project from
+// the target position on are shifted by one (positions are unique within a project). It returns false, writing nothing,
+// when the move is refused: ticket archived or no longer at this step, done column (sorted by merge date), or target
+// archived, of another project or of another step.
+func (s *Store) MoveBefore(id, beforeID int64, step string) (bool, error) {
+	if step == "termine" {
+		return false, nil
+	}
+	var done bool
+	err := s.inTx(func(tx *sql.Tx) error {
+		// column reads the project and the position of a ticket of the column, false if it is not in it.
+		column := func(ticket int64) (project, position int64, ok bool, err error) {
+			err = tx.QueryRow(`SELECT project_id, position FROM tickets WHERE id = ? AND archived = 0 AND step = ?`,
+				ticket, step).Scan(&project, &position)
+			if errors.Is(err, sql.ErrNoRows) {
+				return 0, 0, false, nil
+			}
+			return project, position, err == nil, err
+		}
+		project, _, ok, err := column(id)
+		if !ok {
+			return err
+		}
+		var target int64
+		if beforeID != 0 {
+			other, position, ok, err := column(beforeID)
+			if !ok || other != project {
+				return err
+			}
+			target = position
+		} else {
+			var last sql.NullInt64
+			if err := tx.QueryRow(`SELECT MAX(position) FROM tickets WHERE project_id = ? AND step = ? AND archived = 0 AND id != ?`,
+				project, step, id).Scan(&last); err != nil {
+				return err
+			}
+			if !last.Valid { // alone in its column
+				done = true
+				return nil
+			}
+			target = last.Int64 + 1
+		}
+		done = true
+		if beforeID == id {
+			return nil
+		}
+		if _, err := tx.Exec(`UPDATE tickets SET position = position + 1 WHERE project_id = ? AND position >= ? AND id != ?`,
+			project, target, id); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE tickets SET position = ? WHERE id = ?`, target, id)
+		return err
+	})
+	return done && err == nil, err
+}
+
+// PutSection écrit ou remplace une partie de la fiche. The replaced pass is archived.
 func (s *Store) PutSection(ticketID int64, part, content string) error {
-	_, err := s.db.Exec(`INSERT INTO sections (ticket_id, part, content, updated_at) VALUES (?, ?, ?, ?)
+	err := s.afterArchive(ticketID, part, `INSERT INTO sections (ticket_id, part, content, updated_at) VALUES (?, ?, ?, ?)
 		ON CONFLICT (ticket_id, part) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at`,
 		ticketID, part, content, now())
 	if err != nil {
 		return fmt.Errorf("écriture de la partie %q : %w", part, err)
 	}
 	return nil
+}
+
+// afterArchive archives the current pass of a part and runs query, in a single transaction.
+func (s *Store) afterArchive(ticketID int64, part, query string, args ...any) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(archivePass, ticketID, part); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(query, args...); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Sections renvoie les parties écrites de la fiche, par nom de partie.
@@ -236,12 +373,48 @@ func (s *Store) Sections(ticketID int64) (map[string]string, error) {
 	return out, rows.Err()
 }
 
-// DeleteSections efface des parties de la fiche.
+// DeleteSections efface des parties de la fiche. Their passes are kept.
 func (s *Store) DeleteSections(ticketID int64, parts ...string) error {
 	for _, part := range parts {
-		if _, err := s.db.Exec(`DELETE FROM sections WHERE ticket_id = ? AND part = ?`, ticketID, part); err != nil {
+		if err := s.afterArchive(ticketID, part, `DELETE FROM sections WHERE ticket_id = ? AND part = ?`, ticketID, part); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// Pass is one successful writing of a part of the sheet.
+type Pass struct {
+	Number  int
+	Content string
+	At      time.Time
+	Current bool // false for every pass of an erased part, which has to be redone
+}
+
+// Passes returns every pass of each written or erased part, oldest first.
+func (s *Store) Passes(ticketID int64) (map[string][]Pass, error) {
+	// The current pass is numbered 0 here: its number follows from the archived ones, which come first.
+	rows, err := s.db.Query(`SELECT part, number, content, written_at, 0 AS current FROM section_passes WHERE ticket_id = ?
+		UNION ALL SELECT part, 0, content, updated_at, 1 FROM sections WHERE ticket_id = ?
+		ORDER BY current, part, number`, ticketID, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]Pass{}
+	for rows.Next() {
+		var part, at string
+		var p Pass
+		if err := rows.Scan(&part, &p.Number, &p.Content, &at, &p.Current); err != nil {
+			return nil, err
+		}
+		if p.Current {
+			p.Number = len(out[part]) + 1
+		}
+		if p.At, err = time.Parse(time.RFC3339, at); err != nil {
+			return nil, fmt.Errorf("date de la passe %d de la partie %q : %w", p.Number, part, err)
+		}
+		out[part] = append(out[part], p)
+	}
+	return out, rows.Err()
 }

@@ -14,6 +14,7 @@ import (
 
 // Une erreur que le moteur écrit au niveau « erreur » laisse un événement, tokens d'abonnement masqués.
 func TestEngineLogErrIsJournaled(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.s.CreateSubscription("autre", "sk-ant-secret")
 	b.e.LogErrForTest("lecture des tickets", errors.New("boum sk-ant-secret"))
@@ -45,6 +46,7 @@ func eventsOf(t *testing.T, s *store.Store, kind string) []store.Event {
 // Échec, relance, second échec : deux « échec » et une « relance », reliés au projet, au ticket, à l'exécution et
 // à l'abonnement. Le texte de l'erreur et la fiche de lancement ne sont recopiés nulle part (hors erreur du serveur).
 func TestFailureAndRetryEvents(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.s.SetLaunch(1, "done", "FICHE-TEMOIN avec un secret", "")
@@ -78,6 +80,7 @@ func TestFailureAndRetryEvents(t *testing.T) {
 
 // Un arrêt voulu (Newton s'arrête) ne produit ni échec ni relance.
 func TestStopIsNotAFailureEvent(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.hold()
@@ -98,6 +101,7 @@ func TestStopIsNotAFailureEvent(t *testing.T) {
 
 // L'Éclaireur : un projet, pas de ticket.
 func TestScoutFailureEvents(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.sheetless()
 	b.f.set("eclaireur", runner.Result{IsError: true, Text: "plantage"})
@@ -118,6 +122,7 @@ func TestScoutFailureEvents(t *testing.T) {
 
 // Échec d'intégration suivi d'une relance.
 func TestIntegrationFailureRetryEvent(t *testing.T) {
+	// Not parallel: gitIdentity changes the environment of the process.
 	gitIdentity(t)
 	b := newBench(t)
 	b.happy()
@@ -134,6 +139,7 @@ func TestIntegrationFailureRetryEvent(t *testing.T) {
 
 // Quota atteint : pause avec l'abonnement et l'heure de reprise ; l'heure passée lève la pause.
 func TestQuotaPauseAndResumeEvents(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	reset := b.clock().Add(time.Hour).Unix()
@@ -157,6 +163,7 @@ func TestQuotaPauseAndResumeEvents(t *testing.T) {
 
 // Un essai réussi d'un abonnement en pause le reprend ; sans pause, rien n'est écrit.
 func TestTrialResumeEvent(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.f.set("", runner.Result{Text: "OK"})
 	b.e.TestSubscription(context.Background(), 1)
@@ -172,6 +179,7 @@ func TestTrialResumeEvent(t *testing.T) {
 
 // Bascule sur l'autre abonnement, puis repli en session neuve quand la reprise est refusée.
 func TestSwitchAndFallbackEvents(t *testing.T) {
+	t.Parallel()
 	b, tk, _ := cutOnA(t)
 	b.transcriptOf(t, 1, "s-quota")
 	b.f.set("analyste", runner.Result{IsError: true, Text: "No conversation found CHAINE-TEMOIN"}, out(""))
@@ -190,6 +198,7 @@ func TestSwitchAndFallbackEvents(t *testing.T) {
 
 // Le plafond mémoire : un seul événement par exécution, avec le nombre d'arrêts.
 func TestCapKillEvent(t *testing.T) {
+	t.Parallel()
 	q := newQuotaBench(t)
 	q.happy()
 	q.f.do("analyste", func(string) {
@@ -207,6 +216,7 @@ func TestCapKillEvent(t *testing.T) {
 
 // Retours datés : Relecteur, avec l'exécution du verdict ; le plafond n'en ajoute pas.
 func TestReviewReturnsAreDated(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.s.SetProjectAutonomous(1, true)
@@ -236,6 +246,7 @@ func TestReviewReturnsAreDated(t *testing.T) {
 }
 
 func TestTesterReturnIsDated(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.s.SetProjectAutonomous(1, true)
@@ -249,6 +260,7 @@ func TestTesterReturnIsDated(t *testing.T) {
 }
 
 func TestUserSendBackReturnIsDated(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "A")
@@ -271,6 +283,7 @@ func TestUserSendBackReturnIsDated(t *testing.T) {
 
 // CI rouge et conflit : un retour chacun ; la troisième CI rouge identique, arrêtée, n'en fait pas.
 func TestCIAndConflictReturnsAreDated(t *testing.T) {
+	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(forge.Status{State: "OPEN", Mergeable: "CONFLICTING"}, open("pass"))
 	tk := b.toCI(t, "Filtre")

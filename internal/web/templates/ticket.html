@@ -9,6 +9,10 @@
         {{- else if .Ticket.PRNumber}} · PR #{{.Ticket.PRNumber}}
         {{- else if and .Local (or (eq .Ticket.Step "integration") (eq .Ticket.Step "termine"))}} · intégration locale{{end}}</p>
       {{template "origine" .Ticket.Origin}}
+      {{with .Parent}}<p class="origin">Ticket parent :{{" "}}
+        {{- if .Archived}}#{{.ID}} · {{.Title}} · annulé, plus attendu
+        {{- else}}<a href="/tickets/{{.ID}}">#{{.ID}} · {{.Title}}</a> · {{if eq .Step "termine"}}<span class="s done">terminé</span>{{else}}<span class="s parent">pas encore terminé</span>{{end}}
+        {{- end}}</p>{{end}}
     </div>
     <span class="grow"></span>
     <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/autonome">
@@ -54,6 +58,12 @@
     </form>
   </section>
   {{end}}
+  {{if .Idle.Text}}
+  <section class="callout" id="attente-inactive" role="status">
+    <h2>L'agent ne fait qu'attendre</h2>
+    <p>{{.Idle.Text}}</p>
+  </section>
+  {{end}}
   {{if .Wait.Reason}}
   <section class="callout{{if eq .Wait.Class "blocked"}} stop{{end}}" id="attente">
     <h2>{{.Wait.Title}}</h2>
@@ -74,7 +84,7 @@
   {{if ne .Ticket.Step "propositions"}}
   <nav class="tabs" aria-label="Parties de la fiche">
     {{range .Tabs}}
-    {{if or .Written .Working}}<a class="tab{{if .Written}} done{{else}} todo{{end}}{{if .Working}} now{{end}}{{if .On}} on{{end}}" href="/tickets/{{$.Ticket.ID}}?partie={{.Key}}"{{if .On}} aria-current="page"{{end}}>{{.Title}}</a>
+    {{if or .Written .Working .HasPasses}}<a class="tab{{if .Written}} done{{else}} todo{{end}}{{if .Working}} now{{end}}{{if .On}} on{{end}}" href="/tickets/{{$.Ticket.ID}}?partie={{.Key}}"{{if .On}} aria-current="page"{{end}}{{if .Note}} title="{{.Note}}"{{end}}>{{.Title}}</a>
     {{else}}<span class="tab todo{{if .On}} on{{end}}"{{if .Note}} title="{{.Note}}"{{end}}>{{.Title}}</span>{{end}}
     {{end}}
   </nav>
@@ -83,13 +93,21 @@
   {{if .Part}}
   <section class="part">
     {{template "verdict" .}}
+    {{with .Pass}}<p class="pass-label"><b>Passe {{.Number}}</b> · {{when .At}} · {{.Changes}}</p>{{end}}
     {{if .Content}}<div class="prose">{{markdown .Content}}</div>
     {{else if .Working}}<p class="muted">{{articleLe .Working}} y travaille. La page se mettra à jour toute seule.</p>
     {{else}}<p class="muted">Pas encore écrite.</p>{{end}}
+    {{if .OldPasses}}<div class="passes-old">
+      {{range .OldPasses}}<details class="pass" id="passe-{{$.Ticket.ID}}-{{$.Part}}-{{.Number}}">
+        <summary>Passe {{.Number}} · {{when .At}} · {{.Changes}}</summary>
+        <div class="prose">{{markdown .Content}}</div>
+      </details>
+      {{end}}
+    </div>{{end}}
     {{template "fichiers" .}}
     {{template "captures" .}}
   </section>
-  {{else if eq .Ticket.Step "backlog"}}
+  {{else if and (eq .Ticket.Step "backlog") (not .Ticket.WaitsParent)}}
   <p class="muted">Ce ticket attend son tour au Backlog. Il partira tout seul.</p>
   {{end}}
 

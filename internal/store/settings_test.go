@@ -19,7 +19,7 @@ func TestMachineShareDefault(t *testing.T) {
 // Le réglage survit à la fermeture de la base, et se remplace.
 func TestMachineSharePersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
-	a, err := store.Open(path)
+	a, err := store.OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestMachineSharePersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.Close()
-	b, err := store.Open(path)
+	b, err := store.OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestMaxAgentsDefault(t *testing.T) {
 // La limite d'agents survit à la fermeture de la base, et se remplace.
 func TestMaxAgentsPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
-	a, err := store.Open(path)
+	a, err := store.OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestMaxAgentsPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.Close()
-	b, err := store.Open(path)
+	b, err := store.OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestLastProjectWithoutConsultation(t *testing.T) {
 // Le dernier projet noté est rendu, et il survit à la fermeture de la base.
 func TestLastProjectPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
-	s, err := store.Open(path)
+	s, err := store.OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestLastProjectPersists(t *testing.T) {
 		}
 	}
 	s.Close()
-	s, err = store.Open(path)
+	s, err = store.OpenSeededForTest(path)
 	if err != nil {
 		t.Fatal(err)
 	}

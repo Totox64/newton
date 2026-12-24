@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/update"
 )
 
@@ -41,6 +42,8 @@ type e2e struct {
 	origin, work, user string // dépôt distant, clone qui pousse, « dépôt de l'utilisateur »
 	data, addr, base   string
 	first              string // commit installé
+	env                []string
+	launcher           launcher // the running one
 }
 
 // newE2E pousse le code de ce dépôt sur un faux dépôt distant, construit la version de départ dans un faux dépôt
@@ -85,8 +88,7 @@ func newE2E(t *testing.T) *e2e {
 	sh(t, e.user, "make", "build")
 	sh(t, e.user, filepath.Join(e.user, "bin", "newton"), "installer", "--data", e.data)
 
-	t.Setenv("NEWTON_DOCKER_SOCK", filepath.Join(root, "absent.sock"))
-	t.Setenv("NEWTON_CLAUDE_BIN", buildFake(t))
+	e.env = []string{"NEWTON_DOCKER_SOCK=" + filepath.Join(root, "absent.sock"), "NEWTON_CLAUDE_BIN=" + buildFake(t)}
 	e.start()
 	post(t, e.base, "/projets", url.Values{"name": {"newton"}, "remote_url": {e.origin}})
 	e.stop()
@@ -108,18 +110,16 @@ func (e *e2e) push(message string, files map[string]string) string {
 	return sh(e.t, e.work, "git", "rev-parse", "HEAD")
 }
 
-var current launcher
-
 func (e *e2e) start() {
 	e.t.Helper()
-	current = startLauncher(e.t, update.DirOf(e.data).Link(), e.data, e.addr)
+	e.launcher = startLauncher(e.t, update.DirOf(e.data).Link(), e.data, e.addr, e.env...)
 }
 
 func (e *e2e) stop() {
 	e.t.Helper()
-	current.cmd.Process.Signal(syscall.SIGTERM)
-	if code := current.exit(e.t); code != 0 {
-		e.t.Fatal(code, current.out.String())
+	e.launcher.cmd.Process.Signal(syscall.SIGTERM)
+	if code := e.launcher.exit(e.t); code != 0 {
+		e.t.Fatal(code, e.launcher.out.String())
 	}
 }
 
@@ -153,7 +153,7 @@ func (e *e2e) trigger(commit, ticket string) {
 // result attend le résultat de la mise à jour vers commit, lu dans les réglages une fois la version want en service.
 func (e *e2e) result(commit, want string) (page string) {
 	e.t.Helper()
-	waitLong(e.t, "résultat de la mise à jour vers "+commit[:7], func() bool {
+	waitLong(e.t, e.launcher, "résultat de la mise à jour vers "+commit[:7], func() bool {
 		serving, control := e.serving()
 		if serving != want || control {
 			return false
@@ -173,7 +173,7 @@ func (e *e2e) result(commit, want string) (page string) {
 // database ouvre la base, le service arrêté.
 func (e *e2e) database() *store.Store {
 	e.t.Helper()
-	st, err := store.Open(filepath.Join(e.data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(e.data, "newton.db"))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -197,6 +197,7 @@ func titles(t *testing.T, st *store.Store) (all []string, bugs int) {
 }
 
 func TestUpdateSucceeds(t *testing.T) {
+	t.Parallel()
 	e := newE2E(t)
 	userBefore := fingerprintRepo(t, e.user)
 	next := e.push("suite", map[string]string{"NOTES": "v2"})
@@ -241,7 +242,7 @@ func failure(t *testing.T, files map[string]string, stage string) (e *e2e, pidBe
 		return strings.Contains(get(t, e.base+"/reglages"), "<code>"+bad[:7]+"</code> est sur main")
 	})
 	post(t, e.base, "/reglages/maj", url.Values{"on": {"0"}})
-	pidBefore = children(current.cmd.Process.Pid)
+	pidBefore = children(e.launcher.cmd.Process.Pid)
 	post(t, e.base, "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"Créé juste avant"}, "description": {"d"}})
 	post(t, e.base, "/reglages/maj/lancer", nil)
 	page := e.result(bad, e.first)
@@ -250,7 +251,7 @@ func failure(t *testing.T, files map[string]string, stage string) (e *e2e, pidBe
 			t.Fatal(want, "absent de", page)
 		}
 	}
-	pidAfter = children(current.cmd.Process.Pid)
+	pidAfter = children(e.launcher.cmd.Process.Pid)
 	// L'interrupteur activé ne retente pas la version en échec, même après un redémarrage.
 	post(t, e.base, "/reglages/maj", url.Values{"on": {"1"}})
 	e.stop()
@@ -272,6 +273,7 @@ func failure(t *testing.T, files map[string]string, stage string) (e *e2e, pidBe
 }
 
 func TestUpdateThatDoesNotBuild(t *testing.T) {
+	t.Parallel()
 	_, before, after := failure(t, map[string]string{"internal/web/casse.go": "package web\n\nfunc casse() { pas du Go }\n"},
 		"étape <b>construction</b>")
 	if len(before) != 1 || len(after) != 1 || before[0] != after[0] {
@@ -280,6 +282,7 @@ func TestUpdateThatDoesNotBuild(t *testing.T) {
 }
 
 func TestUpdateThatDoesNotStart(t *testing.T) {
+	t.Parallel()
 	failure(t, map[string]string{"cmd/newton/boum.go": `package main
 
 import (
@@ -298,6 +301,7 @@ func init() {
 
 // Une migration qui supprime les tickets : la version démarre, le contrôle la refuse.
 func TestUpdateThatFailsTheControl(t *testing.T) {
+	t.Parallel()
 	migrate, err := os.ReadFile("../../internal/store/migrate.go")
 	if err != nil {
 		t.Fatal(err)
@@ -314,11 +318,11 @@ func TestUpdateThatFailsTheControl(t *testing.T) {
 }
 
 // waitLong laisse le temps d'une construction complète de Newton.
-func waitLong(t *testing.T, what string, cond func() bool) {
+func waitLong(t *testing.T, l launcher, what string, cond func() bool) {
 	t.Helper()
 	for deadline := time.Now().Add(6 * time.Minute); !cond(); time.Sleep(200 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("délai dépassé :", what, "\n", current.out.String())
+			t.Fatal("délai dépassé :", what, "\n", l.out.String())
 		}
 	}
 }

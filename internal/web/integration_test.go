@@ -12,6 +12,7 @@ import (
 )
 
 func TestInboxCIFilesGate(t *testing.T) {
+	t.Parallel()
 	h, s, f, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	tk := waiting(t, s, p.ID, "CI", "revue", "cifiles", "relecteur")
@@ -39,6 +40,7 @@ func TestInboxCIFilesGate(t *testing.T) {
 }
 
 func TestCardStatesIntegration(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	cases := []struct{ step, state, card, status string }{
@@ -63,6 +65,7 @@ func TestCardStatesIntegration(t *testing.T) {
 }
 
 func TestSheetPRLink(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	tk := waiting(t, s, p.ID, "T", "integration", "ci", "")
@@ -78,6 +81,7 @@ func TestSheetPRLink(t *testing.T) {
 }
 
 func TestSheetLocalIntegration(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "/srv/depots/boutique.git", "main")
 	waiting(t, s, p.ID, "T", "integration", "ci", "")
@@ -87,6 +91,7 @@ func TestSheetLocalIntegration(t *testing.T) {
 }
 
 func TestNoCIBadge(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	for _, path := range []string{"/projets", "/projets/1"} {
@@ -104,6 +109,7 @@ func TestNoCIBadge(t *testing.T) {
 }
 
 func TestMergeMethodForm(t *testing.T) {
+	t.Parallel()
 	h, s, f, _ := app(t)
 	s.CreateProject("boutique", "u", "main")
 	if b := main(t, do(h, "GET", "/projets/1", nil).Body.String()); !strings.Contains(b, `action="/projets/1/fusion"`) || !strings.Contains(b, `value="rebase"`) {

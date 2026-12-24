@@ -22,6 +22,7 @@ func waiting(t *testing.T, s *store.Store, projectID int64, title, step, state, 
 }
 
 func TestHomeRedirects(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	if rec := do(h, "GET", "/", nil); rec.Code != 302 || rec.Header().Get("Location") != "/projets" {
 		t.Fatal(rec.Code, rec.Header().Get("Location"))
@@ -38,6 +39,7 @@ func TestHomeRedirects(t *testing.T) {
 }
 
 func TestVersionChanges(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	read := func() int64 {
 		rec := do(h, "GET", "/version", nil)
@@ -70,6 +72,7 @@ func bar(t *testing.T, body string) string {
 }
 
 func TestBarShowsPendingAndSubscription(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	page := func() string { return bar(t, do(h, "GET", "/reglages", nil).Body.String()) }
 	b := page()

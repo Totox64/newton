@@ -271,6 +271,87 @@ try {
     await page.click("[id^=cmd-attente-]");
     await page.shot("projets-depliee-1280-light");
   });
+
+  // The tab row of a ticket sheet: no vertical scrolling, and nothing clipped (active underline, focus outline).
+  await scenario("onglets de la fiche", async () => {
+    // Visible area of the row (its padding box) and the given tab, in viewport coordinates.
+    const BOXES = tab => `(() => { const n = document.querySelector('.tabs'), e = ${tab}, s = getComputedStyle(e),
+      nr = n.getBoundingClientRect(), r = e.getBoundingClientRect(), left = nr.left + n.clientLeft, top = nr.top + n.clientTop;
+      const probe = document.body.appendChild(document.createElement('span'));
+      probe.style.color = 'var(--accent)';
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
+      return { row: { left, top, right: left + n.clientWidth, bottom: top + n.clientHeight },
+        tab: { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, key: e.textContent.trim(),
+        border: s.borderBottomWidth + ' ' + s.borderBottomStyle, color: s.borderBottomColor, accent,
+        visible: e.matches(':focus-visible'), outline: s.outlineStyle,
+        reach: parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth) }; })()`;
+    // Whether the tab, grown by reach pixels, fits in the row: 1 px of slack in width, less than 0.5 px in height.
+    const fits = (b, reach = 0) => b.tab.left - reach >= b.row.left - 1 && b.tab.right + reach <= b.row.right + 1 &&
+      b.tab.top - reach > b.row.top - 0.5 && b.tab.bottom + reach < b.row.bottom + 0.5;
+    const boxes = b => JSON.stringify([b.key, b.row, b.tab, b.reach]);
+    for (const [width, height] of [[1280, 900], [390, 844]]) {
+      for (const theme of ["light", "dark"]) {
+        const at = `onglets, ${width} px, ${theme}`;
+        await page.view(width, theme, height);
+        await page.goto("/tickets/6");
+        const count = await page.js("document.querySelectorAll('.tabs a.tab').length");
+        check(`${at} : six onglets cliquables`, count === 6, String(count));
+        const row = await page.js(`(() => { const n = document.querySelector('.tabs'); n.scrollTop = 99;
+          return { bar: n.offsetWidth - n.clientWidth, scroll: n.scrollHeight, client: n.clientHeight, top: n.scrollTop,
+            wide: n.scrollWidth, room: n.clientWidth }; })()`);
+        check(`${at} : aucune barre verticale`, row.bar === 0, row.bar + " px");
+        check(`${at} : aucun défilement vertical`, row.scroll <= row.client && row.top === 0, JSON.stringify(row));
+        if (width === 390) {
+          check(`${at} : les onglets défilent en largeur`, row.wide > row.room, `${row.wide} sur ${row.room}`);
+          await page.js("(n => n.scrollLeft = n.scrollWidth)(document.querySelector('.tabs'))");
+          const end = await page.js(BOXES("n.lastElementChild"));
+          check(`${at} : le dernier onglet arrive entier à l'écran`, end.tab.left >= end.row.left - 1 && end.tab.right <= end.row.right + 1, boxes(end));
+          const over = await page.js("document.documentElement.scrollWidth - document.documentElement.clientWidth");
+          check(`${at} : la page ne dépasse pas en largeur`, over <= 0, over + " px");
+        }
+        await page.js("document.querySelector('.tabs .tab.on').scrollIntoView({ block: 'nearest', inline: 'nearest' })");
+        const on = await page.js(BOXES("n.querySelector('.tab.on')"));
+        check(`${at} : le trait de l'onglet actif est entier`, on.border === "2px solid" && on.color === on.accent && fits(on),
+          JSON.stringify([on.border, on.color, on.accent]) + " " + boxes(on));
+
+        await page.goto("/tickets/6");
+        const focused = () => page.js("document.activeElement.matches('.tabs a.tab')");
+        for (let i = 0; i < 40 && !(await focused()); i++) await page.press("Tab", "Tab", 9);
+        for (const [rank, presses] of [["premier", 0], ["dernier", 5]]) {
+          for (let i = 0; i < presses; i++) await page.press("Tab", "Tab", 9);
+          const expected = rank === "premier" ? "n.firstElementChild" : "n.lastElementChild";
+          const f = await page.js(BOXES("document.activeElement"));
+          const reached = await page.js(`document.activeElement === (n => ${expected})(document.querySelector('.tabs'))`);
+          check(`${at} : Tab atteint le ${rank} onglet, au focus visible`, reached && f.visible && f.outline === "solid", boxes(f));
+          check(`${at} : le contour du ${rank} onglet est entier`, fits(f, f.reach), boxes(f));
+          await page.shot(`onglets-${rank}-${width}-${theme}`);
+        }
+
+        // Every tab, both ways: a tab that is only partly on screen must be brought in whole when focused.
+        await page.goto("/tickets/6");
+        for (let i = 0; i < 40 && !(await focused()); i++) await page.press("Tab", "Tab", 9);
+        const clipped = [];
+        const inspect = async way => {
+          const f = await page.js(BOXES("document.activeElement"));
+          if (!f.visible || !fits(f, f.reach)) clipped.push(`${way} ${boxes(f)}`);
+        };
+        await inspect("Tab");
+        for (let i = 1; i < 6; i++) {
+          await page.press("Tab", "Tab", 9);
+          await inspect("Tab");
+        }
+        for (let i = 1; i < 6; i++) {
+          // modifiers: 8 is Shift.
+          for (const type of ["rawKeyDown", "keyUp"]) {
+            await page.send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
+          }
+          await inspect("Maj+Tab");
+        }
+        check(`${at} : le contour de chaque onglet est entier, avec Tab et Maj+Tab`, clipped.length === 0, clipped.join(" ; "));
+      }
+    }
+  });
 } catch (e) {
   check("déroulement", false, e.message);
 } finally {

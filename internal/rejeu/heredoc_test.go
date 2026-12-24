@@ -7,11 +7,12 @@ import (
 
 	"newton/internal/rejeu"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 // A command weighed by the current rule only is not compared, but the current rule learns from it.
 func TestReplayCommandAfterHeredoc(t *testing.T) {
-	s, err := store.Open(filepath.Join(t.TempDir(), "newton.db"))
+	s, err := storetest.Open(filepath.Join(t.TempDir(), "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +39,7 @@ func TestReplayCommandAfterHeredoc(t *testing.T) {
 
 // The previous rule finds the measures of an action under its previous name, even if the current rule renames it.
 func TestReplayOldActionRenamedByCurrentRule(t *testing.T) {
-	s, err := store.Open(filepath.Join(t.TempDir(), "newton.db"))
+	s, err := storetest.Open(filepath.Join(t.TempDir(), "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

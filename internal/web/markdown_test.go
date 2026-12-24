@@ -7,6 +7,7 @@ import (
 )
 
 func TestMarkdownRendersStructure(t *testing.T) {
+	t.Parallel()
 	src := "## Besoin\n\nUn **filtre** avec `debut` et ~~fin~~.\n\n- un\n- deux\n\n```js\nconst a = 1 < 2;\n```\n\n| Cas | Attendu |\n|---|---|\n| vide | tout |\n"
 	out := string(markdown(src))
 	for _, want := range []string{"<h2>Besoin</h2>", "<strong>filtre</strong>", "<code>debut</code>", "<del>fin</del>",
@@ -19,6 +20,7 @@ func TestMarkdownRendersStructure(t *testing.T) {
 
 // Review Focus 1 : une partie de fiche est écrite par un agent, donc jamais digne de confiance.
 func TestMarkdownIsSafe(t *testing.T) {
+	t.Parallel()
 	hostile := []string{
 		"<script>alert(1)</script>",
 		"avant <img src=x onerror=alert(1)> après",
@@ -55,6 +57,7 @@ func TestMarkdownIsSafe(t *testing.T) {
 
 // Un lien dangereux déguisé par un encodage : le navigateur le décoderait avant de le suivre.
 func TestMarkdownRefusesDisguisedLinks(t *testing.T) {
+	t.Parallel()
 	for _, src := range []string{
 		"[x](&#106;avascript:alert(1))",
 		"[x](&#x6A;avascript:alert(1))",
@@ -98,6 +101,7 @@ func TestMarkdownRefusesDisguisedLinks(t *testing.T) {
 var hrefAttr = regexp.MustCompile(`<a href="([^"]*)"`)
 
 func TestMarkdownAutoLinks(t *testing.T) {
+	t.Parallel()
 	out := string(markdown("voir https://exemple.invalid/a?b=1&c=2 et <https://exemple.invalid/z>"))
 	if strings.Count(out, `rel="noopener noreferrer"`) != 2 || !strings.Contains(out, `href="https://exemple.invalid/a?b=1&amp;c=2"`) {
 		t.Fatal(out)

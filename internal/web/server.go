@@ -44,6 +44,8 @@ type Engine interface {
 	SetTicketAutonomous(ticketID int64, mode string) error
 	SetProjectAutonomous(projectID int64, on bool) error
 	MoveFirst(ticketID int64) error
+	// MoveBefore places a ticket before another one in its column (beforeID 0: at the bottom).
+	MoveBefore(ticketID, beforeID int64, step string) error
 	Cancel(ctx context.Context, ticketID int64) error
 	TestSubscription(ctx context.Context, subscriptionID int64) (runner.Result, error)
 	PiecesDir(ticketID int64) string
@@ -187,14 +189,17 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /tickets/{id}/pause", s.track(pauseAction, store.ScreenFiche, s.pause))
 	mux.HandleFunc("POST /tickets/{id}/autonome", s.track(fixedAction(store.ActReglerAutonomeTicket), store.ScreenFiche, s.ticketAutonomous))
 	mux.HandleFunc("POST /tickets/{id}/premier", s.track(fixedAction(store.ActPasserPremier), store.ScreenFiche, s.moveFirst))
+	mux.HandleFunc("POST /tickets/{id}/deplacer", s.track(fixedAction(store.ActReordonner), store.ScreenKanban, s.move))
 	mux.HandleFunc("POST /tickets/{id}/annuler", s.track(fixedAction(store.ActAnnuler), store.ScreenFiche, s.cancel))
 	mux.HandleFunc("GET /mesures", s.measuresRuns)
 	mux.HandleFunc("GET /mesures/technique", s.measuresTech)
 	mux.HandleFunc("GET /mesures/usage", s.measuresUsage)
+	mux.HandleFunc("GET /mesures/poids", s.measuresWeights)
 	mux.HandleFunc("POST /usage", s.usageBeacon)
 	mux.HandleFunc("GET /reglages", s.settings)
 	mux.HandleFunc("POST /reglages/maj", s.track(fixedAction(store.ActReglerMajAuto), store.ScreenReglages, s.setAutoUpdate))
 	mux.HandleFunc("POST /reglages/maj/lancer", s.track(fixedAction(store.ActLancerMaj), store.ScreenReglages, s.requestUpdate))
+	mux.HandleFunc("POST /reglages/maj/reprendre", s.track(fixedAction(store.ActReprendreLancements), store.ScreenReglages, s.resumeLaunches))
 	mux.HandleFunc("POST /reglages/part-machine", s.track(fixedAction(store.ActReglerPartMachine), store.ScreenReglages, s.setMachineShare))
 	mux.HandleFunc("POST /reglages/agents", s.track(fixedAction(store.ActReglerLimiteAgents), store.ScreenReglages, s.setMaxAgents))
 	mux.HandleFunc("POST /reglages/abonnements", s.track(fixedAction(store.ActAjouterAbonnement), store.ScreenReglages, s.addSubscription))

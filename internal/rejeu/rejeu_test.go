@@ -8,10 +8,11 @@ import (
 
 	"newton/internal/rejeu"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 func TestReplay(t *testing.T) {
-	s, err := store.Open(filepath.Join(t.TempDir(), "newton.db"))
+	s, err := storetest.Open(filepath.Join(t.TempDir(), "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

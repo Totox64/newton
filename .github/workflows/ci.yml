@@ -11,7 +11,6 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -26,6 +25,9 @@ jobs:
         run: make lint
       - name: Tests
         run: go test -race -short ./...
+      # Skipped under -race above: it loads 110,000 rows and checks a time budget.
+      - name: Temps de réponse des mesures
+        run: go test -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web
       - name: Scripts
         run: make test-scripts
       - name: Construction

@@ -188,19 +188,18 @@ Propositions → Backlog → Spécification → ⏸ → Développement → Revue
 
 ### Échec d'une exécution **[choix de rédaction]**
 
-- Une exécution a une durée maximale (60 minutes par défaut, réglable par
-  agent). Au-delà, elle est arrêtée.
-- Une exécution qui échoue ou dépasse sa durée est relancée une fois. Au second
-  échec, le ticket s'arrête et apparaît dans « À traiter » avec l'erreur.
+- An agent run has no maximum duration.
+- A failed run is retried once. On the second failure, the ticket stops and
+  shows up in « À traiter » with the error.
 - Un échec dû au quota n'est pas un échec : voir section 9.
 
 ### Priorités
 
-Quand il n'y a pas assez de place pour tout lancer, l'ordre est :
+When there is not enough room to launch everything, the order is:
 
-1. le ticket le plus proche de la fin (Intégration, puis Recette, puis Revue…) ;
-2. à étape égale, les bugs avant les features ;
-3. à égalité, l'ordre dans la colonne, que l'utilisateur change par glisser-déposer.
+1. the ticket closest to the end (Intégration, then Recette, then Revue…);
+2. at equal step, the order in the column, which the user changes by drag and drop (bug or feature makes no
+   difference).
 
 Il n'y a pas de priorité entre projets : ils sont servis à tour de rôle.
 
@@ -520,13 +519,11 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   file pleine. Une commande mixte (un arrêt et une commande pesée) garde un poids
   et attend son tour. Pour une commande qui contient un arrêt, le découpage coupe
   aussi sur un retour à la ligne et sur un `&` seul, et ignore les commentaires.
-- **Ordre de priorité et dépassement** (ticket #53) : la file est parcourue dans
-  l'ordre de la section 6 (Éclaireurs d'abord, puis ticket le plus proche de la
-  fin, bugs avant features, projets à tour de rôle, ordre dans la colonne, ordre
-  d'arrivée) et chaque commande qui tient dans les points libres passe, même si
-  une commande plus prioritaire qui n'y tient pas attend devant elle. Une
-  commande qui attend depuis **5 minutes** ne peut plus être doublée : aucune
-  commande pesée classée derrière elle ne passe avant elle. La file est
+- **Ordre de priorité et dépassement** (ticket #53): the queue is read in the order of section 6 (Scouts first,
+  then the ticket closest to the end, projects in turn, order in the column, arrival order) and every command that
+  fits in the free points passes, even if a command with a higher priority that does not fit is waiting before it. A
+  command that has been waiting for **10 minutes** is protected: no weighted command ranked behind it passes before
+  it. Higher-priority commands may still pass if they fit in the free points. La file est
   réexaminée à chaque point rendu et après un passage forcé.
 - **Restitution** : les points d'une commande sont rendus à la fin de son shell,
   qu'elle soit terminée, tuée (signal, délai de l'outil Bash, plafond mémoire),
@@ -553,10 +550,8 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   commandes qui tiennent des points. Rien n'est ajouté dans « À traiter ».
 - **Redémarrage de Newton** : l'état est en mémoire. Après un redémarrage il n'y
   a plus aucune commande comptée ni en attente.
-- **Attente et durées** : le temps d'attente n'est compté ni dans la durée
-  mesurée de la commande, ni dans la durée maximale d'une exécution (60 minutes) :
-  une exécution dont les commandes ont attendu N minutes n'est arrêtée qu'après
-  60 + N minutes.
+- **Waiting and durations**: waiting time does not count in the measured
+  duration of a command. An agent run has no maximum duration.
 - **Attente très longue** : le délai du hook est de 24 heures. Cinq minutes avant,
   une commande encore en attente passe de force : elle est comptée pour son poids
   et mesurée normalement, les points utilisés peuvent alors dépasser 10 jusqu'à sa
@@ -669,6 +664,9 @@ le tableau défile horizontalement.
 La colonne « Terminé » ne montre que les 10 derniers tickets fusionnés, le plus
 récent en haut ; son compteur donne le nombre total de tickets terminés.
 
+In every other column, a card can be dragged with the mouse to another place in the same column. The new order is
+saved (`POST /tickets/{id}/deplacer`) and decides which ticket goes first.
+
 ### Fiche d'un ticket
 
 - Les six parties sont des onglets. La fiche s'ouvre sur l'étape en cours.
@@ -711,6 +709,9 @@ saisi, cause d'échec, message du journal ni texte de commande.
   `arret_plafond` (un par exécution, avec le nombre d'arrêts) et
   `commande_forcee` (avec la durée d'attente et le poids). Un arrêt voulu (arrêt
   de Newton, annulation du ticket) n'est ni un échec ni une relance.
+  `attente_inactive` (at most one per run, with the duration): the agent has
+  waited 20 minutes in a row for commands that use almost no CPU; nothing is
+  stopped (see « Idle wait warning » in `README.md`).
 - **Aucun texte recopié.** Les messages sont rédigés par Newton. Ils ne
   contiennent ni texte du CLI, de git ou de gh, ni commande, ni fiche de
   lancement, ni journaux de CI : un échec renvoie à son exécution, dont l'erreur
@@ -755,10 +756,11 @@ click counts per action (journey clicks and screen clicks, below); agents read t
   - Menu de la fiche : `mettre_en_pause`, `reprendre`, `regler_autonome_ticket`,
     `passer_premier`, `annuler`.
   - Page du projet : `regler_autonome_projet`, `regler_fusion`,
-    `refaire_fiche_lancement`, `regler_poids`.
+    `refaire_fiche_lancement`, `regler_poids`, `reordonner` (a card dropped on the Kanban).
   - Réglages : `regler_part_machine`, `regler_limite_agents`, `ajouter_abonnement`,
     `tester_abonnement`, `remplacer_token`.
   - Propositions : `valider_proposition`, `rejeter_proposition`.
+  - Newton update: `reprendre_lancements` (resume the launches suspended while an update waits).
   Une action lancée depuis un autre écran que la fiche (« Valider » depuis « À traiter »)
   porte l'écran d'où elle est partie.
 - **Nombre de clics.**
@@ -900,7 +902,7 @@ click counts per action (journey clicks and screen clicks, below); agents read t
   pending proposals, the open tickets and the known candidates, and Newton
   never creates a title identical to a rejection (case and surrounding spaces
   ignored).
-- **Failure**: a pass or selection that fails (error, time exceeded, malformed
+- **Failure**: a pass or selection that fails (error, malformed
   result or question) is retried once. On the second failure the audit stops
   and « À traiter » offers « Relancer » (from the failed step) or
   « Abandonner », which creates nothing and leaves the candidates in reserve.

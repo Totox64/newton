@@ -291,3 +291,52 @@ func TestAuditeurSelection(t *testing.T) {
 		t.Error("les consignes parlent encore d'un nombre permis")
 	}
 }
+
+// Every agent is told how to wait; only the Testeur is told what to do with a criterion longer than the run.
+func TestWaitingRules(t *testing.T) {
+	for _, name := range append(agents.Names(), "eclaireur", "auditeur") {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, want := range []string{"limitée à 60 minutes", "file de Newton déduite", "5 minutes au plus", "a progressé",
+			"Ne répète pas une attente qui n'a rien donné", "en parallèle", "par ton résultat ou par une question",
+			"ne vise ni une commande qui travaille (tests, construction) ni l'attente dans la file",
+			"Interdit d'interrompre, de relancer ou de transformer une commande pour éviter la file"} {
+			if !strings.Contains(d.Prompt, want) {
+				t.Errorf("%s : consigne absente : %s", name, want)
+			}
+		}
+		long := strings.Contains(d.Prompt, "plus de temps que l'exécution n'en a")
+		if long != (name == "testeur") {
+			t.Errorf("%s : règle du critère trop long présente = %v", name, long)
+		}
+	}
+	d, _ := agents.Get("testeur")
+	for _, want := range []string{"ne l'attends pas", "preuve plus rapide", "test existant", "délai raccourci", "dis laquelle",
+		"pose une question", "N'écris jamais « vérifié » sans preuve"} {
+		if !strings.Contains(d.Prompt, want) {
+			t.Errorf("testeur : consigne absente : %s", want)
+		}
+	}
+}
+
+func TestSheetAgentsReturnOnlyWhatChanged(t *testing.T) {
+	specific := map[string][]string{
+		"developpeur": {"dernière passe de la revue ou de la recette"},
+		"relecteur":   {"Le verdict porte sur tout le travail", "à chaque passe, même déjà justifiés"},
+		"testeur":     {"Revérifie tous les critères à chaque passe", "Le verdict porte sur tous les critères"},
+	}
+	for _, name := range []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"} {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		must := append([]string{"Si la consigne annonce une passe 2 ou plus", "seulement ce qui a changé", "la plus récente l'emporte"}, specific[name]...)
+		for _, s := range must {
+			if !strings.Contains(d.Prompt, s) {
+				t.Errorf("%s : consigne absente : %s", name, s)
+			}
+		}
+	}
+}

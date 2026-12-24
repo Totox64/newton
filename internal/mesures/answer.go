@@ -115,7 +115,8 @@ func fill(st *store.Store, r *Report, f store.MesuresFilter, q Query) error {
 		for _, x := range rows {
 			r.Executions = append(r.Executions, RunLine{ID: x.ID, Date: fmtTime(x.StartedAt), Projet: x.ProjectID, Ticket: idp(x.TicketID), Agent: x.Agent,
 				Modele: x.Model, Etat: x.Status, Verdict: x.Verdict, DureeMS: x.DurationMS, Entree: x.InputTokens, Sortie: x.OutputTokens,
-				CacheLu: x.CacheReadTokens, CacheCree: x.CacheCreationTokens, CoutUSD: x.CostUSD, ArretsPlafond: x.OOMKills, Questions: x.Questions})
+				CacheLu: x.CacheReadTokens, CacheCree: x.CacheCreationTokens, CoutUSD: x.CostUSD,
+				CoutMinimum: x.CostKind == store.CostMinimum, CoutInconnu: x.CostKind == store.CostUnknown, ArretsPlafond: x.OOMKills, Questions: x.Questions})
 		}
 	case ViewCommandes:
 		rows, total, err := st.MesuresCommands(f)
@@ -204,6 +205,8 @@ func fillTokens(st *store.Store, r *Report, f store.MesuresFilter, q Query) erro
 			g.CacheLu += x.CacheReadTokens
 			g.CacheCree += x.CacheCreate
 			g.CoutUSD += x.CostUSD
+			g.CoutsIncomplets += x.CostsUnknown + x.CostsMinimum
+			g.unknownCosts += x.CostsUnknown
 		}
 	}
 	for _, x := range rets {
@@ -242,7 +245,9 @@ func fillTokens(st *store.Store, r *Report, f store.MesuresFilter, q Query) erro
 }
 
 // finish calcule la part de cache : cache lu sur l'ensemble des tokens d'entrée (entrée + cache lu + cache créé).
+// It also tells whether the group's cost is altogether unknown.
 func finish(g *TokenGroup) {
+	g.CoutInconnu = g.Executions > 0 && g.unknownCosts == g.Executions
 	if all := g.Entree + g.CacheLu + g.CacheCree; all > 0 {
 		v := float64(g.CacheLu) / float64(all)
 		g.PartCache = &v

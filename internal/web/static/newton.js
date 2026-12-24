@@ -12,6 +12,9 @@
   var staleBar = false;  // la barre du haut n'est plus à jour
   var staleMain = false; // le contenu n'est plus à jour
   var busy = false;      // un rechargement est en cours
+  var drag = null;       // the Kanban card being dragged and its insertion point
+  var saving = false;    // a new order is being saved
+  var moves = 0;         // bumped when a drag starts and when a save ends: a page read before is out of date
 
   // Vrai si l'utilisateur est en train d'écrire ou de choisir : on ne touche alors à rien.
   function typing() {
@@ -33,15 +36,16 @@
     return false;
   }
 
-  // Vrai si le contenu ne doit pas être remplacé maintenant : une saisie est en cours,
-  // ou la page porte un message ou un formulaire refusé à garder (data-keep).
+  // True if the content must not be replaced now: something is being typed, a card is being dragged or its order
+  // saved, or the page holds a message or a refused form to keep (data-keep).
   function blocked() {
-    return document.querySelector("main").hasAttribute("data-keep") || !!document.querySelector("dialog[open]") || typing();
+    return !!drag || saving || document.querySelector("main").hasAttribute("data-keep") || !!document.querySelector("dialog[open]") || typing();
   }
 
   function refresh() {
     if (busy) return;
     busy = true;
+    var movesAtStart = moves;
     // L'adresse à relire est donnée par la page : celle du navigateur peut être celle d'une action
     // (après un formulaire refusé), et « À traiter » y épingle le ticket affiché.
     var path = document.body.getAttribute("data-path") || location.href;
@@ -67,7 +71,8 @@
         // La barre du haut ne porte aucune saisie : elle suit toujours.
         document.querySelector("header.bar").innerHTML = bar.innerHTML;
         staleBar = false;
-        if (blocked()) return; // le contenu attendra : nouvel essai quand la saisie sera finie
+        // The content waits: retried when the input is over, or with a read more recent than the last drag.
+        if (blocked() || moves !== movesAtStart) return;
 
         // Ce que l'utilisateur a déplié ou fait défiler reste en place.
         var open = [];
@@ -80,6 +85,8 @@
         var board = document.querySelector(".board");
         var left = board ? board.scrollLeft : 0;
         var top = window.scrollY;
+        var orderError = document.getElementById("ordre-erreur");
+        var message = orderError ? orderError.innerHTML : "";
 
         document.querySelector("main").innerHTML = main.innerHTML;
         document.title = doc.title;
@@ -99,6 +106,8 @@
         });
         board = document.querySelector(".board");
         if (board) board.scrollLeft = left;
+        orderError = document.getElementById("ordre-erreur");
+        if (orderError) orderError.innerHTML = message;
         window.scrollTo(0, top);
         staleMain = false;
       })
@@ -132,7 +141,7 @@
         // Une autre version répond : la page entière est à relire, script et styles compris. Une saisie en cours
         // la retient, sans rien changer à la page ; le prochain passage réessaie.
         if (data.commit !== commit) {
-          if (!typing() && !document.querySelector("dialog[open]")) {
+          if (!drag && !saving && !typing() && !document.querySelector("dialog[open]")) {
             usageAuto();
             location.reload();
           }
@@ -154,6 +163,13 @@
   document.addEventListener("click", function (e) {
     var b = e.target && e.target.closest ? e.target.closest(".cmdline") : null;
     if (b) b.setAttribute("aria-expanded", b.getAttribute("aria-expanded") === "true" ? "false" : "true");
+  });
+
+  // Sheet tabs: Chrome does not scroll the row to a focused tab that is already partly visible, so it would stay
+  // clipped. Keyboard focus only: moving the row under the mouse on press could lose the click.
+  document.addEventListener("focusin", function (e) {
+    var tab = e.target;
+    if (tab.matches(".tabs .tab:focus-visible")) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
 
   // Part de machine : la valeur concrète (cœurs, Go) se recalcule à la frappe. Délégué au document : le contenu
@@ -274,6 +290,9 @@
       Array.prototype.forEach.call(s.options, function (o) { o.defaultSelected = false; });
       s.selectedIndex = 0;
     });
+    // The box goes back to the project's mode, carried by the hidden field.
+    var auto = d.querySelector("input[name=autonome]"), shown = d.querySelector("input[name=autonome_defaut]");
+    if (auto && shown) auto.checked = auto.defaultChecked = shown.value === "1";
     var input = d.querySelector("input[type=file]");
     if (input) { input._chosen = []; applyChosen(input); }
     d.querySelectorAll(".msg.error").forEach(function (m) { m.remove(); });
@@ -403,6 +422,123 @@
     var url = new URL(form.getAttribute("action") || location.pathname, location.href);
     url.searchParams.set("_u", u);
     form.setAttribute("action", url.pathname + url.search);
+  }, true);
+
+  // Kanban order: a card is dragged with the mouse within its column (native drag and drop). Delegated to the
+  // document: the page content is replaced by the live update. Tried in Chrome by TestDragInBrowser.
+  var SAVE_TIMEOUT = 10000; // the page is never frozen longer than this by a save
+
+  function clearMarks() {
+    document.querySelectorAll(".drop-before, .drop-after").forEach(function (c) { c.classList.remove("drop-before", "drop-after"); });
+    if (drag) drag.before = undefined; // undefined: no drop, null: at the bottom
+  }
+
+  function endDrag() {
+    if (!drag) return;
+    drag.card.classList.remove("dragging");
+    clearMarks();
+    drag = null;
+  }
+
+  function orderMessage(text) {
+    var box = document.getElementById("ordre-erreur");
+    if (!box) return;
+    box.textContent = "";
+    if (!text) return;
+    var p = document.createElement("p");
+    p.className = "msg error"; p.setAttribute("role", "alert"); p.textContent = text;
+    box.appendChild(p);
+  }
+
+  // A drag counts as one click and one action, joined to the request like a form submission. No page follows, so
+  // the "sent" flag is not set.
+  function usageDrag() {
+    var now = Date.now();
+    var s = screen() && usageState(now);
+    if (!s) return "";
+    s.clicks++;
+    s.rank++;
+    var u = journey(s);
+    s.clicks = 0;
+    s.last = now;
+    usageSave(s);
+    return "?_u=" + encodeURIComponent(u);
+  }
+
+  function saveOrder(card, before) {
+    var col = card.parentNode, old = card.nextElementSibling;
+    var body = new URLSearchParams();
+    body.set("avant", before ? before.getAttribute("data-carte") : "0");
+    body.set("etape", col.getAttribute("data-step"));
+    col.insertBefore(card, before);
+    saving = true;
+    fetch("/tickets/" + card.getAttribute("data-carte") + "/deplacer" + usageDrag(),
+      { method: "POST", headers: { "X-Newton-Direct": "1" }, body: body, signal: AbortSignal.timeout(SAVE_TIMEOUT) })
+      .then(function (r) { if (r.status !== 204) throw new Error(String(r.status)); })
+      .catch(function () {
+        col.insertBefore(card, old);
+        orderMessage("Le nouvel ordre n'a pas été enregistré. La carte est revenue à sa place.");
+      })
+      .then(function () {
+        saving = false;
+        moves++;
+        staleMain = true;
+      });
+  }
+
+  document.addEventListener("dragstart", function (e) {
+    var card = e.target && e.target.closest ? e.target.closest(".card[data-carte]") : null;
+    if (!card || card !== e.target) return;
+    if (saving) { e.preventDefault(); return; }
+    drag = { card: card, before: undefined };
+    moves++;
+    e.dataTransfer.clearData(); // a link would otherwise carry its address
+    e.dataTransfer.setData("text/plain", "");
+    e.dataTransfer.effectAllowed = "move";
+    // Changing the page during dragstart would cancel the drag in Chrome.
+    setTimeout(function () {
+      if (!drag || drag.card !== card) return;
+      card.classList.add("dragging");
+      orderMessage("");
+    });
+  });
+
+  document.addEventListener("dragover", function (e) {
+    if (!drag) return;
+    clearMarks();
+    var card = drag.card;
+    var col = e.target && e.target.closest ? e.target.closest(".col") : null;
+    if (col !== card.parentNode) return; // another column or outside the board: the drop is refused
+    e.preventDefault();
+    var cards = Array.prototype.slice.call(col.querySelectorAll(".card"));
+    var next = cards.find(function (c) {
+      var r = c.getBoundingClientRect();
+      return e.clientY < r.top + r.height / 2;
+    }) || null;
+    if (next === card || next === card.nextElementSibling) return; // same place: nothing to show nor to save
+    drag.before = next;
+    if (next) next.classList.add("drop-before");
+    else cards[cards.length - 1].classList.add("drop-after");
+  });
+
+  // Leaving the window.
+  document.addEventListener("dragleave", function (e) { if (!e.relatedTarget) clearMarks(); });
+
+  document.addEventListener("drop", function (e) {
+    if (!drag) return;
+    e.preventDefault();
+    var card = drag.card, before = drag.before;
+    endDrag();
+    if (before !== undefined) saveOrder(card, before);
+  });
+
+  document.addEventListener("dragend", endDrag);
+
+  // With "Rejeter…" open, the mouse selects the text of the reason: the card is not draggable ("toggle" does not
+  // bubble: captured).
+  document.addEventListener("toggle", function (e) {
+    var card = e.target && e.target.closest ? e.target.closest(".card.proposition") : null;
+    if (card) card.draggable = !card.querySelector("details[open]");
   }, true);
 
   window.addEventListener("pageshow", function (e) { if (e.persisted) usageArrive(); });
