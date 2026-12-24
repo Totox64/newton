@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"testing"
@@ -85,5 +86,61 @@ func TestProposalCardKeepsBoardOrigin(t *testing.T) {
 	}
 	if b := seen(t, h, "/projets/1"); !strings.Contains(b, `<a class="t" href="/tickets/1?de=kanban"`) {
 		t.Fatal(b)
+	}
+}
+
+func TestAcceptedActionDestination(t *testing.T) {
+	t.Parallel()
+	h, s, fe, _ := app(t)
+	_, tk := decidable(t, s, "specification", "validation")
+	cases := []struct {
+		step, path string
+		form       url.Values
+		plain      string // destination of a sheet opened otherwise
+		board      string // destination of a sheet opened from the board
+	}{
+		{"specification", "valider", nil, "/tickets/1", "/projets/1?fait=valider-spec&ticket=1"},
+		{"recette", "valider", nil, "/tickets/1", "/projets/1?fait=valider-recette&ticket=1"},
+		{"developpement", "repondre", url.Values{"answer": {"oui"}}, "/tickets/1", "/projets/1?fait=repondre&ticket=1"},
+		{"revue", "relancer", nil, "/tickets/1", "/projets/1?fait=relancer&ticket=1"},
+		{"specification", "modifier", url.Values{"part": {"spec"}, "comment": {"c"}}, "/tickets/1", "/projets/1?fait=modifier-spec&ticket=1"},
+		{"specification", "modifier", url.Values{"part": {"design"}, "comment": {"c"}}, "/tickets/1", "/projets/1?fait=modifier-design&ticket=1"},
+		{"specification", "modifier", url.Values{"part": {"architecture"}, "comment": {"c"}}, "/tickets/1", "/projets/1?fait=modifier-architecture&ticket=1"},
+		{"recette", "renvoyer", url.Values{"comment": {"c"}}, "/tickets/1", "/projets/1?fait=renvoyer&ticket=1"},
+		{"integration", "autoriser-ci", nil, "/tickets/1", "/projets/1?fait=autoriser-ci&ticket=1"},
+		{"propositions", "valider-proposition", nil, "/tickets/1", "/projets/1?fait=valider-proposition&ticket=1"},
+		{"revue", "pause", url.Values{"on": {"1"}}, "/tickets/1", "/tickets/1?de=kanban"},
+		{"revue", "pause", url.Values{"on": {"0"}}, "/tickets/1", "/tickets/1?de=kanban"},
+		{"revue", "autonome", url.Values{"mode": {"oui"}}, "/tickets/1", "/tickets/1?de=kanban"},
+		{"revue", "autonome", url.Values{"mode": {"non"}}, "/tickets/1", "/tickets/1?de=kanban"},
+		{"revue", "autonome", url.Values{"mode": {"projet"}}, "/tickets/1", "/tickets/1?de=kanban"},
+		{"revue", "premier", nil, "/tickets/1", "/tickets/1?de=kanban"},
+		{"revue", "prio", url.Values{"on": {"1"}}, "/tickets/1", "/tickets/1?de=kanban"},
+		{"propositions", "rejeter-proposition", url.Values{"reason": {"r"}}, "/", "/"},
+		{"revue", "annuler", nil, "/", "/"},
+	}
+	for _, c := range cases {
+		if _, err := s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step = c.step }); err != nil {
+			t.Fatal(err)
+		}
+		for _, origin := range []struct {
+			de, retour, to string
+		}{{"", "", c.plain}, {"kanban", "", c.board}, {"ailleurs", "", c.plain}, {"", "/a-traiter", "/a-traiter"}, {"kanban", "/a-traiter", "/a-traiter"}} {
+			form := url.Values{}
+			for k, v := range c.form {
+				form[k] = v
+			}
+			if origin.de != "" {
+				form.Set("de", origin.de)
+			}
+			if origin.retour != "" {
+				form.Set("retour", origin.retour)
+			}
+			fe.reset()
+			rec := do(h, "POST", "/tickets/1/"+c.path, form)
+			if rec.Code != 303 || rec.Header().Get("Location") != origin.to || len(fe.got()) != 1 {
+				t.Errorf("%s %s %v: %d vers %q, attendu %q (%q)", c.step, c.path, form, rec.Code, rec.Header().Get("Location"), origin.to, fe.got())
+			}
+		}
 	}
 }
