@@ -138,3 +138,94 @@ func TestCommandWeightOriginUnreadable(t *testing.T) {
 		t.Errorf("poids %d origine %q, attendu 3 et une origine inconnue", weight, origin)
 	}
 }
+
+// A command learned at 0 passes at once, holds no point and is still measured.
+func TestCommandZeroWeight(t *testing.T) {
+	data := t.TempDir()
+	s, err := store.Open(filepath.Join(data, "newton.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	mi := filepath.Join(t.TempDir(), "meminfo")
+	os.WriteFile(mi, []byte("MemTotal: 16777216 kB\n"), 0o600)
+	q := quota.New(quota.Options{DataDir: data, Sysfs: t.TempDir(), MemInfo: mi, NCPU: 8, ProcCgroup: "0::/x\n",
+		Exec: func(context.Context, string, ...string) ([]byte, error) { return nil, nil }})
+	e := New(Deps{Store: s, DataDir: data, RunDir: t.TempDir(), Quota: q, Self: "/bin/true"})
+	if err := e.ensureMeasure(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.measure.close)
+	m := e.measure
+	e.SetProtectAfterForTest(0)
+
+	p, _ := s.CreateProject("p", "u", "main")
+	sub, _ := s.CreateSubscription("a", "tok")
+	r, _ := s.StartProjectRun(p.ID, sub.ID, "eclaireur", "haiku")
+	m.register("marque", r.ID, "", runInfo{ProjectID: p.ID, ProjectName: p.Name, Workdir: WorktreeDir(data, p.Name, 0)})
+	add := func(durationMS, peak int64) {
+		t.Helper()
+		cpu := int64(1)
+		if err := s.AddCommandMeasure(store.CommandMeasure{RunID: r.ID, Command: "go test ./a", StartedAt: time.Now(), DurationMS: durationMS, PeakBytes: &peak, CPUMS: &cpu}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved := 0
+	finish := func(tok string) store.CommandMeasure {
+		t.Helper()
+		c := exec.Command("sleep", "0.05")
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go c.Wait()
+		m.Start(tok, c.Process.Pid)
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if ms, _ := s.MeasuresByRun(r.ID); len(ms) > saved {
+				saved = len(ms)
+				return ms[len(ms)-1]
+			}
+		}
+		t.Fatal("mesure jamais écrite")
+		return store.CommandMeasure{}
+	}
+	check := func(got store.CommandMeasure, weight int, origin string) {
+		t.Helper()
+		if got.Weight == nil || *got.Weight != weight || got.Origin != origin {
+			t.Errorf("%q : poids %v origine %q, attendu %d %q", got.Command, got.Weight, got.Origin, weight, origin)
+		}
+	}
+
+	add(1000, 10<<20)
+	saved++
+	// The 10 points are taken and a protected command is waiting.
+	m.mu.Lock()
+	m.counted["bouchon"] = &cmdState{weight: 10}
+	m.mu.Unlock()
+	waiting := make(chan string, 1)
+	go func() { waiting <- m.Hook(context.Background(), "marque", "go test ./b", false) }()
+	for deadline := time.Now().Add(10 * time.Second); len(e.Sched().Queue) == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("la commande n'attend pas")
+		}
+	}
+
+	passed := make(chan string, 1)
+	go func() { passed <- m.Hook(context.Background(), "marque", "go test ./a", false) }()
+	var tok string
+	select {
+	case tok = <-passed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("la commande de poids 0 attend")
+	}
+	if st := e.Sched(); tok == "" || st.Used != 10 || len(st.Queue) != 1 || !st.Queue[0].Protected {
+		t.Errorf("jeton %q, points %d, file %+v", tok, st.Used, st.Queue)
+	}
+	check(finish(tok), 0, "appris")
+	check(finish(m.Hook(context.Background(), "marque", "ls -l", false)), 0, "aucune")
+
+	m.release("bouchon")
+	<-waiting
+	add(3000, 10<<20)
+	saved++
+	check(finish(m.Hook(context.Background(), "marque", "go test ./a", false)), 1, "appris")
+}
