@@ -391,7 +391,7 @@ func (s *server) measuresRuns(w http.ResponseWriter, r *http.Request) {
 		d.AxisLinks = append(d.AxisLinks, mlink{a.Label, runsURL(a.Key, period.Key, "", 1), a.Key == axis.Key})
 	}
 	for _, p := range periods {
-		d.PeriodLinks = append(d.PeriodLinks, mlink{p.Label, runsURL(axis.Key, p.Key, "", 1), p.Key == period.Key})
+		d.PeriodLinks = append(d.PeriodLinks, mlink{p.Label, runsURL(axis.Key, p.Key, key, 1), p.Key == period.Key})
 	}
 	if !st.HasRuns() {
 		d.Empty = "new"

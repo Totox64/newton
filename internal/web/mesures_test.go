@@ -690,3 +690,95 @@ func TestMesuresUsageScreenClicks(t *testing.T) {
 		t.Error("ancienne note encore présente")
 	}
 }
+
+// pageLinks returns the decoded links of the first HTML fragment matched by block, indexed by their text.
+func pageLinks(t *testing.T, body string, block *regexp.Regexp) map[string]*url.URL {
+	t.Helper()
+	frag := block.FindString(body)
+	if frag == "" {
+		t.Fatalf("bloc absent : %s", block)
+	}
+	links := map[string]*url.URL{}
+	for _, m := range regexp.MustCompile(`<a[^>]*href="([^"]*)"[^>]*>([^<]*)</a>`).FindAllStringSubmatch(frag, -1) {
+		u, err := url.Parse(html.UnescapeString(m[1]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		links[html.UnescapeString(m[2])] = u
+	}
+	return links
+}
+
+var (
+	periodPills = regexp.MustCompile(`Période <span class="pills">.*?</span>`)
+	axisPills   = regexp.MustCompile(`Par <span class="pills">.*?</span>`)
+	crumbLine   = regexp.MustCompile(`<p class="crumb">.*?</p>`)
+	emptyBlock  = regexp.MustCompile(`<div class="empty".*?</div>`)
+	detailTitle = regexp.MustCompile(`<h1>([^<]*)`)
+)
+
+var periodKeys = map[string]string{"Aujourd'hui": "jour", "7 jours": "7j", "30 jours": "30j", "90 jours": "90j", "Tout": "tout"}
+
+func titleOf(body string) string {
+	m := detailTitle.FindStringSubmatch(body)
+	if m == nil {
+		return ""
+	}
+	return strings.TrimSpace(html.UnescapeString(m[1]))
+}
+
+// checkKeepsLine verifies that a period link keeps the axis and the open line, and goes back to page 1.
+func checkKeepsLine(t *testing.T, name string, u *url.URL, axis, value, period string) {
+	t.Helper()
+	q := u.Query()
+	if u.Path != "/mesures" || q.Get("axe") != axis || q.Get("valeur") != value || q.Get("periode") != period || q.Has("page") {
+		t.Fatalf("%s %s : lien « %s » = %s", axis, value, name, u)
+	}
+}
+
+func checkCrumb(t *testing.T, body, axis, period string) {
+	t.Helper()
+	u := pageLinks(t, body, crumbLine)["Exécutions et actions"]
+	if u == nil || u.Query().Get("axe") != axis || u.Query().Get("periode") != period || u.Query().Has("valeur") {
+		t.Fatalf("%s : fil d'Ariane = %v", axis, u)
+	}
+}
+
+func TestMesuresDetailPeriodLinks(t *testing.T) {
+	t.Parallel()
+	h, _, db := mesData(t)
+	const model = "org/modèle & co"
+	now := stamp(time.Now())
+	for i := 0; i < 60; i++ {
+		mustExec(t, db, `INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at) VALUES (1,1,1,'testeur',?,'done',?)`, model, now)
+	}
+	for _, c := range []struct{ axis, value, title string }{
+		{"projet", "1", "alpha"}, {"agent", "testeur", "Testeur"}, {"modele", model, model}, {"abonnement", "1", "perso"},
+	} {
+		start := "/mesures?" + url.Values{"axe": {c.axis}, "periode": {"7j"}, "valeur": {c.value}, "page": {"2"}}.Encode()
+		body := getPage(h, start).Body.String()
+		if !strings.Contains(body, "Page 2 sur 2") {
+			t.Fatalf("%s : page 2 attendue", c.axis)
+		}
+		checkCrumb(t, body, c.axis, "7j")
+		links := pageLinks(t, body, periodPills)
+		if len(links) != len(periodKeys) {
+			t.Fatalf("%s : liens de période = %v", c.axis, links)
+		}
+		for name, u := range links {
+			checkKeepsLine(t, name, u, c.axis, c.value, periodKeys[name])
+			next := getPage(h, u.String()).Body.String()
+			if got := titleOf(next); got != c.title || !strings.Contains(next, `<p class="crumb">`) {
+				t.Fatalf("%s « %s » : titre = %q", c.axis, name, got)
+			}
+		}
+	}
+	summary := getPage(h, "/mesures?axe=agent&periode=30j").Body.String()
+	for _, block := range []*regexp.Regexp{periodPills, axisPills} {
+		for name, u := range pageLinks(t, summary, block) {
+			if u.Query().Has("valeur") {
+				t.Fatalf("synthèse : lien « %s » = %s", name, u)
+			}
+		}
+	}
+}
