@@ -1,5 +1,5 @@
-// Package rejeu applique l'ancienne puis la nouvelle règle de poids aux commandes enregistrées, pour les
-// comparer. Il ne fait que lire, et sa sortie ne donne aucun texte de commande.
+// Package rejeu applies the previous and the current weighing rule to the recorded commands, to compare them.
+// It only reads, and its output gives no command text.
 package rejeu
 
 import (
@@ -13,16 +13,20 @@ import (
 	"newton/internal/store"
 )
 
-// Counts résume une règle sur les commandes pesées à charge connue. Sous-estimée : poids inférieur à la tranche
-// de la charge mesurée ; surestimée : poids supérieur.
+// Counts sums up a rule over the commands with a known load that both rules weigh. Under: weight below the
+// band of the measured load; Over: weight above it.
 type Counts struct {
 	Learned, Estimated, Start int // par origine du poids
 	Under                     int
 	UnderHeavy                int // sous-estimées de tranche réelle 4 ou 5
 	Over                      int
+	ShortHigh                 int // duration and CPU time under 1 s, weight of 3 or more
 }
 
-func (c *Counts) add(weight int, origin actweight.Origin, band int) {
+func (c *Counts) add(weight int, origin actweight.Origin, band int, short bool) {
+	if short && weight >= actweight.StartWeight {
+		c.ShortHigh++
+	}
 	switch origin {
 	case actweight.OriginLearned:
 		c.Learned++
@@ -49,19 +53,27 @@ type Threes struct{ Total, Start, Learned, Estimated int }
 type Result struct {
 	CPU, Mem, NCPU int // part de machine réglée au moment du rejeu, et cœurs
 	MemTotal       uint64
-	Commands       int    // commandes pesées à charge connue
-	Old, New       Counts // ancienne règle (action exacte ou 3), nouvelle règle
+	Commands       int    // commandes pesées par les deux règles, à charge connue
+	Old, New       Counts // previous rule (actweight.OldLoad and Family), current rule (Load and Group)
 	Threes         Threes
 }
 
 // replayed est une mesure préparée pour le rejeu.
 type replayed struct {
 	store.CommandMeasure
-	workdir, norm, family string
-	weighs                bool
-	hook, end             time.Time // passage au hook, fin de la commande
-	load                  float64
-	known                 bool // charge connue
+	workdir   string
+	weighs    bool      // weighed by the current rule
+	compared  bool      // weighed by the previous rule too
+	hook, end time.Time // passage au hook, fin de la commande
+	old, cur  reading   // previous and current rule
+}
+
+// reading is how a rule sees a measure.
+type reading struct {
+	norm  string // action
+	group string // set of close commands, empty if none
+	load  float64
+	known bool // known load
 }
 
 // Run rejoue les commandes de tous les projets. dataDir est le dossier de données de l'instance qui les a
@@ -92,9 +104,12 @@ func Run(st *store.Store, dataDir string, nCPU int, memTotal uint64) (Result, er
 			if m.WaitMS != nil {
 				x.hook = m.StartedAt.Add(-time.Duration(*m.WaitMS) * time.Millisecond)
 			}
-			x.norm, x.weighs = actweight.Normalize(m.Command, x.workdir)
-			x.family, _ = actweight.Family(m.Command, x.workdir)
-			x.load, x.known = actweight.Load(m, sh)
+			x.cur.norm, x.weighs = actweight.Normalize(m.Command, x.workdir)
+			x.old.norm, x.compared = actweight.OldNormalize(m.Command, x.workdir)
+			x.old.group, _ = actweight.Family(m.Command, x.workdir)
+			x.old.load, x.old.known = actweight.OldLoad(m, sh)
+			x.cur.group, _ = actweight.Group(m.Command, x.workdir)
+			x.cur.load, x.cur.known = actweight.Load(m, sh)
 			all[i] = x
 		}
 		for i := range all {
@@ -108,25 +123,30 @@ func Run(st *store.Store, dataDir string, nCPU int, memTotal uint64) (Result, er
 func (r *Result) replay(all []replayed, i int) {
 	x := all[i]
 	three := x.Weight != nil && *x.Weight == actweight.StartWeight
-	if !three && !(x.weighs && x.known) {
+	if !three && !(x.weighs && x.cur.known) {
 		return
 	}
-	// Seules les mesures de la même action ou de la même famille peuvent compter.
-	book := actweight.NewBook()
+	// Only the measures of the same action or of the same set of close commands can count.
+	oldBook, book := actweight.NewOldBook(), actweight.NewBook()
 	for j, m := range all {
-		if j != i && m.weighs && !m.end.After(x.hook) && (m.norm == x.norm || (x.family != "" && m.family == x.family)) {
-			book.Add(m.Command, m.workdir, m.load, m.known)
+		if j == i || !m.weighs || m.end.After(x.hook) {
+			continue
 		}
-	}
-	exact := book.Exact(x.Command, x.workdir)
-	oldOrigin := actweight.OriginStart
-	if len(exact) == 1 && exact[0].Learned() {
-		oldOrigin = actweight.OriginLearned
+		if m.old.norm == x.old.norm || (x.old.group != "" && m.old.group == x.old.group) {
+			oldBook.Add(m.Command, m.workdir, m.old.load, m.old.known)
+		}
+		if m.cur.norm == x.cur.norm || (x.cur.group != "" && m.cur.group == x.cur.group) {
+			book.Add(m.Command, m.workdir, m.cur.load, m.cur.known)
+		}
 	}
 	if three {
 		origin := actweight.Origin(x.Origin)
 		if origin == "" {
-			origin = oldOrigin
+			// Recorded before estimation existed: learned from the same action, or start.
+			origin = actweight.OriginStart
+			if exact := oldBook.Exact(x.Command, x.workdir); len(exact) == 1 && exact[0].Learned() {
+				origin = actweight.OriginLearned
+			}
 		}
 		r.Threes.Total++
 		switch origin {
@@ -138,14 +158,17 @@ func (r *Result) replay(all []replayed, i int) {
 			r.Threes.Start++
 		}
 	}
-	if !x.weighs || !x.known {
+	if !x.compared || !x.cur.known {
 		return
 	}
-	band := actweight.Band(x.load)
+	// Both rules are judged against the same real load.
+	band := actweight.Band(x.cur.load)
+	short := x.DurationMS < actweight.ShortMS && *x.CPUMS < actweight.ShortMS
 	r.Commands++
-	r.Old.add(actweight.Weigh(exact, x.Command, x.workdir), oldOrigin, band)
-	weight, origin := book.Weigh(x.Command, x.workdir)
-	r.New.add(weight, origin, band)
+	weight, origin := oldBook.Weigh(x.Command, x.workdir)
+	r.Old.add(weight, origin, band, short)
+	weight, origin = book.Weigh(x.Command, x.workdir)
+	r.New.add(weight, origin, band, short)
 }
 
 // Text rend le résultat en texte.
@@ -154,6 +177,7 @@ func (r Result) Text() string {
 	b.WriteString("rejeu des commandes enregistrées : chaque commande n'est pesée qu'avec les mesures finies avant elle\n")
 	fmt.Fprintf(&b, "part de machine réglée : CPU %d %% de %d cœurs, RAM %d %% de %s\n", r.CPU, r.NCPU, r.Mem, quota.GB(r.MemTotal))
 	fmt.Fprintf(&b, "commandes pesées à charge connue : %d\n", r.Commands)
+	b.WriteString("les deux colonnes sont jugées avec la même charge réelle (RAM seule sous 1 s)\n")
 	fmt.Fprintf(&b, "%-30s %9s %9s\n", "", "ancienne", "nouvelle")
 	for _, l := range []struct {
 		name     string
@@ -165,6 +189,7 @@ func (r Result) Text() string {
 		{"sous-estimées", r.Old.Under, r.New.Under},
 		{"  dont tranche réelle 4 ou 5", r.Old.UnderHeavy, r.New.UnderHeavy},
 		{"surestimées", r.Old.Over, r.New.Over},
+		{"moins de 1 s à 3 ou plus", r.Old.ShortHigh, r.New.ShortHigh},
 	} {
 		fmt.Fprintf(&b, "%-30s %9d %9d\n", l.name, l.old, l.new)
 	}

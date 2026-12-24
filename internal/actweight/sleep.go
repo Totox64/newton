@@ -45,10 +45,10 @@ type sleepScanner struct {
 	depth          int
 	sleeps, others int
 	broken         bool // incomplete syntax: nothing can be concluded
-	heredocs       []heredoc
+	heredocs       []pendingDoc
 }
 
-type heredoc struct {
+type pendingDoc struct {
 	delim     string
 	stripTabs bool
 }
@@ -437,7 +437,7 @@ func (p *sleepScanner) redirect() {
 	}
 	target := p.word(0)
 	if isHeredoc {
-		p.heredocs = append(p.heredocs, heredoc{delim: target.text, stripTabs: stripTabs})
+		p.heredocs = append(p.heredocs, pendingDoc{delim: target.text, stripTabs: stripTabs})
 	}
 }
 
