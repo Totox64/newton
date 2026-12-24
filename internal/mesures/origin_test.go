@@ -45,3 +45,20 @@ func TestCommandsGiveWeightOrigin(t *testing.T) {
 		}
 	}
 }
+
+// A learned weight of 0 is given as 0, not as unknown.
+func TestCommandsGiveLearnedZeroWeight(t *testing.T) {
+	w := world{s: openStore(t)}
+	w.p1, _ = w.s.CreateProject("p1", "u1", "main")
+	w.s.CreateSubscription("a", "tok")
+	w.sc, _ = w.s.StartProjectRun(w.p1.ID, 1, "eclaireur", "haiku")
+	zero := 0
+	if err := w.s.AddCommandMeasure(store.CommandMeasure{RunID: w.sc.ID, Command: "go version", StartedAt: time.Now(), Weight: &zero, Origin: "appris"}); err != nil {
+		t.Fatal(err)
+	}
+	text, _, code := run(t, w, "commandes")
+	out, _, _ := run(t, w, "commandes", "--json")
+	if code != CodeOK || !strings.Contains(text, " poids=0 origine=appris") || !strings.Contains(out, `"poids":0`) {
+		t.Fatal(code, text, out)
+	}
+}
