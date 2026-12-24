@@ -118,6 +118,23 @@ var pendingLabels = map[string]string{
 	"cifiles": "Fichiers de CI modifiés", "proposition": "Proposition", "audit-arrete": "Audit arrêté",
 }
 
+// gotoLink is the link at the top of a page that jumps to the action block of a ticket.
+type gotoLink struct {
+	Label, Class string
+	TicketID     int64
+}
+
+// gotoLinks gives the link of each kind of decision. A stalled audit has none: its block is already on top.
+var gotoLinks = map[string]gotoLink{
+	"spec":        {Label: "À toi : valider la spec"},
+	"question":    {Label: "À toi : répondre à la question"},
+	"recette":     {Label: "À toi : valider la recette"},
+	"proposition": {Label: "À toi : valider ou rejeter la proposition", Class: "proposition"},
+	"cifiles":     {Label: "À toi : autoriser les changements de CI"},
+	"arrete":      {Label: "Ticket arrêté : le relancer", Class: "stop"},
+	"nocommit":    {Label: "Ticket arrêté : relancer ou renvoyer", Class: "stop"},
+}
+
 // pending liste ce qui bloque sur l'utilisateur, tous projets confondus, le plus avancé d'abord.
 func (s *server) pending() ([]pendingItem, error) {
 	tickets, err := s.d.Store.ActiveTickets()

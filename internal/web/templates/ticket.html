@@ -8,6 +8,7 @@
         {{- if .PRLink}} · <a href="{{.PRLink}}" rel="noopener noreferrer" data-usage="ouvrir_pr">PR #{{.Ticket.PRNumber}}</a>
         {{- else if .Ticket.PRNumber}} · PR #{{.Ticket.PRNumber}}
         {{- else if and .Local (or (eq .Ticket.Step "integration") (eq .Ticket.Step "termine"))}} · intégration locale{{end}}</p>
+      {{template "goto" .Action}}
       {{template "origine" .Ticket.Origin}}
       {{with .Parent}}<p class="origin">Ticket parent :{{" "}}
         {{- if .Archived}}#{{.ID}} · {{.Title}} · annulé, plus attendu
