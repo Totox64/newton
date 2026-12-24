@@ -516,3 +516,10 @@ button:disabled { opacity: .5; cursor: not-allowed; filter: none; }
 .card.drop-before::before { top: calc(-.25rem - 2.5px); }
 .card.drop-after::after { bottom: calc(-.25rem - 2.5px); }
 #ordre-erreur .msg { margin: 1rem 0 0; }
+
+/* Suspended launches: second line of the top bar. */
+.bar .susp { order: 2; flex-basis: calc(100% + 3rem); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .3rem 1rem;
+  margin: .2rem -1.5rem -.55rem; padding: .45rem 1.5rem; font-size: .9rem; color: var(--warn); background: var(--warn-bg); border-top: 1px solid var(--warn); }
+.bar .susp p { margin: 0; }
+.bar .susp form { margin: 0; }
+@media (max-width: 760px) { .bar .susp { flex-basis: calc(100% + 1.8rem); margin: .2rem -.9rem -.5rem; padding: .45rem .9rem; justify-content: flex-start; } }

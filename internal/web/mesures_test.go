@@ -318,7 +318,8 @@ var allActions = []string{store.ActOuvrirEcran, store.ActOuvrirPiece, store.ActO
 	store.ActReprendre, store.ActReglerAutonomeTicket, store.ActPasserPremier, store.ActAnnuler, store.ActReglerAutonomeProjet, store.ActReglerFusion,
 	store.ActRefaireFicheLancement, store.ActReglerPoids, store.ActReglerPartMachine, store.ActReglerLimiteAgents, store.ActAjouterAbonnement, store.ActTesterAbonnement, store.ActRemplacerToken,
 	store.ActValiderProposition, store.ActRejeterProposition,
-	store.ActLancerAudit, store.ActRelancerAudit, store.ActAbandonnerAudit, store.ActReordonner}
+	store.ActLancerAudit, store.ActRelancerAudit, store.ActAbandonnerAudit, store.ActReordonner,
+	store.ActReprendreLancements}
 
 var allScreens = []string{store.ScreenATraiter, store.ScreenProjets, store.ScreenKanban, store.ScreenFiche, store.ScreenJournal, store.ScreenReglages, store.ScreenMesures}
 
