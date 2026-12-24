@@ -146,6 +146,27 @@ func Conflicts(ctx context.Context, repoDir, base, branch string) (bool, error) 
 	return false, err
 }
 
+// IsAncestor tells whether sha is still in the history of the worktree's HEAD. A commit that no longer exists is
+// not.
+func IsAncestor(ctx context.Context, worktree, sha string) (bool, error) {
+	_, err := git(ctx, worktree, "merge-base", "--is-ancestor", sha, "HEAD")
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.As(err, &exit) && (exit.ExitCode() == 1 || exit.ExitCode() == 128):
+		return false, nil
+	}
+	return false, err
+}
+
+// ChangedSince tells whether the branch's own commits changed something since sha, leaving out what comes from base.
+// A clean merge of base changes nothing; a conflict resolved by hand does.
+func ChangedSince(ctx context.Context, worktree, sha, base string) (bool, error) {
+	out, err := git(ctx, worktree, "log", "--cc", "--format=", sha+"..HEAD", "--not", base, "--")
+	return out != "", err
+}
+
 // SquashMerge fusionne la branche en un seul commit sur base et le pousse, sans passer par une plateforme.
 // Le travail se fait dans un worktree temporaire, supprimé dans tous les cas.
 func SquashMerge(ctx context.Context, repoDir, base, branch, message string) (err error) {

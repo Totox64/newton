@@ -26,12 +26,14 @@ type Ticket struct {
 	// FeedbackFrom dit d'où vient Feedback : "spec", "recette", "ci", "conflit" ou "cifiles".
 	FeedbackFrom string
 
-	PRNumber    int    // pull request du ticket, 0 si aucune
-	PRURL       string // adresse de la pull request
-	CISince     int64  // secondes Unix de la dernière ouverture ou mise à jour de la PR
-	MergedAt    int64  // secondes Unix de la fusion, 0 si non fusionné ou inconnue
-	CIFix       bool   // le ticket corrige un échec de CI ou un conflit : revue du correctif seul, puis retour à la CI
-	FixBase     string // commit sur lequel la CI a échoué : la revue du correctif part de lui
+	PRNumber int    // pull request du ticket, 0 si aucune
+	PRURL    string // adresse de la pull request
+	CISince  int64  // secondes Unix de la dernière ouverture ou mise à jour de la PR
+	MergedAt int64  // secondes Unix de la fusion, 0 si non fusionné ou inconnue
+	CIFix    bool   // le ticket corrige un échec de CI ou un conflit : revue du correctif seul, puis retour à la CI
+	FixBase  string // commit sur lequel la CI a échoué : la revue du correctif part de lui
+	// ReviewedSHA is the commit the last review pass covered; empty when the next review must cover the whole diff.
+	ReviewedSHA string
 	CIFailures  int    // échecs de CI de suite sur la même erreur
 	CISignature string // contrôles en échec lors du dernier échec de CI
 	CIPending   string // empreinte des fichiers de CI modifiés, en attente d'autorisation
@@ -70,7 +72,8 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 	COALESCE((SELECT parent_id FROM ticket_parents WHERE ticket_id = tickets.id), 0),
 	step = 'backlog' AND EXISTS (SELECT 1 FROM ticket_parents tp JOIN tickets AS parent ON parent.id = tp.parent_id
 		WHERE tp.ticket_id = tickets.id AND parent.archived = 0 AND parent.step != 'termine'),
-	EXISTS (SELECT 1 FROM ticket_prios WHERE ticket_id = tickets.id)`
+	EXISTS (SELECT 1 FROM ticket_prios WHERE ticket_id = tickets.id),
+	COALESCE((SELECT sha FROM ticket_reviews WHERE ticket_id = tickets.id), '')`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -79,7 +82,7 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	)
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
-		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio)
+		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio, &t.ReviewedSHA)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -267,6 +270,11 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 	}
 	if t.MergedAt != frozen.MergedAt {
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO ticket_merges (ticket_id, at) VALUES (?, ?)`, id, t.MergedAt); err != nil {
+			return Ticket{}, err
+		}
+	}
+	if t.ReviewedSHA != frozen.ReviewedSHA {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO ticket_reviews (ticket_id, sha) VALUES (?, ?)`, id, t.ReviewedSHA); err != nil {
 			return Ticket{}, err
 		}
 	}

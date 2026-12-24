@@ -298,3 +298,44 @@ func TestDonePRTitle(t *testing.T) {
 		t.Fatalf("autre agent : %q", got.PRTitle)
 	}
 }
+
+// A user send back or a rewritten sheet makes the next review cover the whole diff; everything else keeps the
+// reviewed commit.
+func TestReviewedSHA(t *testing.T) {
+	reviewed := func(step, state, agent string) store.Ticket {
+		x := tk(step, state, agent)
+		x.ReviewedSHA = "abc"
+		return x
+	}
+	nocommit := reviewed("integration", "failed", "")
+	nocommit.Error = workflow.NoCommitPrefix
+	for name, in := range map[string]store.Ticket{
+		"recette": reviewed("recette", "validation", ""),
+		"cifiles": reviewed("developpement", "cifiles", "developpeur"),
+		"commit":  nocommit,
+	} {
+		if got, err := workflow.SendBack(in, "c"); err != nil || got.ReviewedSHA != "" {
+			t.Errorf("SendBack %s : %q %v", name, got.ReviewedSHA, err)
+		}
+	}
+	for _, agent := range []string{"analyste", "designer", "architecte"} {
+		if got := workflow.Done(reviewed("specification", "running", agent), done(""), false); got.ReviewedSHA != "" {
+			t.Errorf("%s : commit gardé", agent)
+		}
+	}
+	for _, c := range []struct{ step, agent, verdict string }{
+		{"developpement", "developpeur", ""},
+		{"revue", "relecteur", "retour"},
+		{"recette", "testeur", "retour"},
+	} {
+		if got := workflow.Done(reviewed(c.step, "running", c.agent), done(c.verdict), false); got.ReviewedSHA != "abc" {
+			t.Errorf("%s : commit perdu", c.agent)
+		}
+	}
+	if got, err := workflow.AllowCIFiles(reviewed("developpement", "cifiles", "developpeur")); err != nil || got.ReviewedSHA != "abc" {
+		t.Error("AllowCIFiles :", got.ReviewedSHA, err)
+	}
+	if got, err := workflow.Retry(reviewed("developpement", "failed", "developpeur")); err != nil || got.ReviewedSHA != "abc" {
+		t.Error("Retry :", got.ReviewedSHA, err)
+	}
+}

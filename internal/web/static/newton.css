@@ -82,7 +82,9 @@ code { font: .88em ui-monospace, SFMono-Regular, Menlo, monospace; background: v
 
 /* En-tête d'une page de projet ou de ticket */
 .head { display: flex; align-items: flex-start; flex-wrap: wrap; gap: .5rem 1.25rem; margin-bottom: 1rem; }
-.head > a, .head > form, .head > details { margin-top: 1.1rem; }
+/* The commands wrap as one block, so the menu button always stays on the right. */
+.head-actions { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: .5rem 1.25rem; margin: 1.1rem 0 0 auto; }
+.head-actions > * { margin: 0; }
 .head form { margin-bottom: 0; }
 /* En-tête du kanban : bouton et formulaires partagent le même axe et la même hauteur. */
 .project-head > button, .project-head > form { margin-top: 1.1rem; min-height: 2.35rem; }
@@ -188,7 +190,8 @@ th { color: var(--muted); font-weight: 500; font-size: .82rem; white-space: nowr
   .bar .tab { padding: .3rem .55rem; }
   main { padding: 1rem .9rem; }
   .inbox { grid-template-columns: 1fr; }
-  .head > a, .head > button, .head > form, .head > details { margin-top: 0; }
+  .head > button, .head > form { margin-top: 0; }
+  .head-actions { margin-top: 0; column-gap: .75rem; }
   .head { position: relative; }
   .menu { position: static; }
   .menu-body { left: auto; right: 0; }
