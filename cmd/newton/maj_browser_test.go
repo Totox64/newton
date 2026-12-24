@@ -29,6 +29,7 @@ func (a *announced) Status() (update.Status, error) {
 func (a *announced) SetAuto(bool) error { return nil }
 func (a *announced) Request() error     { return nil }
 func (a *announced) Resume()            {}
+func (a *announced) Force(string) error { return nil }
 func (a *announced) Revision() int64 {
 	if a.on.Load() {
 		return 1

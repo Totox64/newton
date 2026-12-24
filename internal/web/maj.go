@@ -14,6 +14,7 @@ type Updates interface {
 	Status() (update.Status, error)
 	SetAuto(on bool) error
 	Request() error
+	Force(commit string) error
 	Resume()
 	Revision() int64
 }
@@ -60,6 +61,7 @@ func (s *server) majView() (majView, error) {
 	// En contrôle, le pilote ne tourne pas encore : la page le dit elle-même.
 	if s.controlling() {
 		st.Phase, st.Target, st.Newer = update.PhaseControl, "", ""
+		st.Confirm, st.Dropped = "", false
 	}
 	v := majView{Status: st, Disabled: st.Unavailable != "" || s.controlling()}
 	v.Manual = st.Unavailable != "" && st.Newer != "" && !s.d.Test && !s.d.Copy
@@ -67,9 +69,9 @@ func (s *server) majView() (majView, error) {
 	switch {
 	case v.Running:
 		v.Button, v.ButtonOff = "Mise à jour en cours", true
-	case st.Phase == update.PhaseWaiting:
+	case st.Phase == update.PhaseWaiting || st.Phase == update.PhaseCI:
 		v.Button, v.ButtonOff = "Mise à jour demandée", true
-	case st.NewerFailed:
+	case st.GoalFailed || st.NewerFailed && st.Goal == "":
 		v.Button, v.ButtonOff = "Réessayer cette version", st.Unavailable != ""
 	default:
 		v.Button, v.ButtonOff = "Mettre à jour maintenant", st.Unavailable != "" || st.Newer == ""
@@ -117,6 +119,11 @@ func (s *server) setAutoUpdate(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) requestUpdate(w http.ResponseWriter, r *http.Request) {
 	s.updateAction(w, r, Updates.Request)
+}
+
+// forceUpdate installs a commit despite its CI, after the warning of the settings.
+func (s *server) forceUpdate(w http.ResponseWriter, r *http.Request) {
+	s.updateAction(w, r, func(u Updates) error { return u.Force(r.FormValue("commit")) })
 }
 
 // resumeLaunches lets agents start again while the update stays pending, and goes back where the user was.

@@ -20,13 +20,21 @@ type fakeUpdates struct {
 	err       error
 	revisions int64
 	resumes   int
+	forced    []string
 }
 
 func (f *fakeUpdates) Status() (update.Status, error) { return f.status, nil }
 func (f *fakeUpdates) SetAuto(on bool) error          { f.auto = append(f.auto, on); return f.err }
 func (f *fakeUpdates) Request() error                 { f.requests++; return f.err }
 func (f *fakeUpdates) Resume()                        { f.resumes++ }
-func (f *fakeUpdates) Revision() int64                { return f.revisions }
+func (f *fakeUpdates) Force(commit string) error {
+	if commit == "" || commit != f.status.Confirm {
+		return errors.New("Aucune confirmation n'est attendue pour ce commit : recharge la page.")
+	}
+	f.forced = append(f.forced, commit)
+	return nil
+}
+func (f *fakeUpdates) Revision() int64 { return f.revisions }
 
 // versionPage rend la section « Version » des réglages avec les dépendances données.
 func versionPage(t *testing.T, edit func(*web.Deps)) (string, *store.Store, http.Handler) {
@@ -81,7 +89,28 @@ func TestVersionSectionStates(t *testing.T) {
 		"retour arrière": {update.Status{Auto: true, Newer: "9e1f7a2bbbb", NewerFailed: true, Last: rolled},
 			[]string{"étape <b>contrôle de bon fonctionnement</b>", "41 tickets attendus", "retour arrière</span> vers <code>4c359b0</code> et sa base", "Ticket de bug #31"}, nil},
 		"sans projet Newton": {update.Status{Last: &orphan}, []string{"aucun projet Newton, pas de ticket"}, []string{"Ticket de bug"}},
-		"reportée":           {update.Status{Auto: true, Newer: "9e1f7a2bbbb", Postponed: "Dépôt distant injoignable."}, []string{"reportée</span> Dépôt distant injoignable.", `<button>Mettre à jour maintenant</button>`}, nil},
+		"tête rouge, cible plus ancienne": {update.Status{Auto: true, Newer: "9e1f7a2bbbb", HeadCI: update.CIRed, CILink: "https://ci/9", Goal: "1111111bbbb"},
+			[]string{`<code>9e1f7a2</code> est sur main`, `CI rouge</span>`, "n'est pas installée", `<a href="https://ci/9"`, "Voir la CI", "Sera installée : <code>1111111</code>", button},
+			[]string{"Installer quand même", "en attente de la CI"}},
+		"tête en cours": {update.Status{Auto: true, Newer: "9e1f7a2bbbb", HeadCI: update.CIRunning, CILink: "https://ci/9"},
+			[]string{`CI en cours</span>`, "en attente de la CI", "Voir la CI", button}, []string{"moment calme", "Sera installée", "Installer quand même", "n'est pas installée"}},
+		"coupée, tête en cours": {update.Status{Newer: "9e1f7a2bbbb", HeadCI: update.CIRunning},
+			[]string{`CI en cours</span>`, button}, []string{"en attente de la CI", "Voir la CI"}},
+		"demande en attente de la CI": {update.Status{Newer: "9e1f7a2bbbb", HeadCI: update.CIRunning, Phase: update.PhaseCI},
+			[]string{"en attente de la CI", asked}, []string{"moment calme", button}},
+		"attend le calme, tête rouge": {update.Status{Auto: true, Newer: "9e1f7a2bbbb", HeadCI: update.CIRed, Goal: "1111111bbbb", Phase: update.PhaseWaiting, Target: "1111111bbbb"},
+			[]string{"en attente d'un moment calme", "Sera installée : <code>1111111</code>", asked}, []string{"en attente de la CI"}},
+		"confirmation, rouge": {update.Status{Newer: "9e1f7a2bbbb", HeadCI: update.CIRed, Confirm: "9e1f7a2bbbb", Dropped: true, CILink: "https://ci/9"},
+			[]string{`<details id="forcer-9e1f7a2bbbb">`, "<summary>Mettre à jour maintenant</summary>", `action="/reglages/maj/forcer"`,
+				`name="commit" value="9e1f7a2bbbb"`, "Installer quand même", "La CI de <code>9e1f7a2</code> est rouge", "Demande abandonnée"},
+			[]string{button, "/reglages/maj/lancer"}},
+		"confirmation, illisible": {update.Status{Newer: "9e1f7a2bbbb", HeadCI: update.CIUnreadable, CIReason: "gh introuvable", Confirm: "9e1f7a2bbbb", Phase: update.PhaseCI},
+			[]string{`CI illisible</span>`, "gh introuvable", "La CI de <code>9e1f7a2</code> est illisible", "Installer quand même"}, []string{"Voir la CI"}},
+		"confirmation, sans contrôle": {update.Status{Newer: "9e1f7a2bbbb", HeadCI: update.CINone, Confirm: "9e1f7a2bbbb"},
+			[]string{`sans contrôle</span>`, "n'a aucun contrôle", "Installer quand même"}, nil},
+		"cible déjà en échec": {update.Status{Auto: true, Newer: "9e1f7a2bbbb", HeadCI: update.CIRed, Goal: "1111111bbbb", GoalFailed: true},
+			[]string{">Réessayer cette version</button>", "<code>1111111</code>, déjà en échec"}, []string{"Sera installée"}},
+		"reportée": {update.Status{Auto: true, Newer: "9e1f7a2bbbb", Postponed: "Dépôt distant injoignable."}, []string{"reportée</span> Dépôt distant injoignable.", `<button>Mettre à jour maintenant</button>`}, nil},
 	} {
 		page, _, _ := versionPage(t, func(d *web.Deps) { d.Updates = &fakeUpdates{status: c.status} })
 		if !strings.Contains(page, "En service : <code>4c359b0</code>") {
@@ -133,6 +162,21 @@ func TestUpdateActions(t *testing.T) {
 	f.err = errors.New("Newton est à jour.")
 	if w := do(h, "POST", "/reglages/maj/lancer", nil); w.Code != 422 || !strings.Contains(w.Body.String(), "Newton est à jour.") {
 		t.Fatal(w.Code)
+	}
+}
+
+func TestForceUpdate(t *testing.T) {
+	t.Parallel()
+	f := &fakeUpdates{status: update.Status{Newer: "9e1f7a2bbbb", HeadCI: update.CIRed, Confirm: "9e1f7a2bbbb"}}
+	_, _, h := versionPage(t, func(d *web.Deps) { d.Updates = f })
+	for _, commit := range []string{"", "1111111bbbb"} {
+		if w := do(h, "POST", "/reglages/maj/forcer", url.Values{"commit": {commit}}); w.Code != 422 {
+			t.Fatal(commit, w.Code)
+		}
+	}
+	w := do(h, "POST", "/reglages/maj/forcer", url.Values{"commit": {"9e1f7a2bbbb"}})
+	if w.Code != 303 || w.Header().Get("Location") != "/reglages#version" || len(f.forced) != 1 {
+		t.Fatal(w.Code, f.forced)
 	}
 }
 
