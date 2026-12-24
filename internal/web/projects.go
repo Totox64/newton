@@ -517,7 +517,8 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		}
 		col := boardColumn{Step: step, Count: len(inStep)}
 		if step == "termine" {
-			inStep = lastDone(inStep)
+			sortDone(inStep)
+			inStep = inStep[:min(len(inStep), maxDone)]
 		}
 		for _, t := range inStep {
 			tw, err := wc.ticket(t, p)
@@ -533,13 +534,12 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 	s.render(w, status, "kanban", data)
 }
 
-// maxDone : nombre de cartes de la colonne « Terminé ». Les tickets plus anciens ne sont plus au Kanban.
+// maxDone is the number of cards of the « Terminé » column. Older tickets are only in the list of finished tickets.
 const maxDone = 10
 
-// lastDone rend les maxDone derniers tickets terminés, le plus récemment fusionné d'abord. Une date de fusion
-// inconnue (0) passe après les dates connues, et ces tickets-là se départagent par la date de leur PR. À égalité,
-// le numéro le plus grand passe devant.
-func lastDone(tickets []store.Ticket) []store.Ticket {
+// sortDone sorts finished tickets in place, the most recently merged first. An unknown merge date (0) comes after
+// the known ones, and those tickets are ordered by the date of their PR. On a tie, the highest number comes first.
+func sortDone(tickets []store.Ticket) {
 	slices.SortFunc(tickets, func(a, b store.Ticket) int {
 		c := cmp.Compare(b.MergedAt, a.MergedAt)
 		if c == 0 && a.MergedAt == 0 {
@@ -547,7 +547,6 @@ func lastDone(tickets []store.Ticket) []store.Ticket {
 		}
 		return cmp.Or(c, cmp.Compare(b.ID, a.ID))
 	})
-	return tickets[:min(len(tickets), maxDone)]
 }
 
 // loadProject renvoie le projet désigné par la requête.
