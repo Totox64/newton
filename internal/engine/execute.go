@@ -470,6 +470,17 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 			}
 		}
 	}
+	if t.CIFix {
+		// A ticket only reaches the integration after an "ok": a "retour" here was given on this fix.
+		verdict, err := st.LastVerdict(t.ID, "relecteur")
+		if err != nil {
+			return false, err
+		}
+		b.FixReturned = verdict == "retour"
+		if b.SheetFile, err = e.writeSheetFile(t.ID, b); err != nil {
+			return false, err
+		}
+	}
 	spec.Prompt = BuildPrompt(b)
 	return false, nil
 }

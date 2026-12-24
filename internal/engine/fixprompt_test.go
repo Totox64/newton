@@ -4,10 +4,13 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"newton/internal/engine"
+	"newton/internal/forge"
+	"newton/internal/runner"
 	"newton/internal/store"
 )
 
@@ -139,6 +142,138 @@ func TestFixPromptOneOmittedPass(t *testing.T) {
 	for _, s := range []string{"- Développement : passe 1\n", "Passe 2 (changements depuis la passe 1)", "# Fiche — Spec\n\nSPEC-P2\n"} {
 		if !strings.Contains(p, s) {
 			t.Errorf("%q absent :\n%s", s, p)
+		}
+	}
+}
+
+// fixRun is what a Developer or Reviewer run saw when it started.
+type fixRun struct {
+	prompt string
+	sheet  string // content of the full sheet file, empty if there is none
+	passes map[string][]store.Pass
+}
+
+func TestFixRunsGetReducedPrompt(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		status forge.Status
+	}{
+		{"CI rouge", forge.Status{State: "OPEN", Mergeable: "MERGEABLE", Checks: []forge.Check{{Name: "test", Bucket: "fail"}}}},
+		{"conflit", forge.Status{State: "OPEN", Mergeable: "CONFLICTING"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// Not parallel: gitIdentity changes the environment of the process.
+			b, _ := reviewBench(t)
+			b.ff.set(c.status, open("pending"))
+			result := func(section, verdict string) runner.Result {
+				r := out("")
+				r.Structured = []byte(fmt.Sprintf(`{"status":"done","section":%q,"verdict":%q}`, section, verdict))
+				return r
+			}
+			b.f.set("analyste", result("SPEC-UN", ""))
+			b.f.set("architecte", result("ARCHI-UN", ""))
+			b.f.set("testeur", result("RECETTE-UN", "ok"))
+			b.f.set("developpeur", result("DEV-UN", ""), result("DEV-DEUX", ""), result("DEV-TROIS", ""), result("DEV-QUATRE", ""))
+			b.f.set("relecteur", result("REVUE-UN", "retour"), result("REVUE-DEUX", "ok"),
+				result("REVUE-TROIS", "retour"), result("REVUE-QUATRE", "ok"))
+			tk := b.ticket(t, "feature", "Filtre")
+			path := filepath.Join(b.e.PiecesDir(tk.ID), "newton", "fiche.md")
+			seen := map[string][]fixRun{}
+			see := func(agent string) {
+				calls := b.f.callsOf(agent)
+				sheet, _ := os.ReadFile(path)
+				passes, err := b.s.Passes(tk.ID)
+				if err != nil {
+					t.Error(err)
+				}
+				seen[agent] = append(seen[agent], fixRun{calls[len(calls)-1].Prompt, string(sheet), passes})
+			}
+			commits := 0
+			b.f.do("developpeur", func(dir string) {
+				see("developpeur")
+				commits++
+				commitFile(t, dir, "code.txt", strings.Repeat("x\n", commits))
+			})
+			b.f.do("relecteur", func(string) { see("relecteur") })
+			b.drain()
+			b.poll()
+			dev, rev := seen["developpeur"], seen["relecteur"]
+			if len(dev) != 4 || len(rev) != 4 {
+				t.Fatalf("%d développements et %d revues", len(dev), len(rev))
+			}
+			for _, r := range append(dev[:2:2], rev[:2]...) {
+				if r.sheet != "" || strings.Contains(r.prompt, "Parties omises") {
+					t.Errorf("fiche réduite avant le correctif :\n%s", r.prompt)
+				}
+			}
+			for _, r := range append(dev[2:4:4], rev[2:]...) {
+				if !strings.Contains(r.prompt, "est dans "+path+" :") || strings.Contains(r.prompt, "ARCHI-UN") {
+					t.Errorf("consigne du correctif :\n%s", r.prompt)
+				}
+				for part, passes := range r.passes {
+					for _, p := range passes {
+						if !strings.Contains(r.sheet, p.Content) {
+							t.Errorf("%s, passe %d absente du fichier :\n%s", part, p.Number, r.sheet)
+						}
+					}
+				}
+				for _, s := range []string{"# Fiche — Spec", "SPEC-UN", "ARCHI-UN", "DEV-UN", "DEV-DEUX", "REVUE-UN", "REVUE-DEUX", "RECETTE-UN"} {
+					if !strings.Contains(r.sheet, s) {
+						t.Errorf("%q absent du fichier :\n%s", s, r.sheet)
+					}
+				}
+			}
+			if strings.Contains(dev[2].prompt, "# Fiche — Revue") {
+				t.Errorf("revue donnée au premier correctif :\n%s", dev[2].prompt)
+			}
+			if !strings.Contains(dev[3].prompt, "REVUE-TROIS") || strings.Contains(dev[3].prompt, "REVUE-DEUX") {
+				t.Errorf("revue du renvoi :\n%s", dev[3].prompt)
+			}
+			// The pieces page only lists the files at the root: the sheet must not be one of them.
+			entries, err := os.ReadDir(b.e.PiecesDir(tk.ID))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				if e.Type().IsRegular() {
+					t.Error("fichier à la racine des pièces :", e.Name())
+				}
+			}
+		})
+	}
+}
+
+// Whatever an agent left at the place of the sheet, writing it never writes through a link.
+func TestFixSheetDoesNotFollowLinks(t *testing.T) {
+	t.Parallel()
+	for _, linked := range []string{"newton", filepath.Join("newton", "fiche.md")} {
+		b := newBench(t)
+		b.happy()
+		tk := b.ticket(t, "feature", "Filtre")
+		b.s.UpdateTicket(tk.ID, func(x *store.Ticket) {
+			x.Step, x.Agent, x.State, x.CIFix = "developpement", "developpeur", "idle", true
+		})
+		outside := t.TempDir()
+		target := filepath.Join(outside, "fiche.md")
+		if err := os.WriteFile(target, []byte("intact"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(b.e.PiecesDir(tk.ID), linked)
+		os.MkdirAll(filepath.Dir(link), 0o700)
+		dest := outside
+		if linked != "newton" {
+			dest = target
+		}
+		if err := os.Symlink(dest, link); err != nil {
+			t.Fatal(err)
+		}
+		b.drain()
+		if got, _ := os.ReadFile(target); string(got) != "intact" {
+			t.Errorf("%s : écrit à travers le lien : %q", linked, got)
+		}
+		fi, err := os.Lstat(filepath.Join(b.e.PiecesDir(tk.ID), "newton", "fiche.md"))
+		if err != nil || !fi.Mode().IsRegular() {
+			t.Errorf("%s : fiche non écrite : %v", linked, err)
 		}
 	}
 }
