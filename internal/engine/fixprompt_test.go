@@ -277,3 +277,31 @@ func TestFixSheetDoesNotFollowLinks(t *testing.T) {
 		}
 	}
 }
+
+// TestFixPromptSize measures what the reduced prompt saves, on a made-up sheet with parts as long as real ones.
+func TestFixPromptSize(t *testing.T) {
+	t.Parallel()
+	first := map[string]int{"spec": 7000, "design": 4000, "architecture": 6000, "developpement": 5000, "revue": 4000, "recette": 5000}
+	for _, agent := range []string{"developpeur", "relecteur"} {
+		b := fixBrief(agent, "ci")
+		b.Ticket.Feedback = strings.Repeat("j", 3000)
+		b.LaunchSheet = strings.Repeat("l", 3000)
+		for part, passes := range b.Passes {
+			for i := range passes {
+				size := 2000 // later passes only hold changes
+				if i == 0 {
+					size = first[part]
+				}
+				passes[i].Content = strings.Repeat("x", size)
+			}
+			b.Sections[part] = passes[len(passes)-1].Content
+		}
+		after := len(engine.BuildPrompt(b))
+		b.SheetFile = ""
+		before := len(engine.BuildPrompt(b))
+		t.Logf("%s : %d octets avant, %d après (-%d %%)", agent, before, after, 100*(before-after)/before)
+		if after >= before {
+			t.Errorf("%s : la consigne n'est pas plus petite", agent)
+		}
+	}
+}
