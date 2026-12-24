@@ -206,6 +206,34 @@ func TestTestInstanceReplaysAudit(t *testing.T) {
 	in.cleanedAfterPass(t)
 }
 
+// The new button creates the proposals of the reserve without replaying the passes.
+func TestTestInstanceReplaysSelectionAlone(t *testing.T) {
+	// Not parallel: the audit copy listens on the port range shared by all instances.
+	in, source := newTestInstance(t)
+	base := in.base
+	post(t, base, "/projets", url.Values{"name": {"source"}, "remote_url": {source}})
+	project := base + "/projets/1"
+	waitPage(t, project, "écrite")
+	post(t, base, "/projets/1/audit", nil)
+	waitPage(t, project, "<b>5 propositions créées</b>, 2 gardées pour le prochain audit, aucune écartée.")
+
+	post(t, base, "/projets/1/audit/selection", nil)
+	waitPage(t, project, "<b>2 propositions créées</b>, aucun candidat gardé en réserve, aucun écarté.")
+	page := get(t, project)
+	if strings.Count(page, "<td>Auditeur</td>") != 6 || strings.Count(page, "card proposition") != 8 || // with the example proposal
+		!strings.Contains(page, `disabled title="La réserve est vide.">Nouvelle sélection dans la réserve`) {
+		t.Fatal(page)
+	}
+	card := get(t, base+"/tickets/8")
+	if !strings.Contains(card, "Origine : <b>audit 1</b> · passe <b>ergonomie</b>") || !strings.Contains(card, `src="/tickets/8/auditeur/capture.png"`) {
+		t.Fatal(card)
+	}
+	if img := get(t, base+"/tickets/8/auditeur/capture.png"); !strings.HasPrefix(img, "\x89PNG") || len(img) < 1000 {
+		t.Fatal("capture illisible", len(img))
+	}
+	in.cleanedAfterPass(t)
+}
+
 // Après un arrêt brutal pendant la passe, le dossier de la copie disparaît au démarrage suivant.
 func TestAuditDirRemovedAfterBrutalStop(t *testing.T) {
 	// Not parallel: the audit copy listens on the port range shared by all instances.

@@ -39,6 +39,9 @@ var funcs = template.FuncMap{
 	},
 	"keptForNext":  func(n int) string { return counted(n, "aucune gardée", "gardée", "gardées") },
 	"droppedCount": func(n int) string { return counted(n, "aucune écartée", "écartée", "écartées") },
+	// Counts of a selection alone, which speaks of candidates.
+	"droppedCandidates": func(n int) string { return counted(n, "aucun écarté", "écarté", "écartés") },
+	"reserveCandidates": func(n int) string { return plural(n, "candidat", "candidats") },
 	"reservedCount": func(n int) string {
 		if n == 0 {
 			return "aucun"
@@ -53,7 +56,6 @@ var funcs = template.FuncMap{
 	"status":         ticketStatus,
 	"tokens":         tokens,
 	"markdown":       markdown,
-	"pendingLabel":   func(kind string) string { return label(pendingLabels, kind) },
 	"agentDe":        agentDe,
 	"articleLe":      articleLe,
 	"when":           when,

@@ -497,6 +497,9 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 				data.AuditRuns.Runs[i].Note = ""
 				if ar, ok := passes[r.ID]; ok {
 					data.AuditRuns.Runs[i].Note = fmt.Sprintf("Audit %d · %s", ar.Audit, stepLabel(ar.Pass))
+					if ar.SelectionOnly {
+						data.AuditRuns.Runs[i].Note = "Sélection seule"
+					}
 				}
 			}
 		}

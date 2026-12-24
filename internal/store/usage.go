@@ -49,6 +49,7 @@ const (
 	ActLancerAudit           = "lancer_audit"
 	ActRelancerAudit         = "relancer_audit"
 	ActAbandonnerAudit       = "abandonner_audit"
+	ActLancerSelection       = "lancer_selection"
 	ActReglerMajAuto         = "regler_maj_auto"
 	ActLancerMaj             = "lancer_maj"
 	ActReprendreLancements   = "reprendre_lancements"

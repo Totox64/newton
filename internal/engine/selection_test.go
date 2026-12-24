@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -399,5 +400,252 @@ func TestSelectionCountsProposalsAlreadyCreated(t *testing.T) {
 	}
 	if !strings.Contains(b.lastPrompt(), "Propositions à retenir au plus : 3") {
 		t.Fatal(b.lastPrompt())
+	}
+}
+
+// reserveOf plays a first audit of 8 candidates, 5 of which become proposals: 3 stay in reserve.
+func (b *bench) reserveOf(t *testing.T) {
+	t.Helper()
+	b.thenSelect(props("p", 8), selection(ids(1, 2, 3, 4, 5), nil))
+	b.start(t)
+	b.drain()
+	if got := candidateTitles(b.candidates(t)); got != "p6,p7,p8" {
+		t.Fatal(got)
+	}
+}
+
+func (b *bench) startSelection(t *testing.T) {
+	t.Helper()
+	if err := b.e.StartSelection(1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A selection alone is a single run on the reserve: no pass, and the proposals keep their origin.
+func TestSelectionAlone(t *testing.T) {
+	t.Parallel()
+	b := auditBench(t)
+	b.reserveOf(t)
+	before := len(b.f.callsOf("auditeur"))
+	b.f.set("auditeur", selection(ids(8, 6), nil))
+	b.startSelection(t)
+	b.drain()
+	c := b.f.callsOf("auditeur")
+	if len(c) != before+1 || !strings.HasSuffix(passes(c), "ergonomie,selection,selection") {
+		t.Fatal(passes(c))
+	}
+	for _, want := range []string{"Propositions à retenir au plus : 5", "## Candidats en réserve (à revérifier)\n\n### Candidat 6 — p6\n",
+		"### Candidat 8 — p8\n", "## Candidats de cet audit\n\nAucun."} {
+		if !strings.Contains(b.lastPrompt(), want) {
+			t.Errorf("%q absent de la consigne :\n%s", want, b.lastPrompt())
+		}
+	}
+	got := b.proposals(t)
+	if titles(got) != "p1,p2,p3,p4,p5,p8,p6" || got[5].Origin != (store.Origin{Audit: "1", Pass: "fiabilité"}) {
+		t.Fatalf("%s %+v", titles(got), got)
+	}
+	a := b.lastAudit(t)
+	if !a.SelectionOnly || a.State != store.AuditDone || a.Created != 2 || a.Discarded != 0 || candidateTitles(b.candidates(t)) != "p7" {
+		t.Fatalf("%+v", a)
+	}
+}
+
+// A reserved ergonomics candidate opens the isolated copy, and its proposal keeps the screenshot.
+func TestSelectionAloneKeepsCapture(t *testing.T) {
+	t.Parallel()
+	b := auditBench(t)
+	b.toErgonomie(t)
+	img := pngBytes(t)
+	b.shoots(t, map[string][]byte{"a.png": img})
+	b.f.set("auditeur", audited(seen("feature", "Vu à l'écran", "a.png")))
+	b.step(context.Background())
+	b.f.set("auditeur", selection(nil, nil))
+	b.step(context.Background())
+	b.f.set("auditeur", selection(ids(1), nil))
+	b.startSelection(t)
+	b.drain()
+	if opened, _ := b.copies.counts(); opened != 2 { // the ergonomics pass, then the selection alone
+		t.Fatal(opened)
+	}
+	b.cleanedUp(t)
+	got := b.proposals(t)
+	if len(got) != 1 {
+		t.Fatal(titles(got))
+	}
+	content, err := os.ReadFile(b.capture(got[0].ID))
+	if got[0].Capture != store.CaptureName || err != nil || !bytes.Equal(content, img) {
+		t.Fatalf("%+v %v", got[0], err)
+	}
+}
+
+func TestSelectionAloneRefusals(t *testing.T) {
+	t.Parallel()
+	refused := func(b *bench, project int64, want error) {
+		t.Helper()
+		calls := len(b.f.all())
+		if err := b.e.StartSelection(project); !errors.Is(err, want) {
+			t.Fatal(err, "au lieu de", want)
+		}
+		b.drain()
+		if len(b.f.all()) != calls {
+			t.Fatal("une exécution est partie")
+		}
+	}
+	plain := newBench(t)
+	refused(plain, 1, engine.ErrAuditNotNewton)
+	refused(plain, 99, store.ErrNotFound)
+
+	b := auditBench(t)
+	refused(b, 1, engine.ErrReserveEmpty)
+	b.reserveOf(t)
+	// No subscription: what is open stays open.
+	if err := b.s.SetWeights(1, map[int64]int{1: 0}); err != nil {
+		t.Fatal(err)
+	}
+	b.startSelection(t)
+	refused(b, 1, engine.ErrSelectionOpen)
+	if err := b.e.StartAudit(1); !errors.Is(err, engine.ErrSelectionOpen) {
+		t.Fatal(err)
+	}
+	if _, err := b.s.ClaimAudit(b.lastAudit(t).ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.s.FailPass(b.lastAudit(t).ID, "x", false, b.clock()); err != nil {
+		t.Fatal(err)
+	}
+	refused(b, 1, engine.ErrSelectionOpen)
+	if err := b.e.AbandonAudit(1); err != nil {
+		t.Fatal(err)
+	}
+	b.start(t)
+	refused(b, 1, engine.ErrAuditOpen)
+}
+
+func TestSelectionAloneFailsTwiceThenRetryOrAbandon(t *testing.T) {
+	t.Parallel()
+	b := auditBench(t)
+	b.reserveOf(t)
+	proposals := titles(b.proposals(t))
+	before := len(b.f.callsOf("auditeur"))
+	stop := func() {
+		t.Helper()
+		b.f.set("auditeur", runner.Result{IsError: true, Text: "x"})
+		b.startSelection(t)
+		b.drain()
+		if a := b.lastAudit(t); !a.SelectionOnly || a.State != store.AuditFailed || a.Pass != store.PassSelection {
+			t.Fatalf("%+v", a)
+		}
+	}
+	stop()
+	if n := len(b.f.callsOf("auditeur")) - before; n != 2 {
+		t.Fatal(n)
+	}
+	if err := b.e.AbandonAudit(1); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	if titles(b.proposals(t)) != proposals || candidateTitles(b.candidates(t)) != "p6,p7,p8" {
+		t.Fatal(titles(b.proposals(t)), candidateTitles(b.candidates(t)))
+	}
+	stop()
+	b.f.set("auditeur", selection(ids(6), nil))
+	if err := b.e.RetryAudit(1); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	if titles(b.proposals(t)) != proposals+",p6" || candidateTitles(b.candidates(t)) != "p7,p8" {
+		t.Fatal(titles(b.proposals(t)))
+	}
+}
+
+func TestSelectionAloneQuotaAndStopAreNotFailures(t *testing.T) {
+	t.Parallel()
+	b := auditBench(t)
+	b.reserveOf(t)
+	cut := runner.Result{SessionID: "s", IsError: true, Text: "You've hit your session limit",
+		Quota: &runner.Quota{Status: "rejected", ResetsAt: b.clock().Unix() + 600}}
+	b.f.set("auditeur", cut, selection(ids(6), nil))
+	b.startSelection(t)
+	b.drain()
+	if a := b.lastAudit(t); a.State != store.AuditIdle || a.Tries != 0 {
+		t.Fatalf("%+v", a)
+	}
+	b.advance(11 * time.Minute)
+	b.f.hold()
+	calls := len(b.f.all())
+	ctx, cancel := context.WithCancel(context.Background())
+	b.e.Tick(ctx)
+	for deadline := time.Now().Add(5 * time.Second); len(b.f.all()) == calls; sleepShort() {
+		if time.Now().After(deadline) {
+			t.Fatal("sélection non lancée")
+		}
+	}
+	cancel()
+	b.e.Wait()
+	if a := b.lastAudit(t); a.State != store.AuditIdle || a.Tries != 0 || len(eventsOf(t, b.s, store.EventEchec)) != 0 {
+		t.Fatalf("%+v", a)
+	}
+}
+
+// A selection alone, finished or abandoned, does not push back the automatic audit.
+func TestSelectionAloneDoesNotDelayAutomaticAudit(t *testing.T) {
+	t.Parallel()
+	for _, abandoned := range []bool{false, true} {
+		t.Run(fmt.Sprint("abandonnée=", abandoned), func(t *testing.T) {
+			b := autoBench(t)
+			b.f.set("auditeur", audited(prop("bug", "un")), audited(), audited(), audited(), selection(nil, nil))
+			b.drain()
+			if a := b.lastAudit(t); !a.Auto || a.State != store.AuditDone {
+				t.Fatalf("%+v", a)
+			}
+			b.advance(3 * 24 * time.Hour)
+			b.f.set("auditeur", selection(nil, nil))
+			if abandoned {
+				b.f.set("auditeur", runner.Result{IsError: true, Text: "x"})
+			}
+			b.startSelection(t)
+			b.drain()
+			if abandoned {
+				if err := b.e.AbandonAudit(1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b.f.set("auditeur", audited(), audited(), audited(), audited(), selection(nil, nil))
+			b.advance(engine.AuditInterval - 3*24*time.Hour - time.Second)
+			b.drain()
+			if a := b.lastAudit(t); !a.SelectionOnly {
+				t.Fatal("parti avant 7 jours")
+			}
+			b.advance(time.Second)
+			b.drain()
+			if a := b.lastAudit(t); a.SelectionOnly || !a.Auto {
+				t.Fatalf("pas parti à 7 jours : %+v", a)
+			}
+		})
+	}
+}
+
+// While a selection alone is stopped, no automatic audit starts.
+func TestStoppedSelectionAloneBlocksAutomaticAudit(t *testing.T) {
+	t.Parallel()
+	b := autoBench(t)
+	b.f.set("auditeur", audited(prop("bug", "un")), audited(), audited(), audited(), selection(nil, nil))
+	b.drain()
+	b.advance(3 * 24 * time.Hour)
+	b.f.set("auditeur", runner.Result{IsError: true, Text: "x"})
+	b.startSelection(t)
+	b.drain()
+	b.f.set("auditeur", audited(), audited(), audited(), audited(), selection(nil, nil))
+	b.advance(engine.AuditInterval)
+	b.drain()
+	if a := b.lastAudit(t); !a.SelectionOnly || a.State != store.AuditFailed {
+		t.Fatalf("%+v", a)
+	}
+	if err := b.e.AbandonAudit(1); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	if a := b.lastAudit(t); a.SelectionOnly || !a.Auto {
+		t.Fatalf("%+v", a)
 	}
 }

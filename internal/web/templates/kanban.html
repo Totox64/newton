@@ -10,6 +10,9 @@
   <form class="inline" method="post" action="/projets/{{$.Project.ID}}/audit">
     <button class="quiet"{{if .Disabled}} disabled title="{{.Disabled}}"{{end}}>Lancer un audit</button>
   </form>
+  <form class="inline" method="post" action="/projets/{{$.Project.ID}}/audit/selection">
+    <button class="quiet"{{if .SelectionDisabled}} disabled title="{{.SelectionDisabled}}"{{else}} title="L'Auditeur revérifie les candidats en réserve et crée au plus 5 propositions, sans rejouer les passes."{{end}}>Nouvelle sélection dans la réserve</button>
+  </form>
   {{end}}
   <form class="inline" method="post" action="/projets/{{.Project.ID}}/fusion">
     <label title="Comment Newton fusionne les PR de ce projet.">Fusion
@@ -81,14 +84,18 @@
 {{with .Audit}}
 <section class="audit" aria-label="Audit">
   <div class="audit-h"><h2>Audit</h2>
-    {{if .Audit}}<span class="badge {{.BadgeClass}}">{{.Badge}}</span><span class="muted">Audit {{.Audit.ID}} · {{.When}}</span>
+    {{if .Audit}}<span class="badge {{.BadgeClass}}">{{.Badge}}</span><span class="muted">{{if .Audit.SelectionOnly}}Sélection seule{{else}}Audit {{.Audit.ID}}{{end}} · {{.When}}</span>
     {{else}}<span class="muted">Aucun audit pour l'instant</span>{{end}}
   </div>
   {{if not .Audit}}
   <p><span class="muted">Un audit part seul au plus une fois par semaine, quand le tableau est vide. Tu peux aussi le lancer maintenant.</span></p>
   {{else}}
   {{template "passes" .Passes}}
-  {{if eq .Kind "running"}}<p>{{if .Selection}}<b>Sélection</b>{{else}}Passe <b>{{.Pass}}</b>{{end}} {{if .Audit.Tries}}relancée après un échec{{else}}en cours{{end}} · {{if .Selection}}{{foundCandidates .Found}} par les passes, {{reservedCount .Reserved}} en réserve à revérifier{{else}}{{foundCandidates .Found}} jusque-là{{end}}.</p>
+  {{if and .Audit.SelectionOnly (eq .Kind "running")}}<p><b>Sélection</b> {{if .Audit.Tries}}relancée après un échec{{else}}en cours{{end}} · {{reserveCandidates .Reserved}} en réserve à revérifier.</p>
+  {{else if and .Audit.SelectionOnly (eq .Kind "failed")}}<p><b>Sélection</b> en échec deux fois · aucune proposition créée, la réserve est intacte. <a href="/a-traiter?audit={{.Audit.ID}}">Voir dans « À traiter » →</a></p>
+  {{else if and .Audit.SelectionOnly (eq .Kind "abandoned")}}<p>Aucune proposition créée. La réserve est intacte.</p>
+  {{else if and .Audit.SelectionOnly (eq .Kind "done")}}<p><b>{{if .Audit.Created}}{{created .Audit.Created}}{{else}}Aucune proposition créée{{end}}</b>, {{keptCandidates .Reserved}} en réserve, {{droppedCandidates .Audit.Discarded}}.</p>
+  {{else if eq .Kind "running"}}<p>{{if .Selection}}<b>Sélection</b>{{else}}Passe <b>{{.Pass}}</b>{{end}} {{if .Audit.Tries}}relancée après un échec{{else}}en cours{{end}} · {{if .Selection}}{{foundCandidates .Found}} par les passes, {{reservedCount .Reserved}} en réserve à revérifier{{else}}{{foundCandidates .Found}} jusque-là{{end}}.</p>
   {{else if eq .Kind "waiting"}}<p>La {{if .Selection}}<b>sélection</b>{{else}}passe <b>{{.Pass}}</b>{{end}}{{if .Audit.Tries}}, en échec une fois,{{end}} {{if .Why}}attend : <span class="s {{.WhyClass}}">{{.Why}}</span>. Elle partira seule.{{else}}part au prochain passage. Elle partira seule.{{end}}</p>
   {{else if eq .Kind "failed"}}<p>{{if .Selection}}<b>Sélection</b>{{else}}Passe <b>{{.Pass}}</b>{{end}} en échec deux fois · {{if .Audit.Created}}{{alreadyCreated .Audit.Created}}{{else}}aucune proposition créée{{end}}, {{keptCandidates .Found}}. <a href="/a-traiter?audit={{.Audit.ID}}">Voir dans « À traiter » →</a></p>
   {{else if eq .Kind "abandoned"}}{{if .Audit.WithSelection}}<p>{{if .Audit.Created}}{{alreadyCreated .Audit.Created}}{{else}}Aucune proposition créée{{end}}. {{capitalize (keptCandidates .Found)}} pour le prochain audit.</p>{{else}}<p>{{created .Audit.Created}}, {{if gt .Audit.Created 1}}gardées{{else}}gardée{{end}}.</p>{{end}}
