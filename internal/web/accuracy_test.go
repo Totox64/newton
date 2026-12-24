@@ -61,7 +61,7 @@ func newWeightsApp(t *testing.T) *weightsApp {
 // add records n commands of counted weight counted whose measured load is in the band real (0: unknown load).
 func (a *weightsApp) add(n int, project, command string, counted, real int, origin string, at time.Time) {
 	a.t.Helper()
-	m := store.CommandMeasure{RunID: a.runs[project], Command: command, StartedAt: at, DurationMS: 1, Weight: &counted, Origin: origin}
+	m := store.CommandMeasure{RunID: a.runs[project], Command: command, StartedAt: at, DurationMS: 10000, Weight: &counted, Origin: origin}
 	if real > 0 {
 		peak, cpu := int64(real*100-50), int64(0)
 		m.PeakBytes, m.CPUMS = &peak, &cpu
@@ -155,6 +155,26 @@ func TestWeightsFollowMachineShare(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantParts(t, a.text("/mesures/poids"), "0 sur 4 évaluables", "Surestimées 4 · 100 %")
+}
+
+// addLight records a light command of counted weight counted.
+func (a *weightsApp) addLight(project, command string, counted int) {
+	a.t.Helper()
+	peak, cpu := int64(50), int64(0)
+	if err := a.s.AddCommandMeasure(store.CommandMeasure{RunID: a.runs[project], Command: command, StartedAt: time.Now(),
+		DurationMS: 100, PeakBytes: &peak, CPUMS: &cpu, Weight: &counted, Origin: "appris"}); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+func TestWeightsZeroWeight(t *testing.T) {
+	a := newWeightsApp(t)
+	a.addLight("alpha", "go test", 0)                       // right
+	a.add(1, "alpha", "go vet", 0, 1, "appris", time.Now()) // under
+	a.addLight("alpha", "go run", 2)                        // over
+	wantParts(t, a.text("/mesures/poids"),
+		"Le poids réel va de 0 à 5. Il vaut 0 si la commande est légère : durée ≤ 2 s, pic de RAM ≤ 100 Mo et temps CPU ≤ 1 s.",
+		"1 sur 3 évaluables", "Sous-estimées 1 · 33 % dont 0 de poids réel 4 ou 5", "Justes 1 · 33 %", "Surestimées 1 · 33 %")
 }
 
 // rows returns the text of each row of the table with this caption heading.
