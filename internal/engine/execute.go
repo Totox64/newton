@@ -298,7 +298,7 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	} else {
 		err = workflow.Check(agent, o)
 	}
-	var reviewed string // commit covered by this review pass
+	var reviewed, tested string // commit covered by this review or recette pass
 	if err == nil && agent == "relecteur" && o.Status == "done" {
 		// Chaque test existant modifié ou supprimé doit être justifié dans la revue.
 		var tests []string
@@ -310,6 +310,9 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 		if err == nil {
 			reviewed, err = gitops.Head(ctx, e.worktreeDir(p, t.ID))
 		}
+	}
+	if err == nil && agent == "testeur" && o.Status == "done" {
+		tested, err = gitops.Head(ctx, e.worktreeDir(p, t.ID))
 	}
 	// Après le Développeur : des fichiers de CI modifiés arrêtent le ticket, même en autonome,
 	// tant que l'utilisateur n'a pas autorisé ce contenu précis.
@@ -355,6 +358,9 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 		t = workflow.Done(t, o, workflow.Autonomous(t, p))
 		if reviewed != "" {
 			t.ReviewedSHA = reviewed
+		}
+		if tested != "" {
+			t.TestedSHA = tested
 		}
 		if ciFiles != "" && ciHash != t.CIApproved {
 			t = workflow.StopForCIFiles(t, ciHash, ciFiles)
