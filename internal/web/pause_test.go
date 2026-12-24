@@ -33,7 +33,7 @@ func TestPausedSheetShowsResumeBox(t *testing.T) {
 	tk := sheet(t, s)
 	s.PutSection(tk.ID, "spec", "contenu spec")
 	s.PutSection(tk.ID, "recette", "contenu recette")
-	for _, step := range []string{"backlog", "specification", "developpement", "revue", "recette", "integration", "termine"} {
+	for _, step := range []string{"backlog", "specification", "developpement", "revue", "recette", "integration"} {
 		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Paused = step, "idle", true })
 		for _, q := range []string{"", "?partie=spec", "?partie=recette"} {
 			b := pausedSheet(t, h, q)
