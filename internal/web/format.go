@@ -129,6 +129,9 @@ func ticketStatus(t store.Ticket) string {
 	case t.Step == "termine":
 		return "fusionné"
 	case t.Step == "integration" && t.State == "ci":
+		if t.CIRerunChecks != "" {
+			return "CI relancée"
+		}
 		return "CI en cours"
 	case t.Step == "integration":
 		return "prêt pour l'intégration"

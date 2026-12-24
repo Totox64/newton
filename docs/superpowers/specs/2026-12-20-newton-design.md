@@ -550,7 +550,8 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
 - **File qui n'avance plus** (ticket #32) : si la file n'est pas vide et qu'aucune
   commande pesée n'est passée depuis **10 minutes** (compte repris quand la file
   cesse d'être vide), la page Projets affiche un avertissement avec la durée et les
-  commandes qui tiennent des points. Rien n'est ajouté dans « À traiter ».
+  commandes qui tiennent des points. Since ticket #91 the top bar also says it on every
+  screen. Rien n'est ajouté dans « À traiter ».
 - **Redémarrage de Newton** : l'état est en mémoire. Après un redémarrage il n'y
   a plus aucune commande comptée ni en attente.
 - **Waiting and durations**: waiting time does not count in the measured
@@ -715,6 +716,9 @@ saisi, cause d'échec, message du journal ni texte de commande.
   `attente_inactive` (at most one per run, with the duration): the agent has
   waited 20 minutes in a row for commands that use almost no CPU; nothing is
   stopped (see « Idle wait warning » in `README.md`).
+  `relance_ci` (failed checks run again, once per commit), then its outcome,
+  `relance_ci_verte` or `relance_ci_echec`, or `relance_ci_impossible` with the
+  reason; they are counted apart from `relance`.
 - **Aucun texte recopié.** Les messages sont rédigés par Newton. Ils ne
   contiennent ni texte du CLI, de git ou de gh, ni commande, ni fiche de
   lancement, ni journaux de CI : un échec renvoie à son exécution, dont l'erreur
