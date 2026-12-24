@@ -17,7 +17,13 @@ var (
 // segment pesé reconnaissable (« go test », « python3 »). Deux commandes de même famille sont proches. ok est
 // faux si aucun segment n'est reconnaissable.
 func Family(cmd, workdir string) (string, bool) {
-	for _, s := range weighed(cmd, workdir) {
+	name, _, ok := family(weighed(cmd, workdir))
+	return name, ok
+}
+
+// family is Family over weighed segments, with the words of the segment it was read from, leading assignments removed.
+func family(segs []string) (string, []string, bool) {
+	for _, s := range segs {
 		words := strings.Fields(s)
 		for len(words) > 0 && plainAssignment.MatchString(words[0]) {
 			words = words[1:]
@@ -25,13 +31,33 @@ func Family(cmd, workdir string) (string, bool) {
 		if len(words) == 0 || !programWord.MatchString(words[0]) {
 			continue
 		}
-		family := path.Base(words[0])
+		name := path.Base(words[0])
 		if len(words) > 1 && subcommandWord.MatchString(words[1]) {
-			family += " " + words[1]
+			name += " " + words[1]
 		}
-		return family, true
+		return name, words, true
 	}
-	return "", false
+	return "", nil, false
+}
+
+// Group returns the set of close commands used to estimate the weight of a command: its Family, read without the
+// text of its here-documents. Go commands are further split by scope: named test (-run), whole project (./...), others.
+func Group(cmd, workdir string) (string, bool) {
+	name, words, ok := family(withoutHeredocs(cmd, workdir))
+	if !ok || path.Base(words[0]) != "go" {
+		return name, ok
+	}
+	scope := ""
+	for _, w := range words[1:] {
+		flag, _, _ := strings.Cut(w, "=")
+		if flag == "-run" || flag == "--run" {
+			return name + " -run", true
+		}
+		if strings.Trim(w, `"'`) == "./..." {
+			scope = " ./..."
+		}
+	}
+	return name + scope, true
 }
 
 // Origin dit d'où vient le poids d'une commande.
@@ -45,37 +71,44 @@ const (
 	OriginNone      Origin = "aucune" // commande non pesée
 )
 
-// Book regroupe les mesures d'un projet, par action et par famille.
+// Book holds the measures of a project, by action and by group of close commands.
 type Book struct {
-	actions  map[string][]float64 // une action connue sans mesure exploitable a une liste vide
-	families map[string][]float64
+	actions map[string][]float64 // une action connue sans mesure exploitable a une liste vide
+	groups  map[string][]float64
+	group   func(cmd, workdir string) (string, bool)
+	norm    func(cmd, workdir string) (string, bool)
 }
 
-// NewBook rend un livre vide.
-func NewBook() *Book {
-	return &Book{actions: map[string][]float64{}, families: map[string][]float64{}}
+// NewBook returns an empty book, which estimates by Group.
+func NewBook() *Book { return newBook(Normalize, Group) }
+
+// NewOldBook returns an empty book which applies the previous rule (OldNormalize and Family), for the replay.
+func NewOldBook() *Book { return newBook(OldNormalize, Family) }
+
+func newBook(norm, group func(cmd, workdir string) (string, bool)) *Book {
+	return &Book{actions: map[string][]float64{}, groups: map[string][]float64{}, group: group, norm: norm}
 }
 
 // Add ajoute la mesure d'une commande, des plus anciennes aux plus récentes. ok est faux si sa charge est inconnue.
 func (b *Book) Add(cmd, workdir string, load float64, ok bool) {
-	norm, weighs := Normalize(cmd, workdir)
+	norm, weighs := b.norm(cmd, workdir)
 	if !weighs {
 		return
 	}
 	loads := b.actions[norm]
 	if ok {
 		loads = append(loads, load)
-		if family, found := Family(cmd, workdir); found {
-			b.families[family] = append(b.families[family], load)
+		if group, found := b.group(cmd, workdir); found {
+			b.groups[group] = append(b.groups[group], load)
 		}
 	}
 	b.actions[norm] = loads
 }
 
 // Weigh rend le poids d'une commande lancée dans workdir et son origine : appris de son action, sinon estimé
-// d'après sa famille, sinon StartWeight. Une commande non pesée a 0 et OriginNone.
+// d'après les commandes proches, sinon StartWeight. Une commande non pesée a 0 et OriginNone.
 func (b *Book) Weigh(cmd, workdir string) (int, Origin) {
-	norm, ok := Normalize(cmd, workdir)
+	norm, ok := b.norm(cmd, workdir)
 	if !ok {
 		return 0, OriginNone
 	}
@@ -83,8 +116,8 @@ func (b *Book) Weigh(cmd, workdir string) (int, Origin) {
 		w, _, _ := Learn(loads)
 		return w, OriginLearned
 	}
-	if family, found := Family(cmd, workdir); found {
-		if loads := b.families[family]; len(loads) > 0 {
+	if group, found := b.group(cmd, workdir); found {
+		if loads := b.groups[group]; len(loads) > 0 {
 			w, _, _ := Learn(loads)
 			return w, OriginEstimated
 		}
@@ -94,7 +127,7 @@ func (b *Book) Weigh(cmd, workdir string) (int, Origin) {
 
 // Exact rend l'action de la commande, vide si elle est inconnue.
 func (b *Book) Exact(cmd, workdir string) []Action {
-	norm, ok := Normalize(cmd, workdir)
+	norm, ok := b.norm(cmd, workdir)
 	if !ok {
 		return nil
 	}

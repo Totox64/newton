@@ -327,18 +327,27 @@ warning at all.
 
 ### Poids des commandes et rejeu
 
-Le poids d'une commande est **appris** des mesures de la même commande, sinon **estimé** d'après les commandes proches du
-même projet (même programme et même sous-commande, par exemple `go test`), sinon le poids de **départ** 3.
+A command's weight (1 to 5) tells **how much RAM and CPU it takes while it runs**, not how long it runs: the highest of
+its peak RAM and its average CPU, as a share of the machine share. A command heavy in RAM or CPU weighs 5 whether it runs
+for one minute or two hours. A measure shorter than 1 s counts with its RAM only: several cores busy for an instant do
+not make a command heavy. A long command that uses the CPU only in bursts has a low CPU average, so its weight then
+comes mostly from its RAM peak.
 
-A measured weight depends only on the RAM peak and on the average number of busy cores (CPU time ÷ duration), whichever
-takes the larger share of the machine share. Duration never adds weight: a short, hungry command weighs heavy, a long,
-light one weighs little. A long command that uses the CPU only in bursts has a low CPU average, so its weight then comes
-mostly from its RAM peak.
+The weight is **appris** (learned) from the measures of the same command, else **estimé** (estimated) from close commands
+of the same project, else the **départ** (start) weight 3. Close commands share the same program and subcommand
+(`make lint`). `go` commands are further split by scope: named test (`-run`, even with `./...`), whole project (`./...`),
+and others (a named package, for instance). The text of a heredoc (`<<EOF`, `<<'EOF'`…) is never read to find close
+commands, and a command placed after it is always weighed, whether or not other weighed commands surround it: the
+command then takes the name read without the heredoc text (`cat > f <<EOF … EOF`, `go test ./...` and `make lint` on the
+following lines is `go test ./... && make lint`).
 
-`./bin/newton rejeu` compare cette règle à l'ancienne (commande identique ou 3) sur les commandes enregistrées : origines
-des poids, commandes sous-estimées et surestimées, répartition des poids 3 enregistrés. Il lit la base de l'instance
-(`--data dossier` pour une autre) sans la modifier, travaille sur une copie temporaire sans secrets et ne donne aucun
-texte de commande. Il peut tourner pendant que Newton sert.
+`./bin/newton rejeu` compares two rules on the recorded commands. The « ancienne » (previous) column estimates by program
+and subcommand only, reads heredoc text and counts CPU whatever the duration; the « nouvelle » (current) column is the rule
+above. Both columns are judged against the same real load (RAM only under 1 s), over the commands both rules weigh: one that
+only the current rule weighs, thanks to its place after a heredoc, is not compared. It gives weight origins, underestimated
+and overestimated commands, commands under 1 s (duration and CPU time) weighing 3 or more, and the split of the recorded
+weights of 3. It reads the database of the instance (`--data dossier` for another one) without changing it, works on a
+temporary copy without secrets and gives no command text. It can run while Newton is serving.
 
 **« Mesures » › « Apprentissage des poids »** (`/mesures/poids`) tells whether the learning works, over a period:
 « Aujourd'hui », « 7 jours » (default), « 30 jours », « 90 jours » or « Tout ». A command counts by its start date.
