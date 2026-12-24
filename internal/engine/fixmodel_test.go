@@ -121,3 +121,40 @@ func TestFixReviewAfterCIFilesSendBackUsesSonnet(t *testing.T) {
 	b.drain()
 	wantReviewModels(t, b, "opus", "sonnet")
 }
+
+func TestResumedFixReviewKeepsSonnet(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		cut    func(b *bench) runner.Result
+		resume func(t *testing.T, b *bench, id int64)
+	}{
+		{"question", func(*bench) runner.Result {
+			return runner.Result{SessionID: "s-fix", Structured: []byte(`{"status":"question","question":"Quoi ?"}`)}
+		}, func(t *testing.T, b *bench, id int64) {
+			if err := b.e.Answer(id, "ceci"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"quota", func(b *bench) runner.Result {
+			return runner.Result{IsError: true, SessionID: "s-fix", Text: "You've hit your session limit",
+				Quota: &runner.Quota{Status: "rejected", ResetsAt: b.clock().Add(time.Hour).Unix()}}
+		}, func(_ *testing.T, b *bench, _ int64) { b.advance(2 * time.Hour) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// Not parallel: gitIdentity changes the environment of the process.
+			b, _ := reviewBench(t)
+			b.ff.set(redCI, open("pending"))
+			b.f.set("relecteur", out(`,"verdict":"ok"`), c.cut(b), out(`,"verdict":"ok"`))
+			tk := b.ticket(t, "feature", "Filtre")
+			b.drain()
+			b.poll()
+			wantReviewModels(t, b, "opus", "sonnet")
+			c.resume(t, b, tk.ID)
+			b.drain()
+			wantReviewModels(t, b, "opus", "sonnet", "sonnet")
+			if last := b.f.callsOf("relecteur")[2]; last.Resume == "" {
+				t.Errorf("session non reprise : %+v", last)
+			}
+		})
+	}
+}
