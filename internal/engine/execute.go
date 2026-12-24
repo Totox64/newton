@@ -298,6 +298,7 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	} else {
 		err = workflow.Check(agent, o)
 	}
+	var reviewed string // commit covered by this review pass
 	if err == nil && agent == "relecteur" && o.Status == "done" {
 		// Chaque test existant modifié ou supprimé doit être justifié dans la revue.
 		var tests []string
@@ -305,6 +306,9 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 			if missing := unjustified(tests, o.Section); len(missing) > 0 {
 				err = fmt.Errorf("%w : la revue ne justifie pas la modification de : %s", workflow.ErrBadOutcome, strings.Join(missing, ", "))
 			}
+		}
+		if err == nil {
+			reviewed, err = gitops.Head(ctx, e.worktreeDir(p, t.ID))
 		}
 	}
 	// Après le Développeur : des fichiers de CI modifiés arrêtent le ticket, même en autonome,
@@ -349,6 +353,9 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	}
 	after := update(func(t store.Ticket) store.Ticket {
 		t = workflow.Done(t, o, workflow.Autonomous(t, p))
+		if reviewed != "" {
+			t.ReviewedSHA = reviewed
+		}
 		if ciFiles != "" && ciHash != t.CIApproved {
 			t = workflow.StopForCIFiles(t, ciHash, ciFiles)
 		}
