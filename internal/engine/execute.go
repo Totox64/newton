@@ -41,6 +41,9 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		t := update(func(t store.Ticket) store.Ticket {
 			if ctx.Err() != nil {
 				// Newton s'arrête ou le ticket est annulé : ce n'est pas un échec de l'agent.
+				if lastRun != 0 {
+					return workflow.Interrupted(t)
+				}
 				t.State = "idle"
 				return t
 			}
@@ -232,6 +235,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 				finish("refused", msg)
 				e.event(store.Event{Kind: store.EventRepliSessionNeuve, RunID: run.ID, SubscriptionID: sub.ID,
 					Message: "Reprise de la session refusée par le CLI : l'exécution repart d'une session neuve"})
+				update(func(t store.Ticket) store.Ticket { t.Motive = store.MotiveResume; return t })
 				continue
 			}
 		}
@@ -253,7 +257,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 	case errors.Is(runErr, runner.ErrCanceled):
 		// Newton s'arrête : le ticket repartira au prochain démarrage.
 		finish("interrupted", "")
-		update(idle)
+		update(workflow.Interrupted)
 	case runErr == nil && res.QuotaExhausted():
 		// Quota atteint : ce n'est pas un échec. Rien ne démarre avant la réinitialisation.
 		until := e.d.Now().Add(quotaRetry).Unix()
@@ -262,7 +266,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		}
 		e.logErr("pause de quota", e.pauseSub(sub, until, run.ID))
 		finish("quota", res.Text)
-		update(idle)
+		update(workflow.Interrupted)
 	case runErr != nil:
 		finish("failed", runErr.Error())
 		fail(runErr.Error())
