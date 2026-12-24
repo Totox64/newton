@@ -250,6 +250,9 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 		Build:   update.Builder{Dir: update.DirOf(cfg.DataDir), SourceDir: cfg.SourceDir}.Build,
 		Restart: func() { restart.Store(true); cancelRun() },
 	}
+	if !cfg.Test { // l'instance de test n'appelle jamais gh
+		pilot.CI = update.NewCI(cfg.SourceDir, cfg.Commit, cfg.GhBin)
+	}
 
 	// Le groupe est créé par Recover : toute sortie en erreur d'ici là doit le retirer (Stop est idempotent).
 	q := quota.Detect(cfg.DataDir)
