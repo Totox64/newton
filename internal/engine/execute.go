@@ -476,6 +476,11 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 			}
 		}
 	}
+	if t.Agent == "testeur" && t.TestedSHA != "" {
+		if err := e.limitRecette(ctx, &b, p, t); err != nil {
+			return false, err
+		}
+	}
 	if t.CIFix {
 		// A ticket only reaches the integration after an "ok": a "retour" here was given on this fix.
 		verdict, err := st.LastVerdict(t.ID, "relecteur")
@@ -511,6 +516,22 @@ func (e *Engine) limitReview(ctx context.Context, b *Brief, p store.Project, t s
 	if verdict == "ok" {
 		b.ReviewAfter = "testeur"
 	}
+	return nil
+}
+
+// limitRecette limits the recette to what the fix can have changed, if the tested commit is still in the branch;
+// otherwise it leaves the brief asking for every criterion. A known commit means the Tester returned the ticket: after
+// its "ok", only a user send back brings the ticket back to it, and that erases the commit.
+func (e *Engine) limitRecette(ctx context.Context, b *Brief, p store.Project, t store.Ticket) error {
+	wt := e.worktreeDir(p, t.ID)
+	if ok, err := gitops.IsAncestor(ctx, wt, t.TestedSHA); err != nil || !ok {
+		return err
+	}
+	changed, err := gitops.DiffersFrom(ctx, wt, t.TestedSHA)
+	if err != nil {
+		return err
+	}
+	b.RecetteBase, b.RecetteUnchanged = t.TestedSHA, !changed
 	return nil
 }
 
