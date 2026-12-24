@@ -182,3 +182,37 @@ func TestSheetStepLineReplacesTheEmptyPartMessage(t *testing.T) {
 	inOrder(t, b, `<p class="step-line">`, `id="passe-1-revue-1"`, "ancienne revue")
 	without("à refaire", b)
 }
+
+func TestSheetMarksCurrentStepTab(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	s.PutSection(tk.ID, "spec", "contenu")
+	marked := regexp.MustCompile(`<(a|span) class="tab[^"]*\bstep\b[^"]*"[^>]*title="Étape en cours"[^>]*>([^<]+)<span class="sr"> \(étape en cours\)</span></(?:a|span)>`)
+	check := func(name, query, element, title string) {
+		t.Helper()
+		b := main(t, do(h, "GET", "/tickets/1"+query, nil).Body.String())
+		m := marked.FindAllStringSubmatch(b, -1)
+		if title == "" {
+			if len(m) != 0 || strings.Contains(b, "étape en cours") {
+				t.Errorf("%s : aucun repère attendu", name)
+			}
+			return
+		}
+		if len(m) != 1 || m[0][1] != element || m[0][2] != title || strings.Count(b, "(étape en cours)") != 1 {
+			t.Errorf("%s : repère %q, attendu <%s> %s :\n%s", name, m, element, title, b)
+		}
+		if strings.Count(b, `aria-current="page"`) > 1 {
+			t.Errorf("%s : un seul onglet affiché", name)
+		}
+	}
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "revue", "idle", "relecteur" })
+	check("non cliquable, non affiché", "", "span", "Revue")
+	check("non cliquable, affiché", "?partie=revue", "span", "Revue")
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.State = "running" })
+	check("agent au travail", "", "a", "Revue")
+	s.PutSection(tk.ID, "revue", "écrite")
+	check("écrite, autre onglet", "?partie=spec", "a", "Revue")
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "backlog", "idle", "" })
+	check("backlog", "", "", "")
+}

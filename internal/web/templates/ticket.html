@@ -108,8 +108,8 @@
   {{if ne .Ticket.Step "propositions"}}
   <nav class="tabs" aria-label="Parties de la fiche">
     {{range .Tabs}}
-    {{if or .Written .Working .HasPasses}}<a class="tab{{if .Written}} done{{else}} todo{{end}}{{if .Working}} now{{end}}{{if .On}} on{{end}}" href="/tickets/{{$.Ticket.ID}}?partie={{.Key}}{{if $.Action.FromBoard}}&amp;de=kanban{{end}}"{{if .On}} aria-current="page"{{end}}{{if .Note}} title="{{.Note}}"{{end}}>{{.Title}}</a>
-    {{else}}<span class="tab todo{{if .On}} on{{end}}"{{if .Note}} title="{{.Note}}"{{end}}>{{.Title}}</span>{{end}}
+    {{if or .Written .Working .HasPasses}}<a class="tab{{if .Written}} done{{else}} todo{{end}}{{if .Working}} now{{end}}{{if .Step}} step{{end}}{{if .On}} on{{end}}" href="/tickets/{{$.Ticket.ID}}?partie={{.Key}}{{if $.Action.FromBoard}}&amp;de=kanban{{end}}"{{if .On}} aria-current="page"{{end}}{{if .Note}} title="{{.Note}}"{{end}}>{{.Title}}{{if .Step}}<span class="sr"> (étape en cours)</span>{{end}}</a>
+    {{else}}<span class="tab todo{{if .Step}} step{{end}}{{if .On}} on{{end}}"{{if .Note}} title="{{.Note}}"{{end}}>{{.Title}}{{if .Step}}<span class="sr"> (étape en cours)</span>{{end}}</span>{{end}}
     {{end}}
   </nav>
   {{end}}
