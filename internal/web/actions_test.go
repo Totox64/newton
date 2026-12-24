@@ -12,6 +12,7 @@ import (
 )
 
 func TestActionsSection(t *testing.T) {
+	t.Parallel()
 	h, s, fe, data := app(t)
 	fe.qs = capped() // 8 cœurs, 16 Go ; part 50 % : 4 cœurs, 8 Go
 	pa, _ := s.CreateProject("a", "u", "main")

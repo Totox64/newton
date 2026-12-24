@@ -12,21 +12,23 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"newton/internal/config"
 	"newton/internal/quota"
-	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 // Sans systemd utilisateur (systemctl en échec, comme en CI), Newton démarre et un agent factice s'exécute
 // jusqu'au bout : sans plafond, comme avant.
 func TestStartsAndRunsWithoutSystemd(t *testing.T) {
+	// Not parallel: the test changes the environment of the process.
 	fake := buildFake(t) // avant de changer le PATH : go doit rester trouvable
 	bin := t.TempDir()
-	os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n"), 0o755)
-	os.WriteFile(filepath.Join(bin, "systemd-run"), []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	writeExec(t, filepath.Join(bin, "systemctl"), "#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n")
+	writeExec(t, filepath.Join(bin, "systemd-run"), "#!/bin/sh\nexit 1\n")
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", scripts(t))
 	base := serve(t, config.Config{DataDir: t.TempDir(), Addr: "127.0.0.1:0", ClaudeBin: fake})
@@ -39,12 +41,13 @@ func TestStartsAndRunsWithoutSystemd(t *testing.T) {
 // Critère 6 : pendant qu'une commande d'agent sature le CPU et la mémoire du groupe plafonné, le serveur Newton
 // (hors du groupe) répond.
 func TestRealCapServerStaysResponsive(t *testing.T) {
+	// Not parallel: it loads the machine.
 	data := t.TempDir()
 	if m := quota.Detect(data); !m.Status().Applied {
 		t.Skipf("plafond impossible sur cette machine : %s", m.Status().Reason)
 	}
 	// Part minimale (10 % du CPU et de la RAM) : la saturation arrive vite.
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,9 +139,10 @@ rm -f `+shm+`
 // Critères 4, 21 : sans plafond posable, les réglages le disent avec la raison ; le réglage se modifie, est enregistré
 // et survit au redémarrage de Newton.
 func TestMachineShareWithoutSystemdAndRestart(t *testing.T) {
+	// Not parallel: the test changes the environment of the process.
 	fake := buildFake(t)
 	bin := t.TempDir()
-	os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	writeExec(t, filepath.Join(bin, "systemctl"), "#!/bin/sh\nexit 1\n")
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	data := t.TempDir()
 	cfg := config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: fake}
@@ -161,6 +165,7 @@ func TestMachineShareWithoutSystemdAndRestart(t *testing.T) {
 // Critère 11, de bout en bout : un changement de part pose les nouvelles limites sur le groupe de l'instance qui
 // tourne, sans redémarrage.
 func TestRealCapShareChangeAppliesLive(t *testing.T) {
+	// Not parallel: it loads the machine.
 	data := t.TempDir()
 	m := quota.Detect(data)
 	if st := m.Status(); !st.Applied {
@@ -233,6 +238,7 @@ func sliceOf(data string) string {
 
 // Un démarrage qui échoue après la pose du plafond (adresse prise) ne laisse pas le groupe de l'instance.
 func TestRealCapFailedStartLeavesNoGroup(t *testing.T) {
+	// Not parallel: it loads the machine.
 	requireRealCap(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -251,6 +257,7 @@ func TestRealCapFailedStartLeavesNoGroup(t *testing.T) {
 // Le groupe d'une instance de test tuée net (SIGKILL) est retiré au démarrage d'une autre instance, même sur un
 // autre dossier de données.
 func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
+	// Not parallel: it loads the machine.
 	requireRealCap(t)
 	cmd := exec.Command(buildNewton(t), "serve", "--test", "--addr", "127.0.0.1:0")
 	stderr, err := cmd.StderrPipe()
@@ -261,6 +268,9 @@ func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	startMu.Lock()
+	unlock := sync.OnceFunc(startMu.Unlock)
+	defer unlock()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -295,6 +305,7 @@ func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("l'instance de test ne dit pas son adresse")
 	}
+	unlock()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		if r, err := http.Get(base + "/healthz"); err == nil {
@@ -324,6 +335,7 @@ func TestRealCapKilledTestInstanceGroupIsSwept(t *testing.T) {
 // Une instance vivante et au repos (groupe vide) garde son groupe et ses limites quand une autre instance
 // démarre puis s'arrête.
 func TestRealCapIdleInstanceKeepsGroup(t *testing.T) {
+	// Not parallel: it loads the machine.
 	requireRealCap(t)
 	dataA := t.TempDir()
 	a := serve(t, config.Config{DataDir: dataA, Addr: "127.0.0.1:0", ClaudeBin: buildFake(t)})

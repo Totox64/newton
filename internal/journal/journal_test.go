@@ -9,11 +9,12 @@ import (
 
 	"newton/internal/journal"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 func setup(t *testing.T) (*store.Store, *bytes.Buffer, *slog.Logger) {
 	t.Helper()
-	s, err := store.Open(filepath.Join(t.TempDir(), "n.db"))
+	s, err := storetest.Open(filepath.Join(t.TempDir(), "n.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

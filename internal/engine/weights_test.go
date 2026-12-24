@@ -47,6 +47,7 @@ func quotaCut(session string, reset int64) runner.Result {
 }
 
 func TestHeaviestWeightChosen(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.twoSubs(t)
@@ -63,6 +64,7 @@ func TestHeaviestWeightChosen(t *testing.T) {
 }
 
 func TestScoutUsesChosenSubscription(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.twoSubs(t)
 	b.sheetless()
@@ -79,6 +81,7 @@ func TestScoutUsesChosenSubscription(t *testing.T) {
 }
 
 func TestScoutSkippedWithoutUsableSubscription(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.sheetless()
 	b.weights(t, 1, map[int64]int{1: 0})
@@ -92,6 +95,7 @@ func TestScoutSkippedWithoutUsableSubscription(t *testing.T) {
 }
 
 func TestExhaustedSubscriptionSkipped(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.twoSubs(t)
@@ -105,6 +109,7 @@ func TestExhaustedSubscriptionSkipped(t *testing.T) {
 }
 
 func TestOnlyTheExhaustedSubscriptionIsMarked(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.twoSubs(t)
 	b.weights(t, 1, map[int64]int{1: 1, 2: 5})
@@ -123,6 +128,7 @@ func TestOnlyTheExhaustedSubscriptionIsMarked(t *testing.T) {
 
 // Un projet sans abonnement autorisé n'arrête ni ne retarde les autres, et ne prend pas de place dans la limite.
 func TestProjectWithoutSubscriptionDoesNotBlockOthers(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.twoSubs(t)
@@ -150,6 +156,7 @@ func TestProjectWithoutSubscriptionDoesNotBlockOthers(t *testing.T) {
 }
 
 func TestSameSubscriptionForSimultaneousRuns(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.twoSubs(t)
@@ -170,6 +177,7 @@ func TestSameSubscriptionForSimultaneousRuns(t *testing.T) {
 
 // Un poids changé vaut au prochain lancement ; l'exécution en cours n'est pas interrompue.
 func TestWeightChangeAppliesToNextRun(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.twoSubs(t)
@@ -195,6 +203,7 @@ func TestWeightChangeAppliesToNextRun(t *testing.T) {
 
 // Fin d'un épuisement : le ticket du seul abonnement autorisé repart seul, et l'épuisement est levé en base.
 func TestExhaustionEndsByItself(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	until := b.clock().Add(time.Hour).Unix()
@@ -215,6 +224,7 @@ func TestExhaustionEndsByItself(t *testing.T) {
 }
 
 func TestSuccessfulTestLiftsExhaustion(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.s.SetExhaustedUntil(1, b.clock().Add(time.Hour).Unix())
@@ -235,6 +245,7 @@ func TestSuccessfulTestLiftsExhaustion(t *testing.T) {
 
 // « Tester » essaie l'abonnement demandé, même épuisé, expiré ou à poids 0.
 func TestTestSubscriptionIgnoresWeightsAndExpiry(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.f.set("", runner.Result{Text: "OK"})
 	b.s.SetExhaustedUntil(1, b.clock().Add(time.Hour).Unix())
@@ -268,6 +279,7 @@ func cutOnA(t *testing.T) (*bench, store.Ticket, int64) {
 
 // Sans autre abonnement utilisable (B à 0), la session attend A et reprend à sa réinitialisation (critère 3).
 func TestQuotaCutResumesOnSameSubscription(t *testing.T) {
+	t.Parallel()
 	b, _, _ := cutOnA(t)
 	b.weights(t, 1, map[int64]int{1: 5, 2: 0})
 	b.drain()
@@ -283,6 +295,7 @@ func TestQuotaCutResumesOnSameSubscription(t *testing.T) {
 }
 
 func TestQuotaCutRestartsElsewhereWhenWeightIsZero(t *testing.T) {
+	t.Parallel()
 	b, _, _ := cutOnA(t)
 	b.weights(t, 1, map[int64]int{1: 0, 2: 3})
 	b.drain()
@@ -296,6 +309,7 @@ func TestQuotaCutRestartsElsewhereWhenWeightIsZero(t *testing.T) {
 }
 
 func TestQuotaCutRestartsElsewhereWhenExpired(t *testing.T) {
+	t.Parallel()
 	b, _, _ := cutOnA(t)
 	b.s.ReplaceToken(1, "tok", "2020-01-01")
 	b.drain()
@@ -306,6 +320,7 @@ func TestQuotaCutRestartsElsewhereWhenExpired(t *testing.T) {
 }
 
 func TestQuotaCutWaitsWithoutOtherUsableSubscription(t *testing.T) {
+	t.Parallel()
 	b, _, _ := cutOnA(t)
 	b.weights(t, 1, map[int64]int{1: 0, 2: 0})
 	b.drain()
@@ -321,6 +336,7 @@ func TestQuotaCutWaitsWithoutOtherUsableSubscription(t *testing.T) {
 
 // Une réponse à une question posée sur A, alors que B est choisi : consigne complète avec la réponse, sans reprise.
 func TestAnswerOnOtherSubscriptionSendsFullPrompt(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.twoSubs(t)

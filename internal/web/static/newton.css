@@ -374,6 +374,8 @@ dialog form{max-width:none;margin:.75rem 0 0}
 .files .n{flex:1}
 .files .sz{color:var(--muted);font-size:.85rem;white-space:nowrap}
 dialog .actions{display:flex;gap:.6rem;align-items:center}
+label.check{display:flex;align-items:center;gap:.5rem;color:var(--fg);justify-self:start;cursor:pointer}
+label.check input{width:auto;margin:0;accent-color:var(--accent)}
 .pj{margin:.5rem 0}
 .pj a{margin-right:1rem}
 .pj .shots{margin:.5rem 0}
@@ -531,3 +533,10 @@ html:has(dialog.lightbox[open]) { overflow: hidden; }
 .card.drop-before::before { top: calc(-.25rem - 2.5px); }
 .card.drop-after::after { bottom: calc(-.25rem - 2.5px); }
 #ordre-erreur .msg { margin: 1rem 0 0; }
+
+/* Suspended launches: second line of the top bar. */
+.bar .susp { order: 2; flex-basis: calc(100% + 3rem); display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .3rem 1rem;
+  margin: .2rem -1.5rem -.55rem; padding: .45rem 1.5rem; font-size: .9rem; color: var(--warn); background: var(--warn-bg); border-top: 1px solid var(--warn); }
+.bar .susp p { margin: 0; }
+.bar .susp form { margin: 0; }
+@media (max-width: 760px) { .bar .susp { flex-basis: calc(100% + 1.8rem); margin: .2rem -.9rem -.5rem; padding: .45rem .9rem; justify-content: flex-start; } }

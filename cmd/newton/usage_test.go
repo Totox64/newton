@@ -10,12 +10,14 @@ import (
 
 	"newton/internal/config"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 )
 
 // Au démarrage, les données d'usage de plus de 90 jours sont supprimées, les autres restent.
 func TestUsagePurgedAtBoot(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
-	s, _ := store.Open(filepath.Join(data, "newton.db"))
+	s, _ := storetest.Open(filepath.Join(data, "newton.db"))
 	for _, age := range []time.Duration{91 * 24 * time.Hour, 10 * 24 * time.Hour} {
 		if err := s.AddUsage(store.Usage{At: time.Now().Add(-age), Screen: store.ScreenProjets, Action: store.ActOuvrirEcran,
 			Result: store.UsageAcceptee, Rank: store.UsageUnknown, Clicks: store.UsageUnknown}); err != nil {
@@ -25,7 +27,7 @@ func TestUsagePurgedAtBoot(t *testing.T) {
 	s.Close()
 	_, stop := start(t, config.Config{DataDir: data, Addr: "127.0.0.1:0", ClaudeBin: "claude"})
 	stop()
-	s, _ = store.Open(filepath.Join(data, "newton.db"))
+	s, _ = storetest.Open(filepath.Join(data, "newton.db"))
 	defer s.Close()
 	rows, _ := s.UsageRows()
 	if len(rows) != 1 || time.Since(rows[0].At) > 11*24*time.Hour {
@@ -51,7 +53,7 @@ func sendBeacon(t *testing.T, base string) {
 
 func usageRowsOf(t *testing.T, data string) []store.Usage {
 	t.Helper()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,6 +68,7 @@ func usageRowsOf(t *testing.T, data string) []store.Usage {
 // Une instance lancée avec --test enregistre dans la base de son propre dossier de données : celle de l'autre
 // instance ne change pas.
 func TestTestInstanceUsageStaysInItsOwnDatabase(t *testing.T) {
+	// Not parallel: prepareTest changes the environment of the process.
 	t.Setenv("FAKECLAUDE_SCRIPT_DIR", "")
 	real, test := t.TempDir(), t.TempDir()
 	_, stopReal := start(t, config.Config{DataDir: real, Addr: "127.0.0.1:0", ClaudeBin: "claude"})

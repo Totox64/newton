@@ -51,6 +51,7 @@ func projectPath(p store.Project) string { return fmt.Sprintf("/projets/%d", p.I
 
 // Le lien est sur tous les écrans ; il est le seul onglet actif sur le kanban, la fiche et le journal.
 func TestProjectLinkOnEveryScreen(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
@@ -85,6 +86,7 @@ func TestProjectLinkOnEveryScreen(t *testing.T) {
 
 // Sans consultation, aucun lien avec zéro ou plusieurs projets ; le nom est échappé.
 func TestProjectLinkAbsentAndEscaped(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	if link, _ := barOf(t, h, "/reglages", nil); link != nil {
 		t.Fatal(*link)
@@ -111,6 +113,7 @@ func wantLink(t *testing.T, h http.Handler, p store.Project, after string) {
 
 // Le kanban, la fiche et le journal ouverts par navigation désignent leur projet ; « À traiter » non.
 func TestProjectLinkFollowsNavigation(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	a, _ := s.CreateProject("a", "u", "main")
 	b, _ := s.CreateProject("b", "u", "main")
@@ -134,6 +137,7 @@ func TestProjectLinkFollowsNavigation(t *testing.T) {
 
 // Une relecture par la mise à jour en direct, curl ou un agent n'est pas une consultation.
 func TestProjectLinkIgnoresReloads(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	a, _ := s.CreateProject("a", "u", "main")
 	b, _ := s.CreateProject("b", "u", "main")
@@ -152,6 +156,7 @@ func TestProjectLinkIgnoresReloads(t *testing.T) {
 
 // Rouvrir le même kanban n'écrit rien : les pages ouvertes ne se rafraîchissent pas.
 func TestSameBoardTwiceChangesNothing(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	a, _ := s.CreateProject("a", "u", "main")
 	s.CreateProject("b", "u", "main")

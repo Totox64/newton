@@ -28,6 +28,7 @@ func pausedSheet(t *testing.T, h http.Handler, query string) string {
 }
 
 func TestPausedSheetShowsResumeBox(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	s.PutSection(tk.ID, "spec", "contenu spec")
@@ -53,6 +54,7 @@ func TestPausedSheetShowsResumeBox(t *testing.T) {
 }
 
 func TestPausedSheetAnnouncesRunningRun(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	for _, c := range []struct{ step, agent string }{{"developpement", "developpeur"}, {"integration", ""}} {
@@ -65,6 +67,7 @@ func TestPausedSheetAnnouncesRunningRun(t *testing.T) {
 }
 
 func TestPauseMenuEntry(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
 	b := pausedSheet(t, h, "")
@@ -80,6 +83,7 @@ func TestPauseMenuEntry(t *testing.T) {
 }
 
 func TestProposalSheetHasNoPause(t *testing.T) {
+	t.Parallel()
 	h, s := proposalApp(t, nil)
 	_, tk := newtonProject(t, s)
 	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = true })
@@ -90,6 +94,7 @@ func TestProposalSheetHasNoPause(t *testing.T) {
 }
 
 func TestPauseBoxStaysApartFromDecision(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, step, state, agent, title, route string }{
 		{"question", "specification", "question", "analyste", "Question de l'Analyste", "/repondre"},
 		{"spec", "specification", "validation", "", "la spécification est prête", "/valider"},
@@ -126,6 +131,7 @@ func TestPauseBoxStaysApartFromDecision(t *testing.T) {
 }
 
 func TestPauseBoxStaysApartFromWaitBox(t *testing.T) {
+	t.Parallel()
 	h, s, fe, running, _ := schedScene(t)
 	fe.setSched(scheduled(running))
 	s.UpdateTicket(running.ID, func(x *store.Ticket) { x.Paused = true })
@@ -140,6 +146,7 @@ func TestPauseBoxStaysApartFromWaitBox(t *testing.T) {
 }
 
 func TestResumeFromSheetUnpausesTicket(t *testing.T) {
+	t.Parallel()
 	h, s := proposalApp(t, nil)
 	tk := sheet(t, s)
 	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = true })

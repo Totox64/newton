@@ -71,6 +71,7 @@ type ticketData struct {
 	Status      string // où en est le ticket, en clair
 	StatusClass string
 	Wait        waitView // pourquoi aucun agent ne prend le ticket, si c'est le cas
+	Idle        idleView // set when the agent of the ticket only waits
 	Autonomous  bool     // mode effectif
 	Mode        string   // "oui", "non" ou "projet"
 	Tabs        []tabView
@@ -204,6 +205,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	data.Idle = idleWarning(s.d.Engine.Sched(), t.ID)
 	if t.Parent != 0 {
 		parent, err := st.Ticket(t.Parent)
 		if err != nil {

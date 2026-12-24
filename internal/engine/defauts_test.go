@@ -90,6 +90,7 @@ func (b *bench) withDocker(sock string) *engine.Engine {
 }
 
 func TestDockerForLabelsAndCleans(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	d, dsock := startLab(t)
 	e := b.withDocker(dsock)
@@ -118,6 +119,7 @@ func TestDockerForLabelsAndCleans(t *testing.T) {
 }
 
 func TestRecoverSweepsDocker(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	d, dsock := startLab(t)
 	abs, _ := filepath.Abs(b.data)
@@ -138,6 +140,7 @@ func TestRecoverSweepsDocker(t *testing.T) {
 }
 
 func TestRecoverWithoutDockerDoesNotBlock(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	e := b.withDocker(filepath.Join(shortTemp(t), "absent.sock"))
 	start := time.Now()
@@ -151,6 +154,7 @@ func TestRecoverWithoutDockerDoesNotBlock(t *testing.T) {
 }
 
 func TestCleanRunDirs(t *testing.T) {
+	t.Parallel()
 	base := shortTemp(t)
 	mk := func(name string) string { p := filepath.Join(base, name); os.MkdirAll(p, 0o700); return p }
 	empty, dead, live, own := mk("vide"), mk("mort"), mk("vivant"), mk("propre")
@@ -183,6 +187,7 @@ func TestCleanRunDirs(t *testing.T) {
 }
 
 func TestDockerForRecreatesRemovedRunDir(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	_, dsock := startLab(t)
 	e := b.withDocker(dsock)
@@ -195,6 +200,7 @@ func TestDockerForRecreatesRemovedRunDir(t *testing.T) {
 }
 
 func TestRecoverCleansRunDirs(t *testing.T) {
+	// Not parallel: the test changes the environment of the process.
 	xdg := shortTemp(t)
 	t.Setenv("XDG_RUNTIME_DIR", xdg)
 	stale := filepath.Join(xdg, "newton", "ancienne")

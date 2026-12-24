@@ -165,3 +165,47 @@ func TestWeigh(t *testing.T) {
 		t.Errorf("MaxWeight = %d", MaxWeight)
 	}
 }
+
+// weightOf is the weight learnt from a single measure: a command lasting ms milliseconds, with this peak of RAM,
+// keeping this many cores busy on average.
+func weightOf(t *testing.T, ms, peak int64, cores float64) int {
+	t.Helper()
+	cpu := int64(cores * float64(ms))
+	l, ok := Load(store.CommandMeasure{DurationMS: ms, PeakBytes: &peak, CPUMS: &cpu}, share)
+	if !ok {
+		t.Fatalf("mesure inexploitable : %d ms, %d octets, %v cœurs", ms, peak, cores)
+	}
+	w, _, _ := Learn([]float64{l})
+	if w != Band(l) {
+		t.Fatalf("poids %d, tranche %d", w, Band(l))
+	}
+	return w
+}
+
+func TestShortHeavyCommandWeighsHigh(t *testing.T) {
+	if w := weightOf(t, 5_000, 5*gb, 0.1); w != 5 {
+		t.Errorf("RAM : poids %d", w)
+	}
+	if w := weightOf(t, 5_000, gb/10, 3); w != 5 {
+		t.Errorf("CPU : poids %d", w)
+	}
+}
+
+func TestLongLightCommandWeighsLow(t *testing.T) {
+	if w := weightOf(t, 45*60_000, 400<<20, 0.2); w != 1 {
+		t.Errorf("poids %d", w)
+	}
+}
+
+func TestDurationDoesNotChangeWeight(t *testing.T) {
+	for name, c := range map[string]struct {
+		peak  int64
+		cores float64
+		want  int
+	}{"RAM dominante": {3 * gb, 0.2, 4}, "CPU dominant": {gb / 10, 1, 3}} {
+		short, long := weightOf(t, 5_000, c.peak, c.cores), weightOf(t, 3_600_000, c.peak, c.cores)
+		if short != c.want || long != c.want {
+			t.Errorf("%s : %d sur 5 s, %d sur 1 h, attendu %d", name, short, long, c.want)
+		}
+	}
+}

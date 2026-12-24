@@ -125,3 +125,10 @@ func (e *Engine) SetProtectAfterForTest(d time.Duration) {
 	defer e.measure.mu.Unlock()
 	e.measure.protectAfter = d
 }
+
+// SetIdleForTest shortens the idle wait: warning threshold, minimal duration of an idle command and reading interval.
+func (e *Engine) SetIdleForTest(after, minDur, poll time.Duration) {
+	e.measure.mu.Lock()
+	defer e.measure.mu.Unlock()
+	e.measure.idleAfter, e.measure.idleMin, e.measure.idlePoll = after, minDur, poll
+}

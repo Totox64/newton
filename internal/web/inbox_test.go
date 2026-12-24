@@ -41,6 +41,7 @@ func main(t *testing.T, body string) string {
 }
 
 func TestInboxListsWhatBlocks(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	four(t, s)
 	rec := do(h, "GET", "/a-traiter", nil)
@@ -73,6 +74,7 @@ func TestInboxListsWhatBlocks(t *testing.T) {
 }
 
 func TestInboxDetail(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	q, spec, recette, arrete := four(t, s)
 	detail := func(tk store.Ticket) string {
@@ -118,6 +120,7 @@ func TestInboxDetail(t *testing.T) {
 
 // Review Focus 3 : le ticket demandé n'attend plus rien, a été annulé, ou n'existe pas.
 func TestInboxSelection(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	_, _, recette, _ := four(t, s)
 	annule := waiting(t, s, 1, "Annulé", "specification", "question", "analyste")
@@ -140,6 +143,7 @@ func TestInboxSelection(t *testing.T) {
 
 // L'élément affiché reste le même quand la page se met à jour, même si un ticket plus avancé arrive en tête.
 func TestInboxPinsTheShownTicket(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	a := waiting(t, s, p.ID, "Ticket A", "specification", "validation", "")
@@ -165,6 +169,7 @@ func TestInboxPinsTheShownTicket(t *testing.T) {
 
 // Review Focus 5.
 func TestInboxEmpty(t *testing.T) {
+	t.Parallel()
 	h, _, _, _ := app(t)
 	rec := do(h, "GET", "/a-traiter", nil)
 	b := main(t, rec.Body.String())
@@ -175,6 +180,7 @@ func TestInboxEmpty(t *testing.T) {
 
 // Review Focus 4 : l'adresse de retour ne peut mener qu'à une page de Newton.
 func TestReturnAddress(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	p, _ := s.CreateProject("p", "u", "main")
 	s.CreateTicket(p.ID, "feature", "t", "d")
@@ -203,6 +209,7 @@ func TestReturnAddress(t *testing.T) {
 
 // Un ticket arrêté faute de commit peut être relancé ou renvoyé au développement ; un autre arrêt ne le peut pas.
 func TestNoCommitOffersSendBack(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.CreateProject("boutique", "u", "main")
 	nc := waiting(t, s, 1, "Rien", "integration", "failed", "")
@@ -238,6 +245,7 @@ func day(n int) string { return time.Now().AddDate(0, 0, n).Format("2006-01-02")
 func frDay(n int) string { return time.Now().AddDate(0, 0, n).Format("02/01/2006") }
 
 func TestInboxAlertsExpiry(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.AddSubscription("stable", "t1", day(300))
 	s.AddSubscription("perso", "t2", day(5))
@@ -264,6 +272,7 @@ func TestInboxAlertsExpiry(t *testing.T) {
 }
 
 func TestInboxExpiredReplacesWarning(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.AddSubscription("ancien", "t", day(-2))
 	body := main(t, do(h, "GET", "/a-traiter", nil).Body.String())
@@ -276,6 +285,7 @@ func TestInboxExpiredReplacesWarning(t *testing.T) {
 }
 
 func TestInboxNoAlertFarFromExpiry(t *testing.T) {
+	t.Parallel()
 	h, s, _, _ := app(t)
 	s.AddSubscription("a", "t", day(30))
 	if body := main(t, do(h, "GET", "/a-traiter", nil).Body.String()); strings.Contains(body, `class="alerts"`) {
@@ -330,6 +340,7 @@ func decisionStays(t *testing.T, d string, id int64) {
 }
 
 func TestInboxSpecShowsEverythingValidated(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	tk := specToValidate(t, s, fe, []string{"spec", "design", "architecture", "developpement"}, "maquette.html", "etats.html", "capture.png")
 	d := detailOf(t, h, tk.ID)
@@ -361,6 +372,7 @@ func TestInboxSpecShowsEverythingValidated(t *testing.T) {
 }
 
 func TestInboxSpecWithoutDesign(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	tk := specToValidate(t, s, fe, []string{"spec", "architecture"}, "notes.txt")
 	d := detailOf(t, h, tk.ID)
@@ -378,6 +390,7 @@ func TestInboxSpecWithoutDesign(t *testing.T) {
 }
 
 func TestInboxSpecDesignFileCount(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	tk := specToValidate(t, s, fe, []string{"spec", "design", "architecture"}, "capture.png")
 	d := detailOf(t, h, tk.ID)
@@ -409,6 +422,7 @@ func recetteToValidate(t *testing.T, s *store.Store, fe *fakeEngine, verdict str
 }
 
 func TestInboxRecetteShowsVerdictTextAndShots(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	tk := recetteToValidate(t, s, fe, "ok", "critere-1.png", "maquette.html")
 	d := detailOf(t, h, tk.ID)
@@ -430,6 +444,7 @@ func TestInboxRecetteShowsVerdictTextAndShots(t *testing.T) {
 }
 
 func TestInboxRecetteNotConformAndWithoutShots(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	tk := recetteToValidate(t, s, fe, "retour")
 	d := detailOf(t, h, tk.ID)
@@ -442,6 +457,7 @@ func TestInboxRecetteNotConformAndWithoutShots(t *testing.T) {
 }
 
 func TestInboxRecetteWithoutVerdict(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	tk := recetteToValidate(t, s, fe, "")
 	d := detailOf(t, h, tk.ID)
@@ -452,6 +468,7 @@ func TestInboxRecetteWithoutVerdict(t *testing.T) {
 
 // Les autres éléments d'« À traiter » gardent leur détail, même quand le ticket a des parties et des pièces.
 func TestInboxOtherDetailsUnchanged(t *testing.T) {
+	t.Parallel()
 	h, s, fe, _ := app(t)
 	p, _ := s.CreateProject("boutique", "u", "main")
 	sub, _ := s.CreateSubscription("a", "tok")
@@ -476,6 +493,7 @@ func TestInboxOtherDetailsUnchanged(t *testing.T) {
 
 // Après une décision prise depuis « À traiter », on y revient.
 func TestInboxDecisionsReturnToInbox(t *testing.T) {
+	t.Parallel()
 	for action, step := range map[string]string{"valider": "specification", "modifier": "specification", "renvoyer": "recette"} {
 		h, s, _, _ := app(t)
 		p, _ := s.CreateProject("boutique", "u", "main")

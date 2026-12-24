@@ -19,6 +19,7 @@ import (
 
 	"newton/internal/engine"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -46,6 +47,7 @@ func writePNG(t *testing.T, path string, width, height int, c color.RGBA) {
 
 // The full-window view of a ticket's images, driven in a real Chrome. NEWTON_CAPTURES=<dir> also keeps screenshots.
 func TestImagesInBrowser(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("essai de navigateur sauté en mode court")
 	}
@@ -64,7 +66,7 @@ func TestImagesInBrowser(t *testing.T) {
 		t.Skip("Chrome absent")
 	}
 	data := t.TempDir()
-	st, err := store.Open(data + "/newton.db")
+	st, err := storetest.Open(data + "/newton.db")
 	if err != nil {
 		t.Fatal(err)
 	}

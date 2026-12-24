@@ -22,6 +22,7 @@ import (
 
 	"newton/internal/lanceur"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/update"
 	"newton/internal/verrou"
 )
@@ -92,7 +93,7 @@ func fakeNewton(mode, commit string, args []string) int {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	st, err := store.Open(path)
+	st, err := storetest.Open(path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -176,7 +177,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	data := t.TempDir()
 	r := &rig{t: t, data: data, d: update.DirOf(data)}
-	st, err := store.Open(filepath.Join(data, "newton.db"))
+	st, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,13 +275,24 @@ func (r *rig) tickets() int {
 	return c.Tickets
 }
 
+// request asks the running version to switch to commit. The rename makes the file appear already filled:
+// the fake Newton polls it and must never read it empty.
+func (r *rig) request(commit string) {
+	r.t.Helper()
+	path := filepath.Join(r.data, "demande")
+	if err := os.WriteFile(path+".tmp", []byte(commit), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
 // update demande la bascule à la version en service et attend son résultat.
 func (r *rig) update(commit string) store.Update {
 	r.t.Helper()
 	r.wait("version en service prête", func() bool { return strings.Contains(r.log(), "vieux start") && responds(r.addr) })
-	if err := os.WriteFile(filepath.Join(r.data, "demande"), []byte(commit), 0o600); err != nil {
-		r.t.Fatal(err)
-	}
+	r.request(commit)
 	r.wait("résultat", func() bool { s := r.state(); return s.Result != nil && s.Pending == nil })
 	return *r.state().Result
 }
@@ -329,7 +341,8 @@ func TestBrokenVersionsAreRolledBack(t *testing.T) {
 		"pages":   {store.StageControle, "/projets : HTTP 500"},
 	} {
 		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
+			// Not parallel: each case writes and runs its own scripts. A process started by another case meanwhile
+			// briefly holds a copy of the open files: "text file busy" on a script, or a data directory still locked.
 			r := newRig(t)
 			r.version("neuf", mode)
 			timeout := 20 * time.Second
@@ -388,7 +401,7 @@ func (r *rig) interrupted(backedUp bool) {
 		}
 		p.Counts = counts
 		// La nouvelle version a déjà écrit dans la base.
-		st, err := store.Open(filepath.Join(r.data, "newton.db"))
+		st, err := storetest.Open(filepath.Join(r.data, "newton.db"))
 		if err != nil {
 			r.t.Fatal(err)
 		}
@@ -441,7 +454,7 @@ func TestStopDuringControl(t *testing.T) {
 	r.version("neuf", "hang")
 	r.start(time.Minute)
 	r.wait("prête", func() bool { return responds(r.addr) })
-	os.WriteFile(filepath.Join(r.data, "demande"), []byte("neuf"), 0o600)
+	r.request("neuf")
 	r.wait("contrôle", func() bool { return strings.Contains(r.log(), "neuf start control=true") })
 	r.stop()
 	if s := r.state(); s.Pending == nil || s.Pending.Backup == "" || s.Result != nil {

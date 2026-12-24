@@ -20,6 +20,7 @@ func brief(agent string) engine.Brief {
 }
 
 func TestBuildPromptCarriesTheFiche(t *testing.T) {
+	t.Parallel()
 	p := engine.BuildPrompt(brief("developpeur"))
 	for _, s := range []string{"boutique", "#7", "bug", "Total faux", "La TVA est doublée.", "SPEC-TEXTE", "ARCHI-TEXTE", "REVUE-TEXTE",
 		"Arrondi au centime ?", "Oui, au centime.", "/data/pieces/7", "newton/7-total-faux", "main"} {
@@ -34,6 +35,7 @@ func TestBuildPromptCarriesTheFiche(t *testing.T) {
 }
 
 func TestBuildPromptFeedback(t *testing.T) {
+	t.Parallel()
 	b := brief("analyste")
 	b.Ticket.Feedback = "Ajoute le cas des remises."
 	p := engine.BuildPrompt(b)
@@ -50,6 +52,7 @@ func TestBuildPromptFeedback(t *testing.T) {
 }
 
 func TestBuildPromptSaysWhatToProduce(t *testing.T) {
+	t.Parallel()
 	for agent, part := range map[string]string{"analyste": "spec", "architecte": "architecture", "testeur": "recette"} {
 		if p := engine.BuildPrompt(brief(agent)); !strings.Contains(p, "« "+part+" »") {
 			t.Errorf("%s: partie attendue non nommée", agent)
@@ -58,6 +61,7 @@ func TestBuildPromptSaysWhatToProduce(t *testing.T) {
 }
 
 func TestBuildPromptWithEmptyFiche(t *testing.T) {
+	t.Parallel()
 	b := brief("analyste")
 	b.Sections, b.QA = nil, nil
 	p := engine.BuildPrompt(b)
@@ -67,6 +71,7 @@ func TestBuildPromptWithEmptyFiche(t *testing.T) {
 }
 
 func TestParseOutcome(t *testing.T) {
+	t.Parallel()
 	o, err := engine.ParseOutcomeForTest(json.RawMessage(`{"status":"done","section":"x","touches_ui":true,"verdict":"retour"}`))
 	if err != nil || o.Status != "done" || o.Section != "x" || !o.TouchesUI || o.Verdict != "retour" {
 		t.Fatalf("%+v %v", o, err)
@@ -87,6 +92,7 @@ func TestParseOutcome(t *testing.T) {
 }
 
 func TestBuildPromptFeedbackOrigin(t *testing.T) {
+	t.Parallel()
 	for from, title := range map[string]string{
 		"spec":     "demande de modification de la spécification",
 		"recette":  "renvoi depuis la recette",
@@ -104,6 +110,7 @@ func TestBuildPromptFeedbackOrigin(t *testing.T) {
 }
 
 func TestBuildPromptTouchedTestsAndFix(t *testing.T) {
+	t.Parallel()
 	b := brief("relecteur")
 	b.TouchedTests = []string{"total_test.go", "tests/x.py"}
 	b.FixBase, b.FixFiles = "abc123", []string{"a.go", "b.go"}
@@ -119,6 +126,7 @@ func TestBuildPromptTouchedTestsAndFix(t *testing.T) {
 }
 
 func TestBuildPromptFixLimitedToTicketFiles(t *testing.T) {
+	t.Parallel()
 	b := brief("relecteur")
 	b.FixBase, b.FixFiles = "abc123", []string{"a.go", "b.go"}
 	p := engine.BuildPrompt(b)
@@ -132,6 +140,7 @@ func TestBuildPromptFixLimitedToTicketFiles(t *testing.T) {
 }
 
 func TestBuildPromptLaunchSheet(t *testing.T) {
+	t.Parallel()
 	b := brief("testeur")
 	b.LaunchSheet = "make run"
 	if p := engine.BuildPrompt(b); !strings.Contains(p, "# Fiche de lancement du projet") || !strings.Contains(p, "make run") {
@@ -146,6 +155,7 @@ func TestBuildPromptLaunchSheet(t *testing.T) {
 }
 
 func TestBuildPromptUserPieces(t *testing.T) {
+	t.Parallel()
 	for _, agent := range []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"} {
 		b := brief(agent)
 		b.UserPieces, b.UserPiecesDir = []string{"capture.png", "erreur.log"}, "/data/pieces/7/utilisateur"
@@ -164,6 +174,7 @@ func TestBuildPromptUserPieces(t *testing.T) {
 
 // La capture d'une proposition validée est annoncée aux agents du ticket, et seulement quand il y en a une.
 func TestPromptAnnouncesTheCapture(t *testing.T) {
+	t.Parallel()
 	b := engine.Brief{Project: store.Project{Name: "p"}, Ticket: store.Ticket{ID: 4, Kind: "bug", Title: "t"}, Agent: "analyste", PiecesDir: "/d/pieces/4"}
 	if got := engine.BuildPrompt(b); strings.Contains(got, "capture.png") || strings.Contains(got, "Capture jointe") {
 		t.Fatal(got)
@@ -175,6 +186,7 @@ func TestPromptAnnouncesTheCapture(t *testing.T) {
 }
 
 func TestBuildPromptGivesEveryPass(t *testing.T) {
+	t.Parallel()
 	b := brief("developpeur")
 	b.Sections = map[string]string{"developpement": "DEV-TROIS", "spec": "SPEC-TEXTE"}
 	b.Passes = map[string][]store.Pass{
@@ -208,6 +220,7 @@ func TestBuildPromptGivesEveryPass(t *testing.T) {
 }
 
 func TestBuildPromptPassesToRedo(t *testing.T) {
+	t.Parallel()
 	b := brief("architecte")
 	b.Sections = map[string]string{"spec": "SPEC-TEXTE"}
 	b.Passes = map[string][]store.Pass{"architecture": {{Number: 1, Content: "ARCHI-UN"}}}
@@ -221,6 +234,7 @@ func TestBuildPromptPassesToRedo(t *testing.T) {
 }
 
 func TestBuildPromptFirstPassIsNotAnnounced(t *testing.T) {
+	t.Parallel()
 	b := brief("developpeur")
 	b.Passes = map[string][]store.Pass{"spec": {{Number: 1, Content: "SPEC-TEXTE", Current: true}}}
 	if p := engine.BuildPrompt(b); strings.Contains(p, "Ce sera la passe") {

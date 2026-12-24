@@ -21,6 +21,7 @@ func question(session, text string) runner.Result {
 }
 
 func TestAnswerResumesSameSession(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.set("analyste", question("s1", "15 minutes ?"), out(""))
@@ -53,6 +54,7 @@ func TestAnswerResumesSameSession(t *testing.T) {
 }
 
 func TestAnswerSurvivesFailedResume(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.set("analyste",
@@ -73,6 +75,7 @@ func TestAnswerSurvivesFailedResume(t *testing.T) {
 }
 
 func TestValidateBothGates(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "A")
@@ -97,6 +100,7 @@ func TestValidateBothGates(t *testing.T) {
 }
 
 func TestRequestChangeRedoesDownstream(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.set("analyste", out(`,"touches_ui":true`))
@@ -133,6 +137,7 @@ func TestRequestChangeRedoesDownstream(t *testing.T) {
 }
 
 func TestSendBackGoesToDeveloper(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "A")
@@ -156,6 +161,7 @@ func TestSendBackGoesToDeveloper(t *testing.T) {
 }
 
 func TestRetryAfterFailure(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.set("analyste", runner.Result{IsError: true, Text: "x"}, runner.Result{IsError: true, Text: "x"}, out(""))
@@ -174,6 +180,7 @@ func TestRetryAfterFailure(t *testing.T) {
 }
 
 func TestPauseAndResume(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "A")
@@ -190,6 +197,7 @@ func TestPauseAndResume(t *testing.T) {
 }
 
 func TestTicketAutonomousModes(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "A")
@@ -222,6 +230,7 @@ func TestTicketAutonomousModes(t *testing.T) {
 }
 
 func TestMoveFirstChangesOrder(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	release := b.f.hold()
@@ -241,6 +250,7 @@ func TestMoveFirstChangesOrder(t *testing.T) {
 
 // Review Focus 3 : annulation pendant une exécution.
 func TestCancelDuringRun(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.f.hold()
@@ -290,6 +300,7 @@ func TestCancelDuringRun(t *testing.T) {
 
 // Un agent qui finit normalement juste après l'annulation n'écrit rien non plus.
 func TestCancelWinsOverLateResult(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	release := b.f.hold()
@@ -311,6 +322,7 @@ func TestCancelWinsOverLateResult(t *testing.T) {
 }
 
 func TestCancelIdleTicket(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	tk := b.ticket(t, "feature", "A")

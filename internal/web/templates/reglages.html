@@ -117,10 +117,13 @@
       <input type="hidden" name="on" value="{{if .Auto}}0{{else}}1{{end}}">
       <button class="toggle{{if .Auto}} on{{end}}" role="switch" aria-checked="{{if .Auto}}true{{else}}false{{end}}"{{if .Disabled}} disabled{{end}}><i></i>Mise à jour automatique</button>
     </form>
-    {{if .Unavailable}}<span class="badge warn">indisponible</span>{{else if eq .Phase "attente"}}<span class="badge pause">en attente d'un moment calme</span>{{else if .Running}}<span class="badge t-info">en cours</span>{{end}}
+    {{if .Unavailable}}<span class="badge warn">indisponible</span>{{else if eq .Phase "attente"}}<span class="badge pause">{{if .Suspended}}lancements suspendus{{else}}en attente d'un moment calme{{end}}</span>{{else if .Running}}<span class="badge t-info">en cours</span>{{end}}
   </div>
   {{if .Unavailable}}<p class="muted">{{.Unavailable}}</p>{{end}}
-  {{if .Waiting}}<p class="muted">{{.Waiting}}</p>{{end}}
+  {{if and .Suspended (eq .Phase "attente")}}<p class="msg warn">Les lancements sont suspendus : la mise à jour attend depuis plus de 10 minutes.{{if .Waiting}} Newton attend encore : {{.Waiting}}{{end}}</p>
+  <div class="row"><form method="post" action="/reglages/maj/reprendre"><button class="quiet">Reprendre les lancements</button></form></div>
+  <p class="hint">Les agents en cours vont à leur terme. Après la reprise, la mise à jour reste en attente ; les lancements seront de nouveau suspendus au bout de 10 minutes sans moment calme.</p>
+  {{else if .Waiting}}<p class="muted">{{.Waiting}}</p>{{end}}
   {{if .Running}}{{if .Target}}<p>Vers <code>{{short .Target}}</code></p>{{end}}
   <ol class="passes">{{range .Steps}}<li class="{{.Class}}">{{.Label}}</li>{{end}}</ol>
   {{else if .Newer}}<p>{{if .NewerFailed}}<span class="badge err">déjà en échec</span>{{else}}<span class="badge warn">nouvelle version</span>{{end}} <code>{{short .Newer}}</code> est sur main.</p>{{end}}

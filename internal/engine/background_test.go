@@ -102,6 +102,7 @@ func runShell(t *testing.T, upd string) {
 
 // Critères 1, 2 : le shell fini rend les points, même si le groupe reste peuplé ; la commande suivante passe.
 func TestQuotaShellEndReleasesPoints(t *testing.T) {
+	t.Parallel()
 	var q *qbench
 	var ok, nextPassed atomic.Bool
 	q = scriptedQuota(t, func(ctx context.Context, sp runner.Spec, h hooker) {
@@ -131,6 +132,7 @@ func TestQuotaShellEndReleasesPoints(t *testing.T) {
 
 // Critère 3 : la mesure n'est écrite qu'une fois le groupe vide, avec le pic de RAM et le CPU relevés alors.
 func TestQuotaMeasureWaitsEmptyGroup(t *testing.T) {
+	t.Parallel()
 	var q *qbench
 	var shellEnd, emptied atomic.Int64
 	var once atomic.Bool
@@ -171,6 +173,7 @@ func TestQuotaMeasureWaitsEmptyGroup(t *testing.T) {
 
 // Critère 5 : une commande en arrière-plan attend son tour comme les autres.
 func TestBackgroundWaitsItsTurn(t *testing.T) {
+	t.Parallel()
 	var b *bench
 	var once, passedAfter atomic.Bool
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
@@ -203,6 +206,7 @@ func TestBackgroundWaitsItsTurn(t *testing.T) {
 
 // Critère 6 : une fois passée, une commande en arrière-plan ne tient aucun point ; la suivante passe.
 func TestBackgroundHoldsNoPoints(t *testing.T) {
+	t.Parallel()
 	var b *bench
 	var ok, nextOK atomic.Bool
 	var once atomic.Bool
@@ -237,6 +241,7 @@ func TestBackgroundHoldsNoPoints(t *testing.T) {
 
 // Une commande en arrière-plan admise ne retient pas celles qui la suivent dans le même passage.
 func TestBackgroundDoesNotBlockSameBatch(t *testing.T) {
+	t.Parallel()
 	var b *bench
 	var once atomic.Bool
 	var both atomic.Bool
@@ -271,6 +276,7 @@ func TestBackgroundDoesNotBlockSameBatch(t *testing.T) {
 
 // Critère 7 : une commande en arrière-plan est mesurée comme les autres.
 func TestBackgroundMeasured(t *testing.T) {
+	t.Parallel()
 	var once atomic.Bool
 	b := scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		if once.Swap(true) {
@@ -292,6 +298,7 @@ func TestBackgroundMeasured(t *testing.T) {
 // Critères 6, 7 avec plafond : une commande en arrière-plan ne tient aucun point
 // une fois son shell fini, et sa mesure n'est écrite qu'au groupe vide.
 func TestBackgroundMeasuredWithQuota(t *testing.T) {
+	t.Parallel()
 	var q *qbench
 	var once atomic.Bool
 	q = scriptedQuota(t, func(ctx context.Context, sp runner.Spec, h hooker) {
@@ -334,6 +341,7 @@ func TestBackgroundMeasuredWithQuota(t *testing.T) {
 
 // Critère 9 : cas constaté. Deux serveurs de poids 3 laissés en arrière-plan par un agent ne bloquent ni lui ni l'autre.
 func TestQuotaTwoServersDoNotBlock(t *testing.T) {
+	t.Parallel()
 	var q *qbench
 	var barrier sync.WaitGroup
 	barrier.Add(2)

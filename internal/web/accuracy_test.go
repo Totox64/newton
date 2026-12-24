@@ -12,6 +12,7 @@ import (
 	"newton/internal/engine"
 	"newton/internal/quota"
 	"newton/internal/store"
+	"newton/internal/store/storetest"
 	"newton/internal/web"
 )
 
@@ -26,7 +27,7 @@ type weightsApp struct {
 func newWeightsApp(t *testing.T) *weightsApp {
 	t.Helper()
 	data := t.TempDir()
-	s, err := store.Open(filepath.Join(data, "newton.db"))
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,6 +103,7 @@ func wantParts(t *testing.T, text string, wants ...string) {
 }
 
 func TestWeightsTabAndPeriods(t *testing.T) {
+	t.Parallel()
 	a := newWeightsApp(t)
 	a.add(1, "alpha", "go test", 3, 3, "appris", time.Now())
 	for _, p := range []string{"/mesures", "/mesures/technique", "/mesures/usage"} {
@@ -116,6 +118,7 @@ func TestWeightsTabAndPeriods(t *testing.T) {
 }
 
 func TestWeightsScore(t *testing.T) {
+	t.Parallel()
 	a := newWeightsApp(t)
 	now := time.Now()
 	a.add(180, "alpha", "go test", 3, 3, "appris", now)
@@ -129,6 +132,7 @@ func TestWeightsScore(t *testing.T) {
 }
 
 func TestWeightsUnknownAndEmpty(t *testing.T) {
+	t.Parallel()
 	a := newWeightsApp(t)
 	wantParts(t, a.text("/mesures/poids"), "Rien à montrer pour l'instant")
 
@@ -148,6 +152,7 @@ func TestWeightsUnknownAndEmpty(t *testing.T) {
 }
 
 func TestWeightsFollowMachineShare(t *testing.T) {
+	t.Parallel()
 	a := newWeightsApp(t)
 	a.add(4, "alpha", "go test", 3, 3, "appris", time.Now())
 	wantParts(t, a.text("/mesures/poids"), "100 %", "4 sur 4 évaluables")
@@ -181,6 +186,7 @@ func wantRows(t *testing.T, got []string, want ...string) {
 }
 
 func TestWeightsByOriginAndProject(t *testing.T) {
+	t.Parallel()
 	a := newWeightsApp(t)
 	now := time.Now()
 	a.add(3, "alpha", "go test", 3, 3, "appris", now)
@@ -208,6 +214,7 @@ func TestWeightsByOriginAndProject(t *testing.T) {
 }
 
 func TestWeightsTrend(t *testing.T) {
+	t.Parallel()
 	a := newWeightsApp(t)
 	y, m, d := time.Now().Date()
 	today := time.Date(y, m, d, 0, 0, 1, 0, time.Local)
@@ -245,6 +252,7 @@ func TestWeightsTrend(t *testing.T) {
 const worstHeading = "Actions les plus mal pesées"
 
 func TestWeightsWorstActions(t *testing.T) {
+	t.Parallel()
 	a := newWeightsApp(t)
 	now := time.Now()
 	a.add(5, "alpha", "go test", 3, 3, "appris", now) // always right: absent
@@ -276,6 +284,7 @@ func TestWeightsWorstActions(t *testing.T) {
 }
 
 func TestWeightsNoMisweighedAction(t *testing.T) {
+	t.Parallel()
 	a := newWeightsApp(t)
 	a.add(1, "alpha", "go test", 3, 3, "appris", time.Now())
 	body := a.get("/mesures/poids")
@@ -286,6 +295,7 @@ func TestWeightsNoMisweighedAction(t *testing.T) {
 }
 
 func TestWeightsWorstActionsPages(t *testing.T) {
+	t.Parallel()
 	a := newWeightsApp(t)
 	for i := range 51 {
 		a.add(1, "alpha", fmt.Sprintf("make target-%02d", i), 3, 1, "appris", time.Now())
@@ -302,6 +312,7 @@ func TestWeightsWorstActionsPages(t *testing.T) {
 }
 
 func TestWeightsMaskTokens(t *testing.T) {
+	t.Parallel()
 	a := newWeightsApp(t)
 	// The first token is the one of the subscription; the second has been replaced: the database no longer knows it.
 	a.add(1, "alpha", "TOKEN=tok-perso-0123456789 make one", 3, 1, "appris", time.Now())
@@ -316,6 +327,7 @@ func TestWeightsMaskTokens(t *testing.T) {
 }
 
 func TestWeightsLiveUpdateAndReadOnly(t *testing.T) {
+	t.Parallel()
 	a := newWeightsApp(t)
 	for i := range 51 {
 		a.add(1, "alpha", fmt.Sprintf("make target-%02d", i), 3, 1, "appris", time.Now())

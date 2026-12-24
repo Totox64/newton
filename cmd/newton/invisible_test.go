@@ -78,6 +78,7 @@ func bash(t *testing.T, script string, dir string) outcome {
 
 // Critères 6, 7 et 8 : la commande réécrite donne les mêmes sorties et le même code de retour.
 func TestRewrittenCommandIsInvisible(t *testing.T) {
+	t.Parallel()
 	bin := buildNewton(t)
 	_, sock := recorder(t)
 	cases := map[string]string{
@@ -113,6 +114,7 @@ func TestRewrittenCommandIsInvisible(t *testing.T) {
 
 // Critère 8 : même dossier courant, même environnement.
 func TestRewrittenCommandKeepsCwdAndEnv(t *testing.T) {
+	t.Parallel()
 	bin := buildNewton(t)
 	_, sock := recorder(t)
 	dir := t.TempDir()
@@ -130,6 +132,7 @@ func TestRewrittenCommandKeepsCwdAndEnv(t *testing.T) {
 
 // Critère 9 : un cd reste acquis pour la suite, dans le même shell, comme le fait le CLI.
 func TestRewrittenCommandKeepsCd(t *testing.T) {
+	t.Parallel()
 	bin := buildNewton(t)
 	_, sock := recorder(t)
 	dir := t.TempDir()
@@ -149,6 +152,7 @@ func TestRewrittenCommandKeepsCd(t *testing.T) {
 
 // Le pid reçu par Newton est celui du shell qui exécute la commande.
 func TestStartCmdSendsShellPid(t *testing.T) {
+	t.Parallel()
 	bin := buildNewton(t)
 	rec, sock := recorder(t)
 	o := bash(t, measure.Prefix(bin, sock, "tok")+`echo $$`, t.TempDir())
@@ -162,6 +166,7 @@ func TestStartCmdSendsShellPid(t *testing.T) {
 
 // Critères 7 et 22 : Newton injoignable (serveur arrêté), mêmes sorties et même code, en un temps borné.
 func TestRewrittenCommandWithoutServer(t *testing.T) {
+	t.Parallel()
 	bin := buildNewton(t)
 	sock := filepath.Join(t.TempDir(), "absent.sock")
 	cmd := "echo out; echo err >&2; exit 5"

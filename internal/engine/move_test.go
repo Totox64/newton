@@ -11,6 +11,7 @@ import (
 )
 
 func TestMovedFeatureStartsBeforeBug(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	release := b.f.hold()
@@ -33,6 +34,7 @@ func TestMovedFeatureStartsBeforeBug(t *testing.T) {
 }
 
 func TestMoveBeforeRefusals(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	tk := b.ticket(t, "feature", "A")
 	gone := b.ticket(t, "feature", "B")
@@ -51,6 +53,7 @@ func TestMoveBeforeRefusals(t *testing.T) {
 // The order of the command queue follows a move, for commands already waiting and for those sent afterwards by an
 // agent that was already running.
 func TestQueueFollowsMoves(t *testing.T) {
+	t.Parallel()
 	var b *bench
 	send := make(chan struct{})   // ticket 4 sends its command
 	finish := make(chan struct{}) // ticket 1 ends, freeing the points
