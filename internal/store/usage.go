@@ -55,6 +55,7 @@ const (
 	ActReprendreLancements   = "reprendre_lancements"
 	ActReordonner            = "reordonner"
 	ActReglerPrioTicket      = "regler_prio_ticket"
+	ActEcarterDefaut         = "ecarter_defaut"
 )
 
 // Résultats d'une action.

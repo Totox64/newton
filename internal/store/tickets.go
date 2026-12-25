@@ -439,15 +439,36 @@ const upsertSection = `INSERT INTO sections (ticket_id, part, content, updated_a
 
 // ReplaceSection writes a part of the sheet over its current pass, which is not archived.
 func (s *Store) ReplaceSection(ticketID int64, part, content string) error {
-	if _, err := s.db.Exec(upsertSection, ticketID, part, content, now()); err != nil {
-		return fmt.Errorf("écriture de la partie %q : %w", part, err)
-	}
-	return nil
+	return s.PutPart(ticketID, part, content, true, nil)
 }
 
 // PutSection écrit ou remplace une partie de la fiche. The replaced pass is archived.
 func (s *Store) PutSection(ticketID int64, part, content string) error {
-	err := s.afterArchive(ticketID, part, upsertSection, ticketID, part, content, now())
+	return s.PutPart(ticketID, part, content, false, nil)
+}
+
+// PutPart writes a part of the sheet with the defects its agent reported outside the ticket, in a single
+// transaction: the current pass is archived first, unless replace is set. Only the title and the description of the
+// findings are read; they are recorded with the number of the pass written.
+func (s *Store) PutPart(ticketID int64, part, content string, replace bool, findings []Finding) error {
+	err := s.inTx(func(tx *sql.Tx) error {
+		if !replace {
+			if _, err := tx.Exec(archivePass, ticketID, part); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(upsertSection, ticketID, part, content, now()); err != nil {
+			return err
+		}
+		for _, f := range findings {
+			if _, err := tx.Exec(`INSERT INTO findings (ticket_id, part, pass, title, description, created_at)
+				VALUES (?, ?, 1 + (SELECT COUNT(*) FROM section_passes WHERE ticket_id = ? AND part = ?), ?, ?, ?)`,
+				ticketID, part, ticketID, part, f.Title, f.Description, now()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return fmt.Errorf("écriture de la partie %q : %w", part, err)
 	}
