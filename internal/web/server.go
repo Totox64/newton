@@ -197,6 +197,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /tickets/{id}/prio", s.track(fixedAction(store.ActReglerPrioTicket), store.ScreenFiche, s.prio))
 	mux.HandleFunc("POST /tickets/{id}/deplacer", s.track(fixedAction(store.ActReordonner), store.ScreenKanban, s.move))
 	mux.HandleFunc("POST /tickets/{id}/annuler", s.track(fixedAction(store.ActAnnuler), store.ScreenFiche, s.cancel))
+	mux.HandleFunc("POST /tickets/{id}/defauts/{defaut}/ecarter", s.track(fixedAction(store.ActEcarterDefaut), store.ScreenFiche, s.dismissFinding))
 	mux.HandleFunc("GET /mesures", s.measuresRuns)
 	mux.HandleFunc("GET /mesures/technique", s.measuresTech)
 	mux.HandleFunc("GET /mesures/usage", s.measuresUsage)

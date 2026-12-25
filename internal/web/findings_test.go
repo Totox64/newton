@@ -3,6 +3,7 @@ package web_test
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -228,4 +229,105 @@ func TestFindingTextIsEscaped(t *testing.T) {
 		`data-title="&lt;img src=x onerror=a()&gt; &#34;guillemet&#34;"`,
 		"data-description=\"&#34;&gt;&lt;script&gt;alert(1)&lt;/script&gt;\n\nligne\"")
 	expectNone(t, b, "<img", "<script")
+}
+
+func dismissPath(f store.Finding) string {
+	return fmt.Sprintf("/tickets/%d/defauts/%d/ecarter", f.TicketID, f.ID)
+}
+
+func TestDismissAndRestoreFromTheSheet(t *testing.T) {
+	t.Parallel()
+	for _, step := range []string{"developpement", "termine"} {
+		h, s, fe, _ := app(t)
+		tk := sheet(t, s)
+		found := reported(t, s, tk.ID, "revue", "Doublon", "Doublon")
+		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step = step })
+		f := found[0]
+		form := fmt.Sprintf(`<form method="post" action="%s">`, dismissPath(f))
+
+		b := foundBlock(t, h, "/tickets/1?partie=spec&de=kanban")
+		e := item(t, b, f.ID)
+		expect(t, e, "Créer un ticket", form, `name="on" value="1"`, `name="partie" value="spec"`,
+			`name="de" value="kanban"`, `<button class="quiet">Écarter</button>`)
+		expectNone(t, e, "Rétablir")
+
+		rec := do(h, "POST", dismissPath(f), url.Values{"on": {"1"}, "partie": {"spec"}, "de": {"kanban"}})
+		if want := fmt.Sprintf("/tickets/1?partie=spec&de=kanban#defaut-%d", f.ID); rec.Code != 303 || rec.Header().Get("Location") != want {
+			t.Fatal(step, rec.Code, rec.Header().Get("Location"))
+		}
+		b = foundBlock(t, h, "/tickets/1")
+		e = item(t, b, f.ID)
+		expect(t, e, `class="dismissed"`, form, `name="on" value="0"`,
+			fmt.Sprintf(`<button class="quiet" id="defaut-%d-retablir">Rétablir</button>`, f.ID))
+		expectNone(t, e, "Créer un ticket", ">Écarter<", `name="de"`)
+		expectNone(t, item(t, b, found[1].ID), "écarté", "Rétablir")
+
+		rec = do(h, "POST", dismissPath(f), url.Values{"on": {"0"}})
+		if want := fmt.Sprintf("/tickets/1#defaut-%d", f.ID); rec.Code != 303 || rec.Header().Get("Location") != want {
+			t.Fatal(step, rec.Code, rec.Header().Get("Location"))
+		}
+		expect(t, item(t, foundBlock(t, h, "/tickets/1"), f.ID), "Créer un ticket", ">Écarter<")
+		if all, _ := s.TicketsByProject(1); len(all) != 1 || len(fe.got()) != 0 {
+			t.Fatal(all, fe.got())
+		}
+	}
+}
+
+func TestDismissButtonFollowsTheTicket(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	found := reported(t, s, tk.ID, "revue", "Pris", "Annulé")
+	ticketFrom(t, s, found[0], "En cours")
+	gone := ticketFrom(t, s, found[1], "Abandonné")
+	s.UpdateTicket(gone.ID, func(x *store.Ticket) { x.Archived = true })
+	b := foundBlock(t, h, "/tickets/1")
+	expectNone(t, item(t, b, found[0].ID), "Écarter", "Rétablir", "<form")
+	expect(t, item(t, b, found[1].ID), "Créer un ticket", ">Écarter<")
+}
+
+func TestDismissRefused(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+
+	// An unknown tab is not carried over.
+	rec := do(h, "POST", dismissPath(f), url.Values{"on": {"1"}, "partie": {"x\"#"}, "de": {"ailleurs"}})
+	if want := fmt.Sprintf("/tickets/1#defaut-%d", f.ID); rec.Code != 303 || rec.Header().Get("Location") != want {
+		t.Fatal(rec.Code, rec.Header().Get("Location"))
+	}
+	rec = do(h, "POST", dismissPath(f), url.Values{"on": {"oui"}})
+	if rec.Code != 422 || !strings.Contains(rec.Body.String(), "Valeur invalide.") {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	if got, _ := s.Finding(f.ID); !got.Dismissed {
+		t.Fatal("état changé par une valeur invalide")
+	}
+
+	// A stale page sets aside a defect which has got a ticket since.
+	s.SetFindingDismissed(tk.ID, f.ID, false)
+	ticketFrom(t, s, f, "pris")
+	rec = do(h, "POST", dismissPath(f), url.Values{"on": {"1"}, "partie": {"revue"}})
+	body := rec.Body.String()
+	if rec.Code != 422 || !strings.Contains(body, "Ce défaut a déjà un ticket : il ne peut pas être écarté.") ||
+		!strings.Contains(body, `data-path="/tickets/1?partie=revue"`) {
+		t.Fatal(rec.Code, body)
+	}
+
+	other, _ := s.CreateTicket(1, "bug", "autre", "d")
+	for _, path := range []string{
+		fmt.Sprintf("/tickets/%d/defauts/%d/ecarter", other.ID, f.ID),
+		"/tickets/1/defauts/999/ecarter",
+		"/tickets/1/defauts/x/ecarter",
+		fmt.Sprintf("/tickets/999/defauts/%d/ecarter", f.ID),
+	} {
+		if rec := do(h, "POST", path, url.Values{"on": {"1"}}); rec.Code != 404 {
+			t.Error(path, rec.Code)
+		}
+	}
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = true })
+	if rec := do(h, "POST", dismissPath(f), url.Values{"on": {"0"}}); rec.Code != 404 {
+		t.Fatal("ticket annulé :", rec.Code)
+	}
 }

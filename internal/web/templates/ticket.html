@@ -131,7 +131,16 @@
           {{end}}
           {{if .Open}}<div class="acts">
             <button type="button" id="defaut-{{.ID}}-creer" data-send="{{.Path}}" data-title="{{.Title}}" data-description="{{.Description}}" data-part="{{.PartTitle}}">Créer un ticket</button>
+            <form method="post" action="{{.DismissPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
+              <input type="hidden" name="on" value="1"><input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet">Écarter</button>
+            </form>
           </div>{{end}}
+        </div>
+        {{else}}
+        <div class="do">
+          <form method="post" action="{{.DismissPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
+            <input type="hidden" name="on" value="0"><input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet" id="defaut-{{.ID}}-retablir">Rétablir</button>
+          </form>
         </div>
         {{end}}
       </li>
