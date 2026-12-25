@@ -30,6 +30,7 @@ func (m *measurer) leaveBehind(tok string, p pendingCmd) bool {
 	}
 	c.rest = true
 	m.version++
+	m.admitLocked() // it no longer holds back the queue as a foreground command
 	return true
 }
 

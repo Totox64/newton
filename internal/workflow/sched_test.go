@@ -169,3 +169,17 @@ func TestValidAgentLimit(t *testing.T) {
 		}
 	}
 }
+
+// When no foreground command holds points, the first weighed command of the queue passes, whatever is left behind.
+func TestUnblock(t *testing.T) {
+	q := []workflow.Cmd{{Seq: 1, Weight: 3, ProjectID: 1}, {Seq: 2, Weight: 5, ProjectID: 2, Prio: true}}
+	if c, ok := workflow.Unblock(q, 0, nil); !ok || c.Seq != 2 {
+		t.Errorf("tête PRIO attendue : %+v %v", c, ok)
+	}
+	if c, ok := workflow.Unblock(q, 1, nil); ok {
+		t.Errorf("un point tenu au premier plan : %+v", c)
+	}
+	if c, ok := workflow.Unblock(nil, 0, nil); ok {
+		t.Errorf("file vide : %+v", c)
+	}
+}

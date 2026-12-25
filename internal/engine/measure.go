@@ -367,14 +367,34 @@ func (m *measurer) admitLocked() {
 		return
 	}
 	for _, c := range workflow.Admit(m.queueCmds(), m.pointsLocked(), m.served) {
-		for i, w := range m.queue {
-			if w.cmd.Seq == c.Seq {
-				m.queue = append(m.queue[:i], m.queue[i+1:]...)
-				m.pass(w, false)
-				break
-			}
+		m.passSeq(c.Seq)
+	}
+	// What commands have left behind never blocks the queue by itself.
+	if c, ok := workflow.Unblock(m.queueCmds(), m.foregroundLocked(), m.served); ok {
+		m.passSeq(c.Seq)
+	}
+}
+
+// passSeq lets the queued command of the given arrival number pass. Under m.mu.
+func (m *measurer) passSeq(seq int64) {
+	for i, w := range m.queue {
+		if w.cmd.Seq == seq {
+			m.queue = append(m.queue[:i], m.queue[i+1:]...)
+			m.pass(w, false)
+			return
 		}
 	}
+}
+
+// foregroundLocked returns the points held by the commands whose shell has not ended. Under m.mu.
+func (m *measurer) foregroundLocked() int {
+	n := 0
+	for _, c := range m.counted {
+		if !c.rest {
+			n += c.weight
+		}
+	}
+	return n
 }
 
 // pass laisse passer une commande en attente : jeton rendu, points comptés. Sous m.mu.

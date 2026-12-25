@@ -236,3 +236,88 @@ func TestRestWithoutCapHoldsNothing(t *testing.T) {
 		t.Fatal("scénario non joué")
 	}
 }
+
+// What is left behind never blocks the queue by itself: with no foreground command holding points, the first command
+// passes, one at a time.
+func TestRestsNeverBlockTheQueue(t *testing.T) {
+	t.Parallel()
+	withRest(t, func(q *qbench, sp runner.Spec, h hooker) {
+		slice := sliceOf(sp)
+		rests := []rest{q.leave(t, h, slice, "true"), q.leave(t, h, slice, "true")}
+		for _, r := range rests {
+			r.hold(true, 0, 5*gib)
+		}
+		q.waitUsed(t, "restes à 10 points", 10)
+
+		passed := make(chan string, 2)
+		go func() { passed <- h.hook("true #w5") }()
+		var first string
+		select {
+		case first = <-passed:
+		case <-time.After(5 * time.Second):
+			t.Error("la première commande n'a pas passé")
+		}
+		if first == "" {
+			return
+		}
+		running := rest{q: q, slice: slice, tok: tokenOf(t, first)}
+		running.hold(true, 0, 0)
+		go func() { passed <- h.hook("true #w4") }()
+		waitFor(t, "file", func() bool { return len(q.e.SchedForTest().Queue) == 1 })
+		time.Sleep(300 * time.Millisecond)
+		if s := q.e.SchedForTest(); len(s.Queue) != 1 || s.Used != 15 {
+			t.Errorf("une seule à la fois : %+v", s)
+		}
+		running.hold(false, 0, 0)
+		runShell(t, first)
+		select {
+		case upd := <-passed:
+			if upd == "" {
+				t.Error("pas de jeton")
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("la seconde commande n'a pas passé")
+		}
+		for _, r := range rests {
+			r.hold(false, 0, 0)
+		}
+	})
+}
+
+// A command that becomes a rest no longer holds back the queue, even before any reading.
+func TestQueueExaminedWhenACommandBecomesARest(t *testing.T) {
+	t.Parallel()
+	var once, played atomic.Bool
+	var q *qbench
+	q = scriptedQuota(t, func(ctx context.Context, sp runner.Spec, h hooker) {
+		if once.Swap(true) {
+			return
+		}
+		upd := h.hook("true #w7")
+		if upd == "" {
+			return
+		}
+		r := rest{q: q, slice: sliceOf(sp), tok: tokenOf(t, upd)}
+		r.hold(true, 0, 0)
+		passed := make(chan string, 1)
+		go func() { passed <- h.hook("true #w5") }()
+		waitFor(t, "file", func() bool { return len(q.e.SchedForTest().Queue) == 1 })
+		runShell(t, upd)
+		select {
+		case next := <-passed:
+			if next == "" {
+				t.Error("pas de jeton")
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("la commande en file n'a pas passé")
+		}
+		r.hold(false, 0, 0)
+		played.Store(true)
+	})
+	q.e.SetRestPollForTest(time.Hour)
+	q.ticket(t, "feature", "A")
+	q.drain()
+	if !played.Load() {
+		t.Fatal("scénario non joué")
+	}
+}
