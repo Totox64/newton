@@ -179,6 +179,44 @@ func TestMergeCheckFailureDoesNotHoldTheTicket(t *testing.T) {
 	t.Fatalf("échec absent du journal : %+v", evs)
 }
 
+// The fetch succeeds but the merge cannot be tried, for want of one of the two refs: that is not a conflict.
+func TestMergeCheckOnAMissingRefSendsNothingBack(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		mainGone  bool
+		reviewers int    // without the main branch, the launch of the Reviewer fails on its own
+		agent     string // the agent of the ticket afterwards
+	}{{"branche du ticket", false, 1, "testeur"}, {"branche principale", true, 0, "relecteur"}} {
+		t.Run(c.name, func(t *testing.T) {
+			// Not parallel: gitIdentity changes the environment of the process.
+			b, tk, wt := waitingFor(t, "relecteur")
+			if c.mainGone {
+				remote := output(t, filepath.Join(b.data, "repos", "boutique"), "remote", "get-url", "origin")
+				git(t, remote, "branch", "-m", "main", "renommee")
+			} else {
+				git(t, wt, "branch", "-m", "renommee")
+			}
+			b.pass() // the check
+			b.pass() // the Reviewer, at once
+			got, _ := b.s.Ticket(tk.ID)
+			if got.Agent != c.agent || len(b.f.callsOf("relecteur")) != c.reviewers ||
+				len(b.f.callsOf("developpeur")) != 1 || len(b.returns(t, tk.ID)) != 0 {
+				t.Fatalf("%+v %d %v", got, len(b.f.callsOf("relecteur")), b.returns(t, tk.ID))
+			}
+			evs, err := b.s.Events()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, ev := range evs {
+				if strings.Contains(ev.Message, "vérification du conflit avec la branche principale") {
+					return
+				}
+			}
+			t.Fatalf("échec absent du journal : %+v", evs)
+		})
+	}
+}
+
 // A run already started, taken up again after a question or a failure, is not checked.
 func TestMergeCheckSkipsAResumedReview(t *testing.T) {
 	for _, c := range []string{"réponse", "relance"} {

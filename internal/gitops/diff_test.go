@@ -201,6 +201,19 @@ func TestConflicts(t *testing.T) {
 	}
 }
 
+// git merge-tree also exits with 1 when a ref does not exist: that is an error, not a conflict.
+func TestConflictsOnAMissingRef(t *testing.T) {
+	_, repo, _ := ticketRepo(t)
+	for _, c := range []struct{ name, base, branch string }{
+		{"branche principale", "absente", "newton/1-x"},
+		{"branche du ticket", "main", "newton/2-absente"},
+	} {
+		if conflict, err := gitops.Conflicts(bg, repo, c.base, c.branch); err == nil || conflict {
+			t.Error(c.name, "absente :", conflict, err)
+		}
+	}
+}
+
 func TestSquashMerge(t *testing.T) {
 	bare, repo, wt := ticketRepo(t)
 	write(t, wt, "a.txt", "1\n")
