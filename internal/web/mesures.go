@@ -2,6 +2,7 @@ package web
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"html"
 	"html/template"
@@ -130,6 +131,11 @@ var eventLabels = map[string]eventLabel{
 	store.EventMajEchec:          {"Mise à jour en échec", "err"},
 	store.EventRetourArriere:     {"Retour arrière", "warn"},
 	store.EventAttenteInactive:   {"Attente sans activité", "warn"},
+
+	store.EventRelanceCI:           {"Relance CI", "info"},
+	store.EventRelanceCIVerte:      {"CI verte après relance", "ok"},
+	store.EventRelanceCIEchec:      {"CI en échec après relance", "err"},
+	store.EventRelanceCIImpossible: {"Relance CI impossible", "warn"},
 }
 
 var actionLabels = map[string]string{
@@ -335,6 +341,32 @@ func axisValueLabel(axis, label string) string {
 	return label
 }
 
+// axisValueName returns the readable name of one line of an axis, whether or not it has runs on the period.
+// A value that matches nothing known is returned as is.
+func (s *server) axisValueName(axis, key string) (string, error) {
+	if axis != store.AxisProject && axis != store.AxisSubscription {
+		return axisValueLabel(axis, key), nil
+	}
+	id, err := strconv.ParseInt(key, 10, 64)
+	if err != nil || strconv.FormatInt(id, 10) != key {
+		return key, nil
+	}
+	var name string
+	if axis == store.AxisProject {
+		var p store.Project
+		p, err = s.d.Store.Project(id)
+		name = p.Name
+	} else {
+		var sub store.Subscription
+		sub, err = s.d.Store.Subscription(id)
+		name = sub.Name
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		return key, nil
+	}
+	return name, err
+}
+
 func (s *server) mesuresFrame(title string) (mesuresData, bool, error) {
 	frame, _, err := s.frame(title, "mesures", "")
 	if err != nil {
@@ -391,7 +423,7 @@ func (s *server) measuresRuns(w http.ResponseWriter, r *http.Request) {
 		d.AxisLinks = append(d.AxisLinks, mlink{a.Label, runsURL(a.Key, period.Key, "", 1), a.Key == axis.Key})
 	}
 	for _, p := range periods {
-		d.PeriodLinks = append(d.PeriodLinks, mlink{p.Label, runsURL(axis.Key, p.Key, "", 1), p.Key == period.Key})
+		d.PeriodLinks = append(d.PeriodLinks, mlink{p.Label, runsURL(axis.Key, p.Key, key, 1), p.Key == period.Key})
 	}
 	if !st.HasRuns() {
 		d.Empty = "new"
@@ -438,19 +470,14 @@ func (s *server) measuresDetail(w http.ResponseWriter, r *http.Request, d mesure
 	d.Detail, d.Pager = true, pg
 	d.Path = runsURL(axis.Key, period.Key, key, pg.Page)
 	d.BackURL = runsURL(axis.Key, period.Key, "", 1)
-	d.DetailTitle = key
+	if d.DetailTitle, err = s.axisValueName(axis.Key, key); err != nil {
+		s.fail(w, err)
+		return
+	}
 	if len(lines) == 0 {
 		d.Empty = "period"
 		s.render(w, http.StatusOK, "mesures", d)
 		return
-	}
-	switch axis.Key {
-	case store.AxisProject:
-		d.DetailTitle = lines[0].ProjectName
-	case store.AxisSubscription:
-		d.DetailTitle = lines[0].Subscription
-	case store.AxisAgent:
-		d.DetailTitle = agentName(key)
 	}
 	for _, l := range lines {
 		v := runLineView{When: when(l.StartedAt), Project: projectCellOf(l.ProjectID, l.ProjectName),

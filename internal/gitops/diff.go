@@ -167,6 +167,12 @@ func ChangedSince(ctx context.Context, worktree, sha, base string) (bool, error)
 	return out != "", err
 }
 
+// DiffersFrom tells whether the files of HEAD differ from those of sha, including what comes from the main branch.
+func DiffersFrom(ctx context.Context, worktree, sha string) (bool, error) {
+	out, err := git(ctx, worktree, "diff", "--name-only", sha+"..HEAD", "--")
+	return out != "", err
+}
+
 // SquashMerge fusionne la branche en un seul commit sur base et le pousse, sans passer par une plateforme.
 // Le travail se fait dans un worktree temporaire, supprimé dans tous les cas.
 func SquashMerge(ctx context.Context, repoDir, base, branch, message string) (err error) {

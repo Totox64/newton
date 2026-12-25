@@ -7,20 +7,20 @@ import (
 	"time"
 )
 
-// A database at version 32 moves on: its runs have no known cause nor motive, and nothing is guessed.
-func TestMigration033(t *testing.T) {
+// A database at version 35 moves on: its runs have no known cause nor motive, and nothing is guessed.
+func TestMigration036(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range migrations[:32] {
+	for _, m := range migrations[:35] {
 		if _, err := db.Exec(m); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, q := range []string{
-		`PRAGMA user_version = 32`,
+		`PRAGMA user_version = 35`,
 		`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`,
 		`INSERT INTO subscriptions (name, token, created_at) VALUES ('a','tok','x')`,
 		`INSERT INTO tickets (project_id, kind, title, description, created_at) VALUES (1,'bug','t','d','x')`,

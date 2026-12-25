@@ -69,6 +69,9 @@ func Get(name string) (Def, error) {
 	return d, nil
 }
 
+// FixReviewModel is the Reviewer's model when it reviews the fix of a CI failure or of a conflict.
+const FixReviewModel = "sonnet"
+
 // DefaultModel renvoie le modèle par défaut d'un agent pour un type de ticket ("feature" ou "bug").
 func DefaultModel(agent, kind string) string {
 	switch agent {
@@ -107,7 +110,7 @@ func CheckModel(agent, model string) error {
 }
 
 // Schema est le schéma JSON du résultat que tout agent doit rendre.
-const Schema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"question":{"type":"string"},"touches_ui":{"type":"boolean"},"verdict":{"type":"string","enum":["ok","retour"]},"launch_sheet":{"type":"string"},"pr_title":{"type":"string"}},"required":["status"]}`
+const Schema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"question":{"type":"string"},"touches_ui":{"type":"boolean"},"verdict":{"type":"string","enum":["ok","retour"]},"launch_sheet":{"type":"string"},"pr_title":{"type":"string"},"steps":{"type":"integer"}},"required":["status"]}`
 
 // AuditSchema est le schéma du résultat de l'Auditeur : des propositions de tickets à la place d'une partie de fiche.
 const AuditSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"proposals":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["feature","bug"]},"title":{"type":"string"},"description":{"type":"string"}},"required":["type","title","description"]}}},"required":["status","proposals"]}`

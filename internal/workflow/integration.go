@@ -37,10 +37,11 @@ const (
 	MergedOutside                 // fusionnée hors de Newton : nettoyer
 	Closed                        // fermée hors de Newton : arrêter le ticket
 	Stuck                         // la CI attend depuis trop longtemps : arrêter le ticket
+	Rerun                         // first failure on this commit: run the failed checks again
 )
 
 func (d Decision) String() string {
-	return [...]string{"Wait", "Merge", "MergeNoCI", "Red", "Conflicting", "MergedOutside", "Closed", "Stuck"}[d]
+	return [...]string{"Wait", "Merge", "MergeNoCI", "Red", "Conflicting", "MergedOutside", "Closed", "Stuck", "Rerun"}[d]
 }
 
 // Decide choisit quoi faire d'une PR. sinceOpen est le temps écoulé depuis l'ouverture ou la mise à jour de la PR.
@@ -68,6 +69,30 @@ func Decide(s forge.Status, sinceOpen time.Duration) Decision {
 	return Merge
 }
 
+// DecideRerun corrects the decision of Decide with the CI rerun noted on the ticket: the first failure on a commit
+// is rerun, and while a rerun is waiting, what GitHub still shows of the old run is not taken as its outcome.
+func DecideRerun(t store.Ticket, s forge.Status, d Decision, sinceOpen time.Duration) Decision {
+	switch {
+	case t.CIRerunChecks != "" && t.CIRerunSHA == s.HeadSHA && (d == Red || d == Merge || d == MergeNoCI) && !rerunSettled(t, s):
+		return waitOrStuck(sinceOpen)
+	case d == Red && t.CIRerunSHA != s.HeadSHA:
+		return Rerun
+	}
+	return d
+}
+
+// rerunSettled says whether the checks read are those of the new run: no old link is left (a GitHub Actions rerun
+// gives a new job, hence a new link) and every rerun check is back, so that one missing for a moment does not merge.
+func rerunSettled(t store.Ticket, s forge.Status) bool {
+	for _, old := range t.CIRerunChecks.List() {
+		if slices.ContainsFunc(s.Checks, func(c forge.Check) bool { return c.Link == old.Link }) ||
+			!slices.ContainsFunc(s.Checks, func(c forge.Check) bool { return c.Name == old.Name }) {
+			return false
+		}
+	}
+	return true
+}
+
 // waitOrStuck attend la CI, mais pas indéfiniment.
 func waitOrStuck(sinceOpen time.Duration) Decision {
 	if sinceOpen >= CIStuck {
@@ -77,6 +102,17 @@ func waitOrStuck(sinceOpen time.Duration) Decision {
 }
 
 func failed(c forge.Check) bool { return c.Bucket == "fail" || c.Bucket == "cancel" }
+
+// RerunChecks is what a ticket remembers of the checks a rerun was asked for: the failed ones.
+func RerunChecks(checks []forge.Check) store.CIRerunChecks {
+	var out []store.CIRerunCheck
+	for _, c := range checks {
+		if failed(c) {
+			out = append(out, store.CIRerunCheck{Name: c.Name, Link: c.Link})
+		}
+	}
+	return store.NewCIRerunChecks(out)
+}
 
 // CISignature résume un échec de CI : les noms des contrôles en échec, triés.
 func CISignature(checks []forge.Check) string {
@@ -106,6 +142,7 @@ func OpenedPR(t store.Ticket, pr forge.PR, now int64) store.Ticket {
 func fix(t store.Ticket, from, feedback, head string) store.Ticket {
 	t = to(t, "developpeur")
 	t.CIFix, t.FixBase, t.Feedback, t.FeedbackFrom = true, head, feedback, from
+	t.CIRerunChecks = "" // a pending rerun has no outcome any more
 	t.Cause = store.CauseConflict
 	if from == "ci" {
 		t.Cause = store.CauseCI
@@ -157,6 +194,7 @@ func ClosedOutside(t store.Ticket) store.Ticket {
 	t.State = "failed"
 	t.Error = fmt.Sprintf("La PR #%d a été fermée hors de Newton.", t.PRNumber)
 	t.PRNumber, t.PRURL = 0, ""
+	t.CIRerunChecks = ""
 	return t
 }
 

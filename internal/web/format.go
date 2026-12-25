@@ -59,6 +59,7 @@ var funcs = template.FuncMap{
 	"agentDe":        agentDe,
 	"articleLe":      articleLe,
 	"when":           when,
+	"mergeDay":       mergeDay,
 	"day":            day,
 	"hour":           hour,
 }
@@ -129,6 +130,9 @@ func ticketStatus(t store.Ticket) string {
 	case t.Step == "termine":
 		return "fusionné"
 	case t.Step == "integration" && t.State == "ci":
+		if t.CIRerunChecks != "" {
+			return "CI relancée"
+		}
 		return "CI en cours"
 	case t.Step == "integration":
 		return "prêt pour l'intégration"
@@ -198,6 +202,9 @@ func when(t time.Time) string {
 
 // hour affiche l'heure d'un instant : "14:05".
 func hour(unix int64) string { return time.Unix(unix, 0).Format("15:04") }
+
+// mergeDay writes the day of a merge, given in Unix seconds, with its year.
+func mergeDay(unix int64) string { return time.Unix(unix, 0).Format("02/01/2006") }
 
 // clock affiche une heure de réinitialisation, ou un tiret si elle est inconnue.
 func clock(unix int64) string {

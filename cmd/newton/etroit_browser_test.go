@@ -27,7 +27,7 @@ type narrowPage struct {
 	Columns  int    `json:"colonnes,omitempty"` // colonnes du tableau, qui doivent toutes rester
 }
 
-// seedNarrow remplit une base avec de quoi afficher les six écrans pour un projet de ce nom, et rend leurs pages.
+// seedNarrow fills a database with what the measured screens of a project of this name need, and returns their pages.
 func seedNarrow(t *testing.T, st *store.Store, base, label, name string) []narrowPage {
 	t.Helper()
 	must := func(err error) {
@@ -123,6 +123,21 @@ func seedNarrow(t *testing.T, st *store.Store, base, label, name string) []narro
 	_, err = st.UpdateTicket(paused.ID, func(x *store.Ticket) { x.Paused = true })
 	must(err)
 
+	// Finished tickets for their list: more than the column shows, with a long title without any space, a PRIO
+	// ticket, and one whose merge date is unknown.
+	for i := range 11 {
+		title, mergedAt := "Fini", time.Now().Unix()
+		switch i {
+		case 0:
+			title = strings.Repeat("T", 80)
+		case 1:
+			mergedAt = 0
+		}
+		done := ticket(title, "termine", "idle")
+		_, err = st.UpdateTicket(done.ID, func(x *store.Ticket) { x.MergedAt, x.Prio = mergedAt, i == 0 })
+		must(err)
+	}
+
 	var pages []narrowPage
 	add := func(title, path, expected string, columns int) {
 		pages = append(pages, narrowPage{label + " · " + title, base + path, expected, columns})
@@ -136,6 +151,7 @@ func seedNarrow(t *testing.T, st *store.Store, base, label, name string) []narro
 	add("fiche en pause", "/tickets/"+id(paused.ID), "#pause button", 0)
 	add("fiche avec partie", "/tickets/"+id(waiting[0].tk.ID)+"?partie=spec", "#ticket .part", 0)
 	add("fiche à plusieurs passes", "/tickets/"+id(passes.ID)+"?partie=spec", "#ticket .passes-old", 0)
+	add("tickets terminés", "/projets/"+id(p.ID)+"/termines", "main .done-list", 4)
 	add("journal", "/tickets/"+id(plain.ID)+"/journal", "main .journal", 8)
 	add("journal, titre long", "/tickets/"+id(long.ID)+"/journal", "main .journal", 8)
 	for _, axis := range []string{store.AxisProject, store.AxisAgent, store.AxisModel, store.AxisSubscription} {

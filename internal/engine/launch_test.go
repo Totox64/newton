@@ -87,12 +87,11 @@ func (b *bench) inFix(t *testing.T, status forge.Status, developer ...runner.Res
 	return tk, before
 }
 
-func redCI() forge.Status       { return open("fail") }
 func conflicting() forge.Status { return forge.Status{State: "OPEN", Mergeable: "CONFLICTING"} }
 
 func TestLaunchAfterTheCIOrAConflict(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
-	for cause, status := range map[string]forge.Status{"ci": redCI(), "conflit": conflicting()} {
+	for cause, status := range map[string]forge.Status{"ci": redCI, "conflit": conflicting()} {
 		t.Run(cause, func(t *testing.T) {
 			b := newBench(t)
 			tk, before := b.inFix(t, status, out(""))
@@ -105,7 +104,7 @@ func TestLaunchAfterTheCIOrAConflict(t *testing.T) {
 // The Reviewer refusing a fix does not open a cycle: the fix keeps its cause.
 func TestLaunchAfterARefusedFix(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
-	for cause, status := range map[string]forge.Status{"ci": redCI(), "conflit": conflicting()} {
+	for cause, status := range map[string]forge.Status{"ci": redCI, "conflit": conflicting()} {
 		t.Run(cause, func(t *testing.T) {
 			b := newBench(t)
 			tk, before := b.inFix(t, status, out(""))

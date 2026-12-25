@@ -28,7 +28,10 @@ type fakeForge struct {
 	stateCh       chan struct{} // non nil : PRState attend sa fermeture ou l'annulation du contexte
 	closeCh       chan struct{} // idem pour Close
 	mergeErr      error
-	logsBlock     chan struct{} // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
+	logsBlock     chan struct{}   // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
+	rerunOK       bool            // Rerun is accepted; refused by default
+	rerunErr      error           // error of a refused Rerun
+	reruns        [][]forge.Check // checks received by each Rerun
 	calls         []string
 	bodies        []string
 }
@@ -125,6 +128,20 @@ func (f *fakeForge) FailedLogs(ctx context.Context, _ string, _ []forge.Check) (
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.logs, nil
+}
+
+func (f *fakeForge) Rerun(_ context.Context, _ string, checks []forge.Check) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("Rerun")
+	f.reruns = append(f.reruns, checks)
+	if f.rerunOK {
+		return nil
+	}
+	if f.rerunErr != nil {
+		return f.rerunErr
+	}
+	return errors.New("gh run rerun : refusé")
 }
 
 func (f *fakeForge) Merge(_ context.Context, _ string, pr forge.PR, _, _, method, head, message string) error {

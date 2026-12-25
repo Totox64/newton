@@ -361,23 +361,60 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 			e.logErr("enregistrement du retour", e.d.Store.AddReturn(id, origin, 0))
 		}
 	}
-	since := e.d.Now().Sub(time.Unix(t.CISince, 0))
-	switch d := workflow.Decide(s, since); d {
-	case workflow.Wait:
-	case workflow.Merge, workflow.MergeNoCI:
-		e.merge(ctx, p, t, s, d == workflow.MergeNoCI)
-	case workflow.Red:
+	// failedLogs reads the logs of the failed checks; false when Newton is stopping: the CI will be read again.
+	failedLogs := func() (string, bool) {
 		logs, err := f.FailedLogs(ctx, repo, s.Checks)
 		if ctx.Err() != nil {
-			return // Newton s'arrête : la CI sera relue au redémarrage
+			return "", false
 		}
 		if err != nil {
 			logs = "Journaux indisponibles : " + err.Error()
 		}
+		return logs, true
+	}
+	red := func(logs string) (store.Ticket, bool) {
 		nt, ok := inCI(func(t store.Ticket) store.Ticket {
 			return workflow.CIRed(t, logs, workflow.CISignature(s.Checks), s.HeadSHA)
 		})
 		back(store.ReturnCI, nt, ok)
+		return nt, ok
+	}
+	if t.CIRerunChecks != "" && t.CIRerunSHA != s.HeadSHA {
+		// The head moved during a rerun: it will never have an outcome.
+		if nt, ok := inCI(forgetRerun); ok {
+			t.CIRerunChecks = nt.CIRerunChecks
+		}
+	}
+	rerunning := t.CIRerunChecks != ""
+	since := e.d.Now().Sub(time.Unix(t.CISince, 0))
+	switch d := workflow.DecideRerun(t, s, workflow.Decide(s, since), since); d {
+	case workflow.Wait:
+	case workflow.Merge, workflow.MergeNoCI:
+		if rerunning {
+			// Forgotten before merging, so that a merge tried again does not note the outcome twice.
+			if nt, ok := inCI(forgetRerun); !ok || nt.CIRerunChecks != "" {
+				return
+			}
+			e.event(store.Event{Kind: store.EventRelanceCIVerte, TicketID: id,
+				Message: fmt.Sprintf("La CI est passée au vert après la relance (commit %s).", shortSHA(s.HeadSHA))})
+		}
+		e.merge(ctx, p, t, s, d == workflow.MergeNoCI)
+	case workflow.Rerun:
+		logs, ok := failedLogs()
+		if !ok {
+			return
+		}
+		e.rerunCI(ctx, p, t, s, logs, red)
+	case workflow.Red:
+		logs, ok := failedLogs()
+		if !ok {
+			return
+		}
+		if nt, ok := red(logs); ok && rerunning {
+			e.event(store.Event{Kind: store.EventRelanceCIEchec, TicketID: id,
+				Message: fmt.Sprintf("Encore en échec après la relance : %s (commit %s). %s",
+					workflow.CISignature(s.Checks), shortSHA(s.HeadSHA), afterRed(nt))})
+		}
 	case workflow.Conflicting:
 		// La branche principale a avancé : le Développeur doit en voir l'état à jour.
 		unlock := e.lockRepo(p)
@@ -397,6 +434,68 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 		inCI(workflow.StuckCI)
 	}
 }
+
+// rerunTimeout bounds a rerun request, which a normal stop of Newton does not cut.
+const rerunTimeout = 30 * time.Second
+
+// rerunCI asks once to run the failed checks of s again, without any agent. logs are those of this failure, read
+// beforehand: red sends the ticket back with them when the rerun is impossible.
+func (e *Engine) rerunCI(ctx context.Context, p store.Project, t store.Ticket, s forge.Status, logs string,
+	red func(string) (store.Ticket, bool)) {
+	// The commit is noted before asking: a hard stop in between can neither rerun twice nor block the ticket.
+	nt, ok := e.setTicket(t.ID, func(x store.Ticket) (store.Ticket, bool) {
+		if x.State != "ci" {
+			return x, false
+		}
+		x.CIRerunSHA, x.CIRerunChecks = s.HeadSHA, ""
+		return x, true
+	})
+	if !ok || nt.CIRerunSHA != s.HeadSHA {
+		return // not written: asking now could ask again at every read
+	}
+	names := workflow.CISignature(s.Checks)
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rerunTimeout)
+	defer cancel()
+	if err := e.forgeOf(p).Rerun(rctx, e.repoDir(p), s.Checks); err != nil {
+		// A warning only: an error would be copied, with the text of gh, into the technical journal.
+		e.d.Log.Warn("relance de la CI impossible", "ticket", t.ID, "erreur", err)
+		reason := fmt.Sprintf("GitHub a refusé la relance de : %s (droit manquant ou autre erreur).", names)
+		var external forge.ExternalCheckError
+		if errors.As(err, &external) {
+			reason = fmt.Sprintf("Contrôle externe « %s » : Newton ne peut pas le relancer.", external.Name)
+		}
+		if after, ok := red(logs); ok {
+			reason += " " + afterRed(after)
+		}
+		e.event(store.Event{Kind: store.EventRelanceCIImpossible, TicketID: t.ID, Message: reason})
+		return
+	}
+	rerun := workflow.RerunChecks(s.Checks)
+	e.setTicket(t.ID, func(x store.Ticket) (store.Ticket, bool) {
+		if x.State != "ci" {
+			return x, false
+		}
+		x.CIRerunChecks, x.CISince = rerun, e.d.Now().Unix()
+		return x, true
+	})
+	e.event(store.Event{Kind: store.EventRelanceCI, TicketID: t.ID,
+		Message: fmt.Sprintf("Contrôles en échec relancés : %s (commit %s).", names, shortSHA(s.HeadSHA))})
+}
+
+func forgetRerun(t store.Ticket) store.Ticket {
+	t.CIRerunChecks = ""
+	return t
+}
+
+// afterRed says, in a journal message, what became of a ticket whose CI is red.
+func afterRed(t store.Ticket) string {
+	if t.State == "failed" {
+		return "Ticket arrêté."
+	}
+	return "Retour au Développeur."
+}
+
+func shortSHA(sha string) string { return sha[:min(7, len(sha))] }
 
 // prStatus lit l'état de la PR d'un ticket. Une plateforme locale le lit par git : le clone est réservé.
 func (e *Engine) prStatus(ctx context.Context, p store.Project, t store.Ticket) (forge.Status, error) {

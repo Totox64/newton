@@ -116,3 +116,14 @@ func TestRetryAfterACapKeepsTheCauseOfTheReturn(t *testing.T) {
 		}
 	}
 }
+
+// A realisation split into several runs stays in the first realisation from one group to the next.
+func TestSplitRealisationKeepsItsCause(t *testing.T) {
+	arch := launched("specification", "running", "architecte", store.CauseChange)
+	dev := workflow.Done(arch, workflow.Outcome{Status: "done", Section: "s", Steps: workflow.SplitFrom}, true)
+	dev.State = "running"
+	next := workflow.Done(dev, workflow.Outcome{Status: "done", Section: "s"}, true)
+	if next.Agent != "developpeur" || next.Cause != store.CauseFirst || next.Motive != store.MotiveNormal {
+		t.Fatalf("%+v", next)
+	}
+}

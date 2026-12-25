@@ -44,6 +44,8 @@ type Outcome struct {
 	LaunchSheet string
 	// PRTitle : Développeur, titre de PR proposé (type(scope): description).
 	PRTitle string
+	// Steps is the total number of steps of the architecture in force, from the Architect; 0 or less when unknown.
+	Steps int
 }
 
 // ValidAgentLimit lit la saisie du nombre d'agents en même temps.
@@ -127,9 +129,10 @@ func Done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 	agent := t.Agent
 	t.Retries, t.Error = 0, ""
-	// A rewritten spec, design or architecture makes the next review cover the whole diff.
+	// A rewritten spec, design or architecture makes the next review cover the whole diff, and the next recette check
+	// every criterion.
 	if StepOf(agent) == "specification" {
-		t.ReviewedSHA = ""
+		t.ReviewedSHA, t.TestedSHA = "", ""
 	}
 	switch agent {
 	case "analyste":
@@ -141,12 +144,20 @@ func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 	case "designer":
 		return to(t, "architecte")
 	case "architecte":
+		t.StepsTotal, t.StepsDone = max(0, o.Steps), 0
 		if autonomous {
 			return develop(t)
 		}
 		t.Agent, t.State = "", "validation"
 		return t
 	case "developpeur":
+		// A group that is not the last one puts the ticket back in front of the Développeur: neither a return nor a
+		// restart.
+		if _, last, ok := StepGroup(t); ok && last < t.StepsTotal {
+			t.StepsDone = last
+			return to(t, "developpeur")
+		}
+		t.StepsTotal, t.StepsDone = 0, 0
 		// Un correctif de CI ne change pas la nature du ticket : sa proposition de titre est ignorée.
 		if p := strings.TrimSpace(o.PRTitle); p != "" && !t.CIFix {
 			t.PRTitle = p
@@ -280,8 +291,8 @@ func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
 	t = to(t, "developpeur")
 	t.Feedback, t.FeedbackFrom, t.Error = comment, from, ""
 	t.Cause = store.CauseUser
-	// After a user send back, the next review covers the whole diff.
-	t.ReviewedSHA = ""
+	// After a user send back, the next review covers the whole diff and the next recette checks every criterion.
+	t.ReviewedSHA, t.TestedSHA = "", ""
 	if from == "nocommit" {
 		t.CIFix, t.FixBase, t.Retries = false, "", 0
 	}
