@@ -73,7 +73,7 @@ type RequestHandler interface {
 // Refuser rejects a command before anything else happens to it: a non-empty result is the message given to the
 // agent, and Hook is not called. Optional interface of the handler. Refuse must not wait.
 type Refuser interface {
-	Refuse(marker, command string) string
+	Refuse(req Request) string
 }
 
 // MesuresHandler est la lecture des mesures par un agent. Interface facultative du gestionnaire : un gestionnaire
@@ -121,7 +121,7 @@ func Serve(ln net.Listener, h Handler) {
 					cancel()
 				}()
 				if rf, ok := h.(Refuser); ok {
-					resp.Deny = rf.Refuse(req.Marker, req.Command)
+					resp.Deny = rf.Refuse(req)
 				}
 				if resp.Deny != "" {
 					// Refused: no token, no queue, no measure.

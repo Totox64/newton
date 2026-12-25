@@ -188,12 +188,6 @@ func TestIdleWaitNotReported(t *testing.T) {
 		"cpu.stat absent": func(t *testing.T, q *qbench, sp runner.Spec, h hooker) {
 			long(t, q, sp, h.hook("sleep 1.2"), "")
 		},
-		"run_in_background": func(t *testing.T, q *qbench, sp runner.Spec, h hooker) {
-			long(t, q, sp, h.hookBg("sleep 1.2"), noCPU)
-		},
-		"run_in_background pesée": func(t *testing.T, q *qbench, sp runner.Spec, h hooker) {
-			long(t, q, sp, h.hookBg("sleep 1.2 #w3"), noCPU)
-		},
 		"serveur derrière un shell terminé": func(t *testing.T, q *qbench, sp runner.Spec, h hooker) {
 			upd := h.hook("true")
 			c := q.start(t, sliceOf(sp), upd, noCPU)

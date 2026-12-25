@@ -118,17 +118,6 @@ func TestAdmitOvertakingCountsForRoundRobin(t *testing.T) {
 	}
 }
 
-// Une commande d'arrière-plan passe sans consommer de points : la mieux classée qui tenait passe avant la petite.
-func TestAdmitBackgroundHoldsNoPoints(t *testing.T) {
-	q := []workflow.Cmd{
-		{Seq: 1, Weight: 3, Step: "recette", Background: true},
-		{Seq: 2, Weight: 8, Step: "recette"}, {Seq: 3, Weight: 2, Step: "recette"},
-	}
-	if got := workflow.Admit(q, 0, nil); !slices.Equal(seqs(got), []int64{1, 2, 3}) {
-		t.Errorf("%v", seqs(got))
-	}
-}
-
 func TestOrder(t *testing.T) {
 	q := []workflow.Cmd{
 		{Seq: 1, Weight: 1, Step: "recette", ProjectID: 1, Position: 1, TicketID: 1},

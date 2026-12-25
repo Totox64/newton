@@ -367,12 +367,12 @@ func TestHookPassesRunInBackground(t *testing.T) {
 
 type refusingHandler struct {
 	fakeHandler
-	deny            string
-	marker, command string
+	deny string
+	req  measure.Request
 }
 
-func (r *refusingHandler) Refuse(marker, command string) string {
-	r.marker, r.command = marker, command
+func (r *refusingHandler) Refuse(req measure.Request) string {
+	r.req = req
 	return r.deny
 }
 
@@ -393,8 +393,8 @@ func TestHookDeniesRefusedCommand(t *testing.T) {
 		got.H["permissionDecisionReason"] != h.deny {
 		t.Fatalf("%s", out)
 	}
-	if h.marker != "inst-4" || h.command != "ls -l" {
-		t.Fatalf("%q %q", h.marker, h.command)
+	if h.req.Marker != "inst-4" || h.req.Command != "ls -l" || !h.req.Background {
+		t.Fatalf("%+v", h.req)
 	}
 	if len(h.commands) != 0 {
 		t.Fatal("une commande refusée ne doit pas demander de jeton")

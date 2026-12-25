@@ -108,9 +108,7 @@ type pendingCmd struct {
 	origin  actweight.Origin // origine du poids, fixée au passage au hook ("" : inconnue)
 	// timeout est le délai de l'appel Bash (0 : inconnu).
 	timeout time.Duration
-	// background: started with run_in_background, the agent does not wait for it.
-	background bool
-	// state : les points tenus par la commande, nil si elle n'en tient pas (non pesée, ou run_in_background).
+	// state : les points tenus par la commande, nil si elle n'en tient pas (non pesée).
 	state *cmdState
 }
 
@@ -123,15 +121,12 @@ type waiter struct {
 	ready   chan struct{} // fermé quand la décision est prise
 	token   string        // "" : la commande ne passe pas (exécution arrêtée)
 	forced  bool
-	// background : commande lancée avec run_in_background, l'agent n'attend pas sa fin : elle fait la queue
-	// comme les autres mais ne tient pas de points une fois passée.
-	background bool
-	origin     actweight.Origin
-	timeout    time.Duration // délai de l'appel Bash
+	origin  actweight.Origin
+	timeout time.Duration // délai de l'appel Bash
 }
 
 // cmdState est une commande pesée attendue par l'agent qui a passé : ses points sont comptés jusqu'à release (fin
-// de son shell). Une commande run_in_background n'en a pas.
+// de son shell).
 type cmdState struct {
 	mark    string
 	weight  int
@@ -355,7 +350,6 @@ func (m *measurer) queueCmds() []workflow.Cmd {
 	cmds := make([]workflow.Cmd, len(m.queue))
 	for i, w := range m.queue {
 		cmds[i] = w.cmd
-		cmds[i].Background = w.background
 		cmds[i].Protected = time.Since(w.since) >= m.protectAfter
 	}
 	return cmds
@@ -379,12 +373,10 @@ func (m *measurer) admitLocked() {
 // pass laisse passer une commande en attente : jeton rendu, points comptés. Sous m.mu.
 func (m *measurer) pass(w *waiter, forced bool) {
 	tok := newToken()
-	p := pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds(), origin: w.origin, timeout: w.timeout, background: w.background}
-	if !w.background {
-		p.state = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
-		m.counted[tok] = p.state
-		time.AfterFunc(m.startGrace, func() { m.expire(tok) })
-	}
+	p := pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds(), origin: w.origin, timeout: w.timeout}
+	p.state = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
+	m.counted[tok] = p.state
+	time.AfterFunc(m.startGrace, func() { m.expire(tok) })
 	m.pending[tok] = p
 	if !forced {
 		m.stamp++
@@ -466,28 +458,40 @@ const sleepRefusal = "Commande non exécutée : elle mélange `sleep` et d'autre
 	"Refais-la en plusieurs appels Bash, avec le `sleep` seul dans le sien. " +
 	"Pour une boucle d'attente : vérifie, lance un `sleep` seul, puis revérifie, chaque fois dans un appel séparé."
 
-// Refuse sends back a command of a known run that mixes « sleep » and other commands: it would hold points while
-// waiting. An unknown run is never refused: its command runs as it is.
-func (m *measurer) Refuse(marker, command string) string {
+// backgroundRefusal is given to the agent whose command asks for run_in_background.
+const backgroundRefusal = "Commande non exécutée : `run_in_background` n'est pas autorisé. " +
+	"Relance-la au premier plan : Newton attend sa fin. " +
+	"S'il s'agit d'un serveur à laisser tourner, lance-le avec `&`."
+
+// Refuse sends back a command of a known run that asks for run_in_background, whose work would hold no points, or
+// that mixes « sleep » and other commands: it would hold points while waiting. An unknown run is never refused: its
+// command runs as it is.
+func (m *measurer) Refuse(req measure.Request) string {
 	m.mu.Lock()
-	_, known := m.runLocked(marker)
+	_, known := m.runLocked(req.Marker)
 	m.mu.Unlock()
-	if !known || actweight.SleepUse(command) != actweight.SleepMixed {
+	switch {
+	case !known:
 		return ""
+	case req.Background:
+		return backgroundRefusal
+	case actweight.SleepUse(req.Command) == actweight.SleepMixed:
+		return sleepRefusal
 	}
-	return sleepRefusal
+	return ""
 }
 
 // Hook : le marqueur est la valeur de NEWTON_RUN, une liste séparée par des virgules dont le dernier élément est
 // l'exécution la plus intérieure. Rend "" pour une exécution inconnue : la commande n'est pas mesurée.
 // Une commande pesée qui ne rentre pas dans les points libres attend ici : le hook de l'agent reste ouvert.
+// A command started with run_in_background never gets here: Refuse has rejected it.
 func (m *measurer) Hook(ctx context.Context, marker, command string, background bool) string {
 	return m.HookRequest(ctx, measure.Request{Marker: marker, Command: command, Background: background})
 }
 
 // HookRequest est Hook avec la requête entière : le délai de l'appel Bash en plus.
 func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string {
-	marker, command, background := req.Marker, req.Command, req.Background
+	marker, command := req.Marker, req.Command
 	m.mu.Lock()
 	run, found := m.runLocked(marker)
 	weigh, quit, forceAfter := m.weigh, m.quit, m.forceAfter
@@ -521,7 +525,7 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 	}
 	if weight <= 0 {
 		tok := newToken()
-		m.pending[tok] = pendingCmd{run: run, command: command, origin: origin, background: background,
+		m.pending[tok] = pendingCmd{run: run, command: command, origin: origin,
 			timeout: time.Duration(req.TimeoutMS) * time.Millisecond}
 		m.mu.Unlock()
 		return tok
@@ -530,7 +534,7 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 	w := &waiter{
 		cmd: workflow.Cmd{Seq: m.seq, Weight: weight, Scout: run.info.TicketID == 0, Step: run.info.Step,
 			ProjectID: run.info.ProjectID, Position: position, TicketID: run.info.TicketID, Prio: prio},
-		run: run, command: command, since: time.Now(), ready: make(chan struct{}), background: background, origin: origin,
+		run: run, command: command, since: time.Now(), ready: make(chan struct{}), origin: origin,
 		timeout: time.Duration(req.TimeoutMS) * time.Millisecond,
 	}
 	if len(m.queue) == 0 {
@@ -640,11 +644,11 @@ func (m *measurer) Start(token string, pid int) {
 	}
 	// The idle wait follows the commands the agent waits for and whose CPU can be read.
 	var idle *idleCmd
-	if g != nil && !p.background {
+	if g != nil {
 		idle = m.idleStart(p.run, g)
 	}
 	// Au délai de l'appel Bash, le CLI passe la commande en arrière-plan et rend la main à l'agent : elle continue,
-	// mais ne tient plus de points (comme une commande run_in_background) et n'est plus attendue. Newton ne lui envoie
+	// mais ne tient plus de points et n'est plus attendue. Newton ne lui envoie
 	// aucun signal.
 	var expiry *time.Timer
 	if p.timeout > 0 && (p.state != nil || idle != nil) {

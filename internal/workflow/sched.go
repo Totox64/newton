@@ -19,8 +19,6 @@ type Cmd struct {
 	// Prio: command of a PRIO ticket. It comes before all others, and while it does not fit no weighed non PRIO
 	// command passes.
 	Prio bool
-	// Background : commande run_in_background, elle passe aux mêmes conditions mais ne tient pas de points.
-	Background bool
 }
 
 // Free rend les points libres, jamais en dessous de 0. Seules les commandes en cours tiennent des points.
@@ -86,9 +84,7 @@ func Admit(q []Cmd, cmdPoints int, served map[int64]int64) []Cmd {
 		}
 		c := rest[i]
 		if c.Weight > 0 {
-			if !c.Background {
-				cmdPoints += c.Weight
-			}
+			cmdPoints += c.Weight
 			latest++
 			sv[c.ProjectID] = latest
 		}
