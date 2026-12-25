@@ -354,12 +354,12 @@ func TestSheetAgentsReturnOnlyWhatChanged(t *testing.T) {
 	}
 }
 
-// Every ticket agent gets an explicit prompt cache duration; the others keep the CLI default.
+// Every agent gets an explicit prompt cache duration, except the Éclaireur which keeps the CLI default.
 func TestCacheTTL(t *testing.T) {
 	want := map[string]string{
 		"analyste": "5m", "designer": "5m", "architecte": "5m", "relecteur": "5m",
 		"developpeur": "1h", "testeur": "1h",
-		"auditeur": "", "eclaireur": "",
+		"auditeur": "5m", "eclaireur": "",
 	}
 	for agent, ttl := range want {
 		if got := agents.CacheTTL(agent); got != ttl {

@@ -113,6 +113,9 @@ func (e *Engine) projectRun(ctx context.Context, p store.Project, sub store.Subs
 			"NEWTON_PORTS=" + portRange(portBase), e.agentPath()}, ps.env...),
 		Prompt: ps.prompt, Mark: e.mark(run.ID),
 	}
+	if ttl := agents.CacheTTL(ps.agent); ttl != "" {
+		spec.Env = append(spec.Env, "CLAUDE_CODE_PROMPT_CACHE_TTL="+ttl)
+	}
 	if spec.Settings, err = e.settingsFile(); err != nil {
 		return abort(err)
 	}
