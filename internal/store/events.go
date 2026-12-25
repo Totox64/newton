@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -25,6 +27,9 @@ const (
 	EventRelanceCIVerte      = "relance_ci_verte"
 	EventRelanceCIEchec      = "relance_ci_echec"
 	EventRelanceCIImpossible = "relance_ci_impossible"
+	// Launches suspended while an update waits for a calm moment: one start, one end.
+	EventSuspensionDebut = "suspension_debut"
+	EventSuspensionFin   = "suspension_fin"
 )
 
 // EventRetention est la durée de conservation des événements du journal technique.
@@ -95,6 +100,17 @@ func (s *Store) Events() ([]Event, error) {
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// SuspensionOpen reports whether the last suspension event is a start: its end is not written yet.
+func (s *Store) SuspensionOpen() (bool, error) {
+	var kind string
+	err := s.db.QueryRow(`SELECT kind FROM events WHERE kind IN (?, ?) ORDER BY id DESC LIMIT 1`,
+		EventSuspensionDebut, EventSuspensionFin).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return kind == EventSuspensionDebut, err
 }
 
 // PurgeEvents supprime les événements antérieurs à la date donnée et rend leur nombre. Elle ne touche que `events`.
