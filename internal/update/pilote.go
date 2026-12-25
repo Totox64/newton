@@ -51,6 +51,9 @@ type Status struct {
 	Waiting     string // ce qui empêche le moment calme
 	Postponed   string // pourquoi la construction n'a pas pu être tentée
 	Suspended   bool   // no new agent is launched: the update has waited too long
+	// SuspendFrom is when Newton may suspend the launches for the waiting automatic update, zero when the delay
+	// between two suspensions does not hold it back.
+	SuspendFrom time.Time
 	Last        *store.Update
 
 	// The following fields stay empty when no CI is read.
@@ -99,6 +102,7 @@ type Pilot struct {
 	checkNow  bool
 	since     time.Time // when the update started waiting; zero when nothing waits
 	suspended bool      // launches are held (Engine.Hold)
+	upcoming  time.Time // end of the delay still to come at the last pass: pages reload when it expires
 
 	ci           ciReading
 	seen         map[string]time.Time // when Newton first saw each candidate
@@ -321,13 +325,16 @@ func (p *Pilot) change(fn func()) {
 	defer p.mu.Unlock()
 	view := func() string {
 		return fmt.Sprint(p.notice.Get(), p.requested, p.phase, p.target, p.waiting, p.postponed, p.broken, p.suspended, p.ci,
-			p.forced, p.dropped)
+			p.forced, p.dropped, p.upcoming)
 	}
 	before := view()
 	fn()
 	// The only way out of a suspension besides Resume and SetAuto: no update waits for a calm moment any more.
 	if p.phase == "" || p.phase == PhaseCI {
 		p.release()
+	}
+	if p.phase != PhaseWaiting {
+		p.upcoming = time.Time{}
 	}
 	if view() != before {
 		p.revision.Add(1)
@@ -374,13 +381,38 @@ func (p *Pilot) idle() {
 	p.change(func() { p.phase, p.target, p.waiting = "", "", "" })
 }
 
+// suspendFrom is when the delay since the last successful automatic update ends, zero when there is no delay.
+func (p *Pilot) suspendFrom() (time.Time, error) {
+	hours, err := p.Store.SuspendDelay()
+	if err != nil || hours == 0 {
+		return time.Time{}, err
+	}
+	last, ok, err := p.Store.LastAutoUpdate()
+	if err != nil || !ok {
+		return time.Time{}, err
+	}
+	return last.Add(time.Duration(hours) * time.Hour), nil
+}
+
 func (p *Pilot) wait(target string, a engine.Activity) {
+	// Read at each pass, so that a new setting applies at once. Unreadable: nothing is suspended at this pass.
+	from, err := p.suspendFrom()
+	if err != nil {
+		p.logger().Error("lecture du délai entre deux suspensions", "erreur", err)
+	}
 	p.change(func() {
 		p.phase, p.target, p.waiting = PhaseWaiting, target, waitingText(a)
 		if p.since.IsZero() {
 			p.since = p.now()
 		}
-		if !p.suspended && p.now().Sub(p.since) >= SuspendAfter {
+		now := p.now()
+		p.upcoming = time.Time{}
+		if !p.requested && from.After(now) {
+			p.upcoming = from
+		}
+		// An update asked for by the button ignores the delay.
+		due := p.requested || err == nil && !now.Before(from)
+		if !p.suspended && due && now.Sub(p.since) >= SuspendAfter {
 			p.suspended = true
 			p.Engine.Hold(true)
 		}
@@ -455,7 +487,9 @@ func (p *Pilot) Step(ctx context.Context) {
 	}
 	s, err := p.Dir.State()
 	if err == nil {
-		s.Pending = &Pending{Attempt: attempt(), Commit: target, From: p.Commit, Started: started}
+		id := attempt()
+		p.markAuto(id)
+		s.Pending = &Pending{Attempt: id, Commit: target, From: p.Commit, Started: started}
 		err = p.Dir.SaveState(s)
 	}
 	if err != nil {
@@ -466,6 +500,20 @@ func (p *Pilot) Step(ctx context.Context) {
 	}
 	p.change(func() { p.phase, p.target, p.waiting = PhaseStopping, target, "" })
 	p.Restart()
+}
+
+// markAuto remembers that attempt was not asked for by the button: only such an update starts a delay. Kept in the
+// database because an older launcher would drop an unknown field of the state file.
+func (p *Pilot) markAuto(attempt string) {
+	p.mu.Lock()
+	requested := p.requested
+	p.mu.Unlock()
+	if requested {
+		return
+	}
+	if err := p.Store.MarkAutoAttempt(attempt); err != nil {
+		p.logger().Error("enregistrement de la mise à jour automatique", "erreur", err)
+	}
 }
 
 func (p *Pilot) buildFailed(ctx context.Context, commit string, started time.Time, err error) {
@@ -612,7 +660,17 @@ func (p *Pilot) Status() (Status, error) {
 	p.describeCI(&st)
 	st.Confirm = p.toConfirm()
 	st.Dropped = st.Newer != "" && p.dropped == st.Newer && st.Goal == ""
+	requested := p.requested
 	p.mu.Unlock()
+	if st.Phase == PhaseWaiting && !requested && !st.Suspended {
+		from, err := p.suspendFrom()
+		if err != nil {
+			return Status{}, err
+		}
+		if from.After(p.now()) {
+			st.SuspendFrom = from
+		}
+	}
 	if st.Goal != "" {
 		if st.GoalFailed, err = p.Store.FailedUpdate(st.Goal); err != nil {
 			return Status{}, err
