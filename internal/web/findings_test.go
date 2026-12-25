@@ -3,7 +3,10 @@ package web_test
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -329,5 +332,180 @@ func TestDismissRefused(t *testing.T) {
 	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = true })
 	if rec := do(h, "POST", dismissPath(f), url.Values{"on": {"0"}}); rec.Code != 404 {
 		t.Fatal("ticket annulé :", rec.Code)
+	}
+}
+
+func createPath(f store.Finding) string {
+	return fmt.Sprintf("/tickets/%d/defauts/%d/ticket", f.TicketID, f.ID)
+}
+
+// window is the « Nouveau ticket » window of a page.
+func window(t *testing.T, body string) string {
+	t.Helper()
+	i := strings.Index(body, `<dialog id="nouveau-ticket"`)
+	if i < 0 {
+		t.Fatal("modale absente :\n" + body)
+	}
+	j := strings.Index(body[i:], "</dialog>")
+	return body[i : i+j]
+}
+
+func TestSheetHoldsTheCreationWindow(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	if body := do(h, "GET", "/tickets/1", nil).Body.String(); strings.Contains(body, "<dialog") {
+		t.Fatal("modale sans défaut")
+	}
+	reported(t, s, tk.ID, "revue", "Un")
+	w := window(t, main(t, do(h, "GET", "/tickets/1?partie=spec&de=kanban", nil).Body.String()))
+	expect(t, w, `<dialog id="nouveau-ticket" aria-labelledby="nouveau-ticket-titre">`, `enctype="multipart/form-data"`,
+		`name="partie" value="spec"`, `name="de" value="kanban"`, `rows="8"`, `name="parent"`, `name="prio"`,
+		`type="file" name="pieces" multiple`, `name="autonome"`,
+		`Depuis un défaut signalé dans <b>#1</b> (<span data-defect-part></span>). Le ticket créé l'indiquera.`)
+	kanban := window(t, do(h, "GET", "/projets/1", nil).Body.String())
+	expect(t, kanban, `action="/projets/1/tickets"`, `rows="5"`)
+	expectNone(t, kanban, "Depuis un défaut", `name="partie"`)
+}
+
+func TestCreateTicketFromTheSheet(t *testing.T) {
+	t.Parallel()
+	h, s, _, data := app(t)
+	tk := sheet(t, s)
+	parent, _ := s.CreateTicket(1, "feature", "Parent", "d")
+	f := reported(t, s, tk.ID, "revue", "Test instable")[0]
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step = "termine" })
+	rec := postMultipart(h, createPath(f), url.Values{
+		"kind": {"bug"}, "title": {"Titre corrigé"}, "description": {"Texte corrigé"}, "prio": {"1"},
+		"parent": {fmt.Sprint(parent.ID)}, "autonome": {"1"}, "autonome_defaut": {"0"},
+		"partie": {"revue"}, "de": {"kanban"},
+	}, []part{{"log.txt", []byte("boom")}})
+	if want := fmt.Sprintf("/tickets/1?partie=revue&de=kanban#defaut-%d", f.ID); rec.Code != 303 || rec.Header().Get("Location") != want {
+		t.Fatal(rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	found, _ := s.Finding(f.ID)
+	got, err := s.Ticket(found.Created)
+	if err != nil || got.Title != "Titre corrigé" || got.Description != "Texte corrigé" || got.Kind != "bug" || !got.Prio ||
+		got.Parent != parent.ID || got.Autonomous == nil || !*got.Autonomous || got.Step != "backlog" {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if b, err := os.ReadFile(filepath.Join(data, "pieces", fmt.Sprint(got.ID), "utilisateur", "log.txt")); err != nil || string(b) != "boom" {
+		t.Fatal(err, string(b))
+	}
+}
+
+func TestRefusedCreationKeepsTheDefect(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	found := reported(t, s, tk.ID, "developpement", "Un", "Deux")
+	f := found[1]
+	fields := url.Values{"kind": {"feature"}, "title": {" "}, "description": {"Ma saisie"}, "partie": {"spec"}, "de": {"kanban"}}
+	rec := postMultipart(h, createPath(f), fields, nil)
+	if rec.Code != 422 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	body := main(t, rec.Body.String())
+	expect(t, rec.Body.String(), "data-keep", `data-path="/tickets/1?partie=spec&amp;de=kanban"`)
+	w := window(t, body)
+	expect(t, w, `aria-labelledby="nouveau-ticket-titre" data-open>`, "Le titre du ticket est obligatoire.", ">Ma saisie</textarea>",
+		`<option value="feature">`, fmt.Sprintf(`action="%s"`, createPath(f)), fmt.Sprintf(`data-ouvreur="defaut-%d-creer"`, f.ID),
+		"<span data-defect-part>Développement</span>", `name="partie" value="spec"`, `name="de" value="kanban"`)
+
+	fields.Set("title", "Cette fois")
+	if rec := postMultipart(h, createPath(f), fields, nil); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+	if got, _ := s.Finding(f.ID); got.Created == 0 {
+		t.Fatal("défaut sans ticket")
+	}
+	if got, _ := s.Finding(found[0].ID); got.Created != 0 {
+		t.Fatal("autre défaut marqué")
+	}
+
+	// The same window sent twice creates one ticket.
+	before, _ := s.TicketsByProject(1)
+	rec = postMultipart(h, createPath(f), fields, nil)
+	after, _ := s.TicketsByProject(1)
+	if rec.Code != 422 || len(after) != len(before) {
+		t.Fatal(rec.Code, len(before), len(after))
+	}
+	expect(t, window(t, rec.Body.String()), "Ce défaut a déjà un ticket : aucun autre n&#39;a été créé.", ">Ma saisie</textarea>")
+}
+
+// tooBig is a request body which fails as one over the limit does.
+type tooBig struct{}
+
+func (tooBig) Read([]byte) (int, error) { return 0, &http.MaxBytesError{} }
+
+func TestOversizedCreationKeepsTheDefect(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	// Nothing of the form can be read: the defect is still named by the address.
+	req := httptest.NewRequest("POST", createPath(f), tooBig{})
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	req.Host = "127.0.0.1:7777"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 422 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	expect(t, window(t, rec.Body.String()), "trop volumineux", fmt.Sprintf(`action="%s"`, createPath(f)), "data-open")
+}
+
+func TestCreationForADismissedDefect(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	s.SetFindingDismissed(tk.ID, f.ID, true)
+	rec := do(h, "POST", createPath(f), okForm)
+	if all, _ := s.TicketsByProject(1); rec.Code != 422 || len(all) != 1 {
+		t.Fatal(rec.Code, all)
+	}
+	expect(t, window(t, rec.Body.String()), "Ce défaut a été écarté : rétablissez-le pour créer un ticket.",
+		">Voir la capture.</textarea>", `value="Bouton cassé"`, fmt.Sprintf(`data-ouvreur="defaut-%d-retablir"`, f.ID))
+	do(h, "POST", dismissPath(f), url.Values{"on": {"0"}})
+	if rec := do(h, "POST", createPath(f), okForm); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+}
+
+func TestCreationFromAnUnknownDefect(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	other, _ := s.CreateTicket(1, "bug", "autre", "d")
+	for _, path := range []string{
+		fmt.Sprintf("/tickets/%d/defauts/%d/ticket", other.ID, f.ID),
+		"/tickets/1/defauts/999/ticket",
+		"/tickets/1/defauts/x/ticket",
+		fmt.Sprintf("/tickets/999/defauts/%d/ticket", f.ID),
+	} {
+		if rec := do(h, "POST", path, okForm); rec.Code != 404 {
+			t.Error(path, rec.Code)
+		}
+	}
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = true })
+	if rec := do(h, "POST", createPath(f), okForm); rec.Code != 404 {
+		t.Fatal("origine annulée :", rec.Code)
+	}
+}
+
+func TestCreationFromADefectIsMeasuredOnItsOrigin(t *testing.T) {
+	t.Parallel()
+	sink := &memSink{}
+	h, s, _ := usageApp(t, sink)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	if rec := doAs(h, "POST", createPath(f), okForm, nav); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+	rows := sink.all()
+	if len(rows) != 1 || rows[0].Action != store.ActCreerTicket || rows[0].Screen != store.ScreenFiche || rows[0].TicketID != tk.ID {
+		t.Fatalf("%+v", rows)
 	}
 }

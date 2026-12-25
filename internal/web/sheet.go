@@ -100,11 +100,12 @@ type ticketData struct {
 	Verdict     string
 	VerdictOK   bool
 	Action      actionView
-	PRLink      string        // adresse de la PR, seulement si elle est en https
-	Local       bool          // dépôt distant local : intégration sans plateforme
-	Parent      *store.Ticket // parent ticket, nil if none
-	Findings    *findingsView // defects reported outside the ticket, nil if none
-	Unsent      *unsentText   // text of a refused form that is no longer shown
+	PRLink      string           // adresse de la PR, seulement si elle est en https
+	Local       bool             // dépôt distant local : intégration sans plateforme
+	Parent      *store.Ticket    // parent ticket, nil if none
+	Findings    *findingsView    // defects reported outside the ticket, nil if none
+	Window      *newTicketWindow // creation of a ticket from one of them, nil if none
+	Unsent      *unsentText      // text of a refused form that is no longer shown
 }
 
 // loadTicket renvoie le ticket désigné par la requête, s'il existe et n'est pas annulé.
@@ -186,6 +187,7 @@ type sheetState struct {
 	Error     string // why the action was refused
 	FromBoard bool   // the sheet was opened from the board
 	Typed     typedText
+	Refused   *refusedDefect // refused creation of a ticket from a defect
 }
 
 func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket, state sheetState) {
@@ -318,6 +320,13 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	if data.Findings, err = s.findings(t, passes, state.FromBoard); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if data.Findings != nil {
+		if data.Window, err = s.defectTicketWindow(project, t, part, state.FromBoard, state.Refused); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		data.Keep = data.Keep || state.Refused != nil // the refused window keeps what was typed
 	}
 	data.Content = sections[part]
 	data.Pass, data.OldPasses = splitPasses(passes[part])

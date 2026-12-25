@@ -149,6 +149,8 @@
   </section>
   {{end}}
 
+  {{with .Window}}{{template "nouveau-ticket" .}}{{end}}
+
   {{if ne .Ticket.Step "propositions"}}
   <nav class="tabs" aria-label="Parties de la fiche">
     {{range .Tabs}}

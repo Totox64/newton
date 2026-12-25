@@ -141,6 +141,83 @@ func (s *server) dismissFinding(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// refusedDefect is a « Nouveau ticket » window sent from a sheet and refused, to be shown again.
+type refusedDefect struct {
+	store.Finding
+	Form ticketForm
+}
+
+// defectTicketWindow is the window of a sheet which has a block of defects, filled again after a refusal.
+func (s *server) defectTicketWindow(p store.Project, t store.Ticket, tab string, fromBoard bool,
+	refused *refusedDefect) (*newTicketWindow, error) {
+	tickets, err := s.d.Store.TicketsByProject(p.ID)
+	if err != nil {
+		return nil, err
+	}
+	var form ticketForm
+	if refused != nil {
+		form = refused.Form
+	}
+	win := newWindow(p, tickets, form)
+	win.Rows = 8
+	win.Defect = &defectWindow{TicketID: t.ID, Tab: tab, FromBoard: fromBoard}
+	if refused != nil {
+		win.Action = findingPath(t.ID, refused.ID) + "/ticket"
+		for _, part := range sheetParts {
+			if part.key == refused.Part {
+				win.Defect.PartTitle = part.title
+			}
+		}
+		button := "creer"
+		if refused.Dismissed {
+			button = "retablir"
+		}
+		win.Defect.Opener = fmt.Sprintf("defaut-%d-%s", refused.ID, button)
+	}
+	return &win, nil
+}
+
+// ticketFromFinding creates a ticket from a defect, with the window of the sheet which reported it.
+func (s *server) ticketFromFinding(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.loadTicket(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := s.d.Store.Finding(findingID(r))
+	if errors.Is(err, store.ErrNotFound) || (err == nil && f.TicketID != t.ID) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	create := func(parent int64, prio bool, kind, title, description string, autonomous *bool) (store.Ticket, error) {
+		created, err := s.d.Store.CreateTicketFromFinding(t.ProjectID, f.ID, parent, prio, kind, title, description, autonomous)
+		switch {
+		case errors.Is(err, store.ErrFindingDismissed):
+			err = errors.New("Ce défaut a été écarté : rétablissez-le pour créer un ticket.")
+		case errors.Is(err, store.ErrFindingTaken):
+			err = errors.New("Ce défaut a déjà un ticket : aucun autre n'a été créé.")
+		}
+		return created, err
+	}
+	refused := func(form ticketForm) {
+		// Read again: the defect may have been set aside since the page was shown.
+		now, err := s.d.Store.Finding(f.ID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		s.renderTicket(w, http.StatusUnprocessableEntity, t, sheetState{Part: sentPart(r), FromBoard: fromBoard(r),
+			Refused: &refusedDefect{Finding: now, Form: form}})
+	}
+	if _, ok := s.newTicket(w, r, create, refused); ok {
+		http.Redirect(w, r, backToFinding(r, t.ID, f.ID), http.StatusSeeOther)
+	}
+}
+
 // findingsSummary words the counts of the heading: every defect, then those without a ticket and those set aside.
 func findingsSummary(total, open, dismissed int) string {
 	out := plural(total, "signalé", "signalés")
