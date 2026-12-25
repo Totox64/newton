@@ -40,7 +40,11 @@ type Ticket struct {
 	StepsTotal int
 	StepsDone  int
 	// TestedSHA is the commit the last recette pass covered; empty when the next recette must check every criterion again.
-	TestedSHA   string
+	TestedSHA string
+	// HeldAgent is the agent an early conflict with the main branch kept from starting, until the branch is integrated
+	// (and, for the Tester, reviewed); empty otherwise. HeldCause is the cause the ticket had before that conflict.
+	HeldAgent   string
+	HeldCause   string
 	CIFailures  int    // échecs de CI de suite sur la même erreur
 	CISignature string // contrôles en échec lors du dernier échec de CI
 	CIPending   string // empreinte des fichiers de CI modifiés, en attente d'autorisation
@@ -121,7 +125,9 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 	COALESCE((SELECT total FROM ticket_steps WHERE ticket_id = tickets.id), 0),
 	COALESCE((SELECT done FROM ticket_steps WHERE ticket_id = tickets.id), 0),
 	COALESCE((SELECT cause FROM ticket_launches WHERE ticket_id = tickets.id), ''),
-	COALESCE((SELECT motive FROM ticket_launches WHERE ticket_id = tickets.id), '')`
+	COALESCE((SELECT motive FROM ticket_launches WHERE ticket_id = tickets.id), ''),
+	COALESCE((SELECT agent FROM ticket_early_conflicts WHERE ticket_id = tickets.id), ''),
+	COALESCE((SELECT cause FROM ticket_early_conflicts WHERE ticket_id = tickets.id), '')`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -131,7 +137,7 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
 		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio, &t.ReviewedSHA, &t.CIRerunSHA, &t.CIRerunChecks, &t.TestedSHA, &t.StepsTotal, &t.StepsDone,
-		&t.Cause, &t.Motive)
+		&t.Cause, &t.Motive, &t.HeldAgent, &t.HeldCause)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -346,6 +352,12 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 	if t.Cause != frozen.Cause || t.Motive != frozen.Motive {
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO ticket_launches (ticket_id, cause, motive) VALUES (?, ?, ?)`,
 			id, t.Cause, t.Motive); err != nil {
+			return Ticket{}, err
+		}
+	}
+	if t.HeldAgent != frozen.HeldAgent || t.HeldCause != frozen.HeldCause {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO ticket_early_conflicts (ticket_id, agent, cause) VALUES (?, ?, ?)`,
+			id, t.HeldAgent, t.HeldCause); err != nil {
 			return Ticket{}, err
 		}
 	}
