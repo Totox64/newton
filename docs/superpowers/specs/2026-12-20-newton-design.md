@@ -758,6 +758,7 @@ click counts per action (journey clicks and screen clicks, below); agents read t
     « À traiter » et changer d'onglet de la fiche en font partie), `ouvrir_piece` (pièce
     jointe ou capture), `ouvrir_pr` (lien de la PR).
   - Création : `creer_projet`, `creer_ticket`.
+  - Request of a Backlog ticket: `modifier_demande` (« Modifier la demande » saved on the sheet).
   - Points d'arrêt : `repondre`, `valider`, `demander_modification`, `renvoyer`,
     `relancer`, `autoriser_ci`.
   - Menu de la fiche : `mettre_en_pause`, `reprendre`, `regler_autonome_ticket`,
