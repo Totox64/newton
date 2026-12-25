@@ -385,3 +385,22 @@ func TestReviewerAfterFix(t *testing.T) {
 		}
 	}
 }
+
+// Every spec shares one format: these headings, in this order, and no other.
+func TestAnalysteSpecFormat(t *testing.T) {
+	d, err := agents.Get("analyste")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for line := range strings.SplitSeq(d.Prompt, "\n") {
+		if rest, ok := strings.CutPrefix(line, "- `## "); ok {
+			title, _, _ := strings.Cut(rest, "`")
+			got = append(got, title)
+		}
+	}
+	want := []string{"Besoin", "Reproduction", "Cause", "Décisions", "Critères d'acceptation", "Hors périmètre"}
+	if !slices.Equal(got, want) {
+		t.Errorf("titres de la spec : %q, attendu %q", got, want)
+	}
+}
