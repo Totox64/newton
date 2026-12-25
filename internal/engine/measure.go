@@ -106,8 +106,6 @@ type pendingCmd struct {
 	weight  int              // poids avec lequel la commande a été comptée (0 : non pesée)
 	waitMS  int64            // temps passé dans la file d'attente
 	origin  actweight.Origin // origine du poids, fixée au passage au hook ("" : inconnue)
-	// timeout est le délai de l'appel Bash (0 : inconnu).
-	timeout time.Duration
 	// state : les points tenus par la commande, nil si elle n'en tient pas (non pesée).
 	state *cmdState
 }
@@ -122,7 +120,6 @@ type waiter struct {
 	token   string        // "" : la commande ne passe pas (exécution arrêtée)
 	forced  bool
 	origin  actweight.Origin
-	timeout time.Duration // délai de l'appel Bash
 }
 
 // cmdState est une commande pesée attendue par l'agent qui a passé : ses points sont comptés jusqu'à release (fin
@@ -373,7 +370,7 @@ func (m *measurer) admitLocked() {
 // pass laisse passer une commande en attente : jeton rendu, points comptés. Sous m.mu.
 func (m *measurer) pass(w *waiter, forced bool) {
 	tok := newToken()
-	p := pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds(), origin: w.origin, timeout: w.timeout}
+	p := pendingCmd{run: w.run, command: w.command, weight: w.cmd.Weight, waitMS: time.Since(w.since).Milliseconds(), origin: w.origin}
 	p.state = &cmdState{mark: w.run.mark, weight: w.cmd.Weight, info: w.run.info, command: w.command, since: time.Now(), forced: forced}
 	m.counted[tok] = p.state
 	time.AfterFunc(m.startGrace, func() { m.expire(tok) })
@@ -485,13 +482,7 @@ func (m *measurer) Refuse(req measure.Request) string {
 // l'exécution la plus intérieure. Rend "" pour une exécution inconnue : la commande n'est pas mesurée.
 // Une commande pesée qui ne rentre pas dans les points libres attend ici : le hook de l'agent reste ouvert.
 // A command started with run_in_background never gets here: Refuse has rejected it.
-func (m *measurer) Hook(ctx context.Context, marker, command string, background bool) string {
-	return m.HookRequest(ctx, measure.Request{Marker: marker, Command: command, Background: background})
-}
-
-// HookRequest est Hook avec la requête entière : le délai de l'appel Bash en plus.
-func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string {
-	marker, command := req.Marker, req.Command
+func (m *measurer) Hook(ctx context.Context, marker, command string, _ bool) string {
 	m.mu.Lock()
 	run, found := m.runLocked(marker)
 	weigh, quit, forceAfter := m.weigh, m.quit, m.forceAfter
@@ -525,8 +516,7 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 	}
 	if weight <= 0 {
 		tok := newToken()
-		m.pending[tok] = pendingCmd{run: run, command: command, origin: origin,
-			timeout: time.Duration(req.TimeoutMS) * time.Millisecond}
+		m.pending[tok] = pendingCmd{run: run, command: command, origin: origin}
 		m.mu.Unlock()
 		return tok
 	}
@@ -535,7 +525,6 @@ func (m *measurer) HookRequest(ctx context.Context, req measure.Request) string 
 		cmd: workflow.Cmd{Seq: m.seq, Weight: weight, Scout: run.info.TicketID == 0, Step: run.info.Step,
 			ProjectID: run.info.ProjectID, Position: position, TicketID: run.info.TicketID, Prio: prio},
 		run: run, command: command, since: time.Now(), ready: make(chan struct{}), origin: origin,
-		timeout: time.Duration(req.TimeoutMS) * time.Millisecond,
 	}
 	if len(m.queue) == 0 {
 		m.movedAt, m.stallStep = w.since, 0
@@ -647,18 +636,6 @@ func (m *measurer) Start(token string, pid int) {
 	if g != nil {
 		idle = m.idleStart(p.run, g)
 	}
-	// Au délai de l'appel Bash, le CLI passe la commande en arrière-plan et rend la main à l'agent : elle continue,
-	// mais ne tient plus de points et n'est plus attendue. Newton ne lui envoie
-	// aucun signal.
-	var expiry *time.Timer
-	if p.timeout > 0 && (p.state != nil || idle != nil) {
-		expiry = time.AfterFunc(p.timeout, func() {
-			m.release(token)
-			if idle != nil {
-				m.idleStop(p.run, idle)
-			}
-		})
-	}
 	// read is closed once the CPU has been read at the end of the shell: the group is not removed before.
 	read := make(chan struct{})
 	if g != nil {
@@ -684,9 +661,6 @@ func (m *measurer) Start(token string, pid int) {
 			}()
 		}
 		defer m.release(token) // fin normale, signal, arrêt au délai, plafond mémoire, mesure abandonnée
-		if expiry != nil {
-			defer expiry.Stop()
-		}
 		wait, weight := p.waitMS, p.weight
 		meas := store.CommandMeasure{RunID: p.run.id, Command: p.command, StartedAt: began, WaitMS: &wait, Weight: &weight, Origin: string(p.origin)}
 		if g != nil {
