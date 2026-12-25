@@ -67,9 +67,14 @@ func tokenOf(t *testing.T, upd string) string {
 	return m[1]
 }
 
+// groupFile is the path of a file of the group of a command in the fake sysfs.
+func (q *qbench) groupFile(slice, tok, name string) string {
+	return filepath.Join(q.sfs, userRoot, quota.SlicePath(slice), strings.TrimSuffix(slice, ".slice")+"-agent.scope", "cmd-"+tok, name)
+}
+
 // holdGroup écrit l'état du sous-groupe de la commande, comme le noyau.
 func (q *qbench) holdGroup(slice, tok string, populated bool, extra map[string]string) {
-	dir := filepath.Join(q.sfs, userRoot, quota.SlicePath(slice), strings.TrimSuffix(slice, ".slice")+"-agent.scope", "cmd-"+tok)
+	dir := q.groupFile(slice, tok, "")
 	os.MkdirAll(dir, 0o755)
 	p := "0"
 	if populated {

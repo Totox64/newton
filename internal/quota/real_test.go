@@ -547,6 +547,32 @@ func TestCapCommandGroupBackground(t *testing.T) {
 	}
 }
 
+// Kill stops every process of the command, even detached into another session, and nothing else.
+func TestCapCommandGroupKill(t *testing.T) {
+	m := requireCap(t)
+	requireAgentScope(t, m)
+	m.Apply(50, 50)
+	slice, _ := m.StartRun(24)
+	defer m.FinishRun(slice)
+	pid, w, cmd := agentShell(t, m, slice, "setsid sleep 30 </dev/null >/dev/null 2>&1 & sleep 30", true)
+	g := commandGroup(t, m, slice, pid)
+	defer g.Remove()
+	release(w)
+	time.Sleep(300 * time.Millisecond)
+	if err := g.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := g.Wait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The fake CLI, outside the group, is still there.
+	if err := cmd.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatal("le faux CLI a été arrêté :", err)
+	}
+}
+
 func sliceActive(m *Manager, name string) bool {
 	out, _ := exec.Command("systemctl", "--user", "show", "-p", "ActiveState", "--value", name).Output()
 	return strings.TrimSpace(string(out)) == "active"

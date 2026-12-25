@@ -109,3 +109,21 @@ func TestGroupCPU(t *testing.T) {
 		t.Fatal(d, ok)
 	}
 }
+
+// Kill writes into cgroup.kill, which the kernel creates: an absent file is an error, never created.
+func TestGroupKill(t *testing.T) {
+	g, dir := groupOn(t)
+	if err := g.Kill(); err == nil {
+		t.Fatal("cgroup.kill absent : une erreur est attendue")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cgroup.kill")); !os.IsNotExist(err) {
+		t.Fatal("fichier créé", err)
+	}
+	put(dir, "cgroup.kill", "")
+	if err := g.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "cgroup.kill")); string(b) != "1" {
+		t.Fatalf("%q", b)
+	}
+}

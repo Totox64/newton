@@ -628,5 +628,15 @@ func (g *Group) CPU() (time.Duration, bool) {
 	return time.Duration(us) * time.Microsecond, ok
 }
 
+// Kill stops every process of the group. It fails on a system without cgroup.kill: the file is never created.
+func (g *Group) Kill() error {
+	f, err := os.OpenFile(filepath.Join(g.dir, "cgroup.kill"), os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString("1")
+	return errors.Join(err, f.Close())
+}
+
 // Remove supprime le groupe, vide.
 func (g *Group) Remove() { os.Remove(g.dir) }

@@ -21,6 +21,12 @@ import (
 	"newton/internal/workflow"
 )
 
+// maxCommand is the longest a command runs, from its start: Newton stops it then, with the processes it started.
+const maxCommand = 60 * time.Minute
+
+// stopMessage is written on the error output of a command stopped at maxCommand.
+var stopMessage = fmt.Sprintf("\nNewton : commande arrêtée au bout de %d min, la durée maximale d'une commande.\n", int(maxCommand/time.Minute))
+
 // measurer reçoit les appels du hook et des commandes des agents (socket de l'instance), et mesure chaque commande
 // de l'extérieur : Newton reste hors du groupe plafonné, rien n'est à tuer pour que la mesure survive à un signal,
 // au délai de l'outil Bash ou au plafond mémoire.
@@ -47,6 +53,7 @@ type measurer struct {
 	quit       chan struct{} // fermé quand le service s'arrête : les hooks en attente sont libérés
 	forceAfter time.Duration // attente au bout de laquelle une commande passe de force
 	startGrace time.Duration // délai laissé à une commande admise pour démarrer avant de rendre ses points
+	maxCommand time.Duration // longest a command runs before Newton stops it (shortened in tests)
 
 	// movedAt est le dernier mouvement de la file : passage d'une commande pesée, ou file qui cesse d'être vide.
 	// stallStep compte les minutes de blocage déjà signalées par la version (0 : file qui avance).
@@ -135,7 +142,7 @@ type cmdState struct {
 
 func newMeasurer(e *Engine) *measurer {
 	return &measurer{e: e, sock: filepath.Join(e.d.RunDir, "hook.sock"), runs: map[string]measuredRun{}, pending: map[string]pendingCmd{},
-		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin, startGrace: startGrace, stallAfter: StallAfter,
+		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin, startGrace: startGrace, maxCommand: maxCommand, stallAfter: StallAfter,
 		protectAfter: ProtectAfter, idleAfter: IdleAfter, idleMin: idleMin, idlePoll: idlePoll}
 }
 
@@ -603,7 +610,7 @@ func (m *measurer) Start(token string, pid int) {
 	m.mu.Lock()
 	p, ok := m.pending[token]
 	delete(m.pending, token)
-	ctx := m.ctx
+	ctx, limit := m.ctx, m.maxCommand
 	if ok {
 		m.watches.Add(1)
 		// Démarrage après la restitution des points : la commande tourne, elle est recomptée même si la capacité
@@ -645,7 +652,7 @@ func (m *measurer) Start(token string, pid int) {
 		go func() {
 			defer m.watches.Done()
 			defer close(read)
-			err := measure.WaitPid(ctx, pid)
+			err := m.waitShell(ctx, p.run.id, pid, g, began.Add(limit))
 			m.release(token)
 			if err == nil && idle != nil {
 				m.idleStop(p.run, idle)
@@ -669,12 +676,43 @@ func (m *measurer) Start(token string, pid int) {
 				return // mesure abandonnée : jamais partielle ni fausse
 			}
 			meas.PeakBytes, meas.CPUMS, meas.OOMKills = u.PeakBytes, u.CPUMS, u.OOMKills
-		} else if err := measure.WaitPid(ctx, pid); err != nil {
+		} else if err := m.waitShell(ctx, p.run.id, pid, nil, began.Add(limit)); err != nil {
 			return
 		}
 		meas.DurationMS = time.Since(began).Milliseconds()
 		m.e.logErr("enregistrement de la mesure d'une commande", m.e.d.Store.AddCommandMeasure(meas))
 	}()
+}
+
+// waitShell waits for the end of the shell of a command, and stops the command when it is still running at deadline.
+// A shell that ends before is never targeted, whatever it leaves behind. It fails only when ctx is cancelled.
+func (m *measurer) waitShell(ctx context.Context, runID int64, pid int, g *quota.Group, deadline time.Time) error {
+	bounded, cancel := context.WithDeadline(ctx, deadline)
+	err := measure.WaitPid(bounded, pid)
+	cancel()
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	// The shell may have ended since the last reading.
+	if measure.Running(pid) {
+		m.e.d.Log.Info("commande arrêtée à la durée maximale", "exécution", runID)
+		// Written before the kill: the output of the shell cannot be opened once it is dead.
+		if err := measure.WriteStderr(pid, stopMessage); err != nil {
+			m.e.d.Log.Warn("message d'arrêt non écrit", "exécution", runID, "erreur", err)
+		}
+		killed := false
+		if g != nil {
+			if err := g.Kill(); err != nil {
+				m.e.d.Log.Warn("groupe de la commande non arrêté", "exécution", runID, "erreur", err)
+			} else {
+				killed = true
+			}
+		}
+		if !killed {
+			measure.KillShell(pid)
+		}
+	}
+	return measure.WaitPid(ctx, pid)
 }
 
 // snapshot rend l'état des points pour l'écran.
