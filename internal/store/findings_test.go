@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -188,4 +189,202 @@ func schemaOf(t *testing.T, s *Store) []string {
 		out = append(out, v)
 	}
 	return out
+}
+
+func onlyFinding(t *testing.T, s *Store, ticketID int64) Finding {
+	t.Helper()
+	found, err := s.Findings(ticketID)
+	if err != nil || len(found) != 1 {
+		t.Fatal(found, err)
+	}
+	return found[0]
+}
+
+func countTickets(t *testing.T, s *Store) (n int) {
+	t.Helper()
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM tickets`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func fromFinding(s *Store, projectID, findingID int64) (Ticket, error) {
+	return s.CreateTicketFromFinding(projectID, findingID, 0, false, "bug", "créé", "d", nil)
+}
+
+func cancel(t *testing.T, s *Store, ticketID int64) {
+	t.Helper()
+	if _, err := s.UpdateTicket(ticketID, func(x *Ticket) { x.Archived = true }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTicketFromFindingLinksBothWays(t *testing.T) {
+	s, p, origin := findingStore(t)
+	put(t, s, origin.ID, "revue", false, "a")
+	f := onlyFinding(t, s, origin.ID)
+	if f.Created != 0 {
+		t.Fatalf("%+v", f)
+	}
+	parent, _ := s.CreateTicket(p.ID, "feature", "parent", "d")
+	auto := true
+	tk, err := s.CreateTicketFromFinding(p.ID, f.ID, parent.ID, true, "feature", "titre", "desc", &auto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk.Parent != parent.ID || !tk.Prio || tk.Autonomous == nil || !*tk.Autonomous || tk.Title != "titre" || tk.Kind != "feature" || tk.Step != "backlog" {
+		t.Fatalf("%+v", tk)
+	}
+	if got := onlyFinding(t, s, origin.ID); got.Created != tk.ID {
+		t.Fatalf("%+v", got)
+	}
+	if got, err := s.Finding(f.ID); err != nil || got.Created != tk.ID || got.TicketID != origin.ID {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if src, err := s.SourceTicket(tk.ID); err != nil || src.ID != origin.ID {
+		t.Fatal(src, err)
+	}
+	if _, err := s.SourceTicket(origin.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	cancel(t, s, origin.ID)
+	if src, err := s.SourceTicket(tk.ID); err != nil || !src.Archived {
+		t.Fatal(src, err)
+	}
+}
+
+// The origin is not a parent: the new ticket does not wait for it.
+func TestTicketFromFindingDoesNotWaitForItsOrigin(t *testing.T) {
+	s, p, origin := findingStore(t)
+	put(t, s, origin.ID, "revue", false, "a")
+	tk, err := fromFinding(s, p.ID, onlyFinding(t, s, origin.ID).ID)
+	if err != nil || tk.Parent != 0 || tk.WaitsParent {
+		t.Fatalf("%+v %v", tk, err)
+	}
+}
+
+func TestFindingGivesOneTicket(t *testing.T) {
+	s, p, origin := findingStore(t)
+	put(t, s, origin.ID, "revue", false, "a")
+	id := onlyFinding(t, s, origin.ID).ID
+	first, err := fromFinding(s, p.ID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := countTickets(t, s)
+	if _, err := fromFinding(s, p.ID, id); !errors.Is(err, ErrFindingTaken) || countTickets(t, s) != before {
+		t.Fatal(err, countTickets(t, s))
+	}
+	cancel(t, s, first.ID)
+	second, err := fromFinding(s, p.ID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := onlyFinding(t, s, origin.ID); got.Created != second.ID {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestFindingOfAnotherProjectIsRefused(t *testing.T) {
+	s, _, origin := findingStore(t)
+	put(t, s, origin.ID, "revue", false, "a")
+	other, _ := s.CreateProject("autre", "u2", "main")
+	id := onlyFinding(t, s, origin.ID).ID
+	for _, finding := range []int64{id, id + 1} {
+		if _, err := fromFinding(s, other.ID, finding); !errors.Is(err, ErrNotFound) || countTickets(t, s) != 1 {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestSameTitleFindingsAreIndependent(t *testing.T) {
+	s, p, origin := findingStore(t)
+	put(t, s, origin.ID, "revue", false, "a", "a")
+	found, _ := s.Findings(origin.ID)
+	if _, err := fromFinding(s, p.ID, found[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Findings(origin.ID); got[1] != found[1] {
+		t.Fatalf("%+v", got[1])
+	}
+	if err := s.SetFindingDismissed(origin.ID, found[1].ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Findings(origin.ID); got[0].Dismissed || !got[1].Dismissed {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestDismissAndRestoreAFinding(t *testing.T) {
+	s, p, origin := findingStore(t)
+	put(t, s, origin.ID, "revue", false, "a")
+	id := onlyFinding(t, s, origin.ID).ID
+	roundTrip := func() {
+		t.Helper()
+		before := onlyFinding(t, s, origin.ID)
+		for _, on := range []bool{true, true, false, false} { // repeating a gesture changes nothing
+			if err := s.SetFindingDismissed(origin.ID, id, on); err != nil {
+				t.Fatal(err)
+			}
+			want := before
+			want.Dismissed = on
+			if got := onlyFinding(t, s, origin.ID); got != want {
+				t.Fatalf("%+v, attendu %+v", got, want)
+			}
+		}
+	}
+	roundTrip()
+	tk, err := fromFinding(s, p.ID, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetFindingDismissed(origin.ID, id, true); !errors.Is(err, ErrFindingTaken) || onlyFinding(t, s, origin.ID).Dismissed {
+		t.Fatal(err)
+	}
+	cancel(t, s, tk.ID)
+	roundTrip()
+}
+
+func TestDismissedFindingGivesNoTicket(t *testing.T) {
+	s, p, origin := findingStore(t)
+	put(t, s, origin.ID, "revue", false, "a")
+	id := onlyFinding(t, s, origin.ID).ID
+	if err := s.SetFindingDismissed(origin.ID, id, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fromFinding(s, p.ID, id); !errors.Is(err, ErrFindingDismissed) || countTickets(t, s) != 1 {
+		t.Fatal(err)
+	}
+	if err := s.SetFindingDismissed(origin.ID, id, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fromFinding(s, p.ID, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDismissingAnotherTicketsFindingIsNotFound(t *testing.T) {
+	s, p, origin := findingStore(t)
+	put(t, s, origin.ID, "revue", false, "a")
+	other, _ := s.CreateTicket(p.ID, "bug", "autre", "d")
+	id := onlyFinding(t, s, origin.ID).ID
+	if err := s.SetFindingDismissed(other.ID, id, true); !errors.Is(err, ErrNotFound) || onlyFinding(t, s, origin.ID).Dismissed {
+		t.Fatal(err)
+	}
+}
+
+func TestDismissedFindingStaysDismissed(t *testing.T) {
+	s, _, origin := findingStore(t)
+	put(t, s, origin.ID, "revue", false, "a")
+	id := onlyFinding(t, s, origin.ID).ID
+	if err := s.SetFindingDismissed(origin.ID, id, true); err != nil {
+		t.Fatal(err)
+	}
+	put(t, s, origin.ID, "revue", false)
+	if _, err := s.UpdateTicket(origin.ID, func(x *Ticket) { x.Step = "termine" }); err != nil {
+		t.Fatal(err)
+	}
+	if !onlyFinding(t, s, origin.ID).Dismissed {
+		t.Fatal("défaut rétabli tout seul")
+	}
 }

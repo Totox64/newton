@@ -158,22 +158,28 @@ func (s *Store) CreateChildTicket(projectID, parentID int64, kind, title, descri
 // CreateChildTicketWithMode is CreateChildTicket with the ticket's own autonomous mode; nil follows the project. The
 // mode is written by the same insert as the ticket, so no agent can ever see the ticket with another one.
 func (s *Store) CreateChildTicketWithMode(projectID, parentID int64, kind, title, description string, autonomous *bool) (Ticket, error) {
-	return s.createTicket(projectID, parentID, false, kind, title, description, autonomous)
+	return s.createTicket(projectID, parentID, 0, false, kind, title, description, autonomous)
 }
 
 // CreatePrioTicket is CreateChildTicketWithMode for a PRIO ticket: the tag is written with the ticket, which therefore
 // can never start without it.
 func (s *Store) CreatePrioTicket(projectID, parentID int64, kind, title, description string, autonomous *bool) (Ticket, error) {
-	return s.createTicket(projectID, parentID, true, kind, title, description, autonomous)
+	return s.createTicket(projectID, parentID, 0, true, kind, title, description, autonomous)
 }
 
-func (s *Store) createTicket(projectID, parentID int64, prio bool, kind, title, description string, autonomous *bool) (Ticket, error) {
+// createTicket creates the ticket and its links. parentID and findingID, the defect it comes from, are 0 for none.
+func (s *Store) createTicket(projectID, parentID, findingID int64, prio bool, kind, title, description string, autonomous *bool) (Ticket, error) {
 	var auto any
 	if autonomous != nil {
 		auto = *autonomous
 	}
 	var id int64
 	err := s.inTx(func(tx *sql.Tx) error {
+		if findingID != 0 {
+			if err := checkFindingFree(tx, projectID, findingID); err != nil {
+				return err
+			}
+		}
 		if parentID != 0 {
 			parent, err := scanTicket(tx.QueryRow(`SELECT `+ticketCols+` FROM tickets WHERE id = ?`, parentID))
 			if errors.Is(err, ErrNotFound) || (err == nil && (parent.ProjectID != projectID || !parent.CanBeParent())) {
@@ -190,6 +196,11 @@ func (s *Store) createTicket(projectID, parentID int64, prio bool, kind, title, 
 			return err
 		}
 		id, _ = res.LastInsertId()
+		if findingID != 0 {
+			if _, err = tx.Exec(`INSERT INTO finding_tickets (ticket_id, finding_id) VALUES (?, ?)`, id, findingID); err != nil {
+				return err
+			}
+		}
 		if parentID != 0 {
 			if _, err = tx.Exec(`INSERT INTO ticket_parents (ticket_id, parent_id) VALUES (?, ?)`, id, parentID); err != nil {
 				return err
