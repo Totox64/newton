@@ -356,12 +356,12 @@ func TestSheetAgentsReturnOnlyWhatChanged(t *testing.T) {
 	}
 }
 
-// Every ticket agent gets an explicit prompt cache duration; the others keep the CLI default.
+// Every agent gets an explicit prompt cache duration, except the Éclaireur which keeps the CLI default.
 func TestCacheTTL(t *testing.T) {
 	want := map[string]string{
 		"analyste": "5m", "designer": "5m", "architecte": "5m", "relecteur": "5m",
 		"developpeur": "1h", "testeur": "1h",
-		"auditeur": "", "eclaireur": "",
+		"auditeur": "5m", "eclaireur": "",
 	}
 	for agent, ttl := range want {
 		if got := agents.CacheTTL(agent); got != ttl {
@@ -398,5 +398,24 @@ func TestOnlyDesignerHasArtifact(t *testing.T) {
 		if got := slices.Contains(d.Tools, "Artifact"); got != (name == "designer") {
 			t.Errorf("%s: Artifact = %v", name, got)
 		}
+	}
+}
+
+// Every spec shares one format: these headings, in this order, and no other.
+func TestAnalysteSpecFormat(t *testing.T) {
+	d, err := agents.Get("analyste")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for line := range strings.SplitSeq(d.Prompt, "\n") {
+		if rest, ok := strings.CutPrefix(line, "- `## "); ok {
+			title, _, _ := strings.Cut(rest, "`")
+			got = append(got, title)
+		}
+	}
+	want := []string{"Besoin", "Reproduction", "Cause", "Décisions", "Critères d'acceptation", "Hors périmètre"}
+	if !slices.Equal(got, want) {
+		t.Errorf("titres de la spec : %q, attendu %q", got, want)
 	}
 }
