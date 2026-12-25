@@ -120,6 +120,7 @@
     {{if .Unavailable}}<span class="badge warn">indisponible</span>{{else if eq .Phase "attente"}}<span class="badge pause">{{if .Suspended}}lancements suspendus{{else}}en attente d'un moment calme{{end}}</span>{{else if .Running}}<span class="badge t-info">en cours</span>{{else if or (eq .Phase "ci") (and .Auto (eq .Phase "") (eq .HeadCI "en cours") (not .Goal))}}<span class="badge pause">en attente de la CI</span>{{end}}
   </div>
   {{if .Unavailable}}<p class="muted">{{.Unavailable}}</p>{{end}}
+  {{if .ReadyAt}}<p class="msg">La version <code>{{short .Target}}</code> est prête. Newton pourra suspendre les lancements <b>à partir du {{.ReadyAt}}</b> pour l'installer. Elle s'installera plus tôt si un moment calme se présente.</p>{{end}}
   {{if and .Suspended (eq .Phase "attente")}}<p class="msg warn">Les lancements sont suspendus : la mise à jour attend depuis plus de 10 minutes.{{if .Waiting}} Newton attend encore : {{.Waiting}}{{end}}</p>
   <div class="row"><form method="post" action="/reglages/maj/reprendre"><button class="quiet">Reprendre les lancements</button></form></div>
   <p class="hint">Les agents en cours vont à leur terme. Après la reprise, la mise à jour reste en attente ; les lancements seront de nouveau suspendus au bout de 10 minutes sans moment calme.</p>
@@ -138,6 +139,16 @@
   </details>
   {{else}}<div class="row"><form method="post" action="/reglages/maj/lancer"><button{{if .ButtonOff}} disabled{{end}}>{{.Button}}</button></form></div>{{end}}
   {{if .Manual}}<p class="muted">À la main : <code>git switch main &amp;&amp; git pull &amp;&amp; make build</code></p>{{end}}
+  <h3>Suspension des lancements</h3>
+  {{with $.Delay}}
+  <form method="post" action="/reglages/maj/delai" novalidate>
+    <div class="share"><label for="delai">Délai minimal entre deux suspensions ({{.Min}} à {{.Max}} heures)</label>
+      <div class="field"><input id="delai" name="delai" type="number" min="{{.Min}}" max="{{.Max}}" step="1" required value="{{.Value}}" inputmode="numeric"{{if .Err}} aria-invalid="true" aria-describedby="delai-err"{{end}}> <span>heures</span></div>
+      {{if .Err}}<p class="err" id="delai-err">{{.Err}}</p>{{end}}</div>
+    <p class="muted">Après une mise à jour automatique réussie, Newton ne suspend pas les lancements pour la suivante avant ce délai ; elle s'installe quand même dès que plus rien ne tourne. « Mettre à jour maintenant » n'est pas concerné. Par défaut 3 ; à 0, pas de délai.</p>
+    <button class="quiet">Enregistrer</button>
+  </form>
+  {{end}}
   {{if .Last}}
   <h3>Dernière mise à jour</h3>
   <p>{{if .Last.OK}}<span class="badge ok">réussie</span>{{else}}<span class="badge err">échec</span>{{end}} vers <code>{{.LastCommit}}</code> · {{.LastAt}}{{if not .Last.OK}} · étape <b>{{.LastStage}}</b>{{end}}</p>

@@ -167,6 +167,27 @@ func (s *Store) LastUpdate() (Update, bool, error) {
 	return u, err == nil, err
 }
 
+// MarkAutoAttempt notes that this update attempt was decided by Newton, not asked for by the button.
+func (s *Store) MarkAutoAttempt(attempt string) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO auto_update_attempts (attempt) VALUES (?)`, attempt)
+	return err
+}
+
+// LastAutoUpdate returns when the last successful automatic update ended.
+func (s *Store) LastAutoUpdate() (time.Time, bool, error) {
+	var at string
+	err := s.db.QueryRow(`SELECT at FROM updates WHERE ok = 1 AND attempt IN (SELECT attempt FROM auto_update_attempts)
+		ORDER BY id DESC LIMIT 1`).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	t, err := time.Parse(time.RFC3339, at)
+	return t, err == nil, err
+}
+
 // FailedUpdate dit si cette version a déjà échoué : elle n'est alors plus retentée seule.
 func (s *Store) FailedUpdate(commit string) (bool, error) {
 	var n int

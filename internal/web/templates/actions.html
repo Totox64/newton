@@ -7,15 +7,19 @@
 {{define "prio"}}<span class="badge prio" title="Passe devant tous les autres tickets">PRIO</span>{{end}}
 {{define "origine"}}{{if or .Audit .Pass}}<p class="origin">Origine : <b>audit {{.Audit}}</b> · passe <b>{{.Pass}}</b></p>{{end}}{{end}}
 
-{{/* Ce qu'on lit avant de décider, partagé par « À traiter » et la fiche. Donnée : Ticket, Files, Shots, Verdict, VerdictOK. */}}
+{{/* Ce qu'on lit avant de décider, partagé par « À traiter » et la fiche. Donnée : Ticket, Mockups, Files, Shots, Verdict, VerdictOK. */}}
 {{define "verdict"}}{{if .Verdict}}<p class="verdict{{if .VerdictOK}} ok{{else}} back{{end}}">{{.Verdict}}</p>{{end}}{{end}}
 
 {{define "fichiers"}}
-{{if .Files}}
+{{if or .Mockups .Files}}
 <h2>Maquettes et fichiers</h2>
-<ul class="files">
+{{range .Mockups}}<figure class="mock">
+  <figcaption><b>{{.Name}}</b><a href="/tickets/{{$.Ticket.ID}}/pieces/{{pathSegment .Name}}" target="_blank" rel="noopener" data-usage="ouvrir_piece">Ouvrir dans sa propre page ↗</a></figcaption>
+  <iframe sandbox="" title="Maquette {{.Name}}" src="/tickets/{{$.Ticket.ID}}/pieces/{{pathSegment .Name}}?v={{.Version}}"></iframe>
+</figure>{{end}}
+{{if .Files}}<ul class="files">
   {{range .Files}}<li><a href="/tickets/{{$.Ticket.ID}}/pieces/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece">{{.}}</a></li>{{end}}
-</ul>
+</ul>{{end}}
 {{end}}
 {{end}}
 

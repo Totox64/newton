@@ -627,3 +627,11 @@ label.check.prio-field .muted { display: block; font-size: .82rem; }
 @media (max-width: 760px) { #machine { scroll-margin-top: 10rem; } }
 /* A long project name without any space must not widen the page. */
 #attente p, .points .queue li { overflow-wrap: anywhere; }
+
+/* Mockups read inside the ticket: a frame cannot fit its content without a script, so its height is set here. */
+.mock { margin: 0 0 1rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); overflow: hidden; }
+.mock figcaption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem 1rem; padding: .5rem .85rem; background: var(--sunk); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.mock figcaption b { font-weight: 600; min-width: 0; }
+.mock iframe { display: block; width: 100%; height: min(75vh, 46rem); min-height: 18rem; border: 0; resize: vertical; overflow: auto; }
+.lire-body .mock iframe { height: min(65vh, 38rem); }
+@media (max-width: 760px) { .mock iframe { height: 70vh; } }

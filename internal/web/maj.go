@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"time"
 
 	"newton/internal/store"
 	"newton/internal/update"
@@ -34,6 +35,7 @@ type majView struct {
 	LastStage  string
 	LastCommit string
 	LastFrom   string
+	ReadyAt    string // when the launches may be suspended for the ready version, "" when nothing is to say
 }
 
 // updateStatus rend l'état de la mise à jour, avec ou sans pilote.
@@ -61,7 +63,7 @@ func (s *server) majView() (majView, error) {
 	// En contrôle, le pilote ne tourne pas encore : la page le dit elle-même.
 	if s.controlling() {
 		st.Phase, st.Target, st.Newer = update.PhaseControl, "", ""
-		st.Confirm, st.Dropped = "", false
+		st.Confirm, st.Dropped, st.SuspendFrom = "", false, time.Time{}
 	}
 	v := majView{Status: st, Disabled: st.Unavailable != "" || s.controlling()}
 	v.Manual = st.Unavailable != "" && st.Newer != "" && !s.d.Test && !s.d.Copy
@@ -90,6 +92,9 @@ func (s *server) majView() (majView, error) {
 			}
 			v.Steps = append(v.Steps, updateStep{label, class})
 		}
+	}
+	if st.Phase == update.PhaseWaiting && !st.Suspended && !st.SuspendFrom.IsZero() {
+		v.ReadyAt = st.SuspendFrom.Local().Format("02/01 à 15:04")
 	}
 	if st.Last != nil {
 		v.LastAt = st.Last.At.Local().Format("02/01 à 15:04")

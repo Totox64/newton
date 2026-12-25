@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"newton/internal/quota"
+	"newton/internal/update"
 	"newton/internal/workflow"
 )
 
@@ -166,4 +167,49 @@ func (s *server) setMaxAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.renderSettings(w, http.StatusOK, "", "Enregistré : "+plural(n, "agent", "agents")+" en même temps. Appliqué tout de suite.")
+}
+
+// delayView is the « Suspension des lancements » setting of the « Version » section.
+type delayView struct {
+	Value    string // field value: the stored setting, or the refused input
+	Err      string // why the input was refused
+	Previous int    // stored setting, recalled after a refusal
+	Min, Max int
+}
+
+func (s *server) suspendDelay() (delayView, error) {
+	n, err := s.d.Store.SuspendDelay()
+	if err != nil {
+		return delayView{}, err
+	}
+	return delayView{Value: strconv.Itoa(n), Previous: n, Min: update.MinSuspendDelay, Max: update.MaxSuspendDelay}, nil
+}
+
+// setSuspendDelay stores the delay between two suspensions; the pilot reads it at its next pass.
+func (s *server) setSuspendDelay(w http.ResponseWriter, r *http.Request) {
+	d, err := s.suspendDelay()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	raw := strings.TrimSpace(r.FormValue("delai"))
+	refuse := func(msg string) {
+		d.Value = raw
+		s.renderSettingsWith(w, http.StatusUnprocessableEntity, fmt.Sprintf("%s Le réglage précédent (%d) reste en place.", msg, d.Previous), "", settingsData{Delay: &d})
+	}
+	n, err := update.ValidSuspendDelay(raw)
+	if err != nil {
+		d.Err = err.Error()
+		refuse(d.Err)
+		return
+	}
+	if err := s.d.Store.SetSuspendDelay(n); err != nil {
+		refuse("Enregistrement impossible : " + err.Error() + ".")
+		return
+	}
+	set := "pas de délai"
+	if n > 0 {
+		set = plural(n, "heure", "heures")
+	}
+	s.renderSettings(w, http.StatusOK, "", "Enregistré : "+set+" entre deux suspensions.")
 }

@@ -196,3 +196,22 @@ func TestCommandDisablesAutoMemory(t *testing.T) {
 		})
 	}
 }
+
+// Nobody can approve a permission prompt: Artifact is allowed up front, only when the agent is given the tool.
+func TestCommandAllowsArtifactOnlyWhenRequested(t *testing.T) {
+	for _, c := range []struct {
+		tools []string
+		want  string
+	}{
+		{[]string{"Read", "Bash"}, "Bash"},
+		{[]string{"Read", "Bash", "Artifact"}, "Bash,Artifact"},
+		{nil, "Bash"},
+	} {
+		s := spec
+		s.Tools = c.tools
+		a := runner.Command(context.Background(), s, nil).Args
+		if i := slices.Index(a, "--allowedTools"); i < 0 || a[i+1] != c.want {
+			t.Errorf("%v: %q", c.tools, a)
+		}
+	}
+}
