@@ -573,6 +573,62 @@ func TestCapCommandGroupKill(t *testing.T) {
 	}
 }
 
+// waitRAM reads the RAM of the group until ok accepts what it holds, and gives memory.current at that time.
+func waitRAM(t *testing.T, g *Group, what string, ok func(ram, current int64) bool) {
+	t.Helper()
+	var ram, current int64
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		b, _ := os.ReadFile(filepath.Join(g.dir, "memory.current"))
+		current, _ = strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+		var read bool
+		if ram, read = g.RAM(); read && ok(ram, current) {
+			return
+		}
+	}
+	t.Fatalf("%s : RAM %d, memory.current %d", what, ram, current)
+}
+
+// Allocated memory is seen by RAM, the file cache is not.
+func TestCapCommandGroupRAM(t *testing.T) {
+	m := requireCap(t)
+	requireAgentScope(t, m)
+	m.Apply(50, 50)
+	// On disk: the pages of a tmpfs are not file cache.
+	dir, err := os.MkdirTemp(".", "ram-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(dir, &fs); err != nil || fs.Type == 0x01021994 {
+		t.Skip("le dépôt est sur un tmpfs : pas de cache de fichiers à observer")
+	}
+	file, _ := filepath.Abs(filepath.Join(dir, "cache"))
+	for i, c := range []struct {
+		name, script string
+		ok           func(ram, current int64) bool
+	}{
+		{"mémoire occupée", "QUOTA_HELPER=alloc QUOTA_ARGS=200 " + os.Args[0] + " -test.run=^TestHelperProcess$ >/dev/null",
+			func(ram, _ int64) bool { return ram >= 200<<20 }},
+		{"cache de fichiers", "dd if=/dev/zero of=" + file + " bs=1M count=200 conv=fsync 2>/dev/null; sleep 30",
+			func(ram, current int64) bool { return current >= 180<<20 && ram < 100<<20 }},
+	} {
+		slice, _ := m.StartRun(int64(25 + i))
+		pid, w, _ := agentShell(t, m, slice, c.script, true)
+		g := commandGroup(t, m, slice, pid)
+		release(w)
+		waitRAM(t, g, c.name, c.ok)
+		if err := g.Kill(); err != nil {
+			t.Error(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		g.Wait(ctx)
+		cancel()
+		g.Remove()
+		m.FinishRun(slice)
+	}
+}
+
 func sliceActive(m *Manager, name string) bool {
 	out, _ := exec.Command("systemctl", "--user", "show", "-p", "ActiveState", "--value", name).Output()
 	return strings.TrimSpace(string(out)) == "active"

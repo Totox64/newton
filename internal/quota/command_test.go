@@ -127,3 +127,28 @@ func TestGroupKill(t *testing.T) {
 		t.Fatalf("%q", b)
 	}
 }
+
+// RAM is the memory the group holds now, without the file cache the kernel can take back.
+func TestGroupRAM(t *testing.T) {
+	g, dir := groupOn(t)
+	if _, ok := g.RAM(); ok {
+		t.Fatal("memory.current absent : inconnu")
+	}
+	put(dir, "memory.current", "illisible\n")
+	if _, ok := g.RAM(); ok {
+		t.Fatal("memory.current illisible : inconnu")
+	}
+	put(dir, "memory.current", "500000000\n")
+	if n, ok := g.RAM(); !ok || n != 500000000 {
+		t.Fatal("sans memory.stat : memory.current", n, ok)
+	}
+	put(dir, "memory.stat", "anon 1000\nfile 400000000\ninactive_anon 5\nactive_anon 6\ninactive_file 300000000\nactive_file 100000000\n")
+	if n, ok := g.RAM(); !ok || n != 100000000 {
+		t.Fatal("sans le cache de fichiers", n, ok)
+	}
+	// The two files are not read at the same instant: never negative.
+	put(dir, "memory.current", "1000\n")
+	if n, ok := g.RAM(); !ok || n != 0 {
+		t.Fatal(n, ok)
+	}
+}

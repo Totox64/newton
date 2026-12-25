@@ -628,6 +628,24 @@ func (g *Group) CPU() (time.Duration, bool) {
 	return time.Duration(us) * time.Microsecond, ok
 }
 
+// RAM reads the memory the processes of the group hold now, false when it cannot be read. The file cache is left out,
+// as the kernel can take it back: an idle server would otherwise weigh for the files it once read. It is counted when
+// memory.stat cannot be read.
+func (g *Group) RAM() (int64, bool) {
+	b, err := os.ReadFile(filepath.Join(g.dir, "memory.current"))
+	if err != nil {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	if stat, err := os.ReadFile(filepath.Join(g.dir, "memory.stat")); err == nil {
+		n -= int64(eventField(string(stat), "inactive_file")) + int64(eventField(string(stat), "active_file"))
+	}
+	return max(0, n), true
+}
+
 // Kill stops every process of the group. It fails on a system without cgroup.kill: the file is never created.
 func (g *Group) Kill() error {
 	f, err := os.OpenFile(filepath.Join(g.dir, "cgroup.kill"), os.O_WRONLY, 0)
