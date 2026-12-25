@@ -59,12 +59,15 @@ func attachName(raw string) (string, bool) {
 }
 
 // checkAttachments juge les fichiers envoyés, sans rien écrire. Il rend les noms sûrs, dans l'ordre,
-// ou le message du premier refus.
-func checkAttachments(files []*multipart.FileHeader) (names []string, msg string) {
-	if len(files) > maxAttachments {
-		return nil, fmt.Sprintf("%d fichiers joints : la limite est de %d fichiers par ticket.", len(files), maxAttachments)
+// ou le message du premier refus. kept names the pieces the ticket keeps: they count in the limit and in the duplicates.
+func checkAttachments(files []*multipart.FileHeader, kept ...string) (names []string, msg string) {
+	if n := len(files) + len(kept); len(files) > 0 && n > maxAttachments {
+		return nil, fmt.Sprintf("%d fichiers joints : la limite est de %d fichiers par ticket.", n, maxAttachments)
 	}
 	seen := map[string]bool{}
+	for _, name := range kept {
+		seen[strings.ToLower(name)] = true
+	}
 	for _, fh := range files {
 		name, ok := attachName(fh.Filename)
 		if !ok {
