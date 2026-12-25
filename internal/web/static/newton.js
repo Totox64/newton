@@ -43,6 +43,36 @@
     return !!drag || saving || document.querySelector("main").hasAttribute("data-keep") || !!document.querySelector("dialog[open]") || typing();
   }
 
+  // Replaces the content of <main> with that of the page just read. An <iframe> taken out of the document reloads: a
+  // frame whose address is already shown is moved into the new content with moveBefore, which keeps its document, its
+  // scroll and its chosen height. Without moveBefore the frames are simply reloaded.
+  function replaceMain(fresh) {
+    var main = document.querySelector("main");
+    var shown = {};
+    if (main.moveBefore) main.querySelectorAll("iframe[src]").forEach(function (f) { shown[f.getAttribute("src")] = f; });
+    if (!Object.keys(shown).length) {
+      main.innerHTML = fresh.innerHTML;
+      return;
+    }
+    var content = document.createDocumentFragment();
+    fresh.childNodes.forEach(function (node) { content.appendChild(document.importNode(node, true)); });
+    var kept = [];
+    content.querySelectorAll("iframe[src]").forEach(function (f) {
+      var old = shown[f.getAttribute("src")];
+      if (!old) return;
+      var mark = document.createComment("frame");
+      f.replaceWith(mark);
+      kept.push({ frame: old, mark: mark });
+    });
+    var stale = Array.prototype.slice.call(main.childNodes);
+    main.appendChild(content);
+    kept.forEach(function (k) {
+      k.mark.parentNode.moveBefore(k.frame, k.mark);
+      k.mark.remove();
+    });
+    stale.forEach(function (node) { node.remove(); });
+  }
+
   function refresh() {
     if (busy) return;
     busy = true;
@@ -96,7 +126,7 @@
         // The action block reached through its link keeps the focus: Tab would otherwise restart from the top.
         var onDecision = !!document.activeElement && document.activeElement.id === "decision";
 
-        document.querySelector("main").innerHTML = main.innerHTML;
+        replaceMain(main);
         document.title = doc.title;
         document.body.setAttribute("data-path", doc.body.getAttribute("data-path") || "");
 
