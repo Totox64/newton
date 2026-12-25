@@ -105,6 +105,7 @@ type ticketData struct {
 	Parent      *store.Ticket // parent ticket, nil if none
 	Unsent      *unsentText   // text of a refused form that is no longer shown
 	Edit        *editView     // « Modifier la demande », nil unless the ticket is editable
+	Gone        *goneEdit
 }
 
 // loadTicket renvoie le ticket désigné par la requête, s'il existe et n'est pas annulé.
@@ -186,6 +187,8 @@ type sheetState struct {
 	Error     string // why the action was refused
 	FromBoard bool   // the sheet was opened from the board
 	Typed     typedText
+	Edit      *refusedEdit // input of a refused save of the request
+	Gone      *goneEdit    // the ticket left during the input of its request
 }
 
 func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket, state sheetState) {
@@ -254,12 +257,18 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		}
 		data.Parent = &parent
 	}
-	if t.Editable() {
+	data.Gone = state.Gone
+	if t.Editable() && state.Gone == nil {
 		if data.Edit, err = s.editView(t, data.Parent); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		if state.Edit != nil {
+			data.Edit.refill(*state.Edit)
+		}
 	}
+	// The live update must not replace a refused input.
+	data.Keep = data.Keep || state.Gone != nil || state.Edit != nil
 	data.Status = ticketStatus(t)
 	_, data.StatusClass = cardState(t, data.Wait)
 	switch data.Wait.Reason {

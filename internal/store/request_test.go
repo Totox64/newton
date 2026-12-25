@@ -1,7 +1,9 @@
 package store
 
 import (
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -187,5 +189,38 @@ func TestClaimRefusesABacklogTicketWaitingForItsParent(t *testing.T) {
 	}
 	if err := s.EditRequest(tk.ID, edit(tk), nil); !errors.Is(err, ErrNotEditable) {
 		t.Fatal(err)
+	}
+}
+
+func TestMigrationEditRequestKeepsUsageRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "newton.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:36] {
+		if _, err := db.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const insert = `INSERT INTO usage_actions (at, screen, action, result) VALUES ('x', 'fiche', ?, 'acceptee')`
+	db.Exec(`PRAGMA user_version = 36`)
+	if _, err := db.Exec(insert, "passer_premier"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var kept int
+	s.db.QueryRow(`SELECT COUNT(*) FROM usage_actions WHERE action = 'passer_premier'`).Scan(&kept)
+	if _, err := s.db.Exec(insert, ActModifierDemande); err != nil || kept != 1 {
+		t.Fatal(err, kept)
+	}
+	if _, err := s.db.Exec(insert, "inconnue"); err == nil {
+		t.Fatal("unknown action accepted")
 	}
 }
