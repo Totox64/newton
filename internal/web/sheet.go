@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -103,6 +104,7 @@ type ticketData struct {
 	PRLink      string           // adresse de la PR, seulement si elle est en https
 	Local       bool             // dépôt distant local : intégration sans plateforme
 	Parent      *store.Ticket    // parent ticket, nil if none
+	Source      *store.Ticket    // ticket whose reported defect gave this one, nil if none
 	Findings    *findingsView    // defects reported outside the ticket, nil if none
 	Window      *newTicketWindow // creation of a ticket from one of them, nil if none
 	Unsent      *unsentText      // text of a refused form that is no longer shown
@@ -255,6 +257,13 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 			return
 		}
 		data.Parent = &parent
+	}
+	switch source, err := st.SourceTicket(t.ID); {
+	case err == nil:
+		data.Source = &source
+	case !errors.Is(err, store.ErrNotFound):
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	data.Status = ticketStatus(t)
 	_, data.StatusClass = cardState(t, data.Wait)

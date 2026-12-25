@@ -17,6 +17,10 @@
         {{- else if and .Local (or (eq .Ticket.Step "integration") (eq .Ticket.Step "termine"))}} · intégration locale{{end}}</p>
       {{template "goto" .Action}}
       {{template "origine" .Ticket.Origin}}
+      {{with .Source}}<p class="origin">Ticket d'origine :{{" "}}
+        {{- if .Archived}}#{{.ID}} · {{.Title}} · annulé
+        {{- else}}<a href="/tickets/{{.ID}}">#{{.ID}} · {{.Title}}</a>
+        {{- end}}</p>{{end}}
       {{with .Parent}}<p class="origin">Ticket parent :{{" "}}
         {{- if .Archived}}#{{.ID}} · {{.Title}} · annulé, plus attendu
         {{- else}}<a href="/tickets/{{.ID}}">#{{.ID}} · {{.Title}}</a> · {{if eq .Step "termine"}}<span class="s done">terminé</span>{{else}}<span class="s parent">pas encore terminé</span>{{end}}

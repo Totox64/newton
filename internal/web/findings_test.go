@@ -509,3 +509,52 @@ func TestCreationFromADefectIsMeasuredOnItsOrigin(t *testing.T) {
 		t.Fatalf("%+v", rows)
 	}
 }
+
+// head is what a sheet shows above its original request.
+func head(t *testing.T, h http.Handler, id int64) string {
+	t.Helper()
+	rec := do(h, "GET", fmt.Sprintf("/tickets/%d", id), nil)
+	if rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	body := main(t, rec.Body.String())
+	return body[:strings.Index(body, `class="request"`)]
+}
+
+func TestSheetNamesItsSourceTicket(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	parent, _ := s.CreateTicket(1, "feature", "Le parent", "d")
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	created, err := s.CreateTicketFromFinding(1, f.ID, parent.ID, false, "bug", "Né du défaut", "d", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	link := fmt.Sprintf(`<p class="origin">Ticket d'origine : <a href="/tickets/%d">#%d · Filtre par date</a></p>`, tk.ID, tk.ID)
+	b := head(t, h, created.ID)
+	expect(t, b, link, fmt.Sprintf(`Ticket parent : <a href="/tickets/%d">#%d · Le parent</a>`, parent.ID, parent.ID))
+	expectNone(t, head(t, h, parent.ID), "Ticket d'origine")
+	expectNone(t, head(t, h, tk.ID), "Ticket d'origine")
+
+	// Once cancelled, the source is still named, without a link.
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = true })
+	b = head(t, h, created.ID)
+	expect(t, b, fmt.Sprintf(`<p class="origin">Ticket d'origine : #%d · Filtre par date · annulé</p>`, tk.ID))
+	expectNone(t, b, fmt.Sprintf(`href="/tickets/%d"`, tk.ID))
+}
+
+func TestCreatedTicketDoesNotWaitForItsSource(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	created := ticketFrom(t, s, f, "Né du défaut")
+	if created.WaitsParent || created.Parent != 0 {
+		t.Fatalf("%+v", created)
+	}
+	b := head(t, h, created.ID)
+	expect(t, b, "Ticket d'origine")
+	expectNone(t, b, "Ticket parent")
+}
