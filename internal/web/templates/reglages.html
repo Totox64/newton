@@ -120,6 +120,7 @@
     {{if .Unavailable}}<span class="badge warn">indisponible</span>{{else if eq .Phase "attente"}}<span class="badge pause">{{if .Suspended}}lancements suspendus{{else}}en attente d'un moment calme{{end}}</span>{{else if .Running}}<span class="badge t-info">en cours</span>{{else if or (eq .Phase "ci") (and .Auto (eq .Phase "") (eq .HeadCI "en cours") (not .Goal))}}<span class="badge pause">en attente de la CI</span>{{end}}
   </div>
   {{if .Unavailable}}<p class="muted">{{.Unavailable}}</p>{{end}}
+  {{if .ReadyAt}}<p class="msg">La version <code>{{short .Target}}</code> est prête. Newton pourra suspendre les lancements <b>à partir du {{.ReadyAt}}</b> pour l'installer. Elle s'installera plus tôt si un moment calme se présente.</p>{{end}}
   {{if and .Suspended (eq .Phase "attente")}}<p class="msg warn">Les lancements sont suspendus : la mise à jour attend depuis plus de 10 minutes.{{if .Waiting}} Newton attend encore : {{.Waiting}}{{end}}</p>
   <div class="row"><form method="post" action="/reglages/maj/reprendre"><button class="quiet">Reprendre les lancements</button></form></div>
   <p class="hint">Les agents en cours vont à leur terme. Après la reprise, la mise à jour reste en attente ; les lancements seront de nouveau suspendus au bout de 10 minutes sans moment calme.</p>
