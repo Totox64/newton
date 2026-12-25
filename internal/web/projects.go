@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"mime/multipart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"newton/internal/engine"
 	"newton/internal/store"
@@ -320,7 +318,7 @@ type ticketForm struct {
 	Prio              bool  // PRIO tag asked at creation
 }
 
-// parentOption is a ticket offered as parent in the creation window.
+// parentOption is a ticket offered as parent in the creation and edit windows.
 type parentOption struct {
 	ID    int64
 	Label string
@@ -331,11 +329,20 @@ func parentOptions(tickets []store.Ticket) []parentOption {
 	var out []parentOption
 	for _, t := range tickets {
 		if t.CanBeParent() {
-			out = append(out, parentOption{ID: t.ID, Label: fmt.Sprintf("#%d · %s (%s)", t.ID, t.Title, label(stepLabels, t.Step))})
+			out = append(out, newParentOption(t, label(stepLabels, t.Step)))
 		}
 	}
-	slices.SortFunc(out, func(a, b parentOption) int { return cmp.Compare(b.ID, a.ID) })
+	sortParents(out)
 	return out
+}
+
+func newParentOption(t store.Ticket, state string) parentOption {
+	return parentOption{ID: t.ID, Label: fmt.Sprintf("#%d · %s (%s)", t.ID, t.Title, state)}
+}
+
+// sortParents puts the most recent first.
+func sortParents(l []parentOption) {
+	slices.SortFunc(l, func(a, b parentOption) int { return cmp.Compare(b.ID, a.ID) })
 }
 
 const badParentMsg = "Le ticket n'a pas été créé : le ticket parent choisi n'est plus disponible (terminé, annulé ou introuvable). Choisis-en un autre ou « Aucun »."
@@ -661,12 +668,8 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBody)
-	// Une requête non multipart (sans pièce jointe) reste acceptée.
-	perr := r.ParseMultipartForm(8 << 20)
-	if r.MultipartForm != nil {
-		defer r.MultipartForm.RemoveAll()
-	}
+	files, unreadable, done := readRequest(w, r)
+	defer done()
 	form := ticketForm{Kind: r.FormValue("kind"), Title: strings.TrimSpace(r.FormValue("title")),
 		Description: strings.TrimSpace(r.FormValue("description")), Prio: r.FormValue("prio") != ""}
 	// The ticket gets its own mode only when the box was changed from what the project showed.
@@ -685,25 +688,8 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	// An empty field means no parent; anything else must name an acceptable ticket.
-	badParent := false
-	if raw := r.FormValue("parent"); raw != "" {
-		id, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || id <= 0 {
-			badParent = true
-		} else {
-			form.Parent = id
-		}
-	}
-	var files []*multipart.FileHeader
-	if r.MultipartForm != nil {
-		for _, fh := range r.MultipartForm.File["pieces"] {
-			// Sans fichier choisi, le navigateur envoie quand même une partie vide.
-			if fh.Filename != "" || fh.Size > 0 {
-				files = append(files, fh)
-			}
-		}
-	}
+	parent, parentOK := parseParent(r.FormValue("parent"))
+	form.Parent = parent
 	refuse := func(msg string) {
 		if len(files) > 0 {
 			msg += " Choisis de nouveau les fichiers à joindre."
@@ -711,58 +697,34 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 		form.Error = msg
 		s.renderBoard(w, http.StatusUnprocessableEntity, p, "", form)
 	}
-	if perr != nil && !errors.Is(perr, http.ErrNotMultipart) {
-		var tooBig *http.MaxBytesError
-		if errors.As(perr, &tooBig) {
-			refuse(fmt.Sprintf("L'envoi est trop volumineux : %d fichiers au plus, %d Mo au plus par fichier. Choisis de nouveau les fichiers à joindre.", maxAttachments, maxAttachmentSize>>20))
-			return
-		}
-		refuse("L'envoi est illisible.")
+	if unreadable != "" {
+		refuse(unreadable)
 		return
 	}
 	names, msg := checkAttachments(files)
 	switch {
-	case form.Kind != "feature" && form.Kind != "bug":
-		refuse("Type de ticket invalide.")
+	case !validKind(form.Kind):
+		refuse(badKindMsg)
 		return
 	case !validMode:
 		refuse("Mode autonome invalide.")
 		return
-	case form.Title == "":
-		refuse("Le titre du ticket est obligatoire.")
-		return
-	case utf8.RuneCountInString(form.Title) > maxTitle:
-		refuse("Le titre dépasse 200 caractères.")
-		return
-	case utf8.RuneCountInString(form.Description) > maxDescription:
-		refuse("La description dépasse 20 000 caractères.")
+	case textError(form.Title, form.Description) != "":
+		refuse(textError(form.Title, form.Description))
 		return
 	case msg != "":
 		refuse(msg)
 		return
-	case badParent:
+	case !parentOK:
 		refuse(badParentMsg)
 		return
 	}
 	// Les fichiers sont d'abord écrits dans un dossier provisoire, sur le même disque que le dossier final.
 	stage := ""
 	if len(files) > 0 {
-		root := filepath.Dir(s.d.Engine.PiecesDir(0))
 		var err error
-		if err = os.MkdirAll(root, 0o755); err == nil {
-			stage, err = os.MkdirTemp(root, ".envoi-")
-		}
-		if err == nil {
-			err = os.Chmod(stage, 0o755)
-		}
-		if err == nil {
-			err = stageAttachments(files, names, stage)
-		}
-		if err != nil {
-			if stage != "" {
-				os.RemoveAll(stage)
-			}
-			refuse("Les fichiers n'ont pas pu être enregistrés : " + err.Error() + ".")
+		if stage, err = s.stagePieces(func(dir string) error { return stageAttachments(files, names, dir) }); err != nil {
+			refuse(unsavedFiles(err))
 			return
 		}
 	}
@@ -792,7 +754,7 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			os.RemoveAll(stage)
 			s.d.Engine.Cancel(r.Context(), t.ID) // le ticket n'a pas ses pièces : il est annulé, rien ne part
-			refuse("Les fichiers n'ont pas pu être enregistrés : " + err.Error() + ".")
+			refuse(unsavedFiles(err))
 			return
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -98,10 +99,98 @@ func (c CIRerunChecks) List() []CIRerunCheck {
 	return out
 }
 
+// Editable reports whether the user may still correct the request of t: in the Backlog, not cancelled, and not being
+// started. A paused ticket, one waiting for its parent or whose start failed is still editable.
+func (t Ticket) Editable() bool {
+	return t.Step == "backlog" && !t.Archived && t.State != "running"
+}
+
+// ParentCandidates lists, among tickets, those that may become the parent of the existing ticket t: the ones of its
+// project that can be a parent, except t and those already waiting for it, directly or through a chain of tickets.
+// tickets holds no cancelled ticket: a cancelled one breaks the chain.
+func ParentCandidates(t Ticket, tickets []Ticket) []Ticket {
+	parents := map[int64]int64{}
+	for _, x := range tickets {
+		if !x.Archived {
+			parents[x.ID] = x.Parent
+		}
+	}
+	waits := func(id int64) bool {
+		seen := map[int64]bool{}
+		for ; id != 0 && !seen[id]; id = parents[id] {
+			if id == t.ID {
+				return true
+			}
+			seen[id] = true
+		}
+		return false
+	}
+	var out []Ticket
+	for _, x := range tickets {
+		if x.ProjectID == t.ProjectID && x.CanBeParent() && !waits(x.ID) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// Request is what the user asks of a ticket, as written by EditRequest. Parent is 0 for none.
+type Request struct {
+	Kind, Title, Description string
+	Parent                   int64
+}
+
+// EditRequest rewrites the request of an editable ticket, all or nothing. ErrNotEditable or ErrBadParent are returned
+// without writing anything; the current parent is always accepted as it is. swap, if not nil, is called last, inside the
+// transaction, and its error cancels everything: it must not call the database. The database has a single connection,
+// so a Claim happens entirely before (and the edit is refused) or entirely after (and the agent reads the new request).
+func (s *Store) EditRequest(id int64, r Request, swap func() error) error {
+	return s.inTx(func(tx *sql.Tx) error {
+		t, err := scanTicket(tx.QueryRow(`SELECT `+ticketCols+` FROM tickets WHERE id = ?`, id))
+		if err != nil {
+			return err
+		}
+		if !t.Editable() {
+			return ErrNotEditable
+		}
+		if r.Parent != 0 && r.Parent != t.Parent {
+			tickets, err := queryTickets(tx.Query(`SELECT `+ticketCols+` FROM tickets WHERE project_id = ? AND archived = 0`, t.ProjectID))
+			if err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(ParentCandidates(t, tickets), func(c Ticket) bool { return c.ID == r.Parent }) {
+				return ErrBadParent
+			}
+		}
+		if _, err := tx.Exec(`UPDATE tickets SET kind = ?, title = ?, description = ? WHERE id = ?`,
+			r.Kind, r.Title, r.Description, id); err != nil {
+			return err
+		}
+		if r.Parent != t.Parent {
+			if _, err := tx.Exec(`DELETE FROM ticket_parents WHERE ticket_id = ?`, id); err != nil {
+				return err
+			}
+			if r.Parent != 0 {
+				if _, err := tx.Exec(`INSERT INTO ticket_parents (ticket_id, parent_id) VALUES (?, ?)`, id, r.Parent); err != nil {
+					return err
+				}
+			}
+		}
+		if swap != nil {
+			return swap()
+		}
+		return nil
+	})
+}
+
 // CanBeParent reports whether a new ticket of the same project may wait for t.
 func (t Ticket) CanBeParent() bool {
 	return !t.Archived && t.Step != "termine" && t.Step != StepPropositions
 }
+
+// waitsParent is true for a Backlog ticket whose parent is neither done nor cancelled, in a query on tickets.
+const waitsParent = `step = 'backlog' AND EXISTS (SELECT 1 FROM ticket_parents tp JOIN tickets AS parent ON parent.id = tp.parent_id
+		WHERE tp.ticket_id = tickets.id AND parent.archived = 0 AND parent.step != 'termine')`
 
 const ticketCols = `id, project_id, kind, title, description, step, state, branch, error,
 	agent, autonomous, paused, archived, touches_ui, returns, retries, position, feedback, feedback_from,
@@ -111,8 +200,7 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 	COALESCE((SELECT capture FROM proposals WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT at FROM ticket_merges WHERE ticket_id = tickets.id), 0),
 	COALESCE((SELECT parent_id FROM ticket_parents WHERE ticket_id = tickets.id), 0),
-	step = 'backlog' AND EXISTS (SELECT 1 FROM ticket_parents tp JOIN tickets AS parent ON parent.id = tp.parent_id
-		WHERE tp.ticket_id = tickets.id AND parent.archived = 0 AND parent.step != 'termine'),
+	` + waitsParent + `,
 	EXISTS (SELECT 1 FROM ticket_prios WHERE ticket_id = tickets.id),
 	COALESCE((SELECT sha FROM ticket_reviews WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT sha FROM ticket_ci_reruns WHERE ticket_id = tickets.id), ''),
@@ -212,7 +300,11 @@ func (s *Store) Ticket(id int64) (Ticket, error) {
 }
 
 func (s *Store) tickets(query string, args ...any) ([]Ticket, error) {
-	rows, err := s.db.Query(query, args...)
+	return queryTickets(s.db.Query(query, args...))
+}
+
+// queryTickets reads the tickets of a query, from the database or a transaction.
+func queryTickets(rows *sql.Rows, err error) ([]Ticket, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +358,8 @@ func (s *Store) PortsInUse() (map[int]bool, error) {
 	return out, rows.Err()
 }
 
-// Claim passe le ticket à l'état "running" si son état courant est dans from.
+// Claim passe le ticket à l'état "running" si son état courant est dans from. A Backlog ticket waiting for its parent
+// is refused: the parent may have been given after the caller read the ticket.
 // Une seule requête : deux appels simultanés ne peuvent pas réussir tous les deux.
 func (s *Store) Claim(id int64, from ...string) (bool, error) {
 	if len(from) == 0 {
@@ -277,7 +370,8 @@ func (s *Store) Claim(id int64, from ...string) (bool, error) {
 		args = append(args, f)
 	}
 	marks := strings.TrimSuffix(strings.Repeat("?,", len(from)), ",")
-	res, err := s.db.Exec(`UPDATE tickets SET state = 'running', error = '' WHERE id = ? AND archived = 0 AND state IN (`+marks+`)`, args...)
+	res, err := s.db.Exec(`UPDATE tickets SET state = 'running', error = '' WHERE id = ? AND archived = 0 AND state IN (`+marks+`)
+		AND NOT (`+waitsParent+`)`, args...)
 	if err != nil {
 		return false, err
 	}
