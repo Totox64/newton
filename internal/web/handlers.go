@@ -258,6 +258,7 @@ type settingsData struct {
 	ReplaceDate   string       // date saisie dans ce formulaire
 	Machine       *machineView // section « Part de machine » ; renseignée par un refus, sinon préparée au rendu
 	Agents        *agentsView  // section « Agents en même temps » ; même règle que Machine
+	Delay         *delayView   // « Suspension des lancements » setting; same rule as Machine
 }
 
 func (s *server) renderSettings(w http.ResponseWriter, status int, errMsg, notice string) {
@@ -320,6 +321,14 @@ func (s *server) renderSettingsWith(w http.ResponseWriter, status int, errMsg, n
 			return
 		}
 		form.Agents = &a
+	}
+	if form.Delay == nil {
+		d, err := s.suspendDelay()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		form.Delay = &d
 	}
 	form.DefaultDate = defaultExpiry(now)
 	if form.AddDate == "" {

@@ -739,6 +739,22 @@ commands are served, integrations run, and your actions are accepted (what needs
 The update starts as soon as nothing is running. There is no limit to the suspension itself: a run that never ends
 keeps it until you resume.
 
+**Delay between two suspensions.** After a successful automatic update, Newton does not suspend launches for another
+automatic update before a delay, counted from the end of that update. « Réglages » › « Version » › « Suspension des
+lancements » sets it in whole hours, from 0 to 24 (3 by default; 0 means no delay). A new value applies at once,
+without a restart, still counted from the last successful automatic update; raising it does not lift a suspension
+already in place. During the delay, the update installs as soon as nothing is running, and the newer versions merged
+meanwhile are installed in one go. Once the delay is over, launches are suspended as soon as the update has waited 10
+minutes, including the time it waited during the delay. The delay survives restarts. An update asked for with the
+button (« Mettre à jour maintenant », « Installer quand même », « Réessayer cette version ») ignores the delay, and
+neither starts nor moves one; a failed or postponed update starts none. The button stays « Mise à jour demandée »,
+greyed out, while an automatic update waits, delay included. While the delay holds a waiting update back,
+« Réglages » › « Version » says which version is ready and from when Newton may suspend launches.
+
+The technical journal (« Mesures » and `newton mesures journal`) notes each suspension: « Lancements suspendus »
+(`suspension_debut`) when it starts and « Fin de suspension » (`suspension_fin`), with its cause, when it ends. A
+suspension cut short by a brutal stop gets its end at the next start.
+
 Launches resume on their own:
 
 - after a successful update, in the new version;
