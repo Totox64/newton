@@ -7,9 +7,70 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf8"
+
+	"newton/internal/engine"
+	"newton/internal/store"
 )
+
+// editView is the « Modifier la demande » window of an editable ticket, filled with its current request.
+type editView struct {
+	Kind, Title, Description string
+	Parent                   int64
+	Parents                  []parentOption
+	Pieces                   []currentPiece // attachments of the user; the Auditeur's capture is not one
+	// Limits of the attachments, said in the window and read by its script.
+	AttachLimits, AttachAccept, AttachExt string
+	MaxFiles, MaxSize                     int
+}
+
+// currentPiece is an attachment the ticket already has.
+type currentPiece struct{ Name, Size string }
+
+// editView builds the window of ticket t; parent is its parent ticket, nil if none.
+func (s *server) editView(t store.Ticket, parent *store.Ticket) (*editView, error) {
+	tickets, err := s.d.Store.TicketsByProject(t.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	v := &editView{Kind: t.Kind, Title: t.Title, Description: t.Description, Parent: t.Parent,
+		Parents:      parentOptions(store.ParentCandidates(t, tickets)),
+		AttachLimits: attachLimits(), AttachAccept: attachAccept(), AttachExt: strings.Join(attachExtList(), ","),
+		MaxFiles: maxAttachments, MaxSize: maxAttachmentSize}
+	// The current parent stays in the list even if it can no longer be chosen, so that saving keeps it.
+	if parent != nil && !slices.ContainsFunc(v.Parents, func(o parentOption) bool { return o.ID == parent.ID }) {
+		state := label(stepLabels, parent.Step)
+		switch {
+		case parent.Archived:
+			state = "annulé"
+		case parent.Step == "termine":
+			state = "terminé"
+		}
+		v.Parents = append(v.Parents, newParentOption(*parent, state))
+		sortParents(v.Parents)
+	}
+	dir := s.userPiecesDir(t.ID)
+	for _, name := range engine.ListUserPieces(dir) {
+		if info, err := os.Lstat(filepath.Join(dir, name)); err == nil {
+			v.Pieces = append(v.Pieces, currentPiece{Name: name, Size: fileSize(info.Size())})
+		}
+	}
+	return v, nil
+}
+
+// fileSize says a size as the script of the windows does.
+func fileSize(n int64) string {
+	switch {
+	case n < 1<<10:
+		return fmt.Sprintf("%d o", n)
+	case n < 1<<20:
+		return decimal(float64(n)/(1<<10)) + " Ko"
+	}
+	return decimal(float64(n)/(1<<20)) + " Mo"
+}
 
 // What the creation and the edit of a ticket's request share: reading the form, its checks and its staging folder.
 

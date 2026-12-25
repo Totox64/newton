@@ -104,6 +104,7 @@ type ticketData struct {
 	Local       bool          // dépôt distant local : intégration sans plateforme
 	Parent      *store.Ticket // parent ticket, nil if none
 	Unsent      *unsentText   // text of a refused form that is no longer shown
+	Edit        *editView     // « Modifier la demande », nil unless the ticket is editable
 }
 
 // loadTicket renvoie le ticket désigné par la requête, s'il existe et n'est pas annulé.
@@ -252,6 +253,12 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 			return
 		}
 		data.Parent = &parent
+	}
+	if t.Editable() {
+		if data.Edit, err = s.editView(t, data.Parent); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
 	data.Status = ticketStatus(t)
 	_, data.StatusClass = cardState(t, data.Wait)

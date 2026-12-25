@@ -318,7 +318,7 @@ type ticketForm struct {
 	Prio              bool  // PRIO tag asked at creation
 }
 
-// parentOption is a ticket offered as parent in the creation window.
+// parentOption is a ticket offered as parent in the creation and edit windows.
 type parentOption struct {
 	ID    int64
 	Label string
@@ -329,11 +329,20 @@ func parentOptions(tickets []store.Ticket) []parentOption {
 	var out []parentOption
 	for _, t := range tickets {
 		if t.CanBeParent() {
-			out = append(out, parentOption{ID: t.ID, Label: fmt.Sprintf("#%d · %s (%s)", t.ID, t.Title, label(stepLabels, t.Step))})
+			out = append(out, newParentOption(t, label(stepLabels, t.Step)))
 		}
 	}
-	slices.SortFunc(out, func(a, b parentOption) int { return cmp.Compare(b.ID, a.ID) })
+	sortParents(out)
 	return out
+}
+
+func newParentOption(t store.Ticket, state string) parentOption {
+	return parentOption{ID: t.ID, Label: fmt.Sprintf("#%d · %s (%s)", t.ID, t.Title, state)}
+}
+
+// sortParents puts the most recent first.
+func sortParents(l []parentOption) {
+	slices.SortFunc(l, func(a, b parentOption) int { return cmp.Compare(b.ID, a.ID) })
 }
 
 const badParentMsg = "Le ticket n'a pas été créé : le ticket parent choisi n'est plus disponible (terminé, annulé ou introuvable). Choisis-en un autre ou « Aucun »."
