@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -39,6 +40,21 @@ const stepEvery = 2 * time.Second
 
 // SuspendAfter is how long an update may wait for a calm moment before no new agent is launched.
 const SuspendAfter = 10 * time.Minute
+
+// Bounds, in hours, of the delay between two suspensions for automatic updates; 0 means no delay.
+const (
+	MinSuspendDelay = 0
+	MaxSuspendDelay = 24
+)
+
+// ValidSuspendDelay reads what the user typed as that delay.
+func ValidSuspendDelay(s string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < MinSuspendDelay || n > MaxSuspendDelay {
+		return 0, fmt.Errorf("Indique un nombre entier d'heures, de %d à %d.", MinSuspendDelay, MaxSuspendDelay)
+	}
+	return n, nil
+}
 
 // Status est ce que les réglages montrent de la mise à jour.
 type Status struct {
