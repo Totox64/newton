@@ -174,8 +174,37 @@ func CIRed(t store.Ticket, logs, signature, head string) store.Ticket {
 // Conflict renvoie le ticket au Développeur pour intégrer la branche principale. Le même filet s'applique :
 // un conflit que l'agent ne sait pas résoudre arrête le ticket au lieu de consommer des tokens sans fin.
 func Conflict(t store.Ticket, base, head string) store.Ticket {
-	t = fix(count(t, "conflit avec origin/"+base), "conflit", fmt.Sprintf("La branche est en conflit avec origin/%[1]s. "+
+	t = fix(count(t, conflictSignature(base)), "conflit", fmt.Sprintf("La branche est en conflit avec origin/%[1]s. "+
 		"Intègre origin/%[1]s dans la branche du ticket (fusion ou rebase), résous les conflits, vérifie que les tests passent et commite.", base), head)
+	return stopRepeatedConflict(t, base)
+}
+
+// NeedsMergeCheck says whether the ticket is about to start a review or an acceptance test whose branch must first be
+// checked against the main branch: reached in the ordinary course, so that neither a run already started nor the fix
+// of a CI failure or of a conflict found at integration is checked.
+func NeedsMergeCheck(t store.Ticket) bool {
+	return (t.Agent == "relecteur" || t.Agent == "testeur") && t.State == "idle" && t.Branch != "" && !t.CIFix &&
+		t.Motive == store.MotiveNormal
+}
+
+// EarlyConflict sends the ticket to the Developer because its branch conflicts with the main branch before the review
+// or the acceptance test. Unlike Conflict, the ticket then goes on its ordinary way: HeldAgent and HeldCause keep
+// what it was about to do. It shares the count of conflicts in a row with Conflict, and is not a round trip.
+func EarlyConflict(t store.Ticket, base string) store.Ticket {
+	t = count(t, conflictSignature(base))
+	// Kept from the first conflict when another one follows before the ticket got back to its way.
+	if t.HeldAgent == "" {
+		t.HeldAgent, t.HeldCause = t.Agent, t.Cause
+	}
+	t = to(t, "developpeur")
+	t.Cause = store.CauseEarlyConflict
+	return stopRepeatedConflict(t, base)
+}
+
+func conflictSignature(base string) string { return "conflit avec origin/" + base }
+
+// stopRepeatedConflict stops the ticket after MaxCIFailures conflicts in a row, early or not.
+func stopRepeatedConflict(t store.Ticket, base string) store.Ticket {
 	if t.CIFailures >= MaxCIFailures {
 		t.State = "failed"
 		t.Error = fmt.Sprintf("Le ticket est revenu en conflit avec origin/%s %d fois de suite : l'agent n'arrive pas à le résoudre.", base, MaxCIFailures)
