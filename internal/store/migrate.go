@@ -111,7 +111,7 @@ var migration035 string
 //go:embed migrations/036_cause_lancement.sql
 var migration036 string
 
-//go:embed migrations/037_defauts_hors_ticket.sql
+//go:embed migrations/037_findings.sql
 var migration037 string
 
 // migrations liste les changements de schéma dans l'ordre. La version de la base
