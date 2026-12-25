@@ -7,13 +7,13 @@ import (
 	"testing"
 )
 
-func TestMigration038KeepsLaunchesAndReturns(t *testing.T) {
+func TestMigration039KeepsLaunchesAndReturns(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const before = 37
+	const before = 38
 	for _, m := range migrations[:before] {
 		if _, err := db.Exec(m); err != nil {
 			t.Fatal(err)

@@ -88,10 +88,20 @@ func Fetch(ctx context.Context, repoDir string) error {
 }
 
 // AddWorktree crée le worktree worktreeDir sur une nouvelle branche partant de origin/baseBranch.
-// Si le worktree existe déjà sur cette branche, il est gardé tel quel.
+// Si le worktree existe déjà sur cette branche, il est gardé tel quel. A worktree left on another branch, by a start
+// cut before the ticket was renamed, is removed first, with that branch.
 func AddWorktree(ctx context.Context, repoDir, worktreeDir, branch, baseBranch string) error {
-	if current, err := git(ctx, worktreeDir, "branch", "--show-current"); err == nil && current == branch {
-		return nil
+	// The .git file tells a worktree from a plain directory, where git would answer for an enclosing repository.
+	if _, err := os.Stat(filepath.Join(worktreeDir, ".git")); err == nil {
+		current, err := git(ctx, worktreeDir, "branch", "--show-current")
+		if err == nil && current == branch {
+			return nil
+		}
+		if err == nil {
+			if err := RemoveWorktree(ctx, repoDir, worktreeDir, current); err != nil {
+				return err
+			}
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(worktreeDir), 0o755); err != nil {
 		return err

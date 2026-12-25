@@ -7,6 +7,16 @@
     <p class="unsent">{{.Text}}</p>
   </section>
   {{end}}
+  {{with .Gone}}
+  <section class="callout stop" role="alert">
+    <h2>Le ticket est parti : sa demande ne peut plus être modifiée</h2>
+    <p>Rien n'a été enregistré.{{if .Files}} Les nouveaux fichiers n'ont pas été joints.{{end}}</p>
+    {{if .Title}}<p class="muted">Titre saisi. Copie-le si tu veux le réutiliser.</p>
+    <p class="unsent">{{.Title}}</p>{{end}}
+    {{if .Description}}<p class="muted">Description saisie</p>
+    <p class="unsent">{{.Description}}</p>{{end}}
+  </section>
+  {{end}}
   <div class="head">
     <div>
       <p class="crumb"><a href="/projets">Projets</a> › <a href="/projets/{{.Project.ID}}">{{.Project.Name}}</a> ›</p>
@@ -35,6 +45,7 @@
           title="{{if eq .Ticket.Step "propositions"}}Ne prend effet qu'après validation.{{else}}Un ticket autonome ne s'arrête pas aux deux validations. Il s'arrête toujours pour une question.{{end}}"><i aria-hidden="true"></i>Autonome</button>
       </form>
       {{end}}
+      {{if .Edit}}<button class="quiet" type="button" id="modifier-demande-ouvrir" aria-haspopup="dialog">Modifier la demande</button>{{end}}
       <a href="/tickets/{{.Ticket.ID}}/journal">Journal</a>
       {{if ne .Ticket.Step "termine"}}
       <details class="menu" id="menu-{{.Ticket.ID}}">
@@ -140,5 +151,28 @@
   {{end}}
 
   {{template "action" .Action}}
+
+  {{with .Edit}}
+  <dialog id="modifier-demande" aria-labelledby="modifier-demande-titre"{{if .Error}} data-open{{end}}>
+    <div class="modal-h"><h2 id="modifier-demande-titre">Modifier la demande</h2><button class="quiet" type="button" data-modal-close>✕ Fermer</button></div>
+    <form method="post" action="/tickets/{{$.Ticket.ID}}/demande" enctype="multipart/form-data">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
+      {{if .Error}}<p class="msg error" id="modifier-demande-erreur" role="alert">{{.Error}}</p>{{end}}
+      <label>Type <select name="kind"><option value="feature"{{if eq .Kind "feature"}} selected{{end}}>Feature</option><option value="bug"{{if eq .Kind "bug"}} selected{{end}}>Bug</option></select></label>
+      <label>Titre <input name="title" required maxlength="200" value="{{.Title}}" autofocus{{if .Error}} aria-describedby="modifier-demande-erreur"{{end}}></label>
+      <label>Description <textarea name="description" rows="6" maxlength="20000">
+{{.Description}}</textarea></label>
+      <label>Ticket parent (facultatif) <select name="parent"><option value="">Aucun</option>{{$parent := .Parent}}{{range .Parents}}<option value="{{.ID}}"{{if eq .ID $parent}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+      <p class="hint field">Le ticket reste au Backlog tant que son parent n'est pas terminé ou annulé.</p>
+      {{if .Pieces}}<fieldset class="current-files"><legend>Pièces jointes actuelles</legend>
+        <ul class="files">{{range .Pieces}}<li><span class="n">{{.Name}}</span><span class="gone">sera retirée</span><span class="sz">{{.Size}}</span>
+          <label class="drop"><input type="checkbox" name="retirer" value="{{.Name}}" aria-label="Retirer {{.Name}}"{{if .Drop}} checked{{end}}><span class="do">Retirer</span><span class="undo">Rétablir</span></label></li>{{end}}</ul>
+      </fieldset>{{end}}
+      <label>Ajouter des pièces jointes <input type="file" name="pieces" multiple accept="{{.AttachAccept}}" data-max-files="{{.MaxFiles}}" data-max-size="{{.MaxSize}}" data-ext="{{.AttachExt}}"></label>
+      <p class="muted limits">{{.AttachLimits}}</p>
+      <ul class="files" aria-live="polite"></ul>
+      <div class="actions"><button type="submit">Enregistrer</button><button class="quiet" type="button" data-modal-close>Annuler</button></div>
+    </form>
+  </dialog>
+  {{end}}
 </article>
 {{end}}

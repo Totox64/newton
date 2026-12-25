@@ -117,3 +117,22 @@ func TestGitTimeout(t *testing.T) {
 		t.Fatal("dossier laissé derrière")
 	}
 }
+
+// A start cut after the worktree was made leaves it on the branch of the old title.
+func TestAddWorktreeReplacesALeftoverOnAnotherBranch(t *testing.T) {
+	ctx, repo, wt := context.Background(), filepath.Join(t.TempDir(), "repo"), filepath.Join(t.TempDir(), "wt", "12")
+	gitops.Clone(ctx, remote(t), repo)
+	if err := gitops.AddWorktree(ctx, repo, wt, "newton/12-ancien", "main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := gitops.AddWorktree(ctx, repo, wt, "newton/12-nouveau", "main"); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := exec.Command("git", "-C", wt, "branch", "--show-current").Output()
+	if strings.TrimSpace(string(out)) != "newton/12-nouveau" {
+		t.Fatalf("%s", out)
+	}
+	if err := exec.Command("git", "-C", repo, "rev-parse", "--verify", "--quiet", "refs/heads/newton/12-ancien").Run(); err == nil {
+		t.Fatal("ancienne branche encore là")
+	}
+}

@@ -114,6 +114,8 @@ type server struct {
 	dockerMu sync.Mutex // cache de l'état du Docker réservé : le sonder coûte jusqu'à 2 s
 	dockerAt time.Time
 	dockerOK bool
+
+	editMu sync.Mutex // one edit of a request at a time: each replaces the folder of the pieces it read
 }
 
 // dockerTTL est la durée pendant laquelle l'état du Docker réservé est gardé : un changement
@@ -188,6 +190,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /tickets/{id}/valider-proposition", s.track(fixedAction(store.ActValiderProposition), store.ScreenFiche, s.validateProposal))
 	mux.HandleFunc("POST /tickets/{id}/rejeter-proposition", s.track(fixedAction(store.ActRejeterProposition), store.ScreenFiche, s.rejectProposal))
 	mux.HandleFunc("POST /tickets/{id}/modifier", s.track(fixedAction(store.ActDemanderModification), store.ScreenFiche, s.requestChange))
+	mux.HandleFunc("POST /tickets/{id}/demande", s.track(fixedAction(store.ActModifierDemande), store.ScreenFiche, s.editRequest))
 	mux.HandleFunc("POST /tickets/{id}/renvoyer", s.track(fixedAction(store.ActRenvoyer), store.ScreenFiche, s.sendBack))
 	mux.HandleFunc("POST /tickets/{id}/relancer", s.track(fixedAction(store.ActRelancer), store.ScreenFiche, s.retry))
 	mux.HandleFunc("POST /tickets/{id}/autoriser-ci", s.track(fixedAction(store.ActAutoriserCI), store.ScreenFiche, s.allowCIFiles))
