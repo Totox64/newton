@@ -118,17 +118,6 @@ func TestAdmitOvertakingCountsForRoundRobin(t *testing.T) {
 	}
 }
 
-// Une commande d'arrière-plan passe sans consommer de points : la mieux classée qui tenait passe avant la petite.
-func TestAdmitBackgroundHoldsNoPoints(t *testing.T) {
-	q := []workflow.Cmd{
-		{Seq: 1, Weight: 3, Step: "recette", Background: true},
-		{Seq: 2, Weight: 8, Step: "recette"}, {Seq: 3, Weight: 2, Step: "recette"},
-	}
-	if got := workflow.Admit(q, 0, nil); !slices.Equal(seqs(got), []int64{1, 2, 3}) {
-		t.Errorf("%v", seqs(got))
-	}
-}
-
 func TestOrder(t *testing.T) {
 	q := []workflow.Cmd{
 		{Seq: 1, Weight: 1, Step: "recette", ProjectID: 1, Position: 1, TicketID: 1},
@@ -178,5 +167,19 @@ func TestValidAgentLimit(t *testing.T) {
 		if _, err := workflow.ValidAgentLimit(in); err == nil || err.Error() != "un nombre entier de 1 à 20 est attendu" {
 			t.Errorf("ValidAgentLimit(%q) : %v", in, err)
 		}
+	}
+}
+
+// When no foreground command holds points, the first weighed command of the queue passes, whatever is left behind.
+func TestUnblock(t *testing.T) {
+	q := []workflow.Cmd{{Seq: 1, Weight: 3, ProjectID: 1}, {Seq: 2, Weight: 5, ProjectID: 2, Prio: true}}
+	if c, ok := workflow.Unblock(q, 0, nil); !ok || c.Seq != 2 {
+		t.Errorf("tête PRIO attendue : %+v %v", c, ok)
+	}
+	if c, ok := workflow.Unblock(q, 1, nil); ok {
+		t.Errorf("un point tenu au premier plan : %+v", c)
+	}
+	if c, ok := workflow.Unblock(nil, 0, nil); ok {
+		t.Errorf("file vide : %+v", c)
 	}
 }

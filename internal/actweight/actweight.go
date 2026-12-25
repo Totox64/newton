@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"newton/internal/store"
 )
@@ -309,6 +310,26 @@ func Band(load float64) int {
 		return MaxWeight
 	}
 	return b
+}
+
+// RestIdle is the load up to which a process left behind by a command holds no points.
+const RestIdle = 0.05
+
+// RestPoints returns the points held by the processes a command has left behind: 0 up to RestIdle of the machine
+// share, the band of the load beyond. The load is the highest of the RAM they hold now and their average CPU since
+// the previous reading: cpu is the CPU time used during elapsed. A nil value is unknown and ignored.
+func RestPoints(ram *int64, cpu *time.Duration, elapsed time.Duration, sh Share) int {
+	load := 0.0
+	if ram != nil && sh.RAMBytes > 0 {
+		load = float64(*ram) / sh.RAMBytes
+	}
+	if cpu != nil && elapsed > 0 && sh.CPUCores > 0 {
+		load = max(load, cpu.Seconds()/elapsed.Seconds()/sh.CPUCores)
+	}
+	if load <= RestIdle+1e-9 {
+		return 0
+	}
+	return Band(load)
 }
 
 // Learn rend le poids d'une action à partir des charges de ses mesures exploitables, de la plus ancienne à la plus récente.

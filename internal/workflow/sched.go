@@ -19,8 +19,6 @@ type Cmd struct {
 	// Prio: command of a PRIO ticket. It comes before all others, and while it does not fit no weighed non PRIO
 	// command passes.
 	Prio bool
-	// Background : commande run_in_background, elle passe aux mêmes conditions mais ne tient pas de points.
-	Background bool
 }
 
 // Free rend les points libres, jamais en dessous de 0. Seules les commandes en cours tiennent des points.
@@ -86,15 +84,23 @@ func Admit(q []Cmd, cmdPoints int, served map[int64]int64) []Cmd {
 		}
 		c := rest[i]
 		if c.Weight > 0 {
-			if !c.Background {
-				cmdPoints += c.Weight
-			}
+			cmdPoints += c.Weight
 			latest++
 			sv[c.ProjectID] = latest
 		}
 		out = append(out, c)
 		rest = slices.Delete(rest, i, i+1)
 	}
+}
+
+// Unblock returns the command that passes although it does not fit, false if none: when no foreground command holds
+// points (foreground is 0), only processes left behind stand in the way, and they never block the queue by themselves.
+// It is the first of the queue in admission order. To be applied to what Admit has left in the queue.
+func Unblock(q []Cmd, foreground int, served map[int64]int64) (Cmd, bool) {
+	if foreground > 0 || len(q) == 0 {
+		return Cmd{}, false
+	}
+	return Order(q, served)[0], true
 }
 
 // nextAdmissible rend le rang de la première commande de la file triée qui peut passer, -1 s'il n'y en a pas.

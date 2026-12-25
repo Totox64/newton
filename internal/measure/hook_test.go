@@ -108,7 +108,7 @@ func TestHookRewritesOnlyCommand(t *testing.T) {
 	if !strings.HasSuffix(cmd, "; ls -l") {
 		t.Fatal("la commande d'origine doit rester intacte, sur la même ligne")
 	}
-	for k, v := range map[string]string{"description": `"liste"`, "timeout": `5000`, "run_in_background": `true`, "futur": `{"a":[1,2]}`} {
+	for k, v := range map[string]string{"description": `"liste"`, "timeout": `7200000`, "run_in_background": `true`, "futur": `{"a":[1,2]}`} {
 		if string(upd[k]) != v {
 			t.Errorf("%s : %s", k, upd[k])
 		}
@@ -132,8 +132,25 @@ func TestHookAbsentFieldsStayAbsent(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatal(err, out)
 	}
-	if len(got.H.Updated) != 1 {
+	if len(got.H.Updated) != 2 || string(got.H.Updated["timeout"]) != "7200000" {
 		t.Fatalf("%v", got.H.Updated)
+	}
+}
+
+// The timeout asked by the agent, absent, short, long or unreadable, never shortens a command: Newton stops it itself.
+// The other fields are left as they are.
+func TestHookRewritesTimeout(t *testing.T) {
+	sock := serve(t, &fakeHandler{token: "t"})
+	for name, field := range map[string]string{"absent": "", "court": `,"timeout":5000`, "maximum du CLI": `,"timeout":600000`,
+		"plus long": `,"timeout":99000000`, "nul": `,"timeout":0`, "null": `,"timeout":null`, "illisible": `,"timeout":{"a":1}`} {
+		_, out := hook(t, sock, `{"tool_name":"Bash","tool_input":{"command":"make","description":"d"`+field+`}}`, "NEWTON_RUN=a-1")
+		upd := updatedFields(t, out)
+		if string(upd["timeout"]) != "7200000" || string(upd["description"]) != `"d"` || len(upd) != 3 {
+			t.Errorf("%s : %s", name, out)
+		}
+	}
+	if measure.CLITimeout != 2*time.Hour {
+		t.Errorf("CLITimeout : %s", measure.CLITimeout)
 	}
 }
 
@@ -367,12 +384,12 @@ func TestHookPassesRunInBackground(t *testing.T) {
 
 type refusingHandler struct {
 	fakeHandler
-	deny            string
-	marker, command string
+	deny string
+	req  measure.Request
 }
 
-func (r *refusingHandler) Refuse(marker, command string) string {
-	r.marker, r.command = marker, command
+func (r *refusingHandler) Refuse(req measure.Request) string {
+	r.req = req
 	return r.deny
 }
 
@@ -393,8 +410,8 @@ func TestHookDeniesRefusedCommand(t *testing.T) {
 		got.H["permissionDecisionReason"] != h.deny {
 		t.Fatalf("%s", out)
 	}
-	if h.marker != "inst-4" || h.command != "ls -l" {
-		t.Fatalf("%q %q", h.marker, h.command)
+	if h.req.Marker != "inst-4" || h.req.Command != "ls -l" || !h.req.Background {
+		t.Fatalf("%+v", h.req)
 	}
 	if len(h.commands) != 0 {
 		t.Fatal("une commande refusée ne doit pas demander de jeton")

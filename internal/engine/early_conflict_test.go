@@ -19,7 +19,7 @@ func mergeMain(t *testing.T, dir string) {
 	if c.Run() == nil {
 		return
 	}
-	for _, f := range strings.Fields(output(t, dir, "diff", "--name-only", "--diff-filter=U")) {
+	for _, f := range strings.Fields(gitOutput(t, dir, "diff", "--name-only", "--diff-filter=U")) {
 		if err := os.WriteFile(filepath.Join(dir, f), []byte("résolu\n"), 0o644); err != nil {
 			t.Error(err)
 		}

@@ -13,7 +13,7 @@ import (
 	"newton/internal/store"
 )
 
-func output(t *testing.T, dir string, args ...string) string {
+func gitOutput(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	c := exec.Command("git", args...)
 	c.Dir = dir
@@ -97,14 +97,14 @@ func TestMergeCheckLeavesTheWorktreeAlone(t *testing.T) {
 			b, tk, wt := waitingFor(t, "relecteur")
 			b.seed(t, c.mainFile, "principale\n")
 			os.WriteFile(filepath.Join(wt, "brouillon.txt"), []byte("x"), 0o644)
-			index := output(t, wt, "rev-parse", "--path-format=absolute", "--git-path", "index")
-			head, status := output(t, wt, "rev-parse", "HEAD"), output(t, wt, "status", "--porcelain")
+			index := gitOutput(t, wt, "rev-parse", "--path-format=absolute", "--git-path", "index")
+			head, status := gitOutput(t, wt, "rev-parse", "HEAD"), gitOutput(t, wt, "status", "--porcelain")
 			before, _ := os.ReadFile(index)
 			if n := b.pass(); n != 1 {
 				t.Fatal("lancements :", n)
 			}
 			after, _ := os.ReadFile(index)
-			if string(before) != string(after) || output(t, wt, "rev-parse", "HEAD") != head || output(t, wt, "status", "--porcelain") != status {
+			if string(before) != string(after) || gitOutput(t, wt, "rev-parse", "HEAD") != head || gitOutput(t, wt, "status", "--porcelain") != status {
 				t.Fatal("le worktree a changé")
 			}
 			if got, _ := b.s.Ticket(tk.ID); (got.Agent == "developpeur") != (c.mainFile == "code.txt") {
@@ -191,7 +191,7 @@ func TestMergeCheckOnAMissingRefSendsNothingBack(t *testing.T) {
 			// Not parallel: gitIdentity changes the environment of the process.
 			b, tk, wt := waitingFor(t, "relecteur")
 			if c.mainGone {
-				remote := output(t, filepath.Join(b.data, "repos", "boutique"), "remote", "get-url", "origin")
+				remote := gitOutput(t, filepath.Join(b.data, "repos", "boutique"), "remote", "get-url", "origin")
 				git(t, remote, "branch", "-m", "main", "renommee")
 			} else {
 				git(t, wt, "branch", "-m", "renommee")

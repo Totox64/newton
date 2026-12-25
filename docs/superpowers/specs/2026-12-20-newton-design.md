@@ -528,29 +528,39 @@ Règles de la file (décidées avec l'utilisateur, ticket #10) :
   command that has been waiting for **10 minutes** is protected: no weighted command ranked behind it passes before
   it. Higher-priority commands may still pass if they fit in the free points. La file est
   réexaminée à chaque point rendu et après un passage forcé.
-- **Restitution** : les points d'une commande sont rendus à la fin de son shell,
-  qu'elle soit terminée, tuée (signal, délai de l'outil Bash, plafond mémoire),
-  ou que son exécution soit arrêtée ou annulée, même s'il reste des processus
-  d'arrière-plan dans son groupe. Une commande en attente dont l'exécution
-  s'arrête sort de la file sans passer. Une commande `run_in_background` attend
-  son tour comme les autres, puis ne tient plus de points. La mesure attend
-  toujours le groupe vide (arrière-plan compris) et le plafond dur s'applique
-  toujours à l'arrière-plan.
+- **Returning points** (ticket #100): a command keeps its points until the end of
+  its shell, whether it finishes, is killed (signal, stop after 60 minutes,
+  memory cap) or its run is stopped or cancelled. A queued command whose run stops
+  leaves the queue without passing. `run_in_background` is refused: the hook
+  answers « deny » and tells the agent to use the foreground, or `&` for a server.
+- **Processes left behind** (ticket #100): if the group of a command is still
+  populated at the end of its shell, its points are replaced by those of what is
+  left. They are kept until the first reading, then computed every 5 s from the
+  highest of the RAM held now (`memory.current` less the file cache) and the
+  average CPU since the previous reading, as a part of the machine share: 0 up to
+  5 %, the usual band beyond. A command without weight is followed too. Nothing is
+  stopped when they go over the capacity. They come back when the group is empty or
+  the run ends. Without a cap, they are 0. The measure still waits for the empty
+  group and keeps the weight of the command.
+- **Never blocked by them** (ticket #100): when no foreground command holds points
+  and commands are still waiting, the first one in queue order passes although it
+  does not fit; it then holds foreground points, so only one passes this way at a
+  time.
 - **Commande jamais démarrée** (ticket #32) : le CLI peut refuser une commande
   après la réponse du hook. Une commande admise qui n'a pas démarré au bout de
   **30 s** rend ses points. Son jeton reste : si elle démarre plus tard, elle est
   de nouveau comptée, même au-delà de la capacité, et mesurée.
-- **Délai de l'outil Bash** (ticket #32) : le hook transmet le délai réel de
-  l'appel (`timeout` demandé, sinon `BASH_DEFAULT_TIMEOUT_MS` ou 120 s, borné par
-  `BASH_MAX_TIMEOUT_MS` ou 600 s). Compté depuis le démarrage, il est le moment où
-  le CLI passe la commande en arrière-plan : elle rend alors ses points, sans que
-  Newton lui envoie de signal. Sa mesure reste complète. **Conséquence acceptée** :
-  la machine peut faire plus de travail que les 10 points ne l'indiquent ; le
-  plafond dur s'applique toujours.
-- **File qui n'avance plus** (ticket #32) : si la file n'est pas vide et qu'aucune
-  commande pesée n'est passée depuis **10 minutes** (compte repris quand la file
-  cesse d'être vide), la page Projets affiche un avertissement avec la durée et les
-  commandes qui tiennent des points. Since ticket #91 the top bar also says it on every
+- **Bash tool timeout** (ticket #100): at the end of its timeout the CLI moves a
+  command to the background. The hook therefore writes a `timeout` of 2 hours in
+  every Bash call, and the settings of the agents raise the ceiling of the CLI
+  (`BASH_MAX_TIMEOUT_MS`) to the same value. Newton itself stops a command 60
+  minutes after its start (queue time not counted): it writes a message on the
+  error output of the shell, then kills the group (`cgroup.kill`) or, without a
+  group, the shell, its descendants and its session.
+- **Queue that stopped moving** (ticket #32): if the queue is not empty and no
+  weighted command has passed for **10 minutes** (counted again when the queue
+  stops being empty), the « Projets » page shows a warning with the duration and
+  the commands that hold points, processes left behind included (ticket #100). Since ticket #91 the top bar also says it on every
   screen. Rien n'est ajouté dans « À traiter ».
 - **Redémarrage de Newton** : l'état est en mémoire. Après un redémarrage il n'y
   a plus aucune commande comptée ni en attente.

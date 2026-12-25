@@ -347,3 +347,36 @@ func TestReadyTicketHeldByAgentLimitWhateverInProgress(t *testing.T) {
 		t.Errorf("fiche : %s", sheet)
 	}
 }
+
+// What a command has left behind is listed with the running commands, with its ticket and points, and a badge tells it
+// apart from a foreground command, in the running table and in the stalled queue warning.
+func TestMachineBlockMarksProcessesLeftBehind(t *testing.T) {
+	t.Parallel()
+	h, _, fe, running, _ := schedScene(t)
+	st := scheduled(running)
+	st.Used, st.Free, st.Stalled = 7, 3, 12*time.Minute
+	st.Running = []engine.SchedCmd{
+		{TicketID: 99, ProjectID: 1, Command: "npm test", Weight: 4, Since: time.Now().Add(-time.Minute)},
+		{TicketID: running.ID, ProjectID: running.ProjectID, Command: "serveur &", Weight: 3, Since: time.Now(), Rest: true},
+	}
+	fe.setSched(st)
+	raw := do(h, "GET", "/projets", nil).Body.String()
+	const badge = `<span class="badge t-info">laissée en arrière-plan</span>`
+	if n := strings.Count(raw, badge); n != 2 {
+		t.Fatalf("badges : %d, attendu 2", n)
+	}
+	rows := regexp.MustCompile(`(?s)<tr><td>.*?</tr>`).FindAllString(raw, -1)
+	var marked []string
+	for _, row := range rows {
+		if strings.Contains(row, badge) {
+			marked = append(marked, row)
+		}
+	}
+	if len(marked) != 1 || !strings.Contains(marked[0], "serveur &amp;") || !strings.Contains(marked[0], fmt.Sprintf("boutique #%d", running.ID)) ||
+		!strings.Contains(marked[0], `<span class="w w3">3</span>`) {
+		t.Errorf("ligne du reste : %q", marked)
+	}
+	if body := page(h, "/projets"); !strings.Contains(body, "7 points utilisés") {
+		t.Errorf("total : %s", body)
+	}
+}

@@ -132,15 +132,26 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   it passes before it, so free points build up until it fits. Higher-priority commands may still pass first if they fit
   in the free points. Waiting time does not
   count in the measured duration of a command, and an agent run has no maximum duration. The hook timeout is 24 hours,
-  and a command that would wait that long is forced through. Les points sont rendus à la fin du shell de
-  la commande, même s'il reste des processus d'arrière-plan ; une commande `run_in_background` attend son tour puis ne
-  tient plus de points (la mesure, elle, attend le groupe vide, et le plafond dur s'applique à l'arrière-plan). La page Projets montre les points et la file.
-  Trois règles évitent qu'elle reste bloquée :
+  and a command that would wait that long is forced through. A command keeps its points until the end of its shell,
+  even beyond 10 minutes: Newton raises the Bash tool timeout of the CLI to 2 hours, so that no command is moved to the
+  background. The « Projets » page shows the points and the queue.
+- **Longest command**: a command still running 60 minutes after its start is stopped, with the processes it started.
+  Its points come back and the agent is told on the error output of the command. The time spent in the queue does not
+  count, and the `timeout` asked by the agent does not shorten this duration. Without a machine cap, a process detached
+  with `setsid` may survive until the end of the run.
+- **Processes left behind**: what a command leaves running once its shell has ended (a server or tests started with
+  `&`) holds points for what it uses. The command keeps its points until the first reading, 5 seconds later; then, at
+  every reading, the points follow the highest of the RAM held now (file cache left out) and the average CPU since the
+  previous reading, as a part of the machine share: 0 point up to 5 %, the usual 1 to 5 points beyond. Newton stops
+  nothing when this goes over the 10 points: the next commands wait. The points come back when the processes end or the
+  run ends. Those holding at least 1 point are listed with the running commands on the « Projets » page, marked
+  « laissée en arrière-plan ». Without a machine cap nothing can be read: they hold 0 point. Docker containers are not
+  counted.
+- **Queue never blocked**:
+  - when no foreground command holds points and processes left behind keep the queue from moving, the first weighted
+    command of the queue passes anyway, one at a time: the 10 points may then be exceeded;
   - une commande admise qui n'a pas démarré au bout de 30 s (refusée par le CLI, par exemple) rend ses points ; si
     elle démarre plus tard, elle est recomptée ;
-  - une commande encore en cours à la fin du délai de l'outil Bash (`timeout` demandé, sinon 120 s) passe en
-    arrière-plan côté CLI : Newton ne l'arrête pas, mais elle rend ses points. La machine peut alors faire plus de
-    travail que les 10 points ne l'indiquent ; le plafond dur (RAM, CPU) s'applique toujours ;
   - une commande qui ne fait qu'arrêter des processus (`kill`, `pkill`, `killall`, avec au plus des commandes déjà
     sans poids comme `echo` ou `ls`) passe aussitôt, même file pleine. Une commande mixte, comme
     « `pkill … ; timeout 50 python3 …` », garde un poids et attend son tour.
@@ -342,13 +353,15 @@ devant la commande d'origine, qui reste intacte sur les lignes suivantes** et s'
 le même dossier courant et le même environnement. Cette ligne (`newton start-cmd`) dit à Newton, sans rien écrire, que
 la commande démarre et quel shell l'exécute. Newton place alors ce shell dans un sous-groupe du groupe plafonné
 (les limites s'appliquent toujours) et relève, quand le sous-groupe est vide (arrière-plan compris), `memory.peak`,
-`cpu.stat` et `memory.events`. Newton est hors du groupe : la mesure survit à une commande tuée par un signal, par le
-délai de l'outil Bash ou par le plafond mémoire. Le temps passé dans le hook n'est pas compté. Les points de la file sont rendus à la fin du shell ; la mesure, elle,
-attend le sous-groupe vide.
+`cpu.stat` et `memory.events`. Newton is outside the group: the measure survives a command killed by a signal, by the stop
+after 60 minutes or by the memory cap. Time spent in the hook is not counted. At the end of the shell, the points of the
+queue come back, or follow what is left in the sub-group (see « Processes left behind »); the measure waits for the
+empty sub-group.
 
-**Refused commands.** Before anything else, the hook may answer « deny » with a message in French instead: the command
-of a known run that mixes `sleep` and other commands does not run, does not enter the queue and leaves no measure, in
-the foreground as with `run_in_background`. The run goes on. Only what the command text shows is detected, including
+**Refused commands.** Before anything else, the hook may answer « deny » with a message in French instead: a command of
+a known run that asks for `run_in_background`, or that mixes `sleep` and other commands, does not run, does not enter
+the queue and leaves no measure. The message tells the agent to run it again in the foreground, or with `&` for a server
+to leave running. The run goes on. For `sleep`, only what the command text shows is detected, including
 subshells, substitutions, `sh -c`, `eval` and launchers such as `timeout` or `nohup`. A wait hidden in a script, a
 `make` target or another language, or behind `xargs`, `find -exec`, `docker exec`, `ssh` or a heredoc fed to a shell
 (`bash <<EOF`) is not seen, and a command with incomplete syntax is let through. Nothing is refused when Newton is
@@ -361,14 +374,15 @@ enregistrée avec sa durée seule ; pic de RAM, temps CPU et arrêts forcés son
 (`measure.ReachTimeout`) sans rien écrire, la commande d'origine s'exécute, sans mesure. Une mesure n'est jamais
 partielle : si Newton s'arrête ou si le groupe disparaît avant la fin de la commande, elle est abandonnée.
 
-**Points et mesure.** Une commande qui a rendu ses points parce qu'elle a dépassé le délai de l'outil Bash reste
-mesurée jusqu'au bout : une seule ligne, avec sa durée totale, son poids et son attente.
+**Points and measure.** A command is measured once, when its group is empty, processes left behind included: one line,
+with its total duration, its weight and its waiting time. The points followed after the end of its shell do not change
+the recorded weight.
 
 **Limites.**
 - Un agent peut contourner la mesure (sortir du groupe, ou envoyer lui-même un faux `start-cmd`) : voir la limite du
   plafond ci-dessus.
-- Ce qu'un agent laisse en arrière-plan ne tient aucun point : seuls le plafond dur et le nettoyage de fin d'exécution
-  s'y appliquent.
+- What an agent leaves behind is counted from readings: a server that suddenly starts working can take the machine
+  over the 10 points until the next commands wait for it. Only the machine cap bounds what it uses.
 - La dernière commande d'une exécution peut ne pas être mesurée si le CLI se termine aussitôt après elle : son groupe
   disparaît avec lui.
 - Les conteneurs Docker lancés par une commande restent sous le plafond, mais leur consommation n'entre pas dans la
@@ -395,8 +409,8 @@ ticket: you decide.
 - An **idle command** is one the agent is waiting for, running for at least 1 minute, with less than 1 s of CPU time.
   Idle commands running together count once. A short cheap command (`date`, `curl`) does not reset the count.
 - A command with at least 1 s of CPU time (tests, build) resets it.
-- Not counted: the time spent in the command queue; a command the agent does not wait for (`run_in_background`, a
-  server left behind a finished shell, a command moved to the background at the Bash tool delay); a command whose CPU
+- Not counted: the time spent in the command queue; a command the agent does not wait for (a
+  server left behind a finished shell); a command whose CPU
   time cannot be read.
 
 **Limits.** The CPU of Docker containers is not part of the command that started them: a long Docker build can be

@@ -132,3 +132,17 @@ func (e *Engine) SetIdleForTest(after, minDur, poll time.Duration) {
 	defer e.measure.mu.Unlock()
 	e.measure.idleAfter, e.measure.idleMin, e.measure.idlePoll = after, minDur, poll
 }
+
+// SetMaxCommandForTest shortens the longest duration of a command.
+func (e *Engine) SetMaxCommandForTest(d time.Duration) {
+	e.measure.mu.Lock()
+	defer e.measure.mu.Unlock()
+	e.measure.maxCommand = d
+}
+
+// SetRestPollForTest shortens the interval between two readings of what a command left behind.
+func (e *Engine) SetRestPollForTest(d time.Duration) {
+	e.measure.mu.Lock()
+	defer e.measure.mu.Unlock()
+	e.measure.restPoll = d
+}
