@@ -729,6 +729,8 @@ saisi, cause d'échec, message du journal ni texte de commande.
   `relance_ci` (failed checks run again, once per commit), then its outcome,
   `relance_ci_verte` or `relance_ci_echec`, or `relance_ci_impossible` with the
   reason; they are counted apart from `relance`.
+  `suspension_debut` and `suspension_fin` (one pair per suspension of launches for an update, the end with its
+  cause; see « Suspended launches » in `README.md`).
 - **Aucun texte recopié.** Les messages sont rédigés par Newton. Ils ne
   contiennent ni texte du CLI, de git ou de gh, ni commande, ni fiche de
   lancement, ni journaux de CI : un échec renvoie à son exécution, dont l'erreur

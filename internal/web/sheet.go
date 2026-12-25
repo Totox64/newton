@@ -94,7 +94,8 @@ type ticketData struct {
 	Working     string     // l'agent qui y travaille, s'il y en a un
 	UserFiles   []string   // user attachments that are not images
 	UserShots   []string   // user attachments that are images, shown as thumbnails
-	Files       []string   // pièces qui ne sont pas des images (maquettes), montrées avec le design
+	Mockups     []mockup   // HTML pieces, read in place with the design
+	Files       []string   // the other pieces that are not images, listed below the mockups
 	Shots       []string   // images des pièces (captures), montrées avec la recette
 	Pieces      pieceSet   // pieces the names written in the text of the parts link to
 	Verdict     string
@@ -177,6 +178,28 @@ func (s *server) pieces(ticketID int64) (files, shots []string) {
 		}
 	}
 	return files, shots
+}
+
+// mockup is an HTML piece, shown in a frame.
+type mockup struct {
+	Name    string
+	Version int64 // modification time: a rewritten file gets another address, so its frame is reloaded
+}
+
+// splitMockups separates, among the pieces that are not images, the HTML ones from the others.
+func (s *server) splitMockups(ticketID int64, files []string) (mockups []mockup, rest []string) {
+	for _, name := range files {
+		if ext := strings.ToLower(filepath.Ext(name)); ext != ".html" && ext != ".htm" {
+			rest = append(rest, name)
+			continue
+		}
+		m := mockup{Name: name}
+		if info, err := os.Lstat(filepath.Join(s.d.Engine.PiecesDir(ticketID), name)); err == nil {
+			m.Version = info.ModTime().UnixNano()
+		}
+		mockups = append(mockups, m)
+	}
+	return mockups, rest
 }
 
 // sheetState is what the request says about the sheet to render, apart from its ticket.
@@ -330,7 +353,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	data.Pieces = newPieceSet(t.ID, files, shots)
 	switch part {
 	case "design":
-		data.Files = files
+		data.Mockups, data.Files = s.splitMockups(t.ID, files)
 	case "recette":
 		data.Shots = shots
 		if data.Content != "" {
@@ -387,6 +410,8 @@ func (s *server) piece(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// The only answers Newton frames: the sheet shows the mockups in an <iframe>. Their own sandbox still applies.
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 	servePiece(w, r, s.d.Engine.PiecesDir(t.ID))
 }
 

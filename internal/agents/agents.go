@@ -80,7 +80,7 @@ func DefaultModel(agent, kind string) string {
 			return "opus"
 		}
 		return "fable"
-	case "architecte", "relecteur", "auditeur":
+	case "designer", "architecte", "relecteur", "auditeur":
 		return "opus"
 	case "eclaireur":
 		return "haiku"

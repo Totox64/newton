@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,6 +41,21 @@ const stepEvery = 2 * time.Second
 // SuspendAfter is how long an update may wait for a calm moment before no new agent is launched.
 const SuspendAfter = 10 * time.Minute
 
+// Bounds, in hours, of the delay between two suspensions for automatic updates; 0 means no delay.
+const (
+	MinSuspendDelay = 0
+	MaxSuspendDelay = 24
+)
+
+// ValidSuspendDelay reads what the user typed as that delay.
+func ValidSuspendDelay(s string) (int, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < MinSuspendDelay || n > MaxSuspendDelay {
+		return 0, fmt.Errorf("Indique un nombre entier d'heures, de %d à %d.", MinSuspendDelay, MaxSuspendDelay)
+	}
+	return n, nil
+}
+
 // Status est ce que les réglages montrent de la mise à jour.
 type Status struct {
 	Unavailable string // raison pour laquelle Newton ne fait que signaler, "" si la mise à jour est possible
@@ -51,6 +67,9 @@ type Status struct {
 	Waiting     string // ce qui empêche le moment calme
 	Postponed   string // pourquoi la construction n'a pas pu être tentée
 	Suspended   bool   // no new agent is launched: the update has waited too long
+	// SuspendFrom is when Newton may suspend the launches for the waiting automatic update, zero when the delay
+	// between two suspensions does not hold it back.
+	SuspendFrom time.Time
 	Last        *store.Update
 
 	// The following fields stay empty when no CI is read.
@@ -99,6 +118,8 @@ type Pilot struct {
 	checkNow  bool
 	since     time.Time // when the update started waiting; zero when nothing waits
 	suspended bool      // launches are held (Engine.Hold)
+	upcoming  time.Time // end of the delay still to come at the last pass: pages reload when it expires
+	logged    bool      // the start of the suspension is in the journal and its end is not yet
 
 	ci           ciReading
 	seen         map[string]time.Time // when Newton first saw each candidate
@@ -213,6 +234,10 @@ func (p *Pilot) Run(ctx context.Context) {
 		case <-time.After(stepEvery):
 		}
 	}
+	// Launches stay held: agents must not start only to be cut.
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.logEnd("arrêt de Newton")
 }
 
 // unreadable says the last reading does not tell the state of the CI. Called under p.mu.
@@ -321,21 +346,25 @@ func (p *Pilot) change(fn func()) {
 	defer p.mu.Unlock()
 	view := func() string {
 		return fmt.Sprint(p.notice.Get(), p.requested, p.phase, p.target, p.waiting, p.postponed, p.broken, p.suspended, p.ci,
-			p.forced, p.dropped)
+			p.forced, p.dropped, p.upcoming)
 	}
 	before := view()
 	fn()
 	// The only way out of a suspension besides Resume and SetAuto: no update waits for a calm moment any more.
 	if p.phase == "" || p.phase == PhaseCI {
-		p.release()
+		p.release("plus aucune mise à jour en attente")
+	}
+	if p.phase != PhaseWaiting {
+		p.upcoming = time.Time{}
 	}
 	if view() != before {
 		p.revision.Add(1)
 	}
 }
 
-// release forgets the wait and lets agents start again. Called under p.mu.
-func (p *Pilot) release() {
+// release forgets the wait and lets agents start again; cause goes to the journal. Called under p.mu.
+func (p *Pilot) release(cause string) {
+	p.logEnd(cause)
 	p.since = time.Time{}
 	if p.suspended {
 		p.suspended = false
@@ -343,12 +372,36 @@ func (p *Pilot) release() {
 	}
 }
 
+// logStart notes the suspension in the technical journal. Called under p.mu.
+func (p *Pilot) logStart(target string) {
+	p.logged = p.addEvent(store.EventSuspensionDebut,
+		"La mise à jour vers "+store.ShortSHA(target)+" attend un moment calme.")
+}
+
+// logEnd notes the end of the suspension, once. Called under p.mu.
+func (p *Pilot) logEnd(cause string) {
+	if !p.logged {
+		return
+	}
+	p.logged = false
+	p.addEvent(store.EventSuspensionFin, "Lancements repris : "+cause+".")
+}
+
+// addEvent writes to the technical journal. A failure is logged and changes nothing to the suspension.
+func (p *Pilot) addEvent(kind, message string) bool {
+	if err := p.Store.AddEvent(store.Event{At: p.now(), Kind: kind, Message: message}); err != nil {
+		p.logger().Error("écriture au journal technique", "erreur", err)
+		return false
+	}
+	return true
+}
+
 // Resume lets agents start again at once. The update stays pending, and suspends them again after SuspendAfter
 // without a calm moment. Without effect when nothing is suspended or the build has started (stale page).
 func (p *Pilot) Resume() {
 	p.change(func() {
 		if p.suspended && p.phase == PhaseWaiting {
-			p.release()
+			p.release("« Reprendre les lancements »")
 		}
 	})
 	p.poke()
@@ -374,15 +427,41 @@ func (p *Pilot) idle() {
 	p.change(func() { p.phase, p.target, p.waiting = "", "", "" })
 }
 
+// suspendFrom is when the delay since the last successful automatic update ends, zero when there is no delay.
+func (p *Pilot) suspendFrom() (time.Time, error) {
+	hours, err := p.Store.SuspendDelay()
+	if err != nil || hours == 0 {
+		return time.Time{}, err
+	}
+	last, ok, err := p.Store.LastAutoUpdate()
+	if err != nil || !ok {
+		return time.Time{}, err
+	}
+	return last.Add(time.Duration(hours) * time.Hour), nil
+}
+
 func (p *Pilot) wait(target string, a engine.Activity) {
+	// Read at each pass, so that a new setting applies at once. Unreadable: nothing is suspended at this pass.
+	from, err := p.suspendFrom()
+	if err != nil {
+		p.logger().Error("lecture du délai entre deux suspensions", "erreur", err)
+	}
 	p.change(func() {
 		p.phase, p.target, p.waiting = PhaseWaiting, target, waitingText(a)
 		if p.since.IsZero() {
 			p.since = p.now()
 		}
-		if !p.suspended && p.now().Sub(p.since) >= SuspendAfter {
+		now := p.now()
+		p.upcoming = time.Time{}
+		if !p.requested && from.After(now) {
+			p.upcoming = from
+		}
+		// An update asked for by the button ignores the delay.
+		due := p.requested || err == nil && !now.Before(from)
+		if !p.suspended && due && now.Sub(p.since) >= SuspendAfter {
 			p.suspended = true
 			p.Engine.Hold(true)
+			p.logStart(target)
 		}
 	})
 }
@@ -455,17 +534,40 @@ func (p *Pilot) Step(ctx context.Context) {
 	}
 	s, err := p.Dir.State()
 	if err == nil {
-		s.Pending = &Pending{Attempt: attempt(), Commit: target, From: p.Commit, Started: started}
+		id := attempt()
+		p.markAuto(id)
+		s.Pending = &Pending{Attempt: id, Commit: target, From: p.Commit, Started: started}
 		err = p.Dir.SaveState(s)
 	}
 	if err != nil {
 		p.logger().Error("préparation de la mise à jour", "erreur", err)
 		p.Engine.Thaw()
-		p.change(func() { p.postponed, p.postponedFor, p.phase = "Dossier de mise à jour inaccessible.", target, "" })
+		p.change(func() {
+			p.postponed, p.postponedFor, p.phase = "Dossier de mise à jour inaccessible.", target, ""
+			p.release("mise à jour reportée")
+		})
 		return
 	}
-	p.change(func() { p.phase, p.target, p.waiting = PhaseStopping, target, "" })
+	p.change(func() {
+		p.phase, p.target, p.waiting = PhaseStopping, target, ""
+		// Written before Newton stops; launches stay held until then.
+		p.logEnd("la mise à jour vers " + store.ShortSHA(target) + " part")
+	})
 	p.Restart()
+}
+
+// markAuto remembers that attempt was not asked for by the button: only such an update starts a delay. Kept in the
+// database because an older launcher would drop an unknown field of the state file.
+func (p *Pilot) markAuto(attempt string) {
+	p.mu.Lock()
+	requested := p.requested
+	p.mu.Unlock()
+	if requested {
+		return
+	}
+	if err := p.Store.MarkAutoAttempt(attempt); err != nil {
+		p.logger().Error("enregistrement de la mise à jour automatique", "erreur", err)
+	}
 }
 
 func (p *Pilot) buildFailed(ctx context.Context, commit string, started time.Time, err error) {
@@ -476,7 +578,10 @@ func (p *Pilot) buildFailed(ctx context.Context, commit string, started time.Tim
 		return // Newton is stopping: releasing now would start agents only to cut them
 	case errors.As(err, &postponed):
 		p.logger().Warn("mise à jour reportée", "erreur", err)
-		p.change(func() { p.postponed, p.postponedFor, p.phase, p.target = postponed.Reason, commit, "", "" })
+		p.change(func() {
+			p.postponed, p.postponedFor, p.phase, p.target = postponed.Reason, commit, "", ""
+			p.release("mise à jour reportée")
+		})
 		return
 	default:
 		text := err.Error()
@@ -485,7 +590,10 @@ func (p *Pilot) buildFailed(ctx context.Context, commit string, started time.Tim
 		}
 		p.record(store.Update{Attempt: attempt(), Commit: commit, From: p.Commit, Stage: store.StageConstruction,
 			Error: text, Started: started, At: time.Now()})
-		p.change(func() { p.requested, p.forced = false, "" })
+		p.change(func() {
+			p.requested, p.forced = false, ""
+			p.release("la mise à jour vers " + store.ShortSHA(commit) + " a échoué à la construction")
+		})
 	}
 	p.idle()
 }
@@ -502,6 +610,7 @@ func (p *Pilot) record(u store.Update) bool {
 
 // Record enregistre en base le résultat laissé par le lanceur. À appeler avant Run.
 func (p *Pilot) Record() {
+	p.closeLeftOpen()
 	s, err := p.Dir.State()
 	if err != nil {
 		p.logger().Error("lecture du résultat de la mise à jour", "erreur", err)
@@ -522,6 +631,20 @@ func (p *Pilot) Record() {
 	}
 }
 
+// closeLeftOpen ends, in the journal, a suspension a brutal stop left open.
+func (p *Pilot) closeLeftOpen() {
+	open, err := p.Store.SuspensionOpen()
+	if err != nil {
+		p.logger().Error("lecture du journal technique", "erreur", err)
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if open && !p.logged {
+		p.addEvent(store.EventSuspensionFin, "Lancements repris : Newton a redémarré.")
+	}
+}
+
 // SetAuto active ou coupe la mise à jour automatique.
 func (p *Pilot) SetAuto(on bool) error {
 	if p.Unavailable != "" {
@@ -534,7 +657,7 @@ func (p *Pilot) SetAuto(on bool) error {
 		// This version will not be installed, unless the button asked for it.
 		p.change(func() {
 			if !p.requested {
-				p.release()
+				p.release("« Mise à jour automatique » coupée")
 			}
 		})
 	}
@@ -612,7 +735,17 @@ func (p *Pilot) Status() (Status, error) {
 	p.describeCI(&st)
 	st.Confirm = p.toConfirm()
 	st.Dropped = st.Newer != "" && p.dropped == st.Newer && st.Goal == ""
+	requested := p.requested
 	p.mu.Unlock()
+	if st.Phase == PhaseWaiting && !requested && !st.Suspended {
+		from, err := p.suspendFrom()
+		if err != nil {
+			return Status{}, err
+		}
+		if from.After(p.now()) {
+			st.SuspendFrom = from
+		}
+	}
 	if st.Goal != "" {
 		if st.GoalFailed, err = p.Store.FailedUpdate(st.Goal); err != nil {
 			return Status{}, err

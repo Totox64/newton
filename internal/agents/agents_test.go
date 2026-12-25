@@ -14,7 +14,7 @@ func TestDefaultModel(t *testing.T) {
 	cases := []struct{ agent, kind, want string }{
 		{"analyste", "feature", "fable"}, {"analyste", "bug", "opus"},
 		{"architecte", "feature", "opus"}, {"relecteur", "bug", "opus"}, {"auditeur", "feature", "opus"},
-		{"designer", "feature", "sonnet"}, {"developpeur", "bug", "sonnet"}, {"testeur", "feature", "sonnet"},
+		{"designer", "feature", "opus"}, {"designer", "bug", "opus"}, {"developpeur", "bug", "sonnet"}, {"testeur", "feature", "sonnet"},
 		{"eclaireur", "feature", "haiku"},
 	}
 	for _, c := range cases {
@@ -77,8 +77,10 @@ func TestSixAgents(t *testing.T) {
 		tools []string
 		must  []string
 	}{
-		"analyste":    {"spec", []string{"Read", "Glob", "Grep", "Bash"}, []string{"Critères d'acceptation", "Hors périmètre", "Ne tranche pas"}},
-		"designer":    {"design", []string{"Read", "Glob", "Grep", "Bash", "Write", "Edit"}, []string{"maquette", "composants", "dossier des pièces"}},
+		"analyste": {"spec", []string{"Read", "Glob", "Grep", "Bash"}, []string{"Critères d'acceptation", "Hors périmètre", "Ne tranche pas"}},
+		"designer": {"design", []string{"Read", "Glob", "Grep", "Bash", "Write", "Edit", "Artifact"}, []string{"maquette", "composants", "dossier des pièces",
+			"puis publie ce fichier avec l'outil Artifact", "Le fichier local reste en place", "Ne mets jamais l'URL claude.ai dans ta partie",
+			"cite son nom de fichier", "Si la publication échoue"}},
 		"architecte":  {"architecture", []string{"Read", "Glob", "Grep", "Bash"}, []string{"la plus simple", "Étapes", "Fichiers", "`steps`", "de 1 à N sans trou", "entière et renumérotée"}},
 		"developpeur": {"developpement", []string{"Read", "Glob", "Grep", "Bash", "Write", "Edit"}, []string{"TDD", "Un commit par étape", "test qui le reproduit", "lint"}},
 		"relecteur":   {"revue", []string{"Read", "Glob", "Grep", "Bash"}, []string{"bloquante", "verdict", "testent vraiment"}},
@@ -400,6 +402,19 @@ func TestCommandRules(t *testing.T) {
 			if !strings.Contains(d.Prompt, want) {
 				t.Errorf("%s : consigne absente : %s", name, want)
 			}
+		}
+	}
+}
+
+// Only the Designer publishes pages: no other agent is given the Artifact tool.
+func TestOnlyDesignerHasArtifact(t *testing.T) {
+	for _, name := range append(agents.Names(), "eclaireur", "auditeur") {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if got := slices.Contains(d.Tools, "Artifact"); got != (name == "designer") {
+			t.Errorf("%s: Artifact = %v", name, got)
 		}
 	}
 }
