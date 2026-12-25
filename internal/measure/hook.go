@@ -9,11 +9,10 @@ import (
 	"time"
 )
 
-// Délais de l'outil Bash du CLI, sans réglage par l'environnement.
-const (
-	bashDefaultTimeout = 120 * time.Second
-	bashMaxTimeout     = 600 * time.Second
-)
+// CLITimeout is the timeout written into every Bash call, and the ceiling given to the CLI in the settings of the
+// agents. At the end of its timeout the CLI moves a command to the background: this one is far above the longest
+// Newton lets a command run, so that never happens.
+const CLITimeout = 2 * time.Hour
 
 // envValue rend la dernière valeur d'une variable dans environ, "" si absente.
 func envValue(environ []string, name string) string {
@@ -26,35 +25,9 @@ func envValue(environ []string, name string) string {
 	return value
 }
 
-// envDuration lit une variable en millisecondes ; def si absente, illisible ou non positive.
-func envDuration(environ []string, name string, def time.Duration) time.Duration {
-	ms, err := strconv.ParseInt(envValue(environ, name), 10, 64)
-	if err != nil || ms <= 0 {
-		return def
-	}
-	return time.Duration(ms) * time.Millisecond
-}
-
-// bashTimeout rend le délai réel d'un appel Bash, comme le CLI le calcule : le « timeout » demandé, sinon le délai
-// par défaut, le tout borné par le plafond. Un « timeout » illisible vaut le délai par défaut.
-func bashTimeout(toolInput json.RawMessage, environ []string) time.Duration {
-	def := envDuration(environ, "BASH_DEFAULT_TIMEOUT_MS", bashDefaultTimeout)
-	ceiling := max(envDuration(environ, "BASH_MAX_TIMEOUT_MS", bashMaxTimeout), def)
-	var ti struct {
-		Timeout float64 `json:"timeout"`
-	}
-	if json.Unmarshal(toolInput, &ti) != nil || ti.Timeout <= 0 {
-		return def
-	}
-	if ti.Timeout >= float64(ceiling.Milliseconds()) {
-		return ceiling
-	}
-	return time.Duration(ti.Timeout * float64(time.Millisecond))
-}
-
-// Rewrite rend tool_input avec la seule clé « command » changée : updatedInput remplace tout l'objet, les autres
-// champs (description, timeout, run_in_background, champs inconnus) sont recopiés tels quels, un champ absent
-// reste absent.
+// Rewrite returns tool_input with « command » changed and « timeout » set to CLITimeout: updatedInput replaces the
+// whole object, the other fields (description, run_in_background, unknown fields) are copied as they are, an absent
+// one stays absent.
 func Rewrite(toolInput json.RawMessage, command string) (json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(toolInput, &fields); err != nil {
@@ -65,6 +38,7 @@ func Rewrite(toolInput json.RawMessage, command string) (json.RawMessage, error)
 		return nil, err
 	}
 	fields["command"] = b
+	fields["timeout"] = json.RawMessage(strconv.FormatInt(CLITimeout.Milliseconds(), 10))
 	return json.Marshal(fields)
 }
 
@@ -97,8 +71,7 @@ func Hook(stdin io.Reader, stdout io.Writer, sock string, environ []string, self
 		return 0
 	}
 	resp, err := call(sock, Request{Op: "hook", Marker: marker, Command: *ti.Command,
-		Background: ti.RunInBackground != nil && *ti.RunInBackground,
-		TimeoutMS:  bashTimeout(ev.ToolInput, environ).Milliseconds()})
+		Background: ti.RunInBackground != nil && *ti.RunInBackground})
 	if err != nil {
 		return 0
 	}

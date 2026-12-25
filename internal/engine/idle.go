@@ -104,7 +104,7 @@ func (m *measurer) idleStart(r measuredRun, g *quota.Group) *idleCmd {
 	return c
 }
 
-// idleStop ends the wait of the agent for a command: end of its shell, or delay of the Bash call. The CPU is read one
+// idleStop ends the wait of the agent for a command, at the end of its shell. The CPU is read one
 // last time, so that an active command finished between two readings is not missed. No effect the second time.
 func (m *measurer) idleStop(r measuredRun, c *idleCmd) {
 	cpu, ok := c.group.CPU()

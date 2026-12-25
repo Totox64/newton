@@ -188,12 +188,6 @@ func TestIdleWaitNotReported(t *testing.T) {
 		"cpu.stat absent": func(t *testing.T, q *qbench, sp runner.Spec, h hooker) {
 			long(t, q, sp, h.hook("sleep 1.2"), "")
 		},
-		"run_in_background": func(t *testing.T, q *qbench, sp runner.Spec, h hooker) {
-			long(t, q, sp, h.hookBg("sleep 1.2"), noCPU)
-		},
-		"run_in_background pesée": func(t *testing.T, q *qbench, sp runner.Spec, h hooker) {
-			long(t, q, sp, h.hookBg("sleep 1.2 #w3"), noCPU)
-		},
 		"serveur derrière un shell terminé": func(t *testing.T, q *qbench, sp runner.Spec, h hooker) {
 			upd := h.hook("true")
 			c := q.start(t, sliceOf(sp), upd, noCPU)
@@ -201,12 +195,6 @@ func TestIdleWaitNotReported(t *testing.T) {
 			time.Sleep(idleAfterTest + 300*time.Millisecond)
 			quiet(t, q)
 			c.end()
-		},
-		"délai Bash dépassé": func(t *testing.T, q *qbench, sp runner.Spec, h hooker) {
-			long(t, q, sp, h.hookTimeout("sleep 1.2", 300*time.Millisecond), noCPU)
-		},
-		"délai Bash dépassé, pesée": func(t *testing.T, q *qbench, sp runner.Spec, h hooker) {
-			long(t, q, sp, h.hookTimeout("sleep 1.2 #w3", 300*time.Millisecond), noCPU)
 		},
 		"attente dans la file, commande inactive en parallèle": func(t *testing.T, q *qbench, sp runner.Spec, h hooker) {
 			first := q.start(t, sliceOf(sp), h.hook("sleep 1.5 #w8"), noCPU)
@@ -256,4 +244,21 @@ func TestIdleWaitNotReported(t *testing.T) {
 			t.Fatal("scénario non joué")
 		}
 	})
+}
+
+// The agent still waits for a command past the timeout of its Bash call: its idle wait is reported, weighed or not.
+func TestIdleWaitPastBashTimeout(t *testing.T) {
+	// Not parallel: the result depends on short real delays.
+	for name, command := range map[string]string{"non pesée": "sleep 1.2", "pesée": "sleep 1.2 #w3"} {
+		t.Run(name, func(t *testing.T) {
+			idleScene(t, false, idlePollTest, func(q *qbench, sp runner.Spec, h hooker) {
+				c := q.start(t, sliceOf(sp), h.hookTimeout(command, 300*time.Millisecond), noCPU)
+				waitFor(t, "attente signalée", func() bool { return len(idleEvents(t, q.s)) == 1 })
+				if ended(c.done) {
+					t.Error("signalée après la fin de la commande")
+				}
+				c.end()
+			})
+		})
+	}
 }

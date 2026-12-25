@@ -388,6 +388,24 @@ func TestReviewerAfterFix(t *testing.T) {
 	}
 }
 
+// Every agent is told the rules of its Bash commands: no run_in_background, « & » for needed servers only, and the stop
+// after 60 minutes.
+func TestCommandRules(t *testing.T) {
+	for _, name := range append(agents.Names(), "eclaireur", "auditeur") {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, want := range []string{"N'utilise jamais `run_in_background`",
+			"`&` est réservé aux serveurs nécessaires à ton travail", "jamais pour des tests ou une construction",
+			"est arrêtée au bout de 60 min"} {
+			if !strings.Contains(d.Prompt, want) {
+				t.Errorf("%s : consigne absente : %s", name, want)
+			}
+		}
+	}
+}
+
 // Only the Designer publishes pages: no other agent is given the Artifact tool.
 func TestOnlyDesignerHasArtifact(t *testing.T) {
 	for _, name := range append(agents.Names(), "eclaireur", "auditeur") {

@@ -47,7 +47,7 @@ func TestHookSubcommand(t *testing.T) {
 	}
 	var upd map[string]any
 	json.Unmarshal(got.H.Updated, &upd)
-	if cmd, _ := upd["command"].(string); !strings.HasSuffix(cmd, "; ls") || !strings.Contains(cmd, "start-cmd") || upd["timeout"] != float64(1000) {
+	if cmd, _ := upd["command"].(string); !strings.HasSuffix(cmd, "; ls") || !strings.Contains(cmd, "start-cmd") || upd["timeout"] != float64(7_200_000) {
 		t.Fatalf("%v", upd)
 	}
 	// Newton injoignable, entrée illisible, aucun argument : code 0, rien d'écrit.

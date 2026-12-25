@@ -222,6 +222,7 @@ func TestSettingsFileDeclaresBashHook(t *testing.T) {
 	raw, _ := os.ReadFile(path)
 	var v struct {
 		Permissions struct{ Deny []string } `json:"permissions"`
+		Env         map[string]string       `json:"env"`
 		Hooks       struct {
 			PreToolUse []struct {
 				Matcher string
@@ -245,6 +246,10 @@ func TestSettingsFileDeclaresBashHook(t *testing.T) {
 		t.Fatalf("%+v", v.Hooks)
 	}
 	h := pre[0].Hooks[0]
+	// The CLI accepts the timeout the hook writes in each Bash call only under this ceiling.
+	if v.Env["BASH_MAX_TIMEOUT_MS"] != "7200000" {
+		t.Fatalf("env : %v", v.Env)
+	}
 	if h.Type != "command" || h.Timeout != 86400 {
 		t.Fatalf("%+v", h)
 	}
