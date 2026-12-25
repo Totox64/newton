@@ -76,7 +76,7 @@ func (e *Engine) Answer(ticketID int64, answer string) error {
 		if t.State != "question" {
 			return t, workflow.ErrNotWaiting
 		}
-		t.State = "idle"
+		t.State, t.Motive = "idle", store.MotiveQuestion
 		return t, nil
 	})
 }

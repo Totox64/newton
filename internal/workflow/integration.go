@@ -143,6 +143,10 @@ func fix(t store.Ticket, from, feedback, head string) store.Ticket {
 	t = to(t, "developpeur")
 	t.CIFix, t.FixBase, t.Feedback, t.FeedbackFrom = true, head, feedback, from
 	t.CIRerunChecks = "" // a pending rerun has no outcome any more
+	t.Cause = store.CauseConflict
+	if from == "ci" {
+		t.Cause = store.CauseCI
+	}
 	return t
 }
 

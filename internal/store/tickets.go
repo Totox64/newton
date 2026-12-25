@@ -54,6 +54,9 @@ type Ticket struct {
 	CleanupTries int // essais ratés du nettoyage distant (PR, branche distante) d'un ticket annulé ou terminé
 	PortBase     int // premier port de la plage réservée au ticket, 0 si aucune
 
+	// Cause and Motive are what the next run will copy (see CauseFirst and MotiveNormal); empty when not known.
+	Cause, Motive string
+
 	// PRTitle : titre de PR proposé par le Développeur (type(scope): description), vide si aucun.
 	PRTitle string
 
@@ -116,7 +119,9 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 	COALESCE((SELECT checks FROM ticket_ci_reruns WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT sha FROM ticket_recettes WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT total FROM ticket_steps WHERE ticket_id = tickets.id), 0),
-	COALESCE((SELECT done FROM ticket_steps WHERE ticket_id = tickets.id), 0)`
+	COALESCE((SELECT done FROM ticket_steps WHERE ticket_id = tickets.id), 0),
+	COALESCE((SELECT cause FROM ticket_launches WHERE ticket_id = tickets.id), ''),
+	COALESCE((SELECT motive FROM ticket_launches WHERE ticket_id = tickets.id), '')`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -125,7 +130,8 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	)
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
-		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio, &t.ReviewedSHA, &t.CIRerunSHA, &t.CIRerunChecks, &t.TestedSHA, &t.StepsTotal, &t.StepsDone)
+		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio, &t.ReviewedSHA, &t.CIRerunSHA, &t.CIRerunChecks, &t.TestedSHA, &t.StepsTotal, &t.StepsDone,
+		&t.Cause, &t.Motive)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -334,6 +340,12 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 	}
 	if t.TestedSHA != frozen.TestedSHA {
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO ticket_recettes (ticket_id, sha) VALUES (?, ?)`, id, t.TestedSHA); err != nil {
+			return Ticket{}, err
+		}
+	}
+	if t.Cause != frozen.Cause || t.Motive != frozen.Motive {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO ticket_launches (ticket_id, cause, motive) VALUES (?, ?, ?)`,
+			id, t.Cause, t.Motive); err != nil {
 			return Ticket{}, err
 		}
 	}

@@ -1,6 +1,8 @@
 package store
 
 import (
+	"cmp"
+	"database/sql"
 	"errors"
 	"time"
 
@@ -24,6 +26,9 @@ type Run struct {
 	CostKind                                                                    string    // "", CostUnknown or CostMinimum
 	OOMKills                                                                    int       // processus tués par le plafond mémoire
 	StartedAt, EndedAt                                                          time.Time // EndedAt est nul tant que l'exécution tourne
+
+	// Cause and Motive are set when the run starts and never change.
+	Cause, Motive string
 }
 
 // RunOutcome est ce qu'une exécution terminée rapporte.
@@ -38,40 +43,91 @@ type RunOutcome struct {
 
 const runCols = `id, COALESCE(ticket_id, 0), project_id, subscription_id, agent, model, session_id, status, error,
 	duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, started_at, ended_at, verdict, oom_kills,
-	COALESCE((SELECT kind FROM partial_costs WHERE run_id = runs.id), '')`
+	COALESCE((SELECT kind FROM partial_costs WHERE run_id = runs.id), ''),
+	COALESCE((SELECT cause FROM run_launches WHERE run_id = runs.id), '` + CauseUnknown + `'),
+	COALESCE((SELECT motive FROM run_launches WHERE run_id = runs.id), '` + MotiveUnknown + `')`
 
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var r Run
 	var started, ended string
 	err := row.Scan(&r.ID, &r.TicketID, &r.ProjectID, &r.SubscriptionID, &r.Agent, &r.Model, &r.SessionID, &r.Status, &r.Error,
 		&r.DurationMS, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.CostUSD,
-		&started, &ended, &r.Verdict, &r.OOMKills, &r.CostKind)
+		&started, &ended, &r.Verdict, &r.OOMKills, &r.CostKind, &r.Cause, &r.Motive)
 	// Une date illisible reste nulle : elle ne doit pas empêcher de lire l'exécution.
 	r.StartedAt, _ = time.Parse(time.RFC3339, started)
 	r.EndedAt, _ = time.Parse(time.RFC3339, ended)
 	return r, mapErr(err)
 }
 
-// StartRun enregistre une exécution qui démarre.
+// StartRun enregistre une exécution qui démarre. It copies the cause and the motive of the ticket.
 func (s *Store) StartRun(ticketID, subscriptionID int64, agent, model string) (Run, error) {
-	res, err := s.db.Exec(`INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at)
-		VALUES (?, (SELECT project_id FROM tickets WHERE id = ?), ?, ?, ?, 'running', ?)`, ticketID, ticketID, subscriptionID, agent, model, now())
-	if err != nil {
-		return Run{}, mapErr(err)
-	}
-	id, _ := res.LastInsertId()
-	return s.Run(id)
+	return s.startRun(func(tx *sql.Tx) (sql.Result, error) {
+		return tx.Exec(`INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at)
+			VALUES (?, (SELECT project_id FROM tickets WHERE id = ?), ?, ?, ?, 'running', ?)`, ticketID, ticketID, subscriptionID, agent, model, now())
+	}, func(tx *sql.Tx, runID int64) error {
+		var cause, motive string
+		if err := tx.QueryRow(`SELECT COALESCE(MAX(cause), ''), COALESCE(MAX(motive), '') FROM ticket_launches WHERE ticket_id = ?`,
+			ticketID).Scan(&cause, &motive); err != nil {
+			return err
+		}
+		return addLaunch(tx, runID, cmp.Or(cause, CauseUnknown), cmp.Or(motive, MotiveUnknown))
+	})
 }
 
 // StartProjectRun enregistre une exécution rattachée à un projet et à aucun ticket (Éclaireur).
 func (s *Store) StartProjectRun(projectID, subscriptionID int64, agent, model string) (Run, error) {
-	res, err := s.db.Exec(`INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at)
-		VALUES (NULL, ?, ?, ?, ?, 'running', ?)`, projectID, subscriptionID, agent, model, now())
+	return s.startRun(func(tx *sql.Tx) (sql.Result, error) {
+		return tx.Exec(`INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at)
+			VALUES (NULL, ?, ?, ?, ?, 'running', ?)`, projectID, subscriptionID, agent, model, now())
+	}, func(tx *sql.Tx, runID int64) error {
+		motive, err := projectMotive(tx, projectID, runID, agent)
+		if err != nil {
+			return err
+		}
+		return addLaunch(tx, runID, CauseNoTicket, motive)
+	})
+}
+
+// projectMotive is the motive of a run of a project, from how the previous run of the same agent ended. The run of an
+// abandoned audit does not count.
+func projectMotive(tx *sql.Tx, projectID, runID int64, agent string) (string, error) {
+	var status string
+	err := tx.QueryRow(`SELECT CASE WHEN EXISTS (SELECT 1 FROM audit_runs ar JOIN audits a ON a.id = ar.audit_id
+			WHERE ar.run_id = runs.id AND a.state = 'abandoned') THEN '' ELSE status END
+		FROM runs WHERE ticket_id IS NULL AND project_id = ? AND agent = ? AND id < ? ORDER BY id DESC LIMIT 1`,
+		projectID, agent, runID).Scan(&status)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	switch status {
+	case "failed":
+		return MotiveRetry, nil
+	case "quota", "interrupted":
+		return MotiveResume, nil
+	}
+	return MotiveNormal, nil
+}
+
+// startRun inserts a run and what launched it in a single transaction.
+func (s *Store) startRun(insert func(*sql.Tx) (sql.Result, error), launch func(*sql.Tx, int64) error) (Run, error) {
+	var id int64
+	err := s.inTx(func(tx *sql.Tx) error {
+		res, err := insert(tx)
+		if err != nil {
+			return err
+		}
+		id, _ = res.LastInsertId()
+		return launch(tx, id)
+	})
 	if err != nil {
 		return Run{}, mapErr(err)
 	}
-	id, _ := res.LastInsertId()
 	return s.Run(id)
+}
+
+func addLaunch(tx *sql.Tx, runID int64, cause, motive string) error {
+	_, err := tx.Exec(`INSERT INTO run_launches (run_id, cause, motive) VALUES (?, ?, ?)`, runID, cause, motive)
+	return err
 }
 
 // FinishRun clôt une exécution avec son état final et ce qu'elle rapporte.
@@ -170,6 +226,12 @@ func (s *Store) InterruptRunning() (int, error) {
 		return 0, err
 	}
 	if _, err := tx.Exec(`UPDATE audits SET state = 'idle' WHERE state = 'running'`); err != nil {
+		return 0, err
+	}
+	// A ticket whose agent was cut restarts with the resume motive; a ticket in integration has no run to resume.
+	if _, err := tx.Exec(`INSERT INTO ticket_launches (ticket_id, cause, motive)
+		SELECT ticket_id, '', ? FROM runs WHERE status = 'running' AND ticket_id IS NOT NULL
+		ON CONFLICT (ticket_id) DO UPDATE SET motive = excluded.motive`, MotiveResume); err != nil {
 		return 0, err
 	}
 	// What those runs consumed is lost with the stream: their cost is unknown, not zero.

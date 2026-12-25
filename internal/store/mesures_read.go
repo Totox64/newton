@@ -115,6 +115,7 @@ type RunRow struct {
 	CostUSD                                                                     float64
 	CostKind                                                                    string // "", CostUnknown or CostMinimum
 	OOMKills, Questions                                                         int
+	Cause, Motive                                                               string
 }
 
 // MesuresRuns rend le nombre d'exécutions par état, puis les exécutions de la plus récente à la plus ancienne.
@@ -129,8 +130,10 @@ func (s *Store) MesuresRuns(f MesuresFilter) (counts []MesuresCount, rows []RunR
 	}
 	q, err2 := s.db.Query(`SELECT r.id, r.project_id, COALESCE(r.ticket_id, 0), r.started_at, r.agent, r.model, r.status, r.verdict, r.duration_ms,
 		r.input_tokens, r.output_tokens, r.cache_read_tokens, r.cache_creation_tokens, r.cost_usd, r.oom_kills, COALESCE(q.questions, 0),
-		COALESCE((SELECT kind FROM partial_costs WHERE run_id = r.id), '')`+
-		from+` ORDER BY julianday(r.started_at) DESC, r.id DESC LIMIT ?`, append(args, f.Limit)...)
+		COALESCE((SELECT kind FROM partial_costs WHERE run_id = r.id), ''),
+		COALESCE((SELECT cause FROM run_launches WHERE run_id = r.id), ?),
+		COALESCE((SELECT motive FROM run_launches WHERE run_id = r.id), ?)`+
+		from+` ORDER BY julianday(r.started_at) DESC, r.id DESC LIMIT ?`, append(append([]any{CauseUnknown, MotiveUnknown}, args...), f.Limit)...)
 	if err2 != nil {
 		return nil, nil, 0, err2
 	}
@@ -139,7 +142,7 @@ func (s *Store) MesuresRuns(f MesuresFilter) (counts []MesuresCount, rows []RunR
 		var r RunRow
 		var at string
 		if err = q.Scan(&r.ID, &r.ProjectID, &r.TicketID, &at, &r.Agent, &r.Model, &r.Status, &r.Verdict, &r.DurationMS,
-			&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.CostUSD, &r.OOMKills, &r.Questions, &r.CostKind); err != nil {
+			&r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreationTokens, &r.CostUSD, &r.OOMKills, &r.Questions, &r.CostKind, &r.Cause, &r.Motive); err != nil {
 			return
 		}
 		r.StartedAt, _ = time.Parse(time.RFC3339, at)
@@ -329,6 +332,79 @@ func (s *Store) MesuresReturns(f MesuresFilter) ([]ReturnRow, error) {
 		}
 		return a.ProjectID < b.ProjectID
 	})
+	return out, nil
+}
+
+// LaunchRow groups the runs of a cause and a motive. Agent, Model and ProjectID of the embedded TokenRow are empty.
+type LaunchRow struct {
+	Cause, Motive string
+	TokenRow
+}
+
+// MesuresLaunchRows returns the runs of the period grouped by cause and motive.
+func (s *Store) MesuresLaunchRows(f MesuresFilter) ([]LaunchRow, error) {
+	cond, args := f.where("started_at", "project_id", "agent")
+	rs, err := s.db.Query(`SELECT COALESCE(l.cause, ?), COALESCE(l.motive, ?), COUNT(*), SUM(input_tokens), SUM(output_tokens),
+		SUM(cache_read_tokens), SUM(cache_creation_tokens), SUM(cost_usd),
+		SUM(COALESCE(p.kind, '') = 'inconnu'), SUM(COALESCE(p.kind, '') = 'minimum')
+		FROM runs LEFT JOIN partial_costs p ON p.run_id = runs.id LEFT JOIN run_launches l ON l.run_id = runs.id
+		WHERE `+cond+` GROUP BY 1, 2 ORDER BY 1, 2`, append([]any{CauseUnknown, MotiveUnknown}, args...)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	var out []LaunchRow
+	for rs.Next() {
+		var r LaunchRow
+		if err := rs.Scan(&r.Cause, &r.Motive, &r.Runs, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheCreate, &r.CostUSD,
+			&r.CostsUnknown, &r.CostsMinimum); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rs.Err()
+}
+
+// LaunchReturnRow counts returns to the Developer, or restarts (Origin « relance »), by the cause and the motive of the
+// run they are attached to. Both are empty when no run is attached.
+type LaunchReturnRow struct {
+	Origin, Cause, Motive string
+	N                     int64
+}
+
+// MesuresLaunchReturns returns the returns and restarts of the period, as MesuresReturns does, seen from the launch of
+// their run.
+func (s *Store) MesuresLaunchReturns(f MesuresFilter) ([]LaunchReturnRow, error) {
+	var out []LaunchReturnRow
+	const launch = `CASE WHEN r.id IS NULL THEN '' ELSE COALESCE(l.cause, ?) END,
+		CASE WHEN r.id IS NULL THEN '' ELSE COALESCE(l.motive, ?) END`
+	read := func(q string, args []any) error {
+		rs, err := s.db.Query(q, append([]any{CauseUnknown, MotiveUnknown}, args...)...)
+		if err != nil {
+			return err
+		}
+		defer rs.Close()
+		for rs.Next() {
+			var r LaunchReturnRow
+			if err := rs.Scan(&r.Origin, &r.Cause, &r.Motive, &r.N); err != nil {
+				return err
+			}
+			out = append(out, r)
+		}
+		return rs.Err()
+	}
+	cond, args := f.where("t.at", "tk.project_id", "r.agent")
+	if err := read(`SELECT t.origin, `+launch+`, COUNT(*) FROM ticket_returns t JOIN tickets tk ON tk.id = t.ticket_id
+		LEFT JOIN runs r ON r.id = t.run_id LEFT JOIN run_launches l ON l.run_id = r.id WHERE `+cond+`
+		GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, args); err != nil {
+		return nil, err
+	}
+	cond, args = f.where("e.at", "e.project_id", "r.agent")
+	if err := read(`SELECT 'relance', `+launch+`, COUNT(*) FROM events e LEFT JOIN runs r ON r.id = e.run_id
+		LEFT JOIN run_launches l ON l.run_id = r.id WHERE e.kind = 'relance' AND `+cond+`
+		GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, args); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 

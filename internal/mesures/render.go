@@ -43,6 +43,8 @@ type RunLine struct {
 	CoutInconnu   bool    `json:"-"`                      // written "cout_usd": null
 	ArretsPlafond int     `json:"arrets_plafond"`
 	Questions     int     `json:"questions"`
+	Cause         string  `json:"cause"`
+	Motif         string  `json:"motif"`
 }
 
 // MarshalJSON writes an unknown cost as null.
@@ -238,8 +240,8 @@ func (r Report) Text() string {
 		case x.CoutMinimum:
 			cost += " cout_minimum=oui"
 		}
-		fmt.Fprintf(&b, " duree_ms=%d entree=%d sortie=%d cache_lu=%d cache_cree=%d cout_usd=%s arrets_plafond=%d questions=%d\n",
-			x.DureeMS, x.Entree, x.Sortie, x.CacheLu, x.CacheCree, cost, x.ArretsPlafond, x.Questions)
+		fmt.Fprintf(&b, " duree_ms=%d entree=%d sortie=%d cache_lu=%d cache_cree=%d cout_usd=%s arrets_plafond=%d questions=%d cause=%s motif=%s\n",
+			x.DureeMS, x.Entree, x.Sortie, x.CacheLu, x.CacheCree, cost, x.ArretsPlafond, x.Questions, x.Cause, x.Motif)
 	}
 	for _, c := range r.Commandes {
 		fmt.Fprintf(&b, "commande execution=%d %s projet=%d duree_ms=%d pic_ram_octets=%s cpu_ms=%s arrets_plafond=%s attente_ms=%s poids=%s origine=%s\n",
