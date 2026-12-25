@@ -387,6 +387,8 @@ func (s *server) piece(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// The only answers Newton frames: the sheet shows the mockups in an <iframe>. Their own sandbox still applies.
+	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 	servePiece(w, r, s.d.Engine.PiecesDir(t.ID))
 }
 
