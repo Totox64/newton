@@ -54,6 +54,7 @@ type measurer struct {
 	forceAfter time.Duration // attente au bout de laquelle une commande passe de force
 	startGrace time.Duration // délai laissé à une commande admise pour démarrer avant de rendre ses points
 	maxCommand time.Duration // longest a command runs before Newton stops it (shortened in tests)
+	restPoll   time.Duration // interval between two readings of what a command left behind (shortened in tests)
 
 	// movedAt est le dernier mouvement de la file : passage d'une commande pesée, ou file qui cesse d'être vide.
 	// stallStep compte les minutes de blocage déjà signalées par la version (0 : file qui avance).
@@ -129,8 +130,8 @@ type waiter struct {
 	origin  actweight.Origin
 }
 
-// cmdState est une commande pesée attendue par l'agent qui a passé : ses points sont comptés jusqu'à release (fin
-// de son shell).
+// cmdState est une commande qui tient ou peut tenir des points : une commande pesée passée, attendue par l'agent, puis
+// ce qu'elle laisse derrière elle (rest). Elle reste comptée jusqu'à release.
 type cmdState struct {
 	mark    string
 	weight  int
@@ -138,11 +139,13 @@ type cmdState struct {
 	command string
 	since   time.Time
 	forced  bool
+	// rest: the shell has ended, weight follows what the processes left in the group use.
+	rest bool
 }
 
 func newMeasurer(e *Engine) *measurer {
 	return &measurer{e: e, sock: filepath.Join(e.d.RunDir, "hook.sock"), runs: map[string]measuredRun{}, pending: map[string]pendingCmd{},
-		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin, startGrace: startGrace, maxCommand: maxCommand, stallAfter: StallAfter,
+		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin, startGrace: startGrace, maxCommand: maxCommand, restPoll: restPoll, stallAfter: StallAfter,
 		protectAfter: ProtectAfter, idleAfter: IdleAfter, idleMin: idleMin, idlePoll: idlePoll}
 }
 
@@ -310,7 +313,7 @@ func (m *measurer) waited(mark string) time.Duration {
 	return r.wait.elapsed(time.Now())
 }
 
-// pointsLocked rend les points des commandes pesées en cours. Sous m.mu.
+// pointsLocked returns the points held by the running commands and by what commands have left behind. Under m.mu.
 func (m *measurer) pointsLocked() int {
 	n := 0
 	for _, c := range m.counted {
@@ -603,8 +606,8 @@ func (m *measurer) abandon(w *waiter) string {
 	return ""
 }
 
-// Start : la commande démarre dans le shell pid. Les points sont rendus à la fin du shell ; la mesure attend le
-// sous-groupe vide. Le shell est placé dans le sous-groupe de la commande avant de
+// Start : la commande démarre dans le shell pid. At the end of the shell, the points come back, or follow what the
+// processes left in the group use (followRest) ; la mesure attend le sous-groupe vide. Le shell est placé dans le sous-groupe de la commande avant de
 // rendre la main, puis la mesure se poursuit seule. Un jeton inconnu ou déjà démarré est ignoré.
 func (m *measurer) Start(token string, pid int) {
 	m.mu.Lock()
@@ -645,17 +648,26 @@ func (m *measurer) Start(token string, pid int) {
 	}
 	// read is closed once the CPU has been read at the end of the shell: the group is not removed before.
 	read := make(chan struct{})
+	// gone is closed once the group is empty, or given up.
+	gone := make(chan struct{})
 	if g != nil {
-		// Les points sont rendus à la fin du shell, pas du groupe : un processus laissé en arrière-plan ne tient
-		// pas de points. La mesure, elle, attend le groupe vide (ci-dessous).
 		m.watches.Add(1)
 		go func() {
 			defer m.watches.Done()
 			defer close(read)
-			err := m.waitShell(ctx, p.run.id, pid, g, began.Add(limit))
-			m.release(token)
-			if err == nil && idle != nil {
+			if err := m.waitShell(ctx, p.run.id, pid, g, began.Add(limit)); err != nil {
+				m.release(token)
+				return
+			}
+			left := g.Populated() && m.leaveBehind(token, p)
+			if !left {
+				m.release(token)
+			}
+			if idle != nil {
 				m.idleStop(p.run, idle)
+			}
+			if left {
+				m.followRest(ctx, token, g, gone)
 			}
 		}()
 	}
@@ -672,6 +684,7 @@ func (m *measurer) Start(token string, pid int) {
 		meas := store.CommandMeasure{RunID: p.run.id, Command: p.command, StartedAt: began, WaitMS: &wait, Weight: &weight, Origin: string(p.origin)}
 		if g != nil {
 			u, err := g.Wait(ctx)
+			close(gone)
 			if err != nil {
 				return // mesure abandonnée : jamais partielle ni fausse
 			}
@@ -744,8 +757,11 @@ func (m *measurer) snapshot() SchedState {
 	st.Version = m.version
 	st.Over = st.Used > st.Capacity
 	for _, c := range m.counted {
+		if c.rest && c.weight == 0 {
+			continue // an idle server is not listed
+		}
 		st.Running = append(st.Running, SchedCmd{TicketID: c.info.TicketID, ProjectID: c.info.ProjectID, Scout: c.info.TicketID == 0,
-			Agent: c.info.Agent, Command: c.command, Weight: c.weight, Since: c.since, Forced: c.forced})
+			Agent: c.info.Agent, Command: c.command, Weight: c.weight, Since: c.since, Forced: c.forced, Rest: c.rest})
 	}
 	sort.Slice(st.Running, func(i, j int) bool { return st.Running[i].Since.Before(st.Running[j].Since) })
 	bySeq := map[int64]*waiter{}

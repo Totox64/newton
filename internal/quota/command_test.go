@@ -152,3 +152,18 @@ func TestGroupRAM(t *testing.T) {
 		t.Fatal(n, ok)
 	}
 }
+
+// Populated tells whether processes are left in the group; an absent group has none.
+func TestGroupPopulated(t *testing.T) {
+	sfs := t.TempDir()
+	g := &Group{dir: sfs}
+	if g.Populated() {
+		t.Error("sans cgroup.events")
+	}
+	for content, want := range map[string]bool{"populated 1\nfrozen 0\n": true, "populated 0\n": false} {
+		os.WriteFile(filepath.Join(sfs, "cgroup.events"), []byte(content), 0o644)
+		if g.Populated() != want {
+			t.Errorf("%q : %v", content, !want)
+		}
+	}
+}

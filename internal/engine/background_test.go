@@ -94,8 +94,8 @@ func runShell(t *testing.T, upd string) {
 	}
 }
 
-// Critères 1, 2 : le shell fini rend les points, même si le groupe reste peuplé ; la commande suivante passe.
-func TestQuotaShellEndReleasesPoints(t *testing.T) {
+// Once the shell has ended, idle processes left in the group hold no points and the next command passes.
+func TestQuotaIdleRestReleasesPoints(t *testing.T) {
 	t.Parallel()
 	var q *qbench
 	var ok, nextPassed atomic.Bool
@@ -107,7 +107,7 @@ func TestQuotaShellEndReleasesPoints(t *testing.T) {
 		tok := tokenOf(t, upd)
 		q.holdGroup(sliceOf(sp), tok, true, nil)
 		runShell(t, upd)
-		waitFor(t, "points rendus à la fin du shell", func() bool {
+		waitFor(t, "points rendus après la fin du shell", func() bool {
 			s := q.e.SchedForTest()
 			return s.Used == 0 && len(s.Running) == 0
 		})
@@ -117,6 +117,7 @@ func TestQuotaShellEndReleasesPoints(t *testing.T) {
 		}
 		q.holdGroup(sliceOf(sp), tok, false, nil)
 	})
+	q.e.SetRestPollForTest(100 * time.Millisecond)
 	q.ticket(t, "feature", "A")
 	q.drain()
 	if !ok.Load() || !nextPassed.Load() {
@@ -268,7 +269,7 @@ func TestQuotaTwoServersDoNotBlock(t *testing.T) {
 				q.holdGroup(slice, tok, true, nil)
 				runShell(t, upd)
 				toks = append(toks, tok)
-				// Les points du serveur sont rendus à la fin de son shell, un instant après.
+				// An idle server gives its points back at the first reading after the end of its shell.
 				waitFor(t, "points du serveur rendus", func() bool { return len(q.e.SchedForTest().Running) == 0 })
 			}
 			defer func() {
@@ -292,6 +293,7 @@ func TestQuotaTwoServersDoNotBlock(t *testing.T) {
 			close(release)
 		}
 	})
+	q.e.SetRestPollForTest(100 * time.Millisecond)
 	q.project(t, "second")
 	q.ticketOf(t, 1, "A")
 	q.ticketOf(t, 2, "B")

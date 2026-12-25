@@ -576,6 +576,12 @@ func parseUsageUsec(stat string) (int64, bool) {
 	return 0, false
 }
 
+// Populated tells whether processes are left in the group, false when it cannot be read.
+func (g *Group) Populated() bool {
+	b, err := os.ReadFile(filepath.Join(g.dir, "cgroup.events"))
+	return err == nil && populated(string(b))
+}
+
 // Wait attend que le groupe soit vide (tous les processus de la commande ont fini, arrière-plan compris) puis
 // le relève. Rend une erreur si ctx est annulé ou si le groupe a disparu : aucune mesure partielle.
 func (g *Group) Wait(ctx context.Context) (Usage, error) {
