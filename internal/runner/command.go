@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -44,11 +45,16 @@ var removedPrefixes = []string{"ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "C
 // Command construit la commande sans la lancer. environ est l'environnement hérité (os.Environ()).
 // La consigne passe par l'entrée standard : ni sa taille ni son premier caractère ne touchent les arguments.
 func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
+	// --permission-prompts none leaves nobody to approve a tool: Artifact, which publishes a page, is allowed up front.
+	allowed := "Bash"
+	if slices.Contains(s.Tools, "Artifact") {
+		allowed += ",Artifact"
+	}
 	args := []string{"-p", "--model", s.Model,
 		"--output-format", "stream-json", "--verbose", "--include-partial-messages",
 		"--setting-sources", "project", "--strict-mcp-config",
 		"--permission-mode", "acceptEdits", "--permission-prompts", "none",
-		"--allowedTools", "Bash", "--tools", strings.Join(s.Tools, ",")}
+		"--allowedTools", allowed, "--tools", strings.Join(s.Tools, ",")}
 	if s.Settings != "" {
 		args = append(args, "--settings", s.Settings)
 	}
