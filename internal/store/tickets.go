@@ -188,6 +188,10 @@ func (t Ticket) CanBeParent() bool {
 	return !t.Archived && t.Step != "termine" && t.Step != StepPropositions
 }
 
+// waitsParent is true for a Backlog ticket whose parent is neither done nor cancelled, in a query on tickets.
+const waitsParent = `step = 'backlog' AND EXISTS (SELECT 1 FROM ticket_parents tp JOIN tickets AS parent ON parent.id = tp.parent_id
+		WHERE tp.ticket_id = tickets.id AND parent.archived = 0 AND parent.step != 'termine')`
+
 const ticketCols = `id, project_id, kind, title, description, step, state, branch, error,
 	agent, autonomous, paused, archived, touches_ui, returns, retries, position, feedback, feedback_from,
 	pr_number, pr_url, ci_since, ci_fix, fix_base, ci_failures, ci_signature, ci_pending, ci_approved, pushed_sha, cleanup_tries, port_base, pr_title,
@@ -196,8 +200,7 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 	COALESCE((SELECT capture FROM proposals WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT at FROM ticket_merges WHERE ticket_id = tickets.id), 0),
 	COALESCE((SELECT parent_id FROM ticket_parents WHERE ticket_id = tickets.id), 0),
-	step = 'backlog' AND EXISTS (SELECT 1 FROM ticket_parents tp JOIN tickets AS parent ON parent.id = tp.parent_id
-		WHERE tp.ticket_id = tickets.id AND parent.archived = 0 AND parent.step != 'termine'),
+	` + waitsParent + `,
 	EXISTS (SELECT 1 FROM ticket_prios WHERE ticket_id = tickets.id),
 	COALESCE((SELECT sha FROM ticket_reviews WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT sha FROM ticket_ci_reruns WHERE ticket_id = tickets.id), ''),
@@ -355,7 +358,8 @@ func (s *Store) PortsInUse() (map[int]bool, error) {
 	return out, rows.Err()
 }
 
-// Claim passe le ticket à l'état "running" si son état courant est dans from.
+// Claim passe le ticket à l'état "running" si son état courant est dans from. A Backlog ticket waiting for its parent
+// is refused: the parent may have been given after the caller read the ticket.
 // Une seule requête : deux appels simultanés ne peuvent pas réussir tous les deux.
 func (s *Store) Claim(id int64, from ...string) (bool, error) {
 	if len(from) == 0 {
@@ -366,7 +370,8 @@ func (s *Store) Claim(id int64, from ...string) (bool, error) {
 		args = append(args, f)
 	}
 	marks := strings.TrimSuffix(strings.Repeat("?,", len(from)), ",")
-	res, err := s.db.Exec(`UPDATE tickets SET state = 'running', error = '' WHERE id = ? AND archived = 0 AND state IN (`+marks+`)`, args...)
+	res, err := s.db.Exec(`UPDATE tickets SET state = 'running', error = '' WHERE id = ? AND archived = 0 AND state IN (`+marks+`)
+		AND NOT (`+waitsParent+`)`, args...)
 	if err != nil {
 		return false, err
 	}

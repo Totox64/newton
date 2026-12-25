@@ -168,3 +168,24 @@ func TestEditRequestSwapFailureChangesNothing(t *testing.T) {
 		t.Fatalf("%v %+v", err, got)
 	}
 }
+
+// The scheduler reads the tickets before claiming them: a parent given in between must still hold the ticket.
+func TestClaimRefusesABacklogTicketWaitingForItsParent(t *testing.T) {
+	s, _ := parentStore(t)
+	a, tk := child(t, s, 0), child(t, s, 0)
+	r := edit(tk)
+	r.Parent = a.ID
+	if err := s.EditRequest(tk.ID, r, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Claim(tk.ID, "idle"); ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	setTicket(t, s, a.ID, func(x *Ticket) { x.Step = "termine" })
+	if ok, err := s.Claim(tk.ID, "idle"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if err := s.EditRequest(tk.ID, edit(tk), nil); !errors.Is(err, ErrNotEditable) {
+		t.Fatal(err)
+	}
+}
