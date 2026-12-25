@@ -47,7 +47,7 @@
     {{end}}
     {{range .Read.Parts}}
     <details class="lire" id="lire-{{.Key}}-{{$.Read.Ticket.ID}}"{{if eq .Key "spec"}} open{{end}}>
-      <summary><b>{{.Title}}</b>{{if eq .Key "design"}}{{with len $.Read.Files}}<span class="muted">{{.}} {{if eq . 1}}maquette ou fichier{{else}}maquettes et fichiers{{end}}</span>{{end}}{{end}}</summary>
+      <summary><b>{{.Title}}</b>{{if eq .Key "design"}}{{with $.Read.PieceCount}}<span class="muted">{{.}} {{if eq . 1}}maquette ou fichier{{else}}maquettes et fichiers{{end}}</span>{{end}}{{end}}</summary>
       <div class="lire-body">
         <div class="prose">{{partMarkdown .Content $.Read.Pieces}}</div>
         {{if eq .Key "design"}}{{template "fichiers" $.Read}}{{end}}
