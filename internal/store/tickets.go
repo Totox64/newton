@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -96,6 +97,90 @@ func (c CIRerunChecks) List() []CIRerunCheck {
 		return nil
 	}
 	return out
+}
+
+// Editable reports whether the user may still correct the request of t: in the Backlog, not cancelled, and not being
+// started. A paused ticket, one waiting for its parent or whose start failed is still editable.
+func (t Ticket) Editable() bool {
+	return t.Step == "backlog" && !t.Archived && t.State != "running"
+}
+
+// ParentCandidates lists, among tickets, those that may become the parent of the existing ticket t: the ones of its
+// project that can be a parent, except t and those already waiting for it, directly or through a chain of tickets.
+// tickets holds no cancelled ticket: a cancelled one breaks the chain.
+func ParentCandidates(t Ticket, tickets []Ticket) []Ticket {
+	parents := map[int64]int64{}
+	for _, x := range tickets {
+		if !x.Archived {
+			parents[x.ID] = x.Parent
+		}
+	}
+	waits := func(id int64) bool {
+		seen := map[int64]bool{}
+		for ; id != 0 && !seen[id]; id = parents[id] {
+			if id == t.ID {
+				return true
+			}
+			seen[id] = true
+		}
+		return false
+	}
+	var out []Ticket
+	for _, x := range tickets {
+		if x.ProjectID == t.ProjectID && x.CanBeParent() && !waits(x.ID) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// Request is what the user asks of a ticket, as written by EditRequest. Parent is 0 for none.
+type Request struct {
+	Kind, Title, Description string
+	Parent                   int64
+}
+
+// EditRequest rewrites the request of an editable ticket, all or nothing. ErrNotEditable or ErrBadParent are returned
+// without writing anything; the current parent is always accepted as it is. swap, if not nil, is called last, inside the
+// transaction, and its error cancels everything: it must not call the database. The database has a single connection,
+// so a Claim happens entirely before (and the edit is refused) or entirely after (and the agent reads the new request).
+func (s *Store) EditRequest(id int64, r Request, swap func() error) error {
+	return s.inTx(func(tx *sql.Tx) error {
+		t, err := scanTicket(tx.QueryRow(`SELECT `+ticketCols+` FROM tickets WHERE id = ?`, id))
+		if err != nil {
+			return err
+		}
+		if !t.Editable() {
+			return ErrNotEditable
+		}
+		if r.Parent != 0 && r.Parent != t.Parent {
+			tickets, err := queryTickets(tx.Query(`SELECT `+ticketCols+` FROM tickets WHERE project_id = ? AND archived = 0`, t.ProjectID))
+			if err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(ParentCandidates(t, tickets), func(c Ticket) bool { return c.ID == r.Parent }) {
+				return ErrBadParent
+			}
+		}
+		if _, err := tx.Exec(`UPDATE tickets SET kind = ?, title = ?, description = ? WHERE id = ?`,
+			r.Kind, r.Title, r.Description, id); err != nil {
+			return err
+		}
+		if r.Parent != t.Parent {
+			if _, err := tx.Exec(`DELETE FROM ticket_parents WHERE ticket_id = ?`, id); err != nil {
+				return err
+			}
+			if r.Parent != 0 {
+				if _, err := tx.Exec(`INSERT INTO ticket_parents (ticket_id, parent_id) VALUES (?, ?)`, id, r.Parent); err != nil {
+					return err
+				}
+			}
+		}
+		if swap != nil {
+			return swap()
+		}
+		return nil
+	})
 }
 
 // CanBeParent reports whether a new ticket of the same project may wait for t.
@@ -212,7 +297,11 @@ func (s *Store) Ticket(id int64) (Ticket, error) {
 }
 
 func (s *Store) tickets(query string, args ...any) ([]Ticket, error) {
-	rows, err := s.db.Query(query, args...)
+	return queryTickets(s.db.Query(query, args...))
+}
+
+// queryTickets reads the tickets of a query, from the database or a transaction.
+func queryTickets(rows *sql.Rows, err error) ([]Ticket, error) {
 	if err != nil {
 		return nil, err
 	}
