@@ -23,6 +23,14 @@ func cacheTTLs(env []string) []string {
 	return out
 }
 
+// inheritedCacheTTL lists the environments Newton may inherit, with and without the variable.
+var inheritedCacheTTL = map[string][]string{
+	"none":  {"PATH=/usr/bin"},
+	"5m":    {"PATH=/usr/bin", cacheTTLVar + "=5m"},
+	"1h":    {"PATH=/usr/bin", cacheTTLVar + "=1h"},
+	"other": {"PATH=/usr/bin", cacheTTLVar + "=autre"},
+}
+
 // Each ticket agent gets its own duration in the CLI environment, whatever Newton inherited.
 func TestAgentsGetCacheTTL(t *testing.T) {
 	b := newBench(t)
@@ -33,12 +41,6 @@ func TestAgentsGetCacheTTL(t *testing.T) {
 	}
 	b.ticket(t, "feature", "A")
 	b.drain()
-	inherited := map[string][]string{
-		"none":  {"PATH=/usr/bin"},
-		"5m":    {"PATH=/usr/bin", cacheTTLVar + "=5m"},
-		"1h":    {"PATH=/usr/bin", cacheTTLVar + "=1h"},
-		"other": {"PATH=/usr/bin", cacheTTLVar + "=autre"},
-	}
 	for _, c := range []struct{ agent, ttl string }{
 		{"analyste", "5m"}, {"designer", "5m"}, {"architecte", "5m"},
 		{"developpeur", "1h"}, {"relecteur", "5m"}, {"testeur", "1h"},
@@ -49,7 +51,7 @@ func TestAgentsGetCacheTTL(t *testing.T) {
 				t.Fatal("agent not launched")
 			}
 			for _, spec := range calls {
-				for name, environ := range inherited {
+				for name, environ := range inheritedCacheTTL {
 					cmd := runner.Command(context.Background(), spec, environ)
 					if got := cacheTTLs(cmd.Env); !slices.Equal(got, []string{c.ttl}) {
 						t.Errorf("inherited %s: %q, want %q", name, got, c.ttl)
@@ -97,24 +99,41 @@ func TestCacheTTLOnFreshSessionAfterRefusedResume(t *testing.T) {
 	}
 }
 
-// The Éclaireur and the Auditeur keep the CLI default.
-func TestCacheTTLNotSetForScoutAndAudit(t *testing.T) {
-	scout := newBench(t)
-	scout.sheetless()
-	scout.f.set("eclaireur", runner.Result{SessionID: "s", Structured: json.RawMessage(`{"status":"done","section":"## Démarrer\n\nmake run"}`)})
-	scout.drain()
-	audit := auditBench(t)
-	audit.f.set("auditeur", audited())
-	audit.start(t)
-	audit.drain()
-	for agent, b := range map[string]*bench{"eclaireur": scout, "auditeur": audit} {
-		calls := b.f.callsOf(agent)
-		if len(calls) == 0 {
-			t.Fatalf("%s not launched", agent)
+// The Éclaireur keeps the CLI default.
+func TestCacheTTLNotSetForScout(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.sheetless()
+	b.f.set("eclaireur", runner.Result{SessionID: "s", Structured: json.RawMessage(`{"status":"done","section":"## Démarrer\n\nmake run"}`)})
+	b.drain()
+	calls := b.f.callsOf("eclaireur")
+	if len(calls) == 0 {
+		t.Fatal("eclaireur not launched")
+	}
+	for _, spec := range calls {
+		if got := cacheTTLs(spec.Env); len(got) != 0 {
+			t.Errorf("eclaireur: %q", got)
 		}
-		for _, spec := range calls {
-			if got := cacheTTLs(spec.Env); len(got) != 0 {
-				t.Errorf("%s: %q", agent, got)
+	}
+}
+
+// The four passes, the selection ending an audit and a selection alone get 5 minutes, whatever Newton inherited.
+func TestAuditGetsCacheTTL(t *testing.T) {
+	t.Parallel()
+	b := auditBench(t)
+	b.reserveOf(t)
+	b.f.set("auditeur", selection(ids(6), nil))
+	b.startSelection(t)
+	b.drain()
+	calls := b.f.callsOf("auditeur")
+	if got := passes(calls); got != "fiabilite,usage,tokens,ergonomie,selection,selection" {
+		t.Fatal(got)
+	}
+	for i, spec := range calls {
+		for name, environ := range inheritedCacheTTL {
+			cmd := runner.Command(context.Background(), spec, environ)
+			if got := cacheTTLs(cmd.Env); !slices.Equal(got, []string{"5m"}) {
+				t.Errorf("call %d, inherited %s: %q", i, name, got)
 			}
 		}
 	}

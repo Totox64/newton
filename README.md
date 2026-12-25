@@ -146,12 +146,12 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   `sleep 1m 30s`, comments aside) passes at once, even when the queue is full. A call that runs `sleep` and anything
   else, waiting loops included (`until …; do sleep 1; done`), is not executed: it is sent back to the agent, which is
   told to redo it in several calls with the `sleep` alone in its own (see « Mesure des commandes des agents »).
-- **Prompt cache**: Newton sets the cache duration of each ticket agent. The Analyste, Designer, Architecte and
-  Relecteur get 5 minutes, the Développeur and Testeur one hour. Writing a 5 minute cache is cheaper (1.25 times the
-  input price instead of 2), but the Développeur and Testeur often run commands longer than 5 minutes: the cache
-  would expire and the whole context would be written again. The duration is fixed, a
-  `CLAUDE_CODE_PROMPT_CACHE_TTL` inherited from Newton's environment is ignored, and the Éclaireur and Auditeur
-  keep the CLI default.
+- **Prompt cache**: Newton sets the cache duration of every agent but the Éclaireur. The Analyste, Designer,
+  Architecte, Relecteur and Auditeur get 5 minutes, the Développeur and Testeur one hour. Writing a 5 minute cache is
+  cheaper (1.25 times the input price instead of 2), but the Développeur and Testeur often run commands longer than
+  5 minutes: the cache would expire and the whole context would be written again. The duration is fixed, a
+  `CLAUDE_CODE_PROMPT_CACHE_TTL` inherited from Newton's environment is ignored, and only the Éclaireur keeps the CLI
+  default.
 - **Failure**: a failed run is retried once. On the second failure, the ticket stops and waits for you to retry it.
 - **Quota atteint** : plus rien ne démarre jusqu'à la réinitialisation, puis tout reprend seul.
 - **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
