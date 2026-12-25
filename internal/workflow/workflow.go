@@ -158,12 +158,21 @@ func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 			return to(t, "developpeur")
 		}
 		t.StepsTotal, t.StepsDone = 0, 0
-		// Un correctif de CI ne change pas la nature du ticket : sa proposition de titre est ignorée.
-		if p := strings.TrimSpace(o.PRTitle); p != "" && !t.CIFix {
+		// Un correctif de CI ne change pas la nature du ticket : sa proposition de titre est ignorée. Neither does the
+		// integration of the main branch after an early conflict.
+		if p := strings.TrimSpace(o.PRTitle); p != "" && !t.CIFix && t.HeldAgent == "" {
 			t.PRTitle = p
+		}
+		// The review was still to come: it runs as it would have without the conflict.
+		if t.HeldAgent == "relecteur" {
+			t = release(t)
 		}
 		return to(t, "relecteur")
 	case "relecteur", "testeur":
+		// The resolution of a conflict found before the recette is now reviewed: the ticket is back on its way.
+		if agent == "relecteur" && t.HeldAgent == "testeur" {
+			t = release(t)
+		}
 		if o.Verdict == "retour" {
 			t = to(t, "developpeur")
 			// Set before the cap: « Relancer » then runs the fix of this return. A return of the Reviewer on a fix
@@ -197,6 +206,12 @@ func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 		t.Agent, t.State = "", "validation"
 		return t
 	}
+	return t
+}
+
+// release ends an early conflict: the ticket gets back the cause it had before.
+func release(t store.Ticket) store.Ticket {
+	t.Cause, t.HeldAgent, t.HeldCause = t.HeldCause, "", ""
 	return t
 }
 
@@ -291,6 +306,7 @@ func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
 	t = to(t, "developpeur")
 	t.Feedback, t.FeedbackFrom, t.Error = comment, from, ""
 	t.Cause = store.CauseUser
+	t.HeldAgent, t.HeldCause = "", ""
 	// After a user send back, the next review covers the whole diff and the next recette checks every criterion.
 	t.ReviewedSHA, t.TestedSHA = "", ""
 	if from == "nocommit" {

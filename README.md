@@ -93,11 +93,24 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
     parent ticket, launches suspended for an update (see « Suspended launches »), the integration step (CI and merge) and the order of the Kanban column stay as they are. It is never
     set by an agent.
 - **Mode autonome** : réglable par projet et par ticket, à tout moment. Il saute les deux validations, jamais les questions.
+- **Early conflict check**: before a review and before an acceptance test, Newton updates the clone and checks with git
+  alone that the ticket's branch still merges with the main branch. The check launches no agent, takes no place in the
+  agent limit and leaves the worktree and the branch untouched. A result without conflict holds for 5 minutes: a ticket
+  that waits longer (pause, quota, no free slot) is checked again. On a conflict, the agent does not start: the ticket
+  goes back to the Developer, who merges the main branch into the branch (no rebase), resolves the conflicts and commits.
+  - Before the review, the normal review and acceptance test then run on the result, with no extra review.
+  - Before the acceptance test, the Reviewer comes back first and reviews the resolution only (see « Review after a
+    fix »), then the Tester runs.
+  These returns do not count in the 3 round trips. They share one count with the conflicts found at integration: the
+  third conflict in a row stops the ticket. If the check itself fails (fetch or git error), the agent starts anyway and
+  the error goes to the technical journal. Nothing is checked while a CI failure or a conflict found at integration is
+  being fixed, nor when a run already started is taken up again (answer, restart, resume).
 - **Review after a fix**: Newton records the branch commit covered by each review pass. When the Reviewer runs again
   after a return from the Reviewer or the Tester, it first checks that each blocking remark of the previous pass, or
   each failure of the recette, is fixed, then reviews only the branch's own changes since that commit (what comes from
-  merging the main branch is left out), reading the rest of the code if the fix touches it. The verdict still covers
-  the whole work, and the list of modified or deleted existing tests still covers the whole ticket. The review covers
+  merging the main branch is left out), reading the rest of the code if the fix touches it. The same limit applies after
+  a conflict found before the acceptance test: the Reviewer first checks that the conflict is resolved. The verdict
+  still covers the whole work, and the list of modified or deleted existing tests still covers the whole ticket. The review covers
   the whole diff again if that commit is no longer in the branch (rebase), if the spec, design or architecture changed
   since, after a return you decided (recette, CI files, no commit), or when no commit was recorded (ticket already in
   progress at update time). CI and conflict fixes keep their own limited review.
@@ -236,7 +249,7 @@ Makefile, dossier absent ou sans `origin`), aucun projet n'est reconnu.
 - **Red CI or conflict**: the ticket goes back to the Developer with the logs of the failing checks (or the
   instruction to integrate the main branch), then the Reviewer reviews only the fix, then it goes back to CI, without
   redoing the acceptance test. These returns do not count in the 3 round trips. Three failures in a row on the same
-  checks, or three conflicts in a row, stop the ticket. Newton waits for all checks to finish before sending back a red
+  checks, or three conflicts in a row (early ones included, see « Early conflict check »), stop the ticket. Newton waits for all checks to finish before sending back a red
   CI. For these fixes, the Developer and the Reviewer get a reduced brief: the whole spec, the last pass of the
   development and, for the Reviewer or after it returned the fix, of the review. The other parts and earlier passes are
   left out; the agent can still read the full sheet in `pieces/<ticket>/newton/fiche.md`.
@@ -486,7 +499,8 @@ every line (`cause=…`, `motif=…`; `"cause"` and `"motif"` in JSON).
 | `relecteur` | the fix after a return of the Relecteur |
 | `testeur` | the fix after a return of the Testeur |
 | `ci` | the fix after a CI failure |
-| `conflit` | the fix after a conflict with the main branch |
+| `conflit` | the fix after a conflict with the main branch, found once the pull request is open |
+| `conflit anticipé` | the integration of the main branch after a conflict found before the review or the acceptance test, and the review of the resolution before the latter |
 | `utilisateur` | the fix after you sent the ticket back to the Développeur |
 | `modification` | a part of the specification redone at your request at the first stop |
 | `hors ticket` | a run without a ticket (Éclaireur, Auditeur) |
@@ -504,6 +518,9 @@ every line (`cause=…`, `motif=…`; `"cause"` and `"motif"` in JSON).
   carries it, and so do the review and the acceptance test of that fix, until the next cycle.
 - A return of the Relecteur during the first realisation opens a `relecteur` cycle. On the review of a fix it opens none:
   a conflict fix refused by the Relecteur stays `conflit`.
+- An early conflict opens no lasting cycle: the ticket gets back its earlier cause, when the Developer is done if the
+  conflict was found before the review, at the verdict of the Relecteur on the resolution if it was found before the
+  acceptance test.
 - A change requested at the first stop gives `modification` to the part redone and to the parts downstream redone after
   it. The Développeur launched once that stop is validated is `premiere`.
 - The motive never changes the cause.
@@ -514,7 +531,8 @@ every line (`cause=…`, `motif=…`; `"cause"` and `"motif"` in JSON).
   request, specification handed to the Développeur); a return of the Relecteur is not enough.
 
 `tokens --par cause` groups runs, tokens and cost by cause, and `tokens --par motif` by motive; the groups add up to the
-total. By cause, each return counts in the group of its origin (`conflit`, `ci`, `utilisateur`, `relecteur`, `testeur`),
+total. By cause, each return counts in the group of its origin (`conflit`, `conflit anticipé`, `ci`, `utilisateur`,
+`relecteur`, `testeur`),
 and an automatic restart in the cause of the run it is attached to. By motive, a return or a restart follows its run.
 Without an attached run they count as « hors exécution ». The `relances` figure counts automatic restarts only, so it can
 be lower than the number of runs with the motive `relance`, which also includes « Relancer ».

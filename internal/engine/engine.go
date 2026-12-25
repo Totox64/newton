@@ -85,6 +85,8 @@ type Engine struct {
 	polled     map[int64]time.Time // dernière lecture de la CI, par ticket
 	pollErrors map[int64]int       // lectures ratées de suite de l'état d'une PR, par ticket
 	cleaned    map[int64]time.Time // dernière tentative de nettoyage, par ticket
+	// mergeChecked is when each ticket was last found free of conflict with the main branch, until its agent starts.
+	mergeChecked map[int64]time.Time
 
 	repoLocks map[string]*sync.Mutex // opérations git qui modifient un clone, une à la fois par clone
 	portMu    sync.Mutex             // une attribution de plage de ports à la fois
@@ -153,7 +155,8 @@ func New(d Deps) *Engine {
 	}
 	e := &Engine{d: d, journal: jr, instance: instance, ownRunDir: ownRunDir, runBase: runBase, wake: make(chan struct{}, 1), runs: map[int64]running{},
 		polled: map[int64]time.Time{}, pollErrors: map[int64]int{}, cleaned: map[int64]time.Time{},
-		repoLocks: map[string]*sync.Mutex{}, scouting: map[int64]bool{}, scoutTries: map[int64]int{}}
+		mergeChecked: map[int64]time.Time{},
+		repoLocks:    map[string]*sync.Mutex{}, scouting: map[int64]bool{}, scoutTries: map[int64]int{}}
 	e.measure = newMeasurer(e)
 	return e
 }
@@ -184,6 +187,7 @@ func (e *Engine) forget(id int64) {
 	delete(e.polled, id)
 	delete(e.pollErrors, id)
 	delete(e.cleaned, id)
+	delete(e.mergeChecked, id)
 }
 
 // lockForge réserve le clone pour les opérations d'une plateforme locale, qui passent par git. Avec GitHub,
@@ -397,12 +401,17 @@ func (e *Engine) Tick(ctx context.Context) int {
 	// lancement : elle reprend sa session sur l'abonnement choisi (le sien ou un autre), et attend sinon.
 	assigned := map[int64]store.Subscription{}
 	usable := func(t store.Ticket) bool {
+		// A background work still running on the ticket, or a branch not checked yet: not now.
+		if e.busy(t.ID) || e.mergeCheckDue(t) {
+			return false
+		}
 		s, ok := choose(t.ProjectID)
 		if ok {
 			assigned[t.ID] = s
 		}
 		return ok
 	}
+	launched += e.mergeCheckJobs(ctx, tickets, choose)
 	// start lance les tickets candidats acceptés par want, dans la limite de slots.
 	start := func(slots int, want func(store.Ticket) bool) {
 		ok := func(t store.Ticket) bool { return want(t) && usable(t) }
@@ -448,6 +457,7 @@ func (e *Engine) launch(ctx context.Context, ticketID int64, sub store.Subscript
 	e.mu.Lock()
 	e.runs[ticketID] = running{cancel: cancel, done: done, agent: true}
 	e.mu.Unlock()
+	e.forgetMergeCheck(ticketID)
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
