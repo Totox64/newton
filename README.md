@@ -57,6 +57,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 | Terminé | | La PR est fusionnée, la branche et le worktree sont supprimés |
 
 - Un agent qui a un doute pose une question : le ticket attend ta réponse, puis l'agent reprend.
+- **Mockups**: the Designer runs with Opus. It writes `maquette.html` in the ticket's pieces, then publishes it on
+  claude.ai with the Artifact tool, which no other agent has. The published page is private by default, but the content
+  of the mockup does leave the machine. Newton shows the local file and keeps no claude.ai address.
 - **Long architecture**: the Architect returns the number of steps of the architecture. Up to 7 steps, one
   Développeur run does them all. From 8 steps, the first realisation takes several runs, one after the other: as few as
   possible, each with a group of 4 consecutive steps at most, the groups being as equal as possible, the largest first
@@ -136,12 +139,12 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   `sleep 1m 30s`, comments aside) passes at once, even when the queue is full. A call that runs `sleep` and anything
   else, waiting loops included (`until …; do sleep 1; done`), is not executed: it is sent back to the agent, which is
   told to redo it in several calls with the `sleep` alone in its own (see « Mesure des commandes des agents »).
-- **Prompt cache**: Newton sets the cache duration of each ticket agent. The Analyste, Designer, Architecte and
-  Relecteur get 5 minutes, the Développeur and Testeur one hour. Writing a 5 minute cache is cheaper (1.25 times the
-  input price instead of 2), but the Développeur and Testeur often run commands longer than 5 minutes: the cache
-  would expire and the whole context would be written again. The duration is fixed, a
-  `CLAUDE_CODE_PROMPT_CACHE_TTL` inherited from Newton's environment is ignored, and the Éclaireur and Auditeur
-  keep the CLI default.
+- **Prompt cache**: Newton sets the cache duration of every agent but the Éclaireur. The Analyste, Designer,
+  Architecte, Relecteur and Auditeur get 5 minutes, the Développeur and Testeur one hour. Writing a 5 minute cache is
+  cheaper (1.25 times the input price instead of 2), but the Développeur and Testeur often run commands longer than
+  5 minutes: the cache would expire and the whole context would be written again. The duration is fixed, a
+  `CLAUDE_CODE_PROMPT_CACHE_TTL` inherited from Newton's environment is ignored, and only the Éclaireur keeps the CLI
+  default.
 - **Failure**: a failed run is retried once. On the second failure, the ticket stops and waits for you to retry it.
 - **Quota atteint** : plus rien ne démarre jusqu'à la réinitialisation, puis tout reprend seul.
 - **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
@@ -594,6 +597,12 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | Journal d'un ticket | Each run with its duration, tokens and cost, the totals, and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 
+**Mockups of a ticket.** Each HTML piece written by the agents is read inside the ticket, on the ticket page (Design
+tab) as in « À traiter » (Design part of a spec), in a frame with its name and a link « Ouvrir dans sa propre page »
+that opens it alone in a new tab. Its scripts do not run and it cannot act on Newton, in the frame as in its own page.
+The frame has a fixed height, scrolls inside and can be stretched with its corner. The live update leaves an unchanged
+mockup as it is (scroll and height included) and reloads a rewritten one.
+
 **Images of a ticket.** The images the user attached to a ticket are shown as thumbnails on its page, like the
 agents' screenshots and the Auditor's capture; the other attached files stay links that open in a new tab. A click on
 a thumbnail shows the image full window, without leaving the page, on the ticket page as in « À traiter ». Each block
@@ -739,6 +748,22 @@ the CI never suspends anything. Nothing else is suspended: running agents finish
 commands are served, integrations run, and your actions are accepted (what needs an agent waits, nothing is lost).
 The update starts as soon as nothing is running. There is no limit to the suspension itself: a run that never ends
 keeps it until you resume.
+
+**Delay between two suspensions.** After a successful automatic update, Newton does not suspend launches for another
+automatic update before a delay, counted from the end of that update. « Réglages » › « Version » › « Suspension des
+lancements » sets it in whole hours, from 0 to 24 (3 by default; 0 means no delay). A new value applies at once,
+without a restart, still counted from the last successful automatic update; raising it does not lift a suspension
+already in place. During the delay, the update installs as soon as nothing is running, and the newer versions merged
+meanwhile are installed in one go. Once the delay is over, launches are suspended as soon as the update has waited 10
+minutes, including the time it waited during the delay. The delay survives restarts. An update asked for with the
+button (« Mettre à jour maintenant », « Installer quand même », « Réessayer cette version ») ignores the delay, and
+neither starts nor moves one; a failed or postponed update starts none. The button stays « Mise à jour demandée »,
+greyed out, while an automatic update waits, delay included. While the delay holds a waiting update back,
+« Réglages » › « Version » says which version is ready and from when Newton may suspend launches.
+
+The technical journal (« Mesures » and `newton mesures journal`) notes each suspension: « Lancements suspendus »
+(`suspension_debut`) when it starts and « Fin de suspension » (`suspension_fin`), with its cause, when it ends. A
+suspension cut short by a brutal stop gets its end at the next start.
 
 Launches resume on their own:
 

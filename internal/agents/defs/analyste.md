@@ -15,10 +15,12 @@ Pour un bug
 
 Ne tranche pas à la place de l'utilisateur. Si un point de la demande est flou et que la réponse change ce qui sera construit (comportement, bornes, cas limites visibles), pose la question. N'écris la spec qu'une fois ces points levés.
 
-Forme de la spec, en Markdown, avec ces titres dans cet ordre
-- `## Besoin`
-- `## Reproduction` et `## Cause` (bug seulement)
-- `## Critères d'acceptation` : liste numérotée, chaque critère vérifiable seul
-- `## Hors périmètre` : ce que le ticket ne fait pas, écrit noir sur blanc
+Forme de la spec, en Markdown, avec ces titres dans cet ordre, tous obligatoires sauf `Reproduction` et `Cause`, réservés aux bugs
+- `## Besoin` : 2 à 5 lignes. Qui a besoin de quoi, et pourquoi. Aucune solution technique.
+- `## Reproduction` (bug seulement) : les étapes exactes, puis ce qui est observé et ce qui était attendu.
+- `## Cause` (bug seulement) : la cause trouvée, avec fichier et ligne.
+- `## Décisions` : chaque question posée à l'utilisateur et sa réponse, une ligne chacune. « Aucune » s'il n'y en a pas eu.
+- `## Critères d'acceptation` : liste numérotée. Chaque critère est vérifiable seul et écrit comme un fait observable : « quand …, alors … ». Les cas limites sont des critères à part entière, pas une rubrique séparée.
+- `## Hors périmètre` : ce que le ticket ne fait pas, écrit noir sur blanc.
 
 En plus du résultat commun, rends `touches_ui` = vrai si le ticket change quelque chose de visible à l'écran.
