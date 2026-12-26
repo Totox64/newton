@@ -48,6 +48,8 @@ var funcs = template.FuncMap{
 		}
 		return strconv.Itoa(n)
 	},
+	"pastAudits":     func(n int) string { return plural(n, "audit précédent", "audits précédents") },
+	"runCount":       func(n int) string { return plural(n, "exécution", "exécutions") },
 	"alreadyCreated": func(n int) string { return plural(n, "proposition déjà créée", "propositions déjà créées") },
 	"sum":            func(a, b int) int { return a + b },
 	"capitalize":     capitalize,

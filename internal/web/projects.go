@@ -392,6 +392,10 @@ type boardData struct {
 	// Audit : le bloc « Audit », nil hors du projet Newton. AuditRuns : les exécutions de l'Auditeur.
 	Audit     *auditView
 	AuditRuns RunTable
+	// LastAudit and PastAudits split the rows of AuditRuns: the most recent audit, then the older ones, most
+	// recent first. AuditRuns keeps every row and the totals.
+	LastAudit  auditGroup
+	PastAudits []auditGroup
 
 	Weights     []weightRow // poids des abonnements pour ce projet
 	WeightsNote string      // « Poids enregistrés. »
@@ -534,6 +538,9 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 					}
 				}
 			}
+			if groups := auditGroups(data.AuditRuns.Runs, passes); len(groups) > 0 {
+				data.LastAudit, data.PastAudits = groups[0], groups[1:]
+			}
 		}
 	}
 	steps := boardSteps
@@ -564,6 +571,55 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		data.Columns = append(data.Columns, col)
 	}
 	s.render(w, status, "kanban", data)
+}
+
+// auditGroup holds the runs of one audit of the Auditeur, the oldest first.
+type auditGroup struct {
+	Audit int64  // 0 if no run of the group belongs to an audit
+	Title string // « Audit N » or « Sélection seule »
+	Runs  []journalRun
+}
+
+// auditGroups splits the runs of the Auditeur, given oldest first, by audit, the most recent audit first. Only one
+// audit is open at a time, so their numbers follow the order in which they were started. A run without an audit (just
+// created, not linked yet) stays with the run before it, or with the first audit if it comes first: no run is lost
+// and no extra audit is counted.
+func auditGroups(runs []journalRun, passes map[int64]store.AuditRun) []auditGroup {
+	var groups []auditGroup
+	var orphans []journalRun // runs without an audit seen before the first audit
+	index := map[int64]int{} // audit number to position in groups
+	at := -1                 // group of the previous run
+	for _, r := range runs {
+		ar, ok := passes[r.ID]
+		if !ok {
+			if at < 0 {
+				orphans = append(orphans, r)
+			} else {
+				groups[at].Runs = append(groups[at].Runs, r)
+			}
+			continue
+		}
+		i, seen := index[ar.Audit]
+		if !seen {
+			g := auditGroup{Audit: ar.Audit, Title: fmt.Sprintf("Audit %d", ar.Audit)}
+			if ar.SelectionOnly {
+				g.Title = "Sélection seule"
+			}
+			if len(groups) == 0 {
+				g.Runs, orphans = orphans, nil
+			}
+			i = len(groups)
+			index[ar.Audit] = i
+			groups = append(groups, g)
+		}
+		at = i
+		groups[at].Runs = append(groups[at].Runs, r)
+	}
+	if len(orphans) > 0 {
+		groups = append(groups, auditGroup{Runs: orphans})
+	}
+	slices.Reverse(groups)
+	return groups
 }
 
 // maxDone is the number of cards of the « Terminé » column. Older tickets are only in the list of finished tickets.

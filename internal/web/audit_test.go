@@ -469,8 +469,8 @@ func TestAuditRunsTableApartFromScout(t *testing.T) {
 	again, _ := s.StartProjectRun(1, 1, "auditeur", "opus")
 	s.AddAuditRun(a.ID, again.ID, store.PassUsage)
 	body = proposalPage(t, h, "/projets/1")
-	scoutPart, auditPart, ok := strings.Cut(body, "<h2>Exécutions de l'Auditeur</h2>")
-	_, scoutPart, ok2 := strings.Cut(scoutPart, "<h2>Exécutions de l'Éclaireur</h2>")
+	scoutPart, auditPart, ok := strings.Cut(body, `<details id="executions-auditeur"`)
+	_, scoutPart, ok2 := strings.Cut(scoutPart, `<details id="executions-eclaireur"`)
 	if !ok || !ok2 || strings.Contains(scoutPart, "<td>Auditeur</td>") || strings.Contains(auditPart, "<td>Éclaireur</td>") {
 		t.Fatal(body)
 	}
@@ -669,7 +669,7 @@ func TestSelectionRunNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := proposalPage(t, h, "/projets/1")
-	_, table, ok := strings.Cut(body, "<h2>Exécutions de l'Auditeur</h2>")
+	_, table, ok := strings.Cut(body, `<details id="executions-auditeur"`)
 	if !ok {
 		t.Fatal(body)
 	}
