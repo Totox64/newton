@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -28,10 +30,16 @@ type fakeForge struct {
 	stateCh       chan struct{} // non nil : PRState attend sa fermeture ou l'annulation du contexte
 	closeCh       chan struct{} // idem pour Close
 	mergeErr      error
-	logsBlock     chan struct{}   // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
-	rerunOK       bool            // Rerun is accepted; refused by default
-	rerunErr      error           // error of a refused Rerun
-	reruns        [][]forge.Check // checks received by each Rerun
+	refusal       string // answer of a declined AutoMerge
+	autoMergeErr  error
+	threads       []forge.Thread // discussion threads of the pull request
+	threadsErr    error
+	replyErr      map[string]error // by thread
+	replies       []string         // bodies posted
+	logsBlock     chan struct{}    // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
+	rerunOK       bool             // Rerun is accepted; refused by default
+	rerunErr      error            // error of a refused Rerun
+	reruns        [][]forge.Check  // checks received by each Rerun
 	calls         []string
 	bodies        []string
 }
@@ -144,12 +152,66 @@ func (f *fakeForge) Rerun(_ context.Context, _ string, checks []forge.Check) err
 	return errors.New("gh run rerun : refusé")
 }
 
-func (f *fakeForge) Merge(_ context.Context, _ string, pr forge.PR, _, _, method, head, message string) error {
+// fakeMerger plays a local remote: the same fake, on which Newton merges itself.
+type fakeMerger struct{ *fakeForge }
+
+func (f fakeMerger) Merge(_ context.Context, _ string, pr forge.PR, _, _, method, head, message string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.mergeMessages = append(f.mergeMessages, message)
 	f.record("Merge %d %s %s", pr.Number, method, head)
 	return f.mergeErr
+}
+
+func (f *fakeForge) AutoMerge(_ context.Context, _ string, pr forge.PR, method, title string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("AutoMerge %d %s %s", pr.Number, method, title)
+	return f.refusal, f.autoMergeErr
+}
+
+func (f *fakeForge) Threads(context.Context, string, forge.PR) ([]forge.Thread, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("Threads")
+	if f.threadsErr != nil {
+		return nil, f.threadsErr
+	}
+	out := slices.Clone(f.threads)
+	for i := range out {
+		out[i].Messages = slices.Clone(out[i].Messages)
+	}
+	return out, nil
+}
+
+func (f *fakeForge) setThreads(t ...forge.Thread) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.threads = t
+}
+
+// Reply posts in the thread of the fake, which shows it at the next read, as GitHub does.
+func (f *fakeForge) Reply(_ context.Context, _, threadID, body string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("Reply %s", threadID)
+	if err := f.replyErr[threadID]; err != nil {
+		return err
+	}
+	f.replies = append(f.replies, body)
+	for i := range f.threads {
+		if f.threads[i].ID != threadID {
+			continue
+		}
+		last := f.threads[i].Messages[len(f.threads[i].Messages)-1].ID
+		if !strings.HasSuffix(body, forge.ReplyMark(last)) {
+			last = ""
+		}
+		text, _, _ := strings.Cut(body, "\n\n<!-- newton:")
+		f.threads[i].Messages = append(slices.Clone(f.threads[i].Messages),
+			forge.Message{ID: threadID + "-reply-" + strconv.Itoa(len(f.replies)), Author: "newton", Text: text, Answers: last})
+	}
+	return nil
 }
 
 func (f *fakeForge) Close(ctx context.Context, _ string, pr forge.PR) error {

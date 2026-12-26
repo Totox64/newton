@@ -13,8 +13,6 @@ import (
 )
 
 const (
-	// MaxReturns : retours du Relecteur ou du Testeur vers le Développeur, par ticket.
-	MaxReturns = 3
 	// MaxRetries : relances automatiques d'une exécution qui échoue.
 	MaxRetries = 1
 	// MinAgentLimit et MaxAgentLimit bornent le réglage du nombre d'agents en même temps.
@@ -46,6 +44,8 @@ type Outcome struct {
 	PRTitle string
 	// Steps is the total number of steps of the architecture in force, from the Architect; 0 or less when unknown.
 	Steps int
+	// Replies are the answers of the Developer to the discussion threads of the pull request.
+	Replies []Reply
 	// Findings are the defects reported outside the ticket; only their title and description are set.
 	Findings []store.Finding
 }
@@ -177,20 +177,13 @@ func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 		}
 		if o.Verdict == "retour" {
 			t = to(t, "developpeur")
-			// Set before the cap: « Relancer » then runs the fix of this return. A return of the Reviewer on a fix
-			// keeps the cause of that fix, and a ticket whose cycle is not known stays so.
+			// A return of the Reviewer on a fix keeps the cause of that fix, and a ticket whose cycle is not known stays so.
 			switch {
 			case agent == "testeur":
 				t.Cause = store.CauseTester
 			case t.Cause == store.CauseFirst:
 				t.Cause = store.CauseReviewer
 			}
-			if t.Returns >= MaxReturns {
-				t.State = "failed"
-				t.Error = fmt.Sprintf("Plafond de %d allers-retours atteint entre le développement, la revue et la recette.", MaxReturns)
-				return t
-			}
-			t.Returns++
 			return t
 		}
 		if agent == "relecteur" && t.CIFix {
@@ -288,7 +281,7 @@ func RequestChange(t store.Ticket, part, comment string, hasDesign bool) (next s
 }
 
 // SendBack renvoie le ticket au Développeur, depuis le second point d'arrêt ou depuis le point d'arrêt
-// « Fichiers de CI modifiés », ou d'un ticket arrêté à l'intégration faute de commit. Ce renvoi décidé par l'utilisateur ne compte pas dans le plafond des allers-retours.
+// « Fichiers de CI modifiés », ou d'un ticket arrêté à l'intégration faute de commit.
 func SendBack(t store.Ticket, comment string) (store.Ticket, error) {
 	from := ""
 	switch {
@@ -334,12 +327,11 @@ func AllowCIFiles(t store.Ticket) (store.Ticket, error) {
 	return t, nil
 }
 
-// Retry relance un ticket arrêté, compteurs remis à zéro.
+// Retry relance un ticket arrêté, relances automatiques remises à zéro.
 func Retry(t store.Ticket) (store.Ticket, error) {
 	if t.State != "failed" {
 		return t, ErrNotWaiting
 	}
-	t.State, t.Error, t.Returns, t.Retries, t.Motive = "idle", "", 0, 0, store.MotiveRetry
-	t.CIFailures, t.CISignature = 0, ""
+	t.State, t.Error, t.Retries, t.Motive = "idle", "", 0, store.MotiveRetry
 	return t, nil
 }

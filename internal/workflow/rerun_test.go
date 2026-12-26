@@ -55,7 +55,7 @@ func TestDecideRerun(t *testing.T) {
 func TestCIRerunForgotten(t *testing.T) {
 	tk := store.Ticket{State: "ci", CIRerunSHA: "a", CIRerunChecks: store.NewCIRerunChecks([]store.CIRerunCheck{{Name: "test", Link: "l"}})}
 	for name, got := range map[string]store.Ticket{
-		"red":      workflow.CIRed(tk, "logs", "test", "a"),
+		"red":      workflow.CIRed(tk, "logs", "a"),
 		"conflict": workflow.Conflict(tk, "main", "a"),
 		"closed":   workflow.ClosedOutside(tk),
 	} {

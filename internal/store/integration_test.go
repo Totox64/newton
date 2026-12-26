@@ -13,7 +13,7 @@ func TestIntegrationFieldsRoundTrip(t *testing.T) {
 	want := store.Ticket{}
 	got, err := s.UpdateTicket(tk.ID, func(x *store.Ticket) {
 		x.PRNumber, x.PRURL, x.CISince = 7, "https://github.com/a/b/pull/7", 1797800000
-		x.CIFix, x.FixBase, x.CIFailures, x.CISignature = true, "abc", 2, "test, lint"
+		x.CIFix, x.FixBase = true, "abc"
 		x.CIPending, x.CIApproved, x.FeedbackFrom = "h1", "h0", "ci"
 		want = *x
 	})
@@ -23,7 +23,7 @@ func TestIntegrationFieldsRoundTrip(t *testing.T) {
 	read, _ := s.Ticket(tk.ID)
 	for _, x := range []store.Ticket{got, read} {
 		if x.PRNumber != 7 || x.PRURL != want.PRURL || x.CISince != 1797800000 || !x.CIFix || x.FixBase != "abc" ||
-			x.CIFailures != 2 || x.CISignature != "test, lint" || x.CIPending != "h1" || x.CIApproved != "h0" || x.FeedbackFrom != "ci" {
+			x.CIPending != "h1" || x.CIApproved != "h0" || x.FeedbackFrom != "ci" {
 			t.Fatalf("%+v", x)
 		}
 	}

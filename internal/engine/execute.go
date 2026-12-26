@@ -330,6 +330,10 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	if err == nil && agent == "developpeur" && o.Status == "done" && (!split || last == t.StepsTotal) {
 		ciHash, ciFiles, err = e.ciCheck(ctx, p, t)
 	}
+	var threads store.ReviewThreads // with the replies of the Developer
+	if err == nil && agent == "developpeur" && o.Status == "done" {
+		threads, err = workflow.TakeReplies(t, o.Replies)
+	}
 	if err != nil {
 		finish("failed", err.Error())
 		fail(err.Error())
@@ -365,6 +369,9 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 		e.logErr("relecture du projet", err)
 	}
 	after := update(func(t store.Ticket) store.Ticket {
+		if agent == "developpeur" {
+			t.Threads = threads
+		}
 		t = workflow.Done(t, o, workflow.Autonomous(t, p))
 		if reviewed != "" {
 			t.ReviewedSHA = reviewed
@@ -377,8 +384,8 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 		}
 		return t
 	})
-	// Un retour effectif vers le Développeur est daté ; le plafond d'allers-retours (état « failed ») n'en fait pas un.
-	if (agent == "relecteur" || agent == "testeur") && o.Verdict == "retour" && after.Agent == "developpeur" && after.State != "failed" {
+	// Un retour vers le Développeur est daté.
+	if (agent == "relecteur" || agent == "testeur") && o.Verdict == "retour" && after.Agent == "developpeur" {
 		e.logErr("enregistrement du retour", st.AddReturn(ticketID, agent, runID))
 	}
 }

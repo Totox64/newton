@@ -214,17 +214,18 @@ func TestCapKillEvent(t *testing.T) {
 	}
 }
 
-// Retours datés : Relecteur, avec l'exécution du verdict ; le plafond n'en ajoute pas.
+// Retours datés : Relecteur, avec l'exécution du verdict ; aucun n'est perdu, quel que soit son rang.
 func TestReviewReturnsAreDated(t *testing.T) {
 	t.Parallel()
 	b := newBench(t)
 	b.happy()
 	b.s.SetProjectAutonomous(1, true)
-	b.f.set("relecteur", out(`,"verdict":"retour"`))
+	back := out(`,"verdict":"retour"`)
+	b.f.set("relecteur", back, back, back, back, out(`,"verdict":"ok"`))
 	tk := b.ticket(t, "feature", "A")
 	b.drain()
 	rs, _ := b.s.Returns(tk.ID)
-	if len(rs) != 3 { // le 4e retour est arrêté par le plafond
+	if len(rs) != 4 {
 		t.Fatalf("%+v", rs)
 	}
 	for _, r := range rs {
@@ -232,16 +233,6 @@ func TestReviewReturnsAreDated(t *testing.T) {
 		if r.Origin != store.ReturnRelecteur || r.At.IsZero() || run.Agent != "relecteur" || run.Verdict != "retour" {
 			t.Fatalf("%+v %+v", r, run)
 		}
-	}
-	// « Relancer » remet le compteur à zéro sans effacer les retours datés.
-	if err := b.e.Retry(tk.ID); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := b.s.Ticket(tk.ID); got.Returns != 0 {
-		t.Fatalf("%+v", got)
-	}
-	if rs, _ := b.s.Returns(tk.ID); len(rs) != 3 {
-		t.Fatalf("%+v", rs)
 	}
 }
 
@@ -281,7 +272,7 @@ func TestUserSendBackReturnIsDated(t *testing.T) {
 	}
 }
 
-// CI rouge et conflit : un retour chacun ; la troisième CI rouge identique, arrêtée, n'en fait pas.
+// CI rouge et conflit : un retour chacun, même à la quatrième CI rouge identique.
 func TestCIAndConflictReturnsAreDated(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
@@ -304,13 +295,13 @@ func TestCIAndConflictReturnsAreDated(t *testing.T) {
 	b2 := newBench(t)
 	b2.ff.set(open("fail"))
 	tk2 := b2.toCI(t, "Filtre")
-	for i := 0; i < 5; i++ {
+	for range 4 {
 		b2.poll()
 	}
-	if got, _ := b2.s.Ticket(tk2.ID); got.State != "failed" {
+	if got, _ := b2.s.Ticket(tk2.ID); got.State != "ci" {
 		t.Fatalf("%+v", got)
 	}
-	if rs, _ := b2.s.Returns(tk2.ID); len(rs) != 2 {
+	if rs, _ := b2.s.Returns(tk2.ID); len(rs) != 4 {
 		t.Fatalf("%+v", rs)
 	}
 }

@@ -166,33 +166,6 @@ func TestFailedLogs(t *testing.T) {
 	}
 }
 
-func TestMergeMatchesHead(t *testing.T) {
-	g, rec := gh(t, nil)
-	if err := g.Merge(bg, t.TempDir(), forge.PR{Number: 7}, "b", "main", "squash", "abc", "#1 X"); err != nil {
-		t.Fatal(err)
-	}
-	if err := g.Merge(bg, t.TempDir(), forge.PR{Number: 7}, "b", "main", "rebase", "abc", "#1 X"); err != nil {
-		t.Fatal(err)
-	}
-	cs := calls(t, rec)
-	if !has(cs[0].Args, "pr", "merge", "7", "--squash", "--match-head-commit", "abc") || !has(cs[1].Args, "--rebase") {
-		t.Fatalf("%+v", cs)
-	}
-}
-
-func TestMergeSubject(t *testing.T) {
-	g, rec := gh(t, nil)
-	for _, m := range []string{"squash", "merge", "rebase"} {
-		if err := g.Merge(bg, t.TempDir(), forge.PR{Number: 7}, "b", "main", m, "abc", "#7 Titre"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cs := calls(t, rec)
-	if !has(cs[0].Args, "--subject", "#7 Titre") || !has(cs[1].Args, "--subject", "#7 Titre") || slices.Contains(cs[2].Args, "--subject") {
-		t.Fatalf("%+v", cs)
-	}
-}
-
 func TestPRStateReadsOnlyTheState(t *testing.T) {
 	g, rec := gh(t, map[string]string{"pr-view.out": `{"state":"OPEN"}`})
 	st, err := g.PRState(bg, t.TempDir(), forge.PR{Number: 7})
@@ -227,6 +200,12 @@ func TestGhTimeout(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if cs := calls(t, rec); len(cs) == 0 || syscall.Kill(cs[0].Pid, 0) == nil {
 		t.Fatal("le faux gh tourne encore")
+	}
+}
+
+func TestGitHubIsNoMerger(t *testing.T) {
+	if _, ok := forge.For("https://github.com/a/b.git", "gh").(forge.Merger); ok {
+		t.Fatal("Newton never merges a GitHub pull request itself")
 	}
 }
 
@@ -295,14 +274,18 @@ func TestLocalForge(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	git(t, wt, "reset", "--hard", "HEAD~1")
-	if err := f.Merge(bg, repo, pr, "newton/1-x", "main", "squash", s.HeadSHA, "#1 X"); err != nil {
+	m, ok := f.(forge.Merger)
+	if !ok {
+		t.Fatal("Newton merges a local remote itself")
+	}
+	if err := m.Merge(bg, repo, pr, "newton/1-x", "main", "squash", s.HeadSHA, "#1 X"); err != nil {
 		t.Fatal(err)
 	}
 	if got := git(t, bare, "show", "main:b.txt"); got != "b" {
 		t.Fatal(got)
 	}
 	// Une seconde fusion (reprise après un arrêt) ne casse rien.
-	if err := f.Merge(bg, repo, pr, "newton/1-x", "main", "squash", s.HeadSHA, "#1 X"); err != nil {
+	if err := m.Merge(bg, repo, pr, "newton/1-x", "main", "squash", s.HeadSHA, "#1 X"); err != nil {
 		t.Fatal("seconde fusion :", err)
 	}
 	if err := f.Close(bg, repo, pr); err != nil {

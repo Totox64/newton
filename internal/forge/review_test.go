@@ -1,0 +1,228 @@
+package forge_test
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+	"testing"
+
+	"newton/internal/forge"
+)
+
+var pr7 = forge.PR{Number: 7}
+
+// variables returns the values passed with -f to a « gh api graphql » call.
+func variables(c call) map[string]string {
+	out := map[string]string{}
+	for i, a := range c.Args {
+		if a == "-f" && i+1 < len(c.Args) {
+			name, value, _ := strings.Cut(c.Args[i+1], "=")
+			out[name] = value
+		}
+	}
+	return out
+}
+
+const enabled = `{"data":{"enablePullRequestAutoMerge":{"clientMutationId":null}}}`
+
+func TestAutoMergeAsksGitHub(t *testing.T) {
+	for _, method := range []string{"squash", "merge", "rebase"} {
+		g, rec := gh(t, map[string]string{"pr-view.out": `{"id":"PR_1"}`, "api-graphql.out": enabled})
+		refusal, err := g.AutoMerge(bg, t.TempDir(), pr7, method, "feat: titre")
+		if err != nil || refusal != "" {
+			t.Fatal(method, refusal, err)
+		}
+		cs := calls(t, rec)
+		if len(cs) != 2 || !has(cs[0].Args, "pr", "view", "7", "--json", "id") || !has(cs[1].Args, "api", "graphql") {
+			t.Fatalf("%s : %+v", method, cs)
+		}
+		v := variables(cs[1])
+		title, ok := v["title"]
+		if v["id"] != "PR_1" || v["method"] != strings.ToUpper(method) || !strings.Contains(v["query"], "enablePullRequestAutoMerge") {
+			t.Fatalf("%s : %v", method, v)
+		}
+		// A rebase merge creates no merge commit, hence has no title.
+		if ok == (method == "rebase") || (ok && title != "feat: titre") {
+			t.Fatalf("%s : titre %q, %v", method, title, ok)
+		}
+		// Newton never merges by itself: « gh pr merge » merges at once a pull request that is already mergeable.
+		for _, c := range cs {
+			if has(c.Args, "pr", "merge") {
+				t.Fatalf("%+v", c)
+			}
+		}
+	}
+}
+
+func TestAutoMergeUnknownMethodAsksNothing(t *testing.T) {
+	g, rec := gh(t, nil)
+	if _, err := g.AutoMerge(bg, t.TempDir(), pr7, "octopus", "t"); err == nil || len(calls(t, rec)) != 0 {
+		t.Fatal(err)
+	}
+}
+
+func TestAutoMergeRefused(t *testing.T) {
+	long := strings.Repeat("é", 400)
+	for name, c := range map[string]struct{ message, want string }{
+		"one line": {`Auto merge is not allowed\nfor this repository`, "Auto merge is not allowed for this repository"},
+		"bounded":  {long, strings.Repeat("é", 299) + "…"},
+	} {
+		g, _ := gh(t, map[string]string{
+			"pr-view.1.out":    `{"id":"PR_1"}`,
+			"pr-view.2.out":    `{"autoMergeRequest":null}`,
+			"api-graphql.out":  `{"data":{"enablePullRequestAutoMerge":null},"errors":[{"message":"` + c.message + `"}]}`,
+			"api-graphql.err":  "gh: refused",
+			"api-graphql.code": "1",
+		})
+		refusal, err := g.AutoMerge(bg, t.TempDir(), pr7, "squash", "t")
+		if err != nil || refusal != c.want {
+			t.Errorf("%s : %q %v", name, refusal, err)
+		}
+	}
+}
+
+// GitHub refuses to enable what is already enabled: that is no refusal.
+func TestAutoMergeAlreadyEnabled(t *testing.T) {
+	g, rec := gh(t, map[string]string{
+		"pr-view.1.out":    `{"id":"PR_1"}`,
+		"pr-view.2.out":    `{"autoMergeRequest":{"mergeMethod":"SQUASH"}}`,
+		"api-graphql.out":  `{"errors":[{"message":"already enabled"}]}`,
+		"api-graphql.code": "1",
+	})
+	refusal, err := g.AutoMerge(bg, t.TempDir(), pr7, "squash", "t")
+	if err != nil || refusal != "" {
+		t.Fatal(refusal, err)
+	}
+	if cs := calls(t, rec); len(cs) != 3 || !has(cs[2].Args, "--json", "autoMergeRequest") {
+		t.Fatalf("%+v", cs)
+	}
+}
+
+// Without an answer of GitHub (network, delay, credentials), it is a failure, not a refusal.
+func TestAutoMergeWithoutAnswerFails(t *testing.T) {
+	for name, out := range map[string]string{"network": "", "credentials": `{"message":"Bad credentials"}`} {
+		g, _ := gh(t, map[string]string{
+			"pr-view.out":      `{"id":"PR_1"}`,
+			"api-graphql.out":  out,
+			"api-graphql.err":  "error connecting to api.github.com",
+			"api-graphql.code": "1",
+		})
+		refusal, err := g.AutoMerge(bg, t.TempDir(), pr7, "squash", "t")
+		if err == nil || refusal != "" || !strings.Contains(err.Error(), "api.github.com") {
+			t.Errorf("%s : %q %v", name, refusal, err)
+		}
+	}
+}
+
+func page(next string, threads ...string) string {
+	return fmt.Sprintf(`{"data":{"node":{"reviewThreads":{"pageInfo":{"hasNextPage":%t,"endCursor":%q},"nodes":[%s]}}}}`,
+		next != "", next, strings.Join(threads, ","))
+}
+
+func message(id, author, body, state string, mine bool) string {
+	return fmt.Sprintf(`{"id":%q,"body":%q,"state":%q,"viewerDidAuthor":%t,"author":{"login":%q}}`, id, body, state, mine, author)
+}
+
+func thread(id, position string, total int, messages ...string) string {
+	return fmt.Sprintf(`{"id":%q,%s,"comments":{"totalCount":%d,"nodes":[%s]}}`, id, position, total, strings.Join(messages, ","))
+}
+
+func TestThreadsReadsEveryPage(t *testing.T) {
+	mark := forge.ReplyMark("C1")
+	g, rec := gh(t, map[string]string{
+		"pr-view.out": `{"id":"PR_1"}`,
+		"api-graphql.1.out": page("cur1",
+			thread("T1", `"isResolved":false,"path":"a.go","line":3,"originalLine":2`, 103,
+				message("C1", "ana", "pourquoi ?", "SUBMITTED", false),
+				message("C2", "totox", "corrigé\n\n"+mark, "SUBMITTED", true),
+				// The same mark copied by someone else, then a message typed by hand with the account of Newton.
+				message("C3", "bot", "corrigé\n\n"+mark, "SUBMITTED", false),
+				message("C4", "totox", "à la main", "SUBMITTED", true))),
+		"api-graphql.2.out": page("",
+			thread("T2", `"isResolved":true,"path":"b.go","line":null,"originalLine":9`, 1, message("C5", "", "vu", "SUBMITTED", false)),
+			// A review being written: its drafts are not there yet, except a reply Newton posted into it.
+			thread("T3", `"isResolved":false,"path":"c.go","line":1,"originalLine":1`, 1, message("C6", "ana", "brouillon", "PENDING", false)),
+			thread("T4", `"isResolved":false,"path":"d.go","line":null,"originalLine":null`, 3,
+				message("C7", "ana", "question", "SUBMITTED", false),
+				message("C8", "totox", "réponse\n\n"+forge.ReplyMark("C7"), "PENDING", true),
+				message("C9", "totox", "mon brouillon", "PENDING", true))),
+	})
+	got, err := g.Threads(bg, t.TempDir(), pr7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []forge.Thread{
+		{ID: "T1", Path: "a.go", Line: 3, Omitted: 99, Messages: []forge.Message{
+			{ID: "C1", Author: "ana", Text: "pourquoi ?"},
+			{ID: "C2", Author: "totox", Text: "corrigé", Answers: "C1"},
+			{ID: "C3", Author: "bot", Text: "corrigé\n\n" + mark},
+			{ID: "C4", Author: "totox", Text: "à la main"},
+		}},
+		{ID: "T2", Resolved: true, Path: "b.go", Line: 9, Messages: []forge.Message{{ID: "C5", Author: "ghost", Text: "vu"}}},
+		{ID: "T4", Path: "d.go", Messages: []forge.Message{
+			{ID: "C7", Author: "ana", Text: "question"},
+			{ID: "C8", Author: "totox", Text: "réponse", Answers: "C7"},
+		}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	cs := calls(t, rec)
+	if len(cs) != 3 {
+		t.Fatalf("%+v", cs)
+	}
+	first, second := variables(cs[1]), variables(cs[2])
+	if _, ok := first["after"]; ok || first["id"] != "PR_1" || second["after"] != "cur1" {
+		t.Fatalf("%v %v", first, second)
+	}
+}
+
+func TestThreadsErrors(t *testing.T) {
+	for name, answers := range map[string]map[string]string{
+		"exit code":  {"api-graphql.code": "1", "api-graphql.err": "boom"},
+		"errors":     {"api-graphql.out": `{"data":null,"errors":[{"message":"boom"}]}`},
+		"unreadable": {"api-graphql.out": `boom`},
+		"no node":    {"api-graphql.out": `{"data":{"node":null}}`},
+	} {
+		answers["pr-view.out"] = `{"id":"PR_1"}`
+		g, _ := gh(t, answers)
+		if got, err := g.Threads(bg, t.TempDir(), pr7); err == nil {
+			t.Errorf("%s : %+v", name, got)
+		}
+	}
+}
+
+func TestReplyPostsInTheThread(t *testing.T) {
+	g, rec := gh(t, map[string]string{"api-graphql.out": `{"data":{"addPullRequestReviewThreadReply":{"comment":{"id":"C"}}}}`})
+	// A body starting with « @ » must be sent as it is, not read as a file name.
+	if err := g.Reply(bg, t.TempDir(), "T1", "@ana corrigé"); err != nil {
+		t.Fatal(err)
+	}
+	cs := calls(t, rec)
+	v := variables(cs[0])
+	if len(cs) != 1 || v["thread"] != "T1" || v["body"] != "@ana corrigé" || !strings.Contains(v["query"], "addPullRequestReviewThreadReply") {
+		t.Fatalf("%+v", cs)
+	}
+	// Newton resolves no thread.
+	if strings.Contains(v["query"], "resolveReviewThread") {
+		t.Fatal(v["query"])
+	}
+	g, _ = gh(t, map[string]string{"api-graphql.out": `{"errors":[{"message":"thread gone"}]}`})
+	if err := g.Reply(bg, t.TempDir(), "T1", "x"); err == nil || !strings.Contains(err.Error(), "thread gone") {
+		t.Fatal(err)
+	}
+}
+
+func TestLocalForgeHasNoDiscussion(t *testing.T) {
+	l := forge.Local{}
+	refusal, err := l.AutoMerge(bg, "", forge.PR{}, "squash", "t")
+	if err != nil || refusal != "" {
+		t.Fatal(refusal, err)
+	}
+	if ts, err := l.Threads(bg, "", forge.PR{}); err != nil || ts != nil {
+		t.Fatal(ts, err)
+	}
+	if err := l.Reply(bg, "", "T", "b"); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -60,6 +60,7 @@ func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 func TestIntegrationGreenMerges(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
+	b.local = true
 	b.ff.set(open("pending"), open("pass"))
 	tk := b.toCI(t, "Filtre")
 	if b.ff.count("OpenPR création newton/1-filtre main feat: filtre") != 1 {
@@ -104,7 +105,7 @@ func TestIntegrationUsesProjectMergeMethod(t *testing.T) {
 	b.ff.set(open("pass"))
 	b.toCI(t, "Filtre")
 	b.poll()
-	if b.ff.count("Merge 1 rebase") != 1 {
+	if b.ff.count("AutoMerge 1 rebase") != 1 {
 		t.Fatalf("%v", b.ff.calls)
 	}
 }
@@ -171,27 +172,30 @@ func TestRedCIGoesBackThenReturns(t *testing.T) {
 		t.Fatal("recette refaite", n)
 	}
 	got, _ := b.s.Ticket(tk.ID)
-	if got.State != "ci" || got.Returns != 0 || got.CIFix || b.ff.count("OpenPR création") != 1 || b.ff.count("OpenPR reprise") != 1 {
+	if got.State != "ci" || got.CIFix || b.ff.count("OpenPR création") != 1 || b.ff.count("OpenPR reprise") != 1 {
 		t.Fatalf("%+v %v", got, b.ff.calls)
 	}
+	b.ff.set(forge.Status{State: "MERGED"})
 	b.poll()
 	if got, _ := b.s.Ticket(tk.ID); got.Step != "termine" {
 		t.Fatalf("%+v", got)
 	}
 }
 
-func TestRedCIThreeTimesStops(t *testing.T) {
+// The same red CI, four times in a row, always goes back to the Developer.
+func TestRedCIAgainAndAgainGoesBack(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("fail"))
 	tk := b.toCI(t, "Filtre")
-	for i := 0; i < 5; i++ {
+	for range 4 {
 		b.poll()
 	}
 	got, _ := b.s.Ticket(tk.ID)
-	if got.State != "failed" || !strings.Contains(got.Error, "3 fois de suite") || len(b.f.callsOf("developpeur")) != 3 {
+	if got.State != "ci" || got.Error != "" || len(b.f.callsOf("developpeur")) != 5 {
 		t.Fatalf("%+v, %d développeurs", got, len(b.f.callsOf("developpeur")))
 	}
+	expect(t, b.returns(t, tk.ID), store.ReturnCI, store.ReturnCI, store.ReturnCI, store.ReturnCI)
 }
 
 func TestConflictGoesBack(t *testing.T) {
@@ -204,8 +208,7 @@ func TestConflictGoesBack(t *testing.T) {
 	if len(dev) != 2 || !strings.Contains(dev[1].Prompt, "en conflit avec origin/main") {
 		t.Fatal("consigne de conflit absente")
 	}
-	// Le conflit ne compte pas dans les allers-retours, mais dans le filet des retours d'intégration.
-	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || got.Returns != 0 || got.CIFailures != 1 {
+	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -213,6 +216,7 @@ func TestConflictGoesBack(t *testing.T) {
 func TestNoChecksMergesAfterGrace(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
+	b.local = true
 	b.ff.set(open())
 	tk := b.toCI(t, "Filtre")
 	b.poll()
@@ -255,6 +259,7 @@ func TestNoCommitStops(t *testing.T) {
 func TestPausedDuringCIDoesNotMerge(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
+	b.local = true
 	b.ff.set(open("pass"))
 	tk := b.toCI(t, "Filtre")
 	b.e.SetPaused(tk.ID, true)
@@ -430,6 +435,7 @@ func TestRestartAfterMergeDoesNotReopen(t *testing.T) {
 func TestMergeErrorButMerged(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
+	b.local = true
 	b.ff.set(open("pass"), forge.Status{State: "MERGED"})
 	tk := b.toCI(t, "Filtre")
 	b.ff.mergeErr = errors.New("gh pr merge : délai de 2m0s dépassé")
@@ -542,6 +548,7 @@ func TestCancelledBeforeIntegrationIsNotIntegrated(t *testing.T) {
 // toCIAfterOneFailure amène un ticket à sa CI après un premier push raté : Retries vaut 1 avant l'ouverture.
 func (b *bench) toCIAfterOneFailure(t *testing.T) store.Ticket {
 	t.Helper()
+	b.local = true
 	gitIdentity(t)
 	b.happy()
 	b.s.SetProjectAutonomous(1, true)
@@ -583,6 +590,7 @@ func TestRetriesResetOnOpenedPRMerge(t *testing.T) {
 func TestRetriesResetOnPushAfterRedCI(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
+	b.local = true
 	red := forge.Status{State: "OPEN", Mergeable: "MERGEABLE", HeadSHA: "sha-rouge",
 		Checks: []forge.Check{{Name: "test", Bucket: "fail"}}}
 	b.ff.set(red, open("pass"))
@@ -633,7 +641,7 @@ func TestShutdownDuringRedCIApplyingNothing(t *testing.T) {
 	stop()
 	b.e.Wait()
 	got, _ := b.s.Ticket(tk.ID)
-	if got.State != "ci" || got.CIFailures != 0 || got.Feedback != "" || got.Step != "integration" {
+	if got.State != "ci" || got.Feedback != "" || got.Step != "integration" {
 		t.Fatalf("%+v", got)
 	}
 	reads := b.ff.count("Status")
@@ -802,6 +810,7 @@ func TestCleanupReadsOnlyPRState(t *testing.T) {
 func TestMemoryForgottenWhenDone(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
+	b.local = true
 	b.ff.set(open("pass"))
 	merged := b.toCI(t, "A")
 	b.poll()
@@ -877,6 +886,7 @@ func TestConflictReviewLimitedToTicketFiles(t *testing.T) {
 func TestNoCommitSentBackToDeveloper(t *testing.T) {
 	// Not parallel: gitIdentity changes the environment of the process.
 	b := newBench(t)
+	b.local = true
 	b.happy()
 	b.s.SetProjectAutonomous(1, true)
 	tk := b.ticket(t, "feature", "Rien")
@@ -899,7 +909,7 @@ func TestNoCommitSentBackToDeveloper(t *testing.T) {
 		t.Fatalf("%d relectures", n)
 	}
 	b.poll()
-	if got, _ := b.s.Ticket(tk.ID); got.Step != "termine" || got.Returns != 0 {
+	if got, _ := b.s.Ticket(tk.ID); got.Step != "termine" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -908,6 +918,7 @@ func TestNoCommitSentBackToDeveloper(t *testing.T) {
 func TestIntegrationUsesAgentPRTitle(t *testing.T) {
 	// Not parallel: toCIWith changes the environment of the process.
 	b := newBench(t)
+	b.local = true
 	b.ff.set(open("pass"))
 	b.toCIWith(t, "Filtre", `,"pr_title":"ci(lint): corrige la config"`)
 	if b.ff.count("OpenPR création newton/1-filtre main ci(lint): corrige la config") != 1 {
@@ -923,6 +934,7 @@ func TestIntegrationUsesAgentPRTitle(t *testing.T) {
 func TestIntegrationInvalidPRTitleFallsBack(t *testing.T) {
 	// Not parallel: toCIWith changes the environment of the process.
 	b := newBench(t)
+	b.local = true
 	b.ff.set(open("pass"))
 	tk := b.toCIWith(t, "Filtre", `,"pr_title":"#1 Filtre"`)
 	if b.ff.count("OpenPR création newton/1-filtre main feat: filtre") != 1 {
@@ -940,6 +952,7 @@ func TestMergeDateIsNoted(t *testing.T) {
 	for name, status := range map[string]forge.Status{"par Newton": open("pass"), "hors de Newton": {State: "MERGED"}} {
 		t.Run(name, func(t *testing.T) {
 			b := newBench(t)
+			b.local = true
 			b.ff.set(status)
 			tk := b.toCI(t, "Filtre")
 			if tk.MergedAt != 0 {
@@ -958,6 +971,7 @@ func TestMergeDateIsNoted(t *testing.T) {
 func TestCleanupKeepsMergeDate(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
+	b.local = true
 	b.ff.set(open("pass"))
 	tk := b.toCI(t, "Filtre")
 	repo := filepath.Join(b.data, "repos", "boutique")

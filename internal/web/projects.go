@@ -93,8 +93,12 @@ func cardState(t store.Ticket, wait waitView) (label, class string) {
 		return "en pause", "muted"
 	case wait.blocked() && wait.Label != "":
 		return wait.Label, wait.Class
-	case t.Step == "integration" && t.State == "ci":
+	case t.Step == "integration" && t.State == "ci" && t.PRReady == "":
 		return "⏳ CI en cours", "run"
+	case t.Step == "integration" && t.State == "ci" && t.AutoMergeRefusal == "":
+		return "⏳ fusion par GitHub", "run"
+	case t.Step == "integration" && t.State == "ci":
+		return "⏸ à fusionner à la main", "wait"
 	case t.Step == "integration" && t.State == "idle":
 		return "→ intégration", "muted"
 	case t.Step == "termine":
@@ -300,6 +304,7 @@ type boardCard struct {
 	Ticket       store.Ticket
 	State, Class string
 	Icon, Hint   string // icône ⏳ du coin : une attente de points ou d'agent, et son détail au survol
+	PRLink       string // set at integration only: the card then holds a second link
 }
 
 type boardColumn struct {
@@ -566,7 +571,11 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 				return
 			}
 			label, class := cardState(t, tw)
-			col.Cards = append(col.Cards, boardCard{Ticket: t, State: label, Class: class, Icon: tw.Icon, Hint: tw.Hint})
+			card := boardCard{Ticket: t, State: label, Class: class, Icon: tw.Icon, Hint: tw.Hint}
+			if t.Step == "integration" {
+				card.PRLink = prLink(t)
+			}
+			col.Cards = append(col.Cards, card)
 		}
 		data.Columns = append(data.Columns, col)
 	}

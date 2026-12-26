@@ -76,6 +76,21 @@ func reviewBench(t *testing.T) (b *bench, heads *[]string) {
 	return b, heads
 }
 
+// pauseOnDeveloperRun makes the Developer commit at each run and pauses the ticket during the n-th one: the user is
+// the only one who stops a loop of returns.
+func (b *bench) pauseOnDeveloperRun(t *testing.T, id int64, n int) {
+	runs := 0
+	b.f.do("developpeur", func(dir string) {
+		runs++
+		commitFile(t, dir, "code.txt", strings.Repeat("x\n", runs))
+		if runs == n {
+			if err := b.e.SetPaused(id, true); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+}
+
 func (b *bench) reviews(t *testing.T, want int) []string {
 	t.Helper()
 	var out []string
@@ -122,17 +137,20 @@ func TestReviewAfterReturnsIsLimited(t *testing.T) {
 	wantLimited(t, p[2], (*heads)[1], afterTester)
 }
 
-func TestReviewAfterReturnCapAndRetryIsLimited(t *testing.T) {
+func TestReviewAfterStopAndRetryIsLimited(t *testing.T) {
 	// Not parallel: gitIdentity changes the environment of the process.
 	b, heads := reviewBench(t)
-	b.f.set("relecteur", out(`,"verdict":"retour"`))
+	back, ok := out(`,"verdict":"retour"`), out("")
+	b.f.set("relecteur", back, back, back, back, out(`,"verdict":"ok"`))
+	// The fix of the fourth return fails twice: the ticket stops, then « Relancer » runs it again.
+	broken := runner.Result{SessionID: "s"}
+	b.f.set("developpeur", ok, ok, ok, ok, broken, broken, ok)
 	tk := b.ticket(t, "feature", "Filtre")
 	b.drain()
 	b.reviews(t, 4)
 	if got, _ := b.s.Ticket(tk.ID); got.State != "failed" {
 		t.Fatalf("%+v", got)
 	}
-	b.f.set("relecteur", out(`,"verdict":"ok"`))
 	if err := b.e.Retry(tk.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -177,9 +195,10 @@ func TestReviewAfterRedoneArchitectureIsFull(t *testing.T) {
 	b, _ := reviewBench(t)
 	b.f.set("relecteur", out(`,"verdict":"retour"`))
 	tk := b.ticket(t, "feature", "Filtre")
+	b.pauseOnDeveloperRun(t, tk.ID, 5)
 	b.drain()
 	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) {
-		x.Step, x.Agent, x.State, x.Returns = "specification", "architecte", "idle", 0
+		x.Step, x.Agent, x.State, x.Paused = "specification", "architecte", "idle", false
 	})
 	b.f.set("relecteur", out(`,"verdict":"ok"`))
 	b.drain()

@@ -2,7 +2,7 @@
 <div class="head project-head">
   <div>
     <p class="crumb"><a href="/projets">Projets</a> ›</p>
-    <h1>{{.Project.Name}}{{if .Project.NoCI}} <span class="badge warn" title="Les tickets de ce projet sont fusionnés sans contrôle de CI.">sans CI</span>{{end}}</h1>
+    <h1>{{.Project.Name}}{{if .Project.NoCI}} <span class="badge warn" title="Aucun contrôle de CI n'a été vu sur la dernière PR de ce projet.">sans CI</span>{{end}}</h1>
   </div>
   <span class="grow"></span>
   <button id="nouveau-ticket-ouvrir" type="button" aria-haspopup="dialog">Nouveau ticket</button>
@@ -15,7 +15,7 @@
   </form>
   {{end}}
   <form class="inline" method="post" action="/projets/{{.Project.ID}}/fusion">
-    <label title="Comment Newton fusionne les PR de ce projet.">Fusion
+    <label title="Méthode que Newton demande à GitHub pour fusionner les PR de ce projet.">Fusion
       <select name="methode">
         {{range mergeMethods}}<option value="{{.}}"{{if eq . $.Project.MergeMethod}} selected{{end}}>{{.}}</option>{{end}}
       </select>
@@ -115,6 +115,13 @@
           </form>
         </details>
       </div>
+    </div>
+    {{else if .PRLink}}
+    {{/* A link cannot hold another one: the card is a block whose title link covers it, under the link of the PR. */}}
+    <div class="card linked{{if .Ticket.Prio}} prio{{end}}" draggable="true" data-carte="{{.Ticket.ID}}">
+      <a class="t" href="/tickets/{{.Ticket.ID}}?de=kanban" draggable="false">{{if .Ticket.Prio}}{{template "prio"}} {{end}}<span class="kind {{.Ticket.Kind}}">{{.Ticket.Kind}}</span> {{.Ticket.Title}}</a>
+      {{if .Icon}}<span class="ic {{.Icon}}" title="{{.Hint}}" aria-label="{{.Hint}}">⏳</span>{{end}}
+      <span class="st"><span class="s {{.Class}}">{{.State}}</span><a class="pr" href="{{.PRLink}}" draggable="false" rel="noopener noreferrer" data-usage="ouvrir_pr" aria-label="PR #{{.Ticket.PRNumber}} sur GitHub">PR #{{.Ticket.PRNumber}} ↗</a></span>
     </div>
     {{else}}
     <a class="card{{if .Ticket.Prio}} prio{{end}}" href="/tickets/{{.Ticket.ID}}?de=kanban"{{if eq .Ticket.Step "termine"}} draggable="false"{{else}} draggable="true" data-carte="{{.Ticket.ID}}"{{end}}>

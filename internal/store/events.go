@@ -30,6 +30,9 @@ const (
 	// Launches suspended while an update waits for a calm moment: one start, one end.
 	EventSuspensionDebut = "suspension_debut"
 	EventSuspensionFin   = "suspension_fin"
+	// GitHub refused to merge a pull request by itself, and discussion threads sent a ticket back to the Developer.
+	EventFusionAutoRefusee = "fusion_auto_refusee"
+	EventRetourDiscussion  = "retour_discussion"
 )
 
 // EventRetention est la durée de conservation des événements du journal technique.
@@ -82,9 +85,17 @@ func (s *Store) AddEvent(e Event) error {
 }
 
 // Events rend tous les événements, du plus ancien au plus récent.
-func (s *Store) Events() ([]Event, error) {
+func (s *Store) Events() ([]Event, error) { return s.events("") }
+
+// EventsByTicket returns the events of a ticket, oldest first.
+func (s *Store) EventsByTicket(ticketID int64) ([]Event, error) {
+	return s.events("WHERE ticket_id = ?", ticketID)
+}
+
+// events reads the events matching where, a constant clause, oldest first.
+func (s *Store) events(where string, args ...any) ([]Event, error) {
 	rows, err := s.db.Query(`SELECT id, at, kind, message, COALESCE(project_id, 0), COALESCE(ticket_id, 0), COALESCE(run_id, 0),
-		COALESCE(subscription_id, 0) FROM events ORDER BY at, id`)
+		COALESCE(subscription_id, 0) FROM events `+where+` ORDER BY at, id`, args...)
 	if err != nil {
 		return nil, err
 	}

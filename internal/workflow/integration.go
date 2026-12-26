@@ -19,9 +19,7 @@ const (
 	NoCIGrace = 3 * time.Minute
 	// CIPoll : délai minimal entre deux lectures de l'état d'une PR.
 	CIPoll = 30 * time.Second
-	// MaxCIFailures : échecs de CI de suite sur la même erreur avant d'arrêter le ticket.
-	MaxCIFailures = 3
-	// CIStuck : une CI « en attente » plus longtemps que ce délai arrête le ticket.
+	// CIStuck : des contrôles « en attente » plus longtemps que ce délai arrête le ticket.
 	CIStuck = 2 * time.Hour
 )
 
@@ -55,12 +53,12 @@ func Decide(s forge.Status, sinceOpen time.Duration) Decision {
 		return Conflicting
 	// Tant qu'un contrôle tourne, on attend, même si un autre a déjà échoué : les journaux d'une exécution
 	// en cours sont illisibles, et l'échec ne serait connu qu'en partie.
-	case slices.ContainsFunc(s.Checks, func(c forge.Check) bool { return c.Bucket == "pending" }):
+	case slices.ContainsFunc(s.Checks, pending):
 		return waitOrStuck(sinceOpen)
 	case slices.ContainsFunc(s.Checks, failed):
 		return Red
 	case s.Mergeable == "UNKNOWN":
-		return waitOrStuck(sinceOpen)
+		return Wait // the checks are over: GitHub is computing, or the pull request waits for a condition
 	case len(s.Checks) == 0 && sinceOpen < NoCIGrace && !s.NoCI:
 		return Wait
 	case len(s.Checks) == 0:
@@ -101,6 +99,8 @@ func waitOrStuck(sinceOpen time.Duration) Decision {
 	return Wait
 }
 
+func pending(c forge.Check) bool { return c.Bucket == "pending" }
+
 func failed(c forge.Check) bool { return c.Bucket == "fail" || c.Bucket == "cancel" }
 
 // RerunChecks is what a ticket remembers of the checks a rerun was asked for: the failed ones.
@@ -134,10 +134,11 @@ func OpenedPR(t store.Ticket, pr forge.PR, now int64) store.Ticket {
 		t.Retries = 0
 	}
 	t.PRNumber, t.PRURL, t.CISince, t.State = pr.Number, pr.URL, now, "ci"
+	t.PRReady = "" // the CI of what was just pushed is not over
 	return t
 }
 
-// fix renvoie le ticket au Développeur pour corriger un échec de CI ou un conflit : le Relecteur relira
+// fix renvoie le ticket au Développeur pour corriger un échec de CI, un conflit ou des fils de discussion : le Relecteur relira
 // le correctif seul, à partir de head, puis le ticket retournera à la CI sans refaire la recette.
 func fix(t store.Ticket, from, feedback, head string) store.Ticket {
 	t = to(t, "developpeur")
@@ -150,33 +151,15 @@ func fix(t store.Ticket, from, feedback, head string) store.Ticket {
 	return t
 }
 
-// count tient le filet des retours d'intégration : le même échec de suite est compté, un autre remet à un.
-func count(t store.Ticket, signature string) store.Ticket {
-	if signature == t.CISignature {
-		t.CIFailures++
-	} else {
-		t.CIFailures, t.CISignature = 1, signature
-	}
-	return t
+// CIRed applique un échec de CI. Aucun nombre d'échecs n'arrête le ticket : seul l'utilisateur le fait.
+func CIRed(t store.Ticket, logs, head string) store.Ticket {
+	return fix(t, "ci", logs, head)
 }
 
-// CIRed applique un échec de CI. Ce retour ne compte pas dans le plafond des allers-retours ;
-// le filet est séparé : MaxCIFailures échecs de suite sur la même erreur arrêtent le ticket.
-func CIRed(t store.Ticket, logs, signature, head string) store.Ticket {
-	t = fix(count(t, signature), "ci", logs, head)
-	if t.CIFailures >= MaxCIFailures {
-		t.State = "failed"
-		t.Error = fmt.Sprintf("La CI a échoué %d fois de suite sur la même erreur (%s).", MaxCIFailures, signature)
-	}
-	return t
-}
-
-// Conflict renvoie le ticket au Développeur pour intégrer la branche principale. Le même filet s'applique :
-// un conflit que l'agent ne sait pas résoudre arrête le ticket au lieu de consommer des tokens sans fin.
+// Conflict renvoie le ticket au Développeur pour intégrer la branche principale.
 func Conflict(t store.Ticket, base, head string) store.Ticket {
-	t = fix(count(t, conflictSignature(base)), "conflit", fmt.Sprintf("La branche est en conflit avec origin/%[1]s. "+
+	return fix(t, "conflit", fmt.Sprintf("La branche est en conflit avec origin/%[1]s. "+
 		"Intègre origin/%[1]s dans la branche du ticket (fusion ou rebase), résous les conflits, vérifie que les tests passent et commite.", base), head)
-	return stopRepeatedConflict(t, base)
 }
 
 // NeedsMergeCheck says whether the ticket is about to start a review or an acceptance test whose branch must first be
@@ -189,26 +172,14 @@ func NeedsMergeCheck(t store.Ticket) bool {
 
 // EarlyConflict sends the ticket to the Developer because its branch conflicts with the main branch before the review
 // or the acceptance test. Unlike Conflict, the ticket then goes on its ordinary way: HeldAgent and HeldCause keep
-// what it was about to do. It shares the count of conflicts in a row with Conflict, and is not a round trip.
-func EarlyConflict(t store.Ticket, base string) store.Ticket {
-	t = count(t, conflictSignature(base))
+// what it was about to do. It is not a round trip.
+func EarlyConflict(t store.Ticket) store.Ticket {
 	// Kept from the first conflict when another one follows before the ticket got back to its way.
 	if t.HeldAgent == "" {
 		t.HeldAgent, t.HeldCause = t.Agent, t.Cause
 	}
 	t = to(t, "developpeur")
 	t.Cause = store.CauseEarlyConflict
-	return stopRepeatedConflict(t, base)
-}
-
-func conflictSignature(base string) string { return "conflit avec origin/" + base }
-
-// stopRepeatedConflict stops the ticket after MaxCIFailures conflicts in a row, early or not.
-func stopRepeatedConflict(t store.Ticket, base string) store.Ticket {
-	if t.CIFailures >= MaxCIFailures {
-		t.State = "failed"
-		t.Error = fmt.Sprintf("Le ticket est revenu en conflit avec origin/%s %d fois de suite : l'agent n'arrive pas à le résoudre.", base, MaxCIFailures)
-	}
 	return t
 }
 
@@ -218,12 +189,30 @@ func Merged(t store.Ticket) store.Ticket {
 	return t
 }
 
+// Ready notes that the CI is over and that the pull request waits to be merged, by GitHub or by hand.
+func Ready(t store.Ticket, noCI bool) store.Ticket {
+	t.PRReady = "verte"
+	if noCI {
+		t.PRReady = "sans ci"
+	}
+	return t
+}
+
+// ChecksRestarted forgets that the CI was over when checks run again: the delay of a stuck CI starts over.
+func ChecksRestarted(t store.Ticket, s forge.Status, now int64) store.Ticket {
+	if t.PRReady != "" && slices.ContainsFunc(s.Checks, pending) {
+		t.PRReady, t.CISince = "", now
+	}
+	return t
+}
+
 // ClosedOutside arrête le ticket dont la PR a été fermée sans Newton. « Relancer » ouvrira une nouvelle PR.
 func ClosedOutside(t store.Ticket) store.Ticket {
 	t.State = "failed"
 	t.Error = fmt.Sprintf("La PR #%d a été fermée hors de Newton.", t.PRNumber)
 	t.PRNumber, t.PRURL = 0, ""
 	t.CIRerunChecks = ""
+	t.AutoMergeRefusal, t.PRReady, t.Threads = "", "", ""
 	return t
 }
 

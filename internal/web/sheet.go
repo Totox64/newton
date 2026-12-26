@@ -104,6 +104,7 @@ type ticketData struct {
 	Action      actionView
 	PRLink      string           // adresse de la PR, seulement si elle est en https
 	Local       bool             // dépôt distant local : intégration sans plateforme
+	Pull        *pullWait        // what the pull request waits for, nil while the header says enough
 	Parent      *store.Ticket    // parent ticket, nil if none
 	Source      *store.Ticket    // ticket whose reported defect gave this one, nil if none
 	Findings    *findingsView    // defects reported outside the ticket, nil if none
@@ -258,9 +259,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 			data.Mode = "oui"
 		}
 	}
-	if t.PRNumber != 0 && strings.HasPrefix(t.PRURL, "https://") {
-		data.PRLink = t.PRURL
-	}
+	data.PRLink = prLink(t)
 	_, data.Local = forge.For(data.Project.RemoteURL, "").(forge.Local)
 	allWeights, err := st.AllWeights()
 	if err != nil {
@@ -275,6 +274,9 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	if data.Wait, err = wc.ticket(t, data.Project); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	if !data.Local && data.Wait.Reason == "" {
+		data.Pull = pullWaitOf(t)
 	}
 	data.Idle = idleWarning(s.d.Engine.Sched(), t.ID)
 	if t.Parent != 0 {
@@ -515,7 +517,8 @@ type journalData struct {
 	Ticket  store.Ticket
 	Project store.Project
 	RunTable
-	QA []journalQA
+	Events []eventView // technical events of the ticket, oldest first
+	QA     []journalQA
 }
 
 // RunTable est le tableau des exécutions et ses totaux, partagé par le journal d'un ticket et le Kanban.
@@ -603,6 +606,19 @@ func (s *server) journal(w http.ResponseWriter, r *http.Request) {
 	data.Path = ticketPath(t.ID) + "/journal"
 	data.usage(store.ScreenJournal, "", t.ProjectID, t.ID)
 	data.RunTable = runRows(runs, names)
+	events, err := st.EventsByTicket(t.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	tokens, err := st.SubscriptionTokens()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	for _, e := range events {
+		data.Events = append(data.Events, eventViewOf(e.At, e.Kind, e.Message, tokens))
+	}
 	agentOf := map[int64]string{}
 	for _, run := range runs {
 		agentOf[run.ID] = run.Agent

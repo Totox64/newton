@@ -36,7 +36,7 @@ func TestDecide(t *testing.T) {
 		{"rouge mais d'autres contrôles tournent : on attend la fin", open("MERGEABLE", "pending", "fail"), time.Hour, workflow.Wait},
 		{"en attente", open("MERGEABLE", "pass", "pending"), time.Hour, workflow.Wait},
 		{"en attente depuis 2 h 1 s", open("MERGEABLE", "pending"), 2*time.Hour + time.Second, workflow.Stuck},
-		{"mergeable inconnu depuis 2 h 1 s", open("UNKNOWN", "pass"), 2*time.Hour + time.Second, workflow.Stuck},
+		{"mergeable inconnu depuis 2 h 1 s : pas de limite", open("UNKNOWN", "pass"), 2*time.Hour + time.Second, workflow.Wait},
 		{"en attente depuis 1 h 59", open("MERGEABLE", "pending"), 119 * time.Minute, workflow.Wait},
 		{"vert après 3 h", open("MERGEABLE", "pass"), 3 * time.Hour, workflow.Merge},
 		{"rouge après 3 h", open("MERGEABLE", "fail"), 3 * time.Hour, workflow.Red},
@@ -64,65 +64,36 @@ func TestCISignature(t *testing.T) {
 
 func integ() store.Ticket {
 	t := tk("integration", "running", "")
-	t.PRNumber, t.Returns = 4, 1
+	t.PRNumber = 4
 	return t
 }
 
-func TestCIRedCountsSameError(t *testing.T) {
+// The same CI failure, again and again, always goes back to the Developer.
+func TestCIRedNeverStops(t *testing.T) {
 	x := integ()
-	for i := 1; i <= 3; i++ {
-		x = workflow.CIRed(x, "JOURNAL", "test", "sha")
-		if x.Returns != 1 || x.PRNumber != 4 || !x.CIFix || x.FixBase != "sha" || x.FeedbackFrom != "ci" || x.Feedback != "JOURNAL" {
-			t.Fatalf("%d : %+v", i, x)
-		}
-		if i < 3 && (x.State != "idle" || x.Agent != "developpeur" || x.Step != "developpement") {
+	for i := 1; i <= 5; i++ {
+		x = workflow.CIRed(x, "JOURNAL", "sha")
+		if x.State != "idle" || x.Agent != "developpeur" || x.Step != "developpement" || x.Error != "" || x.PRNumber != 4 ||
+			!x.CIFix || x.FixBase != "sha" || x.FeedbackFrom != "ci" || x.Feedback != "JOURNAL" || x.Cause != store.CauseCI {
 			t.Fatalf("%d : %+v", i, x)
 		}
 		x.Step, x.State, x.Agent = "integration", "ci", ""
 	}
-	x = workflow.CIRed(integ(), "J", "test", "s")
-	x = workflow.CIRed(x, "J", "test", "s")
-	x = workflow.CIRed(x, "J", "test", "s")
-	if x.State != "failed" || !strings.Contains(x.Error, "3 fois de suite") || !strings.Contains(x.Error, "test") {
-		t.Fatalf("%+v", x)
-	}
-	r, err := workflow.Retry(x)
-	if err != nil || r.CIFailures != 0 || r.CISignature != "" {
-		t.Fatalf("%+v %v", r, err)
-	}
-	y := integ()
-	for i := 0; i < 6; i++ {
-		y = workflow.CIRed(y, "J", []string{"test", "lint"}[i%2], "s")
-	}
-	if y.State == "failed" || y.CIFailures != 1 {
-		t.Fatalf("signatures alternées arrêtées : %+v", y)
-	}
 }
 
 func TestConflict(t *testing.T) {
-	x := workflow.Conflict(integ(), "main", "sha")
-	if x.Agent != "developpeur" || x.State != "idle" || !x.CIFix || x.FixBase != "sha" || x.FeedbackFrom != "conflit" ||
-		!strings.Contains(x.Feedback, "origin/main") || x.Returns != 1 {
-		t.Fatalf("%+v", x)
-	}
-	// Un conflit que l'agent ne sait pas résoudre ne boucle pas sans fin.
-	x = workflow.Conflict(x, "main", "sha")
-	x = workflow.Conflict(x, "main", "sha")
-	if x.State != "failed" || !strings.Contains(x.Error, "3 fois de suite") || !strings.Contains(x.Error, "conflit") {
-		t.Fatalf("%+v", x)
-	}
-	// Un échec de CI entre deux conflits remet le compte à zéro.
-	y := workflow.Conflict(integ(), "main", "s")
-	y = workflow.CIRed(y, "J", "test", "s")
-	y = workflow.Conflict(y, "main", "s")
-	y = workflow.Conflict(y, "main", "s")
-	if y.State == "failed" {
-		t.Fatalf("%+v", y)
+	x := integ()
+	for i := 1; i <= 5; i++ {
+		x = workflow.Conflict(x, "main", "sha")
+		if x.Agent != "developpeur" || x.State != "idle" || x.Error != "" || !x.CIFix || x.FixBase != "sha" ||
+			x.FeedbackFrom != "conflit" || !strings.Contains(x.Feedback, "origin/main") || x.Cause != store.CauseConflict {
+			t.Fatalf("%d : %+v", i, x)
+		}
 	}
 }
 
 func TestFixGoesBackToIntegration(t *testing.T) {
-	x := workflow.CIRed(integ(), "J", "test", "sha")
+	x := workflow.CIRed(integ(), "J", "sha")
 	x = workflow.Done(x, done(""), false)
 	if x.Agent != "relecteur" {
 		t.Fatalf("%+v", x)
@@ -132,7 +103,7 @@ func TestFixGoesBackToIntegration(t *testing.T) {
 		t.Fatalf("%+v", ok)
 	}
 	back := workflow.Done(x, done("retour"), false)
-	if back.Agent != "developpeur" || back.Returns != 2 || !back.CIFix {
+	if back.Agent != "developpeur" || !back.CIFix {
 		t.Fatalf("%+v", back)
 	}
 }

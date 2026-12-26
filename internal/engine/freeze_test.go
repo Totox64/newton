@@ -114,6 +114,7 @@ func TestMergedOnlyForNewton(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
 	for _, newton := range []bool{true, false} {
 		b := newBench(t)
+		b.local = true
 		merged := 0
 		d := b.deps()
 		d.Merged = func() { merged++ }

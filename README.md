@@ -4,10 +4,10 @@ Newton est un orchestrateur local qui fait développer des applications par des 
 Chaque demande (feature ou bug) est un ticket, que des agents spécialisés font avancer d'étape en étape.
 Tu réponds à leurs questions et tu valides aux points d'arrêt.
 
-État actuel : socle 4b, fin de l'étape 1. Un ticket créé dans le Backlog avance tout seul de la spécification jusqu'à
-la fusion : six agents (Analyste, Designer, Architecte, Développeur, Relecteur, Testeur) le portent jusqu'à la recette,
-puis Newton pousse la branche, ouvre la pull request, suit la CI et fusionne. L'Éclaireur écrit la fiche de lancement
-de chaque projet ; chaque ticket a ses ports, et rien de ce qu'un agent lance ne lui survit.
+Current state: base 4b, end of step 1. A ticket created in the Backlog moves on its own from the specification to the
+merge: six agents (Analyste, Designer, Architecte, Développeur, Relecteur, Testeur) take it to the acceptance test,
+then Newton pushes the branch, opens the pull request, follows the CI and leaves the merge to GitHub. The Éclaireur
+writes the launch sheet of each project; each ticket has its own ports, and nothing an agent launches outlives it.
 
 ## Prérequis
 
@@ -53,7 +53,7 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 | Développement | Développeur | Rien |
 | Revue | Relecteur | Rien |
 | Recette | Testeur | Valider la recette, ou renvoyer au développement |
-| Intégration | Newton | Rien, sauf si un agent a modifié la configuration de la CI |
+| Intégration | Newton, then GitHub | Nothing, unless an agent changed the CI configuration, or GitHub refused to merge the pull request by itself: you then merge it |
 | Terminé | | La PR est fusionnée, la branche et le worktree sont supprimés |
 
 - Un agent qui a un doute pose une question : le ticket attend ta réponse, puis l'agent reprend.
@@ -68,8 +68,8 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   (10 steps give 4, 3 and 3). Each run starts from a new session and is told which steps are its own and which are
   already done. These runs are neither returns nor restarts, and the Reviewer runs once, after the last one. Each waits
   its turn like any other launch, and a failed run is restarted on the same group. The « Fichiers de CI modifiés » stop
-  is only checked after the last one. Corrections (after the Reviewer or the Tester, a CI failure, a conflict, or a
-  ticket you send back) always take one run. A ticket keeps one run when the number of steps is unknown (ticket whose
+  is only checked after the last one. Corrections (after the Reviewer or the Tester, a CI failure, a conflict, a
+  discussion thread of the pull request, or a ticket you send back) always take one run. A ticket keeps one run when the number of steps is unknown (ticket whose
   architecture was written before this feature).
 - **Memory**: agents are launched without Claude Code's auto memory, so the ticket sheet is their only memory from one
   ticket to another. The project's `CLAUDE.md` is still read.
@@ -93,7 +93,7 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   of the project between Backlog and Intégration. The parent is chosen at creation, and can be changed with « Modifier la demande » while the child is still in the
   Backlog. While the parent is not in
   « Terminé », the child stays in the Backlog: no agent, no branch, no agent slot, even after « Passer en premier ». Its
-  card says « attend le parent #n » and its sheet links to the parent. Once the parent is merged (by Newton or by hand),
+  card says « attend le parent #n » and its sheet links to the parent. Once the parent is merged (by GitHub, by hand, or by Newton for a local remote),
   or cancelled, the child starts on its own, from the main branch, under the usual rules (a paused child stays paused).
   One ticket can be the parent of several, and a child can itself be a parent.
 - **PRIO tag**: for a blocking ticket that has to be merged fast. Tick « Ticket prioritaire » in the « Nouveau ticket »
@@ -119,10 +119,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   - Before the review, the normal review and acceptance test then run on the result, with no extra review.
   - Before the acceptance test, the Reviewer comes back first and reviews the resolution only (see « Review after a
     fix »), then the Tester runs.
-  These returns do not count in the 3 round trips. They share one count with the conflicts found at integration: the
-  third conflict in a row stops the ticket. If the check itself fails (fetch or git error), the agent starts anyway and
-  the error goes to the technical journal. Nothing is checked while a CI failure or a conflict found at integration is
-  being fixed, nor when a run already started is taken up again (answer, restart, resume).
+  No number of conflicts stops the ticket. If the check itself fails (fetch or git error), the agent starts anyway and
+  the error goes to the technical journal. Nothing is checked while a CI failure, a conflict found at integration or a
+  discussion thread is being fixed, nor when a run already started is taken up again (answer, restart, resume).
 - **Review after a fix**: Newton records the branch commit covered by each review pass. When the Reviewer runs again
   after a return from the Reviewer or the Tester, it first checks that each blocking remark of the previous pass, or
   each failure of the recette, is fixed, then reviews only the branch's own changes since that commit (what comes from
@@ -131,7 +130,7 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   still covers the whole work, and the list of modified or deleted existing tests still covers the whole ticket. The review covers
   the whole diff again if that commit is no longer in the branch (rebase), if the spec, design or architecture changed
   since, after a return you decided (recette, CI files, no commit), or when no commit was recorded (ticket already in
-  progress at update time). CI and conflict fixes keep their own limited review.
+  progress at update time). CI, conflict and discussion fixes keep their own limited review.
 - **Recette after a fix**: Newton records the branch commit covered by each recette pass. When the Tester runs again
   after its own return, it checks again each failed criterion, then each criterion the fix can touch according to the
   diff since that commit (what comes from merging the main branch is included, since the tested application contains
@@ -139,12 +138,14 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   actually proved it and says why the fix does not touch it. The verdict still covers every criterion. The first
   recette is unchanged, and every criterion is checked again if that commit is no longer in the branch (rebase), if the
   spec, design or architecture changed since, after a return you decided (recette, CI files, no commit), or when no
-  commit was recorded (ticket already in progress at update time). Retrying a ticket stopped at the cap of returns
-  keeps the recette limited.
-- **Limites** : un nombre d'agents en même temps réglable dans les Réglages (5 par défaut, de 1 à 20 ; tickets,
-  Éclaireurs et Auditeur, tous projets confondus) ; à part, une capacité de 10 points réservée aux commandes (0 to 5 points per
-  command, see « Poids des commandes et rejeu », aucun pour un agent) ; 3 retours au plus du Relecteur ou du Testeur vers le
-  Développeur. Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
+  commit was recorded (ticket already in progress at update time).
+- **Limits**: a number of agents at the same time, set in « Réglages » (5 by default, from 1 to 20; tickets,
+  Éclaireurs and Auditeur, all projects together); apart from it, a capacity of 10 points reserved for commands (0 to 5
+  points per command, see « Poids des commandes et rejeu », none for an agent).
+- **No limit on returns**: nothing stops a ticket because it comes back to the Développeur again and again (Relecteur,
+  Testeur, red CI, conflict, discussion thread). Such a ticket can loop without end and use up tokens, for instance
+  facing a bot which answers every reply of Newton: only « Mettre en pause » and « Annuler le ticket » stop it.
+  Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
   voie. The queue follows a priority order (PRIO tickets, Scouts, ticket closest to the end, projects in turn, then the order of the
   cards in their Kanban column; bug or feature makes no difference), but a command that fits in the free points
   overtakes those that do not. After 10 minutes of waiting, a command is protected: no weighted command ranked behind
@@ -253,32 +254,58 @@ Makefile, dossier absent ou sans `origin`), aucun projet n'est reconnu.
 
 ### L'intégration
 
-- Newton pousse la branche du ticket, ouvre la pull request avec `gh`, lit l'état de la CI toutes les 30 secondes,
-  et fusionne dès qu'elle est verte, sur le commit exact dont la CI a été lue. Méthode de fusion : squash par défaut,
-  réglable par projet sur le Kanban (squash, merge ou rebase). Ensuite la branche distante, le worktree et la branche
-  locale sont supprimés.
+- Newton pushes the branch of the ticket, opens the pull request with `gh` and reads its state every 30 seconds.
+  **It never merges a GitHub pull request itself.** As soon as the pull request is opened, and again after each pushed
+  fix, it asks GitHub to merge it automatically once the conditions of the repository are met, with the merge method of
+  the project (squash by default, or merge or rebase, set on the Kanban). Once the pull request is seen merged, by
+  GitHub or by hand, the ticket goes to « Terminé » and the remote branch, the worktree and the local branch are
+  removed, even if threads were left without a reply.
+- **To set up on GitHub**, which Newton does not do: the « Allow auto-merge » option of the repository, and a protected
+  branch with the conditions to wait for (required checks, reviews, resolved conversations). GitHub refuses the request
+  when the option is off, and also, according to its documentation, when there is nothing to wait for.
+- **Refused auto-merge**: the pull request stays open and the ticket stays in « Intégration », neither stopped nor
+  restarted. The answer of GitHub is written to the ticket journal, and you merge the pull request by hand.
+- **Waiting**: once the CI is over, the ticket waits for the merge without any time limit. The card and the sheet say
+  what it waits for, with a link to the pull request: the CI (« CI en cours »), the merge by GitHub (« fusion par
+  GitHub ») or a merge by hand (« à fusionner à la main »).
+- **Auto-merge stays on while a fix is being made.** If the conditions are met in the meantime, GitHub merges without
+  the fix; requiring resolved conversations on GitHub avoids it for threads. Pausing a ticket in Newton does not stop
+  GitHub from merging either.
+- **Discussion threads**: once the checks are over, an unresolved thread of the pull request, whoever wrote it, person
+  or bot, sends the ticket back to the Developer with the whole thread (file, line, authors, the last 100 messages). The
+  Reviewer then reviews the fix only, and the ticket goes back to integration without redoing the acceptance test. A
+  resolved thread never sends it back. General comments of the pull request and the summary of a review, outside any
+  thread on the code, are ignored.
+- **Replies**: once the fix is pushed, Newton replies in each thread it gave to the Developer, with the text the
+  Developer wrote for it: what was fixed, or why nothing changed (the reply is posted even without a new commit). It
+  never resolves a thread. A thread whose last message is a reply of Newton does not send the ticket back; a later
+  message does, including one you write with the account Newton uses. A message written after the thread was given to
+  the Developer but before the reply does not. A failed reply follows the rule of integration failures (one retry, then
+  the ticket stops), and no thread gets the same reply twice.
+- **Public repositories**: the messages of anyone who can comment on the pull request reach agents which can run
+  commands. Newton quotes them and presents them as external remarks, which reduces the risk without removing it.
 - **Red CI: one rerun first.** When all checks are finished and at least one failed, for the first time on the head
   commit of the PR, Newton asks GitHub to run the failed checks again, and only them, without any agent. The sheet then
-  says « CI relancée » until the outcome. Green, the PR is merged as usual; still red, the ticket goes back to the
-  Developer with the logs of this second failure. There is one rerun per commit, even after a restart of Newton. The
-  first failure does not count in the three failures in a row. When the rerun is impossible (a failed check does not
-  come from GitHub Actions, or GitHub refuses the request), the ticket goes back at once, and that failure counts.
+  says « CI relancée » until the outcome. Green, the PR waits for its merge as usual; still red, the ticket goes back to the
+  Developer with the logs of this second failure. There is one rerun per commit, even after a restart of Newton.
+  When the rerun is impossible (a failed check does not
+  come from GitHub Actions, or GitHub refuses the request), the ticket goes back at once.
   Every rerun and its outcome are written to the technical journal, with the check names, to spot flaky tests.
 - **Red CI or conflict**: the ticket goes back to the Developer with the logs of the failing checks (or the
   instruction to integrate the main branch), then the Reviewer reviews only the fix, then it goes back to CI, without
-  redoing the acceptance test. These returns do not count in the 3 round trips. Three failures in a row on the same
-  checks, or three conflicts in a row (early ones included, see « Early conflict check »), stop the ticket. Newton waits for all checks to finish before sending back a red
-  CI. For these fixes, the Developer and the Reviewer get a reduced brief: the whole spec, the last pass of the
+  redoing the acceptance test. No number of them stops the ticket. Newton waits for all checks to finish before sending
+  back a red CI, and a red CI with threads to handle makes a single return carrying both. For these fixes and those of
+  discussion threads, the Developer and the Reviewer get a reduced brief: the whole spec, the last pass of the
   development and, for the Reviewer or after it returned the fix, of the review. The other parts and earlier passes are
   left out; the agent can still read the full sheet in `pieces/<ticket>/newton/fiche.md`.
   The Reviewer reviews these fixes with Sonnet, including after a return given during the fix, and does every other
   review with Opus.
 - **Commit étranger** : si quelqu'un a poussé sur la branche du ticket, Newton ne l'écrase pas ; le ticket s'arrête
   avec un message.
-- **Projet sans CI** : si aucun contrôle n'apparaît 3 minutes après l'ouverture de la PR, Newton fusionne quand même
-  et le projet porte la marque « sans CI ».
+- **Project without CI**: if no check appears 3 minutes after the pull request was opened, Newton considers the CI over,
+  waits for the merge and marks the project « sans CI » until a check is seen.
 - **CI pending for too long**: if the CI stays pending for more than 2 hours after the PR was opened or last updated,
-  or after a rerun was asked (missing self-hosted runner, environment waiting for an approval), the ticket stops with a
+  or after a rerun was asked or checks started again on a CI that was over (missing self-hosted runner, environment waiting for an approval), the ticket stops with a
   message, without automatic retry. « Relancer » opens a new delay of 2 hours.
 - **Ticket sans commit** : il s'arrête à l'intégration, sans PR. « Relancer » reproduit le même arrêt ;
   « Renvoyer au développement » (avec un commentaire) le remet au Développeur, puis il suit le chemin normal.
@@ -288,13 +315,16 @@ Makefile, dossier absent ou sans `origin`), aucun projet n'est reconnu.
   worktree supprimés. La partie distante (PR, branche distante) ratée est retentée toutes les 10 minutes, 6 essais
   au plus ; Newton écrit alors un dernier message au journal et abandonne : la PR ou la branche distante restent
   peut-être sur GitHub, à supprimer à la main. Le worktree et la branche locale sont supprimés dans tous les cas.
-- **Titre des commits fusionnés** : `#<id> <titre du ticket>` pour les méthodes squash et merge.
-- Un dépôt distant local (un chemin ou `file://`) s'intègre sans GitHub : fusion squash directe, sans CI.
+- **Title of the merged commits**: the title of the pull request (`type(scope): description`), for the squash and merge
+  methods.
+- A local remote (a path or `file://`) is integrated without GitHub: Newton merges it itself, in a direct squash, without
+  CI.
 
 ### Mise à jour vers le socle 4a
 
-Au premier démarrage en socle 4a, les tickets que le socle 3/4 a laissés à l'étape « Intégration » sont poussés,
-ouverts en PR et fusionnés automatiquement. Le CLI `gh` doit donc être installé et connecté avant de démarrer.
+On the first start in base 4a, the tickets base 3/4 left at the « Intégration » step are pushed and opened as pull
+requests, then follow the rules of « L'intégration ». The `gh` CLI must therefore be installed and logged in before
+starting.
 
 ### Fiche de lancement, ports, et ce que Newton arrête
 
@@ -541,6 +571,7 @@ every line (`cause=…`, `motif=…`; `"cause"` and `"motif"` in JSON).
 | `testeur` | the fix after a return of the Testeur |
 | `ci` | the fix after a CI failure |
 | `conflit` | the fix after a conflict with the main branch, found once the pull request is open |
+| `discussion` | the fix after discussion threads of the pull request, with or without a red CI |
 | `conflit anticipé` | the integration of the main branch after a conflict found before the review or the acceptance test, and the review of the resolution before the latter |
 | `utilisateur` | the fix after you sent the ticket back to the Développeur |
 | `modification` | a part of the specification redone at your request at the first stop |
@@ -555,7 +586,7 @@ every line (`cause=…`, `motif=…`; `"cause"` and `"motif"` in JSON).
 | `reprise` | after a quota, a stop of Newton, or a session resume refused by the CLI |
 | `inconnu` | nothing known: run recorded before motives existed |
 
-- A return of the Testeur, the CI, a conflict or you opens a cycle of that cause. The run of the Développeur that follows
+- A return of the Testeur, the CI, a conflict, a discussion or you opens a cycle of that cause. The run of the Développeur that follows
   carries it, and so do the review and the acceptance test of that fix, until the next cycle.
 - A return of the Relecteur during the first realisation opens a `relecteur` cycle. On the review of a fix it opens none:
   a conflict fix refused by the Relecteur stays `conflit`.
@@ -565,15 +596,13 @@ every line (`cause=…`, `motif=…`; `"cause"` and `"motif"` in JSON).
 - A change requested at the first stop gives `modification` to the part redone and to the parts downstream redone after
   it. The Développeur launched once that stop is validated is `premiere`.
 - The motive never changes the cause.
-- When a cap stopped the ticket instead of returning it and you restart it, the run carries the cause of that return,
-  with the motive `relance`.
 - Nothing is estimated for the runs recorded before: they read `inconnue` and `inconnu`. A ticket already in progress at
-  the update keeps the cause `inconnue` until an event sets one (return of the Testeur, the CI, a conflict or you, change
+  the update keeps the cause `inconnue` until an event sets one (return of the Testeur, the CI, a conflict, a discussion or you, change
   request, specification handed to the Développeur); a return of the Relecteur is not enough.
 
 `tokens --par cause` groups runs, tokens and cost by cause, and `tokens --par motif` by motive; the groups add up to the
-total. By cause, each return counts in the group of its origin (`conflit`, `conflit anticipé`, `ci`, `utilisateur`,
-`relecteur`, `testeur`),
+total. By cause, each return counts in the group of its origin (`conflit`, `conflit anticipé`, `ci`, `discussion`,
+`utilisateur`, `relecteur`, `testeur`),
 and an automatic restart in the cause of the run it is attached to. By motive, a return or a restart follows its run.
 Without an attached run they count as « hors exécution ». The `relances` figure counts automatic restarts only, so it can
 be lower than the number of runs with the motive `relance`, which also includes « Relancer ».
@@ -666,10 +695,10 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 |---|---|
 | À traiter | Everything waiting for your decision, across all projects: questions from agents, specs and acceptance reports to approve, proposals to approve or reject, modified CI files to authorize, stopped tickets, stopped audit. The list on the left, the detail and the answer on the right. For a spec, the detail shows the spec, the design (if any) with its mockups and files, and the architecture, in collapsible parts; for an acceptance report, the Tester's verdict, the text and the screenshots. For a ticket, a link at the top (« À toi : valider la spec », for instance) leads to the block where you decide; below 760 px it sits above the list and names the ticket. It is the home page as soon as there is something to handle. |
 | Projets | One line per project: the number of tickets at each step and what is running now. In the « Machine » block, each command fits on one line cut with « … »: a click unfolds it. A waiting command of a PRIO ticket carries the « PRIO » mark, and the agent count shows the real number, even above the limit. This is the home page when nothing waits for you. |
-| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n », and a PRIO ticket carries the « PRIO » mark and a coloured left edge, without moving in its column. Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total; with more than 10, a link at the bottom of the column (« Voir les 45 terminés », for instance) gives that total again and opens the list of finished tickets. Tickets are created there (with an optional parent ticket and the « Ticket prioritaire » box): the « Autonome » box of the « Nouveau ticket » dialog opens in the project's mode; left as is, the ticket follows the project, and changed, the ticket gets its own mode. That dialog opens with the cursor in « Titre », including when it reopens after a refusal, where the cursor goes to the end of the kept title. The launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit or a selection alone in the reserve (« Nouvelle sélection dans la réserve ») is started there and its state is read there. Under the board, the runs of the Éclaireur and those of the Auditeur are folded by default, each behind a summary line (number of runs, total duration, total cost). Unfolded, the Auditeur shows its latest audit first; the earlier audits are behind a second fold (« 4 audits précédents », for instance), the most recent first, and the total covers every run. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. After a decision taken on a sheet opened from one of its cards, a box at the bottom of the board says which one, on which ticket (number and title), with a « Voir la fiche » link. Creating a ticket also stays on the board, with the dialog closed: the same box says « Ticket créé », the number and title of the new ticket, with the same link. It goes away by itself after 8 seconds (the mouse or the focus on it holds it) and is not shown again when the board is reloaded or reopened. |
+| Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n », a card of « Intégration » with a pull request says what it waits for (« CI en cours », « fusion par GitHub » or « à fusionner à la main ») and links to the pull request, and a PRIO ticket carries the « PRIO » mark and a coloured left edge, without moving in its column. Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total; with more than 10, a link at the bottom of the column (« Voir les 45 terminés », for instance) gives that total again and opens the list of finished tickets. Tickets are created there (with an optional parent ticket and the « Ticket prioritaire » box): the « Autonome » box of the « Nouveau ticket » dialog opens in the project's mode; left as is, the ticket follows the project, and changed, the ticket gets its own mode. That dialog opens with the cursor in « Titre », including when it reopens after a refusal, where the cursor goes to the end of the kept title. The launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit or a selection alone in the reserve (« Nouvelle sélection dans la réserve ») is started there and its state is read there. Under the board, the runs of the Éclaireur and those of the Auditeur are folded by default, each behind a summary line (number of runs, total duration, total cost). Unfolded, the Auditeur shows its latest audit first; the earlier audits are behind a second fold (« 4 audits précédents », for instance), the most recent first, and the total covers every run. The « sans CI » mark appears if no check was seen on the last pull request of the project. The board takes the full width of the window; if the window is too small, it scrolls horizontally. After a decision taken on a sheet opened from one of its cards, a box at the bottom of the board says which one, on which ticket (number and title), with a « Voir la fiche » link. Creating a ticket also stays on the board, with the dialog closed: the same box says « Ticket créé », the number and title of the new ticket, with the same link. It goes away by itself after 8 seconds (the mouse or the focus on it holds it) and is not shown again when the board is reloaded or reopened. |
 | Tickets terminés d'un projet | Every finished ticket of the project, without limit (neither cancelled tickets nor rejected proposals), opened from the bottom of the « Terminé » column. One line per ticket with its number, type, title (with the « PRIO » mark if it has it) and merge date, year included. The most recently merged comes first, so the first 10 lines are the cards of the column. Tickets merged before Newton recorded merge dates show « inconnue » and come after all the others, ordered by the date of their PR, then by highest number. A click anywhere on a line opens the sheet of the ticket; the project name at the top goes back to its board. |
-| Fiche d'un ticket | The six parts as tabs. Without a part in the address (`?partie=`), the sheet opens on the part of the current step if it is written, else on the last written part, else on the current step with « Demande d'origine » unfolded (it is folded otherwise; a Backlog ticket or a proposal shows no part and the unfolded request). While the part of the current step is empty, a line above the content says where the ticket stands: « Le Développeur travaille sur la partie Développement » when an agent works on it, « Revue : pas encore commencée » when the ticket is « en attente », else the part and the status of the header (« Spec : question »); it replaces the empty part message of that tab. The tab of the current step has a dashed frame, and « (étape en cours) » for screen readers, whether it is displayed or not. A ticket in « Intégration » or « Terminé » has no tab marked, and its sheet still opens on « Recette » when that part is written. The live update never changes the displayed part, nor unfolds or folds the request. A ticket which reported defects outside its scope lists them in « Défauts hors de ce ticket », between the request and the tabs, where a ticket is created from each one or the defect is set aside (« Écarter », « Rétablir »); a ticket created that way shows « Ticket d'origine » (see « Defects outside the ticket »). A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « PRIO » switch (absent on a finished ticket, which keeps its mark), the « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A ticket whose agent only waits shows a « L'agent ne fait qu'attendre » box (see « Idle wait warning »). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. When the ticket waits for your decision, a link under its status leads to the action block at the bottom of the page, whatever the tab; with nothing to decide, there is no link. When the sheet was opened from a card of the board, an accepted decision (validating, answering, restarting, asking for a change, sending back, allowing the CI changes, validating a proposal) goes back to that board; settings (pause, resume, « Passer en premier », « Autonome », « PRIO ») stay on the sheet, which keeps that origin across settings, refusals and tabs. Opened any other way (address, « Projets », « À traiter », the journal, a parent ticket link, the board's confirmation), the sheet reloads as before. A refused action stays on the sheet and keeps the typed text: its form comes back unfolded and filled, or, if the ticket no longer offers it, the text is shown under the error to be copied. A finished ticket has no « Autonome » switch, no « ⋯ » menu and no pause box, even if it was paused before; it keeps the journal and the link to its PR. While a ticket is in the Backlog, not cancelled and not being started (paused, waiting for its parent or after a failed start included; an accepted proposal too, but not one still in « Propositions »), « Modifier la demande » opens a window filled with its type, title, description, parent and attachments. It has the limits of « Nouveau ticket », applied to the pieces kept plus the new ones; each current piece can be removed, and the Auditeur's capture is not listed. The parent list leaves out the ticket itself and the tickets already waiting for it; the current parent stays, even done or cancelled. Saving is all or nothing; « PRIO », « Autonome », the pause and the place in the column do not change. A refusal opens the window again with the input (new files have to be chosen again), and closing it goes back to the current request. If the ticket started during the input, nothing is saved and the typed title and description stay readable at the top of the sheet. |
-| Journal d'un ticket | Each run with its duration, tokens and cost, the totals, and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
+| Fiche d'un ticket | The six parts as tabs. Without a part in the address (`?partie=`), the sheet opens on the part of the current step if it is written, else on the last written part, else on the current step with « Demande d'origine » unfolded (it is folded otherwise; a Backlog ticket or a proposal shows no part and the unfolded request). While the part of the current step is empty, a line above the content says where the ticket stands: « Le Développeur travaille sur la partie Développement » when an agent works on it, « Revue : pas encore commencée » when the ticket is « en attente », else the part and the status of the header (« Spec : question »); it replaces the empty part message of that tab. The tab of the current step has a dashed frame, and « (étape en cours) » for screen readers, whether it is displayed or not. A ticket in « Intégration » or « Terminé » has no tab marked, and its sheet still opens on « Recette » when that part is written. The live update never changes the displayed part, nor unfolds or folds the request. A ticket which reported defects outside its scope lists them in « Défauts hors de ce ticket », between the request and the tabs, where a ticket is created from each one or the defect is set aside (« Écarter », « Rétablir »); a ticket created that way shows « Ticket d'origine » (see « Defects outside the ticket »). A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. In « Intégration », once the CI is over or once GitHub has refused the auto-merge, a box says who has to merge the pull request (GitHub, or you, with the answer of GitHub) and links to it (see « L'intégration »); it is absent on a paused ticket and on a local remote. The « PRIO » switch (absent on a finished ticket, which keeps its mark), the « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A ticket whose agent only waits shows a « L'agent ne fait qu'attendre » box (see « Idle wait warning »). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. When the ticket waits for your decision, a link under its status leads to the action block at the bottom of the page, whatever the tab; with nothing to decide, there is no link. When the sheet was opened from a card of the board, an accepted decision (validating, answering, restarting, asking for a change, sending back, allowing the CI changes, validating a proposal) goes back to that board; settings (pause, resume, « Passer en premier », « Autonome », « PRIO ») stay on the sheet, which keeps that origin across settings, refusals and tabs. Opened any other way (address, « Projets », « À traiter », the journal, a parent ticket link, the board's confirmation), the sheet reloads as before. A refused action stays on the sheet and keeps the typed text: its form comes back unfolded and filled, or, if the ticket no longer offers it, the text is shown under the error to be copied. A finished ticket has no « Autonome » switch, no « ⋯ » menu and no pause box, even if it was paused before; it keeps the journal and the link to its PR. While a ticket is in the Backlog, not cancelled and not being started (paused, waiting for its parent or after a failed start included; an accepted proposal too, but not one still in « Propositions »), « Modifier la demande » opens a window filled with its type, title, description, parent and attachments. It has the limits of « Nouveau ticket », applied to the pieces kept plus the new ones; each current piece can be removed, and the Auditeur's capture is not listed. The parent list leaves out the ticket itself and the tickets already waiting for it; the current parent stays, even done or cancelled. Saving is all or nothing; « PRIO », « Autonome », the pause and the place in the column do not change. A refusal opens the window again with the input (new files have to be chosen again), and closing it goes back to the current request. If the ticket started during the input, nothing is saved and the typed title and description stay readable at the top of the sheet. |
+| Journal d'un ticket | Each run with its duration, tokens and cost, the totals, the technical events of the ticket (refused auto-merge, return for a discussion, CI rerun and so on, kept 90 days, oldest first), and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 
 **Mockups of a ticket.** Each HTML piece written by the agents is read inside the ticket, on the ticket page (Design

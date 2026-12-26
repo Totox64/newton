@@ -126,17 +126,20 @@ func TestRecetteRelaunchedAfterQuestionOrFailureStaysLimited(t *testing.T) {
 	}
 }
 
-func TestRecetteAfterReturnCapAndRetryIsLimited(t *testing.T) {
+func TestRecetteAfterStopAndRetryIsLimited(t *testing.T) {
 	// Not parallel: gitIdentity changes the environment of the process.
 	b, heads := reviewBench(t)
-	b.f.set("testeur", out(`,"verdict":"retour"`))
+	back, ok := out(`,"verdict":"retour"`), out("")
+	b.f.set("testeur", back, back, back, back, out(`,"verdict":"ok"`))
+	// The fix of the fourth return fails twice: the ticket stops, then « Relancer » runs it again.
+	broken := runner.Result{SessionID: "s"}
+	b.f.set("developpeur", ok, ok, ok, ok, broken, broken, ok)
 	tk := b.ticket(t, "feature", "Filtre")
 	b.drain()
 	b.recettes(t, 4)
 	if got, _ := b.s.Ticket(tk.ID); got.State != "failed" {
 		t.Fatalf("%+v", got)
 	}
-	b.f.set("testeur", out(`,"verdict":"ok"`))
 	if err := b.e.Retry(tk.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -182,10 +185,11 @@ func TestRecetteAfterRedoneArchitectureIsFull(t *testing.T) {
 	b, _ := reviewBench(t)
 	b.f.set("testeur", out(`,"verdict":"retour"`))
 	tk := b.ticket(t, "feature", "Filtre")
+	b.pauseOnDeveloperRun(t, tk.ID, 5)
 	b.drain()
 	b.tested(t, tk.ID)
 	b.s.UpdateTicket(tk.ID, func(x *store.Ticket) {
-		x.Step, x.Agent, x.State, x.Returns = "specification", "architecte", "idle", 0
+		x.Step, x.Agent, x.State, x.Paused = "specification", "architecte", "idle", false
 	})
 	b.f.set("testeur", out(`,"verdict":"ok"`))
 	b.drain()

@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -283,10 +285,33 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 		return
 	}
 	body := prBody(passes["spec"])
-	pr, err := e.forgeOf(p).OpenPR(ctx, repo, t.Branch, p.DefaultBranch, prTitle(t), body)
+	f := e.forgeOf(p)
+	pr, err := f.OpenPR(ctx, repo, t.Branch, p.DefaultBranch, prTitle(t), body)
 	if err != nil {
 		fail(err.Error())
 		return
+	}
+	// The pull request is noted before what follows: a failure there is retried on the same one.
+	running(func(t store.Ticket) store.Ticket {
+		if pr.Number != t.PRNumber || head != t.PushedSHA {
+			t.Retries = 0 // un push réussi vaut une étape réussie ; la relance d'un échec de fusion ne pousse rien
+		}
+		t.PRNumber, t.PRURL, t.PushedSHA = pr.Number, pr.URL, head
+		return t
+	})
+	// Replies go once the fix is pushed, and before GitHub is asked to merge it.
+	threads, err := e.postReplies(ctx, p, t, pr)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	// Asked again after each push. A local remote has nothing to ask: Newton merges it itself.
+	refusal := ""
+	if _, local := f.(forge.Merger); !local {
+		if refusal, err = f.AutoMerge(ctx, repo, pr, p.MergeMethod, prTitle(t)); err != nil {
+			fail(err.Error())
+			return
+		}
 	}
 	now := e.d.Now()
 	if pr.Number != 0 {
@@ -295,14 +320,48 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 		e.polled[id] = now
 		e.mu.Unlock()
 	}
-	running(func(t store.Ticket) store.Ticket {
-		t = workflow.OpenedPR(t, pr, now.Unix())
-		if head != t.PushedSHA {
-			t.Retries = 0 // un push réussi vaut une étape réussie ; la relance d'un échec de fusion ne pousse rien
+	_, opened := e.setTicket(id, func(x store.Ticket) (store.Ticket, bool) {
+		if x.State != "running" {
+			return x, false
 		}
-		t.PushedSHA = head
-		return t
+		x = workflow.OpenedPR(x, pr, now.Unix())
+		x.AutoMergeRefusal, x.Threads = refusal, threads
+		return x, true
 	})
+	// t is the ticket as it was before this integration: the same refusal on the same PR is noted once.
+	if opened && refusal != "" && (refusal != t.AutoMergeRefusal || pr.Number != t.PRNumber) {
+		e.event(store.Event{Kind: store.EventFusionAutoRefusee, TicketID: id,
+			Message: fmt.Sprintf("PR #%d : %s. La PR est à fusionner à la main.", pr.Number, strings.TrimSuffix(refusal, "."))})
+	}
+}
+
+// postReplies posts the reply of the Developer in each thread given to them, without resolving any, and returns the
+// threads of the ticket marked as answered. A failure leaves them unmarked: the reply mark keeps the next try from
+// posting twice. A thread deleted since cannot be answered: it is skipped.
+func (e *Engine) postReplies(ctx context.Context, p store.Project, t store.Ticket, pr forge.PR) (store.ReviewThreads, error) {
+	if !workflow.Unanswered(t) {
+		return t.Threads, nil
+	}
+	f, repo := e.forgeOf(p), e.repoDir(p)
+	current, err := f.Threads(ctx, repo, pr)
+	if err != nil {
+		return "", err
+	}
+	threads := t.Threads.List()
+	for i, th := range threads {
+		if th.Answered || th.Reply == "" {
+			continue
+		}
+		j := slices.IndexFunc(current, func(c forge.Thread) bool { return c.ID == th.ID })
+		posted := j >= 0 && slices.ContainsFunc(current[j].Messages, func(m forge.Message) bool { return m.Answers == th.LastID })
+		if j >= 0 && !posted {
+			if err := f.Reply(ctx, repo, th.ID, th.Reply+"\n\n"+forge.ReplyMark(th.LastID)); err != nil {
+				return "", err
+			}
+		}
+		threads[i].Answered = true
+	}
+	return store.NewReviewThreads(threads), nil
 }
 
 // poll lit l'état de la PR d'un ticket en attente de CI et en tire la suite. Une lecture qui ne change rien
@@ -321,32 +380,9 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 	f, repo := e.forgeOf(p), e.repoDir(p)
 	s, err := e.prStatus(ctx, p, t)
 	if err != nil {
-		if ctx.Err() != nil {
-			return
-		}
-		e.logErr("lecture de l'état de la PR", err)
-		e.mu.Lock()
-		e.pollErrors[id]++
-		stop := e.pollErrors[id] >= maxPollErrors
-		if stop {
-			delete(e.pollErrors, id)
-		}
-		e.mu.Unlock()
-		if stop {
-			retry := false
-			_, applied := e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
-				if t.State != "ci" {
-					return t, false
-				}
-				return failedIn(t, fmt.Sprintf("État de la PR illisible %d fois de suite : %v", maxPollErrors, err), &retry), true
-			})
-			e.noteRetry(id, retry, applied)
-		}
+		e.pollFailed(ctx, id, err)
 		return
 	}
-	e.mu.Lock()
-	delete(e.pollErrors, id)
-	e.mu.Unlock()
 	inCI := func(apply func(store.Ticket) store.Ticket) (store.Ticket, bool) {
 		return e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
 			if t.State != "ci" {
@@ -355,9 +391,9 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 			return apply(t), true
 		})
 	}
-	// back note le retour du ticket au Développeur, sauf si un plafond l'a arrêté à la place.
+	// back note le retour du ticket au Développeur.
 	back := func(origin string, t store.Ticket, applied bool) {
-		if applied && t.Agent == "developpeur" && t.State != "failed" {
+		if applied && t.Agent == "developpeur" {
 			e.logErr("enregistrement du retour", e.d.Store.AddReturn(id, origin, 0))
 		}
 	}
@@ -372,9 +408,28 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 		}
 		return logs, true
 	}
-	red := func(logs string) (store.Ticket, bool) {
+	var threads []forge.Thread // discussion threads to answer, read below
+	// discuss sends the ticket back with the threads; logs are those of a CI that is red at the same time.
+	discuss := func(logs string) (store.Ticket, bool) {
 		nt, ok := inCI(func(t store.Ticket) store.Ticket {
-			return workflow.CIRed(t, logs, workflow.CISignature(s.Checks), s.HeadSHA)
+			return workflow.Discuss(t, threads, logs, s.HeadSHA)
+		})
+		back(store.ReturnDiscussion, nt, ok)
+		if ok {
+			message := discussionMessage(nt)
+			if logs != "" {
+				message += fmt.Sprintf(" CI en échec transmise en même temps : %s.", workflow.CISignature(s.Checks))
+			}
+			e.event(store.Event{Kind: store.EventRetourDiscussion, TicketID: id, Message: message})
+		}
+		return nt, ok
+	}
+	red := func(logs string) (store.Ticket, bool) {
+		if len(threads) > 0 {
+			return discuss(cmp.Or(logs, "Journaux indisponibles."))
+		}
+		nt, ok := inCI(func(t store.Ticket) store.Ticket {
+			return workflow.CIRed(t, logs, s.HeadSHA)
 		})
 		back(store.ReturnCI, nt, ok)
 		return nt, ok
@@ -385,9 +440,33 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 			t.CIRerunChecks = nt.CIRerunChecks
 		}
 	}
+	if next := workflow.ChecksRestarted(t, s, e.d.Now().Unix()); next != t {
+		nt, ok := inCI(func(x store.Ticket) store.Ticket { return workflow.ChecksRestarted(x, s, e.d.Now().Unix()) })
+		if !ok {
+			return
+		}
+		t = nt
+	}
 	rerunning := t.CIRerunChecks != ""
+	if len(s.Checks) > 0 {
+		e.markNoCI(p, false)
+	}
 	since := e.d.Now().Sub(time.Unix(t.CISince, 0))
-	switch d := workflow.DecideRerun(t, s, workflow.Decide(s, since), since); d {
+	d := workflow.DecideRerun(t, s, workflow.Decide(s, since), since)
+	// Threads are only read once the checks are over, on a pull request that GitHub could merge or that is red.
+	if _, local := f.(forge.Merger); !local &&
+		(d == workflow.Merge || d == workflow.MergeNoCI || d == workflow.Red || d == workflow.Rerun) {
+		all, err := f.Threads(ctx, repo, prOf(t))
+		if err != nil {
+			e.pollFailed(ctx, id, err)
+			return
+		}
+		threads = workflow.ToAnswer(all)
+	}
+	e.mu.Lock()
+	delete(e.pollErrors, id)
+	e.mu.Unlock()
+	switch d {
 	case workflow.Wait:
 	case workflow.Merge, workflow.MergeNoCI:
 		if rerunning {
@@ -398,7 +477,20 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 			e.event(store.Event{Kind: store.EventRelanceCIVerte, TicketID: id,
 				Message: fmt.Sprintf("La CI est passée au vert après la relance (commit %s).", shortSHA(s.HeadSHA))})
 		}
-		e.merge(ctx, p, t, s, d == workflow.MergeNoCI)
+		noCI := d == workflow.MergeNoCI
+		if m, local := f.(forge.Merger); local {
+			e.merge(ctx, m, p, t, s, noCI)
+			return
+		}
+		// GitHub merges, or the user: Newton only notes that the CI is over.
+		e.markNoCI(p, noCI)
+		if len(threads) > 0 {
+			discuss("")
+			return
+		}
+		if workflow.Ready(t, noCI) != t {
+			inCI(func(t store.Ticket) store.Ticket { return workflow.Ready(t, noCI) })
+		}
 	case workflow.Rerun:
 		logs, ok := failedLogs()
 		if !ok {
@@ -410,10 +502,10 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 		if !ok {
 			return
 		}
-		if nt, ok := red(logs); ok && rerunning {
+		if _, ok := red(logs); ok && rerunning {
 			e.event(store.Event{Kind: store.EventRelanceCIEchec, TicketID: id,
-				Message: fmt.Sprintf("Encore en échec après la relance : %s (commit %s). %s",
-					workflow.CISignature(s.Checks), shortSHA(s.HeadSHA), afterRed(nt))})
+				Message: fmt.Sprintf("Encore en échec après la relance : %s (commit %s). Retour au Développeur.",
+					workflow.CISignature(s.Checks), shortSHA(s.HeadSHA))})
 		}
 	case workflow.Conflicting:
 		// La branche principale a avancé : le Développeur doit en voir l'état à jour.
@@ -433,6 +525,45 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 	case workflow.Stuck:
 		inCI(workflow.StuckCI)
 	}
+}
+
+// pollFailed counts a failed read of a pull request, and applies the failure of the integration after too many.
+func (e *Engine) pollFailed(ctx context.Context, id int64, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	e.logErr("lecture de l'état de la PR", err)
+	e.mu.Lock()
+	e.pollErrors[id]++
+	stop := e.pollErrors[id] >= maxPollErrors
+	if stop {
+		delete(e.pollErrors, id)
+	}
+	e.mu.Unlock()
+	if !stop {
+		return
+	}
+	retry := false
+	_, applied := e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
+		if t.State != "ci" {
+			return t, false
+		}
+		return failedIn(t, fmt.Sprintf("État de la PR illisible %d fois de suite : %v", maxPollErrors, err), &retry), true
+	})
+	e.noteRetry(id, retry, applied)
+}
+
+// discussionMessage lists the threads just given to the Developer, each with the author who opened it.
+func discussionMessage(t store.Ticket) string {
+	var where []string
+	for _, th := range t.Threads.List() {
+		where = append(where, fmt.Sprintf("%s (%s)", th.Where, th.Messages[0].Author))
+	}
+	noun := "fil"
+	if len(where) > 1 {
+		noun = "fils"
+	}
+	return fmt.Sprintf("%d %s de la PR #%d transmis au Développeur : %s.", len(where), noun, t.PRNumber, strings.Join(where, ", "))
 }
 
 // rerunTimeout bounds a rerun request, which a normal stop of Newton does not cut.
@@ -464,8 +595,8 @@ func (e *Engine) rerunCI(ctx context.Context, p store.Project, t store.Ticket, s
 		if errors.As(err, &external) {
 			reason = fmt.Sprintf("Contrôle externe « %s » : Newton ne peut pas le relancer.", external.Name)
 		}
-		if after, ok := red(logs); ok {
-			reason += " " + afterRed(after)
+		if _, ok := red(logs); ok {
+			reason += " Retour au Développeur."
 		}
 		e.event(store.Event{Kind: store.EventRelanceCIImpossible, TicketID: t.ID, Message: reason})
 		return
@@ -487,14 +618,6 @@ func forgetRerun(t store.Ticket) store.Ticket {
 	return t
 }
 
-// afterRed says, in a journal message, what became of a ticket whose CI is red.
-func afterRed(t store.Ticket) string {
-	if t.State == "failed" {
-		return "Ticket arrêté."
-	}
-	return "Retour au Développeur."
-}
-
 func shortSHA(sha string) string { return sha[:min(7, len(sha))] }
 
 // prStatus lit l'état de la PR d'un ticket. Une plateforme locale le lit par git : le clone est réservé.
@@ -504,8 +627,15 @@ func (e *Engine) prStatus(ctx context.Context, p store.Project, t store.Ticket) 
 	return e.forgeOf(p).Status(ctx, e.repoDir(p), prOf(t), t.Branch, p.DefaultBranch)
 }
 
-// merge fusionne la PR d'un ticket dont la CI est verte (ou absente), puis le termine.
-func (e *Engine) merge(ctx context.Context, p store.Project, t store.Ticket, s forge.Status, noCI bool) {
+// markNoCI sets or removes the « sans CI » mark of the project, writing only when it changes.
+func (e *Engine) markNoCI(p store.Project, noCI bool) {
+	if p.NoCI != noCI {
+		e.logErr("marque « sans CI » du projet", e.d.Store.SetNoCI(p.ID, noCI))
+	}
+}
+
+// merge merges the branch of a ticket whose CI is green (or absent), then ends the ticket. Local remotes only.
+func (e *Engine) merge(ctx context.Context, m forge.Merger, p store.Project, t store.Ticket, s forge.Status, noCI bool) {
 	claimed := false
 	e.setTicket(t.ID, func(x store.Ticket) (store.Ticket, bool) {
 		if x.State != "ci" || x.Paused {
@@ -518,7 +648,7 @@ func (e *Engine) merge(ctx context.Context, p store.Project, t store.Ticket, s f
 		return
 	}
 	unlock := e.lockForge(p) // une plateforme locale fusionne par git
-	err := e.forgeOf(p).Merge(ctx, e.repoDir(p), prOf(t), t.Branch, p.DefaultBranch, p.MergeMethod, s.HeadSHA, prTitle(t))
+	err := m.Merge(ctx, e.repoDir(p), prOf(t), t.Branch, p.DefaultBranch, p.MergeMethod, s.HeadSHA, prTitle(t))
 	unlock()
 	if err != nil && ctx.Err() == nil {
 		// Une erreur rendue ne prouve pas que la fusion n'a pas eu lieu (délai dépassé, coupure réseau) : on relit.

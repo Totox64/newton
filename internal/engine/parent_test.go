@@ -72,6 +72,7 @@ func TestChildWaitsWhileParentIsNotDone(t *testing.T) {
 func childStartsAfterMerge(t *testing.T, byHand bool) {
 	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
+	b.local = !byHand
 	if byHand {
 		b.ff.set(forge.Status{State: "MERGED"})
 	} else {

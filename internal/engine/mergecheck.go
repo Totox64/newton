@@ -71,13 +71,13 @@ func (e *Engine) checkMerge(ctx context.Context, id int64) {
 		e.mu.Unlock()
 		return
 	}
-	next, applied := e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
+	_, applied := e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
 		if !workflow.NeedsMergeCheck(t) {
 			return t, false
 		}
-		return workflow.EarlyConflict(t, p.DefaultBranch), true
+		return workflow.EarlyConflict(t), true
 	})
-	if applied && next.State != "failed" {
+	if applied {
 		e.logErr("enregistrement du retour", e.d.Store.AddReturn(id, store.ReturnEarlyConflict, 0))
 	}
 }

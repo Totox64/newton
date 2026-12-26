@@ -724,3 +724,16 @@ label.check.prio-field .muted { display: block; font-size: .82rem; }
 .mock iframe { display: block; width: 100%; height: min(75vh, 46rem); min-height: 18rem; border: 0; resize: vertical; overflow: auto; }
 .lire-body .mock iframe { height: min(65vh, 38rem); }
 @media (max-width: 760px) { .mock iframe { height: 70vh; } }
+
+/* Pull requests (ticket #112). A wait that asks nothing of the user. */
+.callout.info { border-left-color: var(--accent); }
+/* Card holding a second link (the PR): a block whose title link covers the whole card. */
+.card.linked > .t { color: var(--fg); }
+.card.linked > .t:hover { text-decoration: none; }
+.card.linked > .t::after { content: ""; position: absolute; inset: 0; border-radius: 6px; }
+.card.linked[draggable="true"] > .t::after { cursor: grab; }
+.card.linked > .t:focus-visible { outline: none; }
+.card.linked > .t:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 2px; }
+.card.linked .st { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .1rem .6rem; font-size: .82rem; }
+/* Above the title link; the padding makes the target 24 px high. */
+.card.linked .pr { position: relative; z-index: 1; padding: .2rem 0; white-space: nowrap; }
