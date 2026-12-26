@@ -146,13 +146,17 @@
   {{end}}
 </div>
 {{if .ScoutRuns.Runs}}
-<h2>Exécutions de l'Éclaireur</h2>
-{{template "runs" .ScoutRuns}}
-<p class="muted">Les tokens d'entrée comptent ceux relus depuis le cache.</p>
+<details id="executions-eclaireur">
+  <summary>Exécutions de l'Éclaireur <span class="muted">· {{runCount (len .ScoutRuns.Runs)}} · {{.ScoutRuns.TotalDuration}} · {{.ScoutRuns.TotalCost}}</span></summary>
+  {{template "runs" .ScoutRuns}}
+  <p class="muted">Les tokens d'entrée comptent ceux relus depuis le cache.</p>
+</details>
 {{end}}
 {{if .AuditRuns.Runs}}
-<h2>Exécutions de l'Auditeur</h2>
-{{template "runs" .AuditRuns}}
-<p class="muted">Les tokens d'entrée comptent ceux relus depuis le cache.</p>
+<details id="executions-auditeur" class="audit-runs">
+  <summary>Exécutions de l'Auditeur <span class="muted">· {{runCount (len .AuditRuns.Runs)}} · {{.AuditRuns.TotalDuration}} · {{.AuditRuns.TotalCost}}</span></summary>
+  {{template "runs" .AuditRuns}}
+  <p class="muted">Les tokens d'entrée comptent ceux relus depuis le cache.</p>
+</details>
 {{end}}
 {{end}}
