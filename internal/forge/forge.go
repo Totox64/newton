@@ -1,5 +1,5 @@
-// Package forge ouvre les pull requests, lit leur CI et les fusionne, sur GitHub par gh
-// ou, pour un dépôt distant local, directement par git.
+// Package forge opens pull requests, reads their CI and discussions and asks for their merge, on GitHub through gh
+// or, for a local remote, merges directly with git.
 package forge
 
 import (
@@ -45,8 +45,6 @@ type Forge interface {
 	FailedLogs(ctx context.Context, repoDir string, checks []Check) (string, error)
 	// Rerun runs the failed checks again, and only them. It asks nothing if one of them cannot be rerun.
 	Rerun(ctx context.Context, repoDir string, checks []Check) error
-	// Merge fusionne la PR, seulement si sa tête est toujours headSHA.
-	Merge(ctx context.Context, repoDir string, pr PR, branch, base, method, headSHA, title string) error
 	// AutoMerge asks the platform to merge the pull request by itself; refusal says why it declines.
 	AutoMerge(ctx context.Context, repoDir string, pr PR, method, title string) (refusal string, err error)
 	// Threads returns the discussion threads of the pull request.
@@ -56,6 +54,12 @@ type Forge interface {
 	Close(ctx context.Context, repoDir string, pr PR) error
 	// PRState rend l'état de la PR (OPEN, MERGED ou CLOSED) sans lire ses contrôles ; "" s'il n'y a pas de PR.
 	PRState(ctx context.Context, repoDir string, pr PR) (string, error)
+}
+
+// Merger is a platform on which Newton merges itself: a local remote only. On GitHub, the merge is left to GitHub.
+type Merger interface {
+	// Merge merges the branch, only if its head is still headSHA.
+	Merge(ctx context.Context, repoDir string, pr PR, branch, base, method, headSHA, title string) error
 }
 
 // For choisit la plateforme d'un dépôt distant : locale pour un chemin absolu ou une adresse file://, GitHub sinon.

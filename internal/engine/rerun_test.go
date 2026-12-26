@@ -36,6 +36,7 @@ func rerunKinds(t *testing.T, b *bench) [4]int {
 func TestRerunGreenMergesWithoutAgent(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
+	b.local = true
 	b.ff.rerunOK = true
 	b.ff.set(ciAt(rerunSHA, "fail", 1), ciAt(rerunSHA, "fail", 1), ciAt(rerunSHA, "pending", 2), ciAt(rerunSHA, "pass", 2))
 	tk := b.toCI(t, "Filtre")
@@ -230,6 +231,7 @@ func TestNoRerunWithoutFailure(t *testing.T) {
 	}{"green": {open("pass"), 0}, "no CI": {open(), 3 * time.Minute}} {
 		t.Run(name, func(t *testing.T) {
 			b := newBench(t)
+			b.local = true
 			b.ff.rerunOK = true
 			b.ff.set(c.status)
 			tk := b.toCI(t, "Filtre")

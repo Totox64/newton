@@ -28,6 +28,8 @@ type fakeForge struct {
 	stateCh       chan struct{} // non nil : PRState attend sa fermeture ou l'annulation du contexte
 	closeCh       chan struct{} // idem pour Close
 	mergeErr      error
+	refusal       string // answer of a declined AutoMerge
+	autoMergeErr  error
 	logsBlock     chan struct{}   // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
 	rerunOK       bool            // Rerun is accepted; refused by default
 	rerunErr      error           // error of a refused Rerun
@@ -144,7 +146,10 @@ func (f *fakeForge) Rerun(_ context.Context, _ string, checks []forge.Check) err
 	return errors.New("gh run rerun : refusé")
 }
 
-func (f *fakeForge) Merge(_ context.Context, _ string, pr forge.PR, _, _, method, head, message string) error {
+// fakeMerger plays a local remote: the same fake, on which Newton merges itself.
+type fakeMerger struct{ *fakeForge }
+
+func (f fakeMerger) Merge(_ context.Context, _ string, pr forge.PR, _, _, method, head, message string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.mergeMessages = append(f.mergeMessages, message)
@@ -152,11 +157,14 @@ func (f *fakeForge) Merge(_ context.Context, _ string, pr forge.PR, _, _, method
 	return f.mergeErr
 }
 
-// Newton does not ask these yet.
-func (f *fakeForge) AutoMerge(context.Context, string, forge.PR, string, string) (string, error) {
-	return "", nil
+func (f *fakeForge) AutoMerge(_ context.Context, _ string, pr forge.PR, method, title string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("AutoMerge %d %s %s", pr.Number, method, title)
+	return f.refusal, f.autoMergeErr
 }
 
+// Newton does not ask these yet.
 func (f *fakeForge) Threads(context.Context, string, forge.PR) ([]forge.Thread, error) {
 	return nil, nil
 }

@@ -283,10 +283,27 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 		return
 	}
 	body := prBody(passes["spec"])
-	pr, err := e.forgeOf(p).OpenPR(ctx, repo, t.Branch, p.DefaultBranch, prTitle(t), body)
+	f := e.forgeOf(p)
+	pr, err := f.OpenPR(ctx, repo, t.Branch, p.DefaultBranch, prTitle(t), body)
 	if err != nil {
 		fail(err.Error())
 		return
+	}
+	// The pull request is noted before what follows: a failure there is retried on the same one.
+	running(func(t store.Ticket) store.Ticket {
+		if pr.Number != t.PRNumber || head != t.PushedSHA {
+			t.Retries = 0 // un push réussi vaut une étape réussie ; la relance d'un échec de fusion ne pousse rien
+		}
+		t.PRNumber, t.PRURL, t.PushedSHA = pr.Number, pr.URL, head
+		return t
+	})
+	// Asked again after each push. A local remote has nothing to ask: Newton merges it itself.
+	refusal := ""
+	if _, local := f.(forge.Merger); !local {
+		if refusal, err = f.AutoMerge(ctx, repo, pr, p.MergeMethod, prTitle(t)); err != nil {
+			fail(err.Error())
+			return
+		}
 	}
 	now := e.d.Now()
 	if pr.Number != 0 {
@@ -295,14 +312,19 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 		e.polled[id] = now
 		e.mu.Unlock()
 	}
-	running(func(t store.Ticket) store.Ticket {
-		t = workflow.OpenedPR(t, pr, now.Unix())
-		if head != t.PushedSHA {
-			t.Retries = 0 // un push réussi vaut une étape réussie ; la relance d'un échec de fusion ne pousse rien
+	_, opened := e.setTicket(id, func(x store.Ticket) (store.Ticket, bool) {
+		if x.State != "running" {
+			return x, false
 		}
-		t.PushedSHA = head
-		return t
+		x = workflow.OpenedPR(x, pr, now.Unix())
+		x.AutoMergeRefusal = refusal
+		return x, true
 	})
+	// t is the ticket as it was before this integration: the same refusal on the same PR is noted once.
+	if opened && refusal != "" && (refusal != t.AutoMergeRefusal || pr.Number != t.PRNumber) {
+		e.event(store.Event{Kind: store.EventFusionAutoRefusee, TicketID: id,
+			Message: fmt.Sprintf("PR #%d : %s. La PR est à fusionner à la main.", pr.Number, strings.TrimSuffix(refusal, "."))})
+	}
 }
 
 // poll lit l'état de la PR d'un ticket en attente de CI et en tire la suite. Une lecture qui ne change rien
@@ -385,7 +407,17 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 			t.CIRerunChecks = nt.CIRerunChecks
 		}
 	}
+	if next := workflow.ChecksRestarted(t, s, e.d.Now().Unix()); next != t {
+		nt, ok := inCI(func(x store.Ticket) store.Ticket { return workflow.ChecksRestarted(x, s, e.d.Now().Unix()) })
+		if !ok {
+			return
+		}
+		t = nt
+	}
 	rerunning := t.CIRerunChecks != ""
+	if len(s.Checks) > 0 {
+		e.markNoCI(p, false)
+	}
 	since := e.d.Now().Sub(time.Unix(t.CISince, 0))
 	switch d := workflow.DecideRerun(t, s, workflow.Decide(s, since), since); d {
 	case workflow.Wait:
@@ -398,7 +430,16 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 			e.event(store.Event{Kind: store.EventRelanceCIVerte, TicketID: id,
 				Message: fmt.Sprintf("La CI est passée au vert après la relance (commit %s).", shortSHA(s.HeadSHA))})
 		}
-		e.merge(ctx, p, t, s, d == workflow.MergeNoCI)
+		noCI := d == workflow.MergeNoCI
+		if m, local := f.(forge.Merger); local {
+			e.merge(ctx, m, p, t, s, noCI)
+			return
+		}
+		// GitHub merges, or the user: Newton only notes that the CI is over.
+		e.markNoCI(p, noCI)
+		if workflow.Ready(t, noCI) != t {
+			inCI(func(t store.Ticket) store.Ticket { return workflow.Ready(t, noCI) })
+		}
 	case workflow.Rerun:
 		logs, ok := failedLogs()
 		if !ok {
@@ -496,8 +537,15 @@ func (e *Engine) prStatus(ctx context.Context, p store.Project, t store.Ticket) 
 	return e.forgeOf(p).Status(ctx, e.repoDir(p), prOf(t), t.Branch, p.DefaultBranch)
 }
 
-// merge fusionne la PR d'un ticket dont la CI est verte (ou absente), puis le termine.
-func (e *Engine) merge(ctx context.Context, p store.Project, t store.Ticket, s forge.Status, noCI bool) {
+// markNoCI sets or removes the « sans CI » mark of the project, writing only when it changes.
+func (e *Engine) markNoCI(p store.Project, noCI bool) {
+	if p.NoCI != noCI {
+		e.logErr("marque « sans CI » du projet", e.d.Store.SetNoCI(p.ID, noCI))
+	}
+}
+
+// merge merges the branch of a ticket whose CI is green (or absent), then ends the ticket. Local remotes only.
+func (e *Engine) merge(ctx context.Context, m forge.Merger, p store.Project, t store.Ticket, s forge.Status, noCI bool) {
 	claimed := false
 	e.setTicket(t.ID, func(x store.Ticket) (store.Ticket, bool) {
 		if x.State != "ci" || x.Paused {
@@ -510,7 +558,7 @@ func (e *Engine) merge(ctx context.Context, p store.Project, t store.Ticket, s f
 		return
 	}
 	unlock := e.lockForge(p) // une plateforme locale fusionne par git
-	err := e.forgeOf(p).Merge(ctx, e.repoDir(p), prOf(t), t.Branch, p.DefaultBranch, p.MergeMethod, s.HeadSHA, prTitle(t))
+	err := m.Merge(ctx, e.repoDir(p), prOf(t), t.Branch, p.DefaultBranch, p.MergeMethod, s.HeadSHA, prTitle(t))
 	unlock()
 	if err != nil && ctx.Err() == nil {
 		// Une erreur rendue ne prouve pas que la fusion n'a pas eu lieu (délai dépassé, coupure réseau) : on relit.

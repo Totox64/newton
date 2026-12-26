@@ -195,20 +195,6 @@ func (g GitHub) PRState(ctx context.Context, repoDir string, pr PR) (string, err
 	return v.State, nil
 }
 
-func (g GitHub) Merge(ctx context.Context, repoDir string, pr PR, _, _, method, headSHA, title string) error {
-	switch method {
-	case "squash", "merge", "rebase":
-	default:
-		return fmt.Errorf("méthode de fusion %q inconnue", method)
-	}
-	args := []string{"pr", "merge", strconv.Itoa(pr.Number), "--" + method, "--match-head-commit", headSHA}
-	if method != "rebase" {
-		args = append(args, "--subject", title) // une fusion rebase ne crée pas de commit de fusion
-	}
-	_, err := g.call(ctx, repoDir, "", args...)
-	return err
-}
-
 func (g GitHub) Close(ctx context.Context, repoDir string, pr PR) error {
 	_, err := g.call(ctx, repoDir, "", "pr", "close", strconv.Itoa(pr.Number))
 	return err

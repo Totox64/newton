@@ -77,6 +77,7 @@ func TestHeldLetsAgentsFinish(t *testing.T) {
 
 func TestHeldStillIntegrates(t *testing.T) {
 	b := newBench(t)
+	b.local = true
 	b.ff.set(open("pass"))
 	tk := b.toCI(t, "Filtre")
 	calls := len(b.f.all())

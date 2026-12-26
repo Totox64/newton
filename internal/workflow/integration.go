@@ -53,7 +53,7 @@ func Decide(s forge.Status, sinceOpen time.Duration) Decision {
 		return Conflicting
 	// Tant qu'un contrôle tourne, on attend, même si un autre a déjà échoué : les journaux d'une exécution
 	// en cours sont illisibles, et l'échec ne serait connu qu'en partie.
-	case slices.ContainsFunc(s.Checks, func(c forge.Check) bool { return c.Bucket == "pending" }):
+	case slices.ContainsFunc(s.Checks, pending):
 		return waitOrStuck(sinceOpen)
 	case slices.ContainsFunc(s.Checks, failed):
 		return Red
@@ -99,6 +99,8 @@ func waitOrStuck(sinceOpen time.Duration) Decision {
 	return Wait
 }
 
+func pending(c forge.Check) bool { return c.Bucket == "pending" }
+
 func failed(c forge.Check) bool { return c.Bucket == "fail" || c.Bucket == "cancel" }
 
 // RerunChecks is what a ticket remembers of the checks a rerun was asked for: the failed ones.
@@ -132,6 +134,7 @@ func OpenedPR(t store.Ticket, pr forge.PR, now int64) store.Ticket {
 		t.Retries = 0
 	}
 	t.PRNumber, t.PRURL, t.CISince, t.State = pr.Number, pr.URL, now, "ci"
+	t.PRReady = "" // the CI of what was just pushed is not over
 	return t
 }
 
@@ -183,6 +186,23 @@ func EarlyConflict(t store.Ticket) store.Ticket {
 // Merged termine le ticket : sa PR est fusionnée et son espace de travail supprimé.
 func Merged(t store.Ticket) store.Ticket {
 	t.Step, t.State, t.Agent, t.Branch, t.Error = "termine", "idle", "", "", ""
+	return t
+}
+
+// Ready notes that the CI is over and that the pull request waits to be merged, by GitHub or by hand.
+func Ready(t store.Ticket, noCI bool) store.Ticket {
+	t.PRReady = "verte"
+	if noCI {
+		t.PRReady = "sans ci"
+	}
+	return t
+}
+
+// ChecksRestarted forgets that the CI was over when checks run again: the delay of a stuck CI starts over.
+func ChecksRestarted(t store.Ticket, s forge.Status, now int64) store.Ticket {
+	if t.PRReady != "" && slices.ContainsFunc(s.Checks, pending) {
+		t.PRReady, t.CISince = "", now
+	}
 	return t
 }
 
