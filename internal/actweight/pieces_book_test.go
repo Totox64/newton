@@ -86,9 +86,9 @@ func TestBookWithoutResemblanceStarts(t *testing.T) {
 	check(t, b, "go test ./... && npm ci", actweight.StartWeight, actweight.OriginStart)
 }
 
-// A piece never measured is supposed as heavy as what it looks like; it takes the measure over a measured piece of
-// the same supposed weight, wherever it is in the command.
-func TestBookNeverMeasuredPieceTakesTheMeasureOnATie(t *testing.T) {
+// A piece never measured is supposed as heavy as what it looks like: the measure goes to a measured piece supposed
+// heavier, wherever it is in the command.
+func TestBookNeverMeasuredPieceTakesTheHeavyMeasure(t *testing.T) {
 	b := actweight.NewBook()
 	addLight(b, "make fmt")
 	m := measure(10_000, 0.05, 0.1) // band 1
@@ -98,4 +98,17 @@ func TestBookNeverMeasuredPieceTakesTheMeasureOnATie(t *testing.T) {
 	// « go vet » is supposed at 1, « make check » at 0, as « make fmt »: the measure goes to « go vet ».
 	check(t, b, "make check -v", 0, actweight.OriginEstimated)
 	check(t, b, "go vet -x", 5, actweight.OriginEstimated)
+}
+
+// A heavy command run again and again does not make heavy its light piece, which has its own measures.
+func TestBookRepeatedHeavyCommandSparesItsLightPiece(t *testing.T) {
+	for _, times := range []int{3, 10} {
+		b := actweight.NewBook()
+		addLight(b, "make fmt && gofmt -l .")
+		for range times {
+			addHeavy(b, "make fmt && make test")
+		}
+		check(t, b, "make fmt", 0, actweight.OriginEstimated)
+		check(t, b, "make test && gofmt -d .", 5, actweight.OriginEstimated)
+	}
 }

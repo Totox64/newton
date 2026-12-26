@@ -10,7 +10,7 @@ const (
 	// neighbours is the number of closest measured pieces an estimate is read from.
 	neighbours = 10
 	// coverage is the share of the total score of the neighbours that the estimated weight must cover: the higher,
-	// the more cautious.
+	// the more cautious. For a piece measured before, it is the share of its own latest measures.
 	coverage = 0.70
 	// window is the number of latest pieces of a program compared with: it bounds the cost of an estimate, which
 	// would otherwise grow with the history.
@@ -30,7 +30,7 @@ type programPieces struct {
 	weights  []int
 	norms    []float64          // 1/√(number of words + 1): a long piece shares words more easily
 	postings map[string][]int32 // word to the positions of the pieces holding it, in order
-	texts    map[string]bool
+	texts    map[string][]int32 // piece to the positions of its own measures, in order
 }
 
 func newIndex() *index { return &index{programs: map[string]*programPieces{}} }
@@ -40,7 +40,7 @@ func (x *index) add(piece string, weight int) {
 	name := program(piece)
 	p := x.programs[name]
 	if p == nil {
-		p = &programPieces{postings: map[string][]int32{}, texts: map[string]bool{}}
+		p = &programPieces{postings: map[string][]int32{}, texts: map[string][]int32{}}
 		x.programs[name] = p
 	}
 	ws, pos := words(piece), int32(len(p.weights))
@@ -49,24 +49,35 @@ func (x *index) add(piece string, weight int) {
 	}
 	p.weights = append(p.weights, weight)
 	p.norms = append(p.norms, 1/math.Sqrt(float64(len(ws)+1)))
-	p.texts[piece] = true
+	p.texts[piece] = append(p.texts[piece], pos)
 }
 
 // seen reports whether this very piece has been measured.
 func (x *index) seen(piece string) bool {
 	p := x.programs[program(piece)]
-	return p != nil && p.texts[piece]
+	return p != nil && len(p.texts[piece]) > 0
 }
 
-// estimate returns the weight of a piece from the measured pieces of its program which look the most like it: the
-// lowest weight covering the share coverage of their total score. A shared word counts more the rarer it is. known is
-// false if no piece of the program has been measured.
+// estimate returns the weight of a piece: the lowest one covering the share coverage of its own latest History
+// measures or, if it has none, of the total score of the measured pieces of its program which look the most like it.
+// A shared word counts more the rarer it is. Only the last window pieces of the program count. known is false if no
+// piece of the program has been measured.
 func (x *index) estimate(piece string) (weight int, known bool) {
 	p := x.programs[program(piece)]
 	if p == nil {
 		return 0, false
 	}
 	first := max(0, len(p.weights)-window)
+	// Other pieces must not outvote what this one has measured, however often they ran.
+	own := p.texts[piece]
+	from, _ := slices.BinarySearch(own, int32(first))
+	if own = own[from:]; len(own) > 0 {
+		var byWeight [MaxWeight + 1]float64
+		for _, pos := range own[max(0, len(own)-History):] {
+			byWeight[p.weights[pos]]++
+		}
+		return covering(byWeight), true
+	}
 	n := len(p.weights) - first
 	x.scores = slices.Grow(x.scores[:0], n)[:n]
 	clear(x.scores)
@@ -105,6 +116,11 @@ func (x *index) estimate(piece string) (weight int, known bool) {
 	for _, b := range best[:kept] {
 		byWeight[b.weight] += b.score
 	}
+	return covering(byWeight), true
+}
+
+// covering returns the lowest weight which, with the lighter ones, covers the share coverage of the scores by weight.
+func covering(byWeight [MaxWeight + 1]float64) int {
 	total := 0.0
 	for _, s := range byWeight {
 		total += s
@@ -113,8 +129,8 @@ func (x *index) estimate(piece string) (weight int, known bool) {
 	for w, s := range byWeight {
 		// The margin absorbs rounding: 7 equal scores out of 10 cover 70 %.
 		if covered += s; covered >= total*(coverage-1e-9) {
-			return w, true
+			return w
 		}
 	}
-	return MaxWeight, true
+	return MaxWeight
 }

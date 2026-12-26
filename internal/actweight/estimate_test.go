@@ -84,3 +84,23 @@ func TestIndexSeen(t *testing.T) {
 		t.Error("seen")
 	}
 }
+
+// A piece measured before is estimated from its own latest measures, whatever the other pieces of its program.
+func TestEstimateMeasuredPieceUsesItsOwnMeasures(t *testing.T) {
+	x := newIndex()
+	x.add("make fmt", 0)
+	for range neighbours {
+		x.add("make test", 5)
+	}
+	expect(t, x, "make fmt", 0, true)
+	// Its own measures are covered at 70 % too, over the last History ones.
+	for range History {
+		x.add("make fmt", 2)
+	}
+	for range History * 3 / 10 {
+		x.add("make fmt", 4)
+	}
+	expect(t, x, "make fmt", 2, true)
+	x.add("make fmt", 4)
+	expect(t, x, "make fmt", 4, true)
+}

@@ -458,7 +458,9 @@ quotes, comments aside. The text of a heredoc (`<<EOF`, `<<'EOF'`…) is never r
 after it is weighed. Pieces never weighed (`ls`, `echo`…) and repeated ones are dropped, as is a `sleep` next to another
 piece. Each piece is estimated on its own, and the command takes the weight of its **heaviest** piece:
 
-- a piece is compared with the measured pieces of the same **program** (the name of its first word, leading assignments
+- a piece already measured, with the very same text, is estimated from its own last 10 measures only: the lowest weight
+  which covers **70 %** of them, whatever the other pieces of its program;
+- any other piece is compared with the measured pieces of the same **program** (the name of its first word, leading assignments
   aside), the last 2,000 of them;
 - the resemblance comes from the words they share (letters, digits and `_`): a rarer word counts more, and a long past
   piece counts a little less;
@@ -469,7 +471,12 @@ piece. Each piece is estimated on its own, and the command takes the weight of i
 **What a measure teaches.** Newton measures the whole command, not each piece. A measure of weight 0 is given to every
 piece. Any other goes to the single piece supposed the heaviest: its estimate at that moment, or 3 if its program was
 never measured; on a tie, a piece never measured wins over a measured one, then the first one. The other pieces learn
-nothing from it, so that a light piece chained with a heavy one stays light.
+nothing from it, so that a light piece chained with a heavy one stays light when it has light measures of its own.
+
+Two limits follow. A text close to a light piece, but never measured itself (`make fmt -v` after `make fmt`), may still be
+estimated heavy once the heavy piece has run several times. And when all the pieces of a heavy command are already known
+as light, Newton cannot tell which one weighed: the first takes the measure, and with fewer than three light measures of
+its own it is then estimated heavy.
 
 `./bin/newton rejeu` compares two rules on the recorded commands. The « ancienne » (previous) column estimates a command
 as a whole, from the commands of the same program and subcommand (`go` commands split by scope), takes nearly their
