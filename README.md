@@ -672,6 +672,13 @@ changes colour, when the capacity is exceeded (« capacité dépassée ») or th
 bloquée »). It follows the live update. A click opens the « Machine » block of the « Projets » screen, which gives
 the detail.
 
+The top bar also shows the state of the subscriptions. When one of them, whatever its rank, is close to its limit (its
+last reading is `allowed_warning`), the bar names it (« essai 2 : bientôt à la limite ») and the tooltip gives its
+rates; if several are, the oldest is named. If another subscription is scarce, both are named (« essai 2 : rareté ·
+essai : bientôt à la limite ») and the tooltip describes the scarce one; if the scarce one is itself close to its
+limit, its name is written once (« essai 2 : rareté · bientôt à la limite »). An exhausted, expired or soon expiring
+subscription takes precedence over these two states.
+
 Les pages se mettent à jour seules, environ toutes les 2 secondes, sans jamais écraser un texte en cours de saisie.
 Les parties écrites par les agents sont du Markdown : Newton l'affiche sans exécuter de HTML ni charger d'image extérieure.
 
