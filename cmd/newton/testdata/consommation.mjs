@@ -128,8 +128,90 @@ async function layout(page, pages) {
   }
 }
 
+const SUMMARY = `document.querySelector('#consommation-resume').textContent.replace(/\\s+/g, '')`;
+const PANEL = `document.querySelector('#consommation-detail').textContent.replace(/\\s+/g, ' ').trim()`;
+const OPEN = `document.querySelector('#consommation').open`;
+const focused = id => `document.activeElement.id === '${id}'`;
+
+async function behaviour(page, base, control, sheet) {
+  const drive = async query => { const r = await fetch(`${control}/?${query}`); if (!r.ok) throw new Error(query + " " + r.status); };
+  const tab = () => page.press("Tab", "Tab", 9);
+  const enter = () => page.press("Enter", "Enter", 13, "\r");
+  const escape = () => page.press("Escape", "Escape", 27);
+  const tabTo = async id => { for (let i = 0; i < 30 && !(await page.js(focused(id))); i++) await tab(); return page.js(focused(id)); };
+  const stayed = () => page.js("window.__stay === 1");
+
+  await page.view(1280, "light", 900);
+  await page.goto(base + sheet);
+  check("keyboard: Tab reaches the consumption", await tabTo("consommation-resume"));
+  const outline = await page.js("[getComputedStyle(document.activeElement).outlineStyle, parseFloat(getComputedStyle(document.activeElement).outlineWidth)]");
+  check("keyboard: visible focus", outline[0] !== "none" && outline[1] >= 2, JSON.stringify(outline));
+  await enter();
+  await until("open with Enter", () => page.js(OPEN));
+  await tab();
+  check("keyboard: Tab goes into the detail", await page.js(focused("consommation-detail")));
+  check("keyboard: the detail is read", /5 heures 100 % \d\d\/\d\d à \d\d:\d\d/.test(await page.js(PANEL)), await page.js(PANEL));
+  await escape();
+  check("keyboard: Escape closes", !(await page.js(OPEN)));
+  check("keyboard: the focus is back on the consumption", await page.js(focused("consommation-resume") + " && document.activeElement.matches(':focus-visible')"));
+
+  await enter();
+  await until("open again", () => page.js(OPEN));
+  await tab();
+  await tab();
+  check("keyboard: leaving the detail closes it", !(await page.js(OPEN)), await page.js("document.activeElement.outerHTML.slice(0, 80)"));
+
+  await page.goto(base + sheet);
+  await page.click("#consommation-resume");
+  await until("open with the mouse", () => page.js(OPEN));
+  await page.click("#consommation-detail [role=row]");
+  check("mouse: a click inside keeps it open", await page.js(OPEN));
+  await page.click("main h1");
+  check("mouse: a click elsewhere closes it", !(await page.js(OPEN)));
+
+  // Live update, in a window short enough for the detail to scroll.
+  let percent = 30;
+  for (const on of ["consommation-resume", "consommation-detail"]) {
+    await page.view(1280, "light", 320);
+    await page.goto(base + sheet);
+    await page.js("window.__stay = 1");
+    await page.js("document.querySelector('#consommation-resume').focus()");
+    await enter();
+    await until("open", () => page.js(OPEN));
+    if (on === "consommation-detail") await tab();
+    const before = await page.js("(() => { const d = document.querySelector('#consommation-detail'); d.scrollTop = 40; return d.scrollTop; })()");
+    percent += 7;
+    await drive("do=reading&percent=" + percent);
+    await until("new reading", async () => (await page.js(SUMMARY)).includes(`pro5h5heures:${percent}%`));
+    check(`live, focus on ${on}: the values follow without reloading`, (await stayed()) && (await page.js(PANEL)).includes(`5 heures ${percent} %`));
+    check(`live, focus on ${on}: the detail stays open`, await page.js(OPEN));
+    check(`live, focus on ${on}: the focus is kept`, await page.js(focused(on)), await page.js("document.activeElement.outerHTML.slice(0, 80)"));
+    const after = await page.js("document.querySelector('#consommation-detail').scrollTop");
+    check(`live, focus on ${on}: the scroll is kept`, before > 0 && after === before, `${before} -> ${after}`);
+  }
+
+  // The highest bar in a small window: the bottom of the detail is still reached.
+  await drive("do=worst");
+  await page.view(360, "light", 640);
+  await page.goto(base + sheet);
+  await page.click("#consommation-resume");
+  await until("open", () => page.js(OPEN));
+  await sleep(200);
+  const m = await page.js(`(() => {
+    const d = document.querySelector('#consommation-detail');
+    d.scrollTop = d.scrollHeight;
+    const rows = d.querySelectorAll('[role=row]'), last = rows[rows.length - 1].getBoundingClientRect(), r = d.getBoundingClientRect();
+    const hit = document.elementFromPoint(last.left + 20, last.top + last.height / 2);
+    return { bar: Math.round(document.querySelector('header.bar').getBoundingClientRect().bottom), top: Math.round(r.top), bottom: Math.round(r.bottom),
+      last: Math.round(last.bottom), height: innerHeight, hit: !!hit && d.contains(hit) };
+  })()`);
+  check("360 × 640, highest bar: the bottom of the detail is reached by scrolling", m.bottom <= m.height && m.last <= m.height && m.hit, JSON.stringify(m));
+  await page.shot("consommation-360-barre-la-plus-haute");
+}
+
 const tests = {
   layout: page => layout(page, JSON.parse(args[0])),
+  behaviour: page => behaviour(page, args[0], args[1], args[2]),
 };
 
 try {

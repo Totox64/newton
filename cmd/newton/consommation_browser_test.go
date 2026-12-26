@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"newton/internal/engine"
 	"newton/internal/store"
 	"newton/internal/store/storetest"
+	"newton/internal/update"
 	"newton/internal/web"
 )
 
@@ -83,6 +85,37 @@ func TestUsageBarInBrowser(t *testing.T) {
 		run(t, "layout", string(list))
 	})
 
+	t.Run("behaviour", func(t *testing.T) {
+		t.Parallel()
+		st, data := usageStore(t)
+		tk := usageSeed(t, st, strings.Repeat("m", 80))
+		// The highest bar: machine alerts, a queue, a new version and suspended launches.
+		stub := &machineStub{&schedStub{Engine: engine.New(engine.Deps{Store: st, DataDir: data})}}
+		stub.set(machineState(2, 2, 0, 0))
+		pilot := &held{}
+		srv := httptest.NewServer(web.New(web.Deps{Store: st, Engine: stub, DataDir: data, Version: "aaa", Updates: pilot,
+			Update: func() string { return "d89c8ebaaaaaaa" }}))
+		t.Cleanup(srv.Close)
+		drive := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var err error
+			switch q := r.URL.Query(); q.Get("do") {
+			case "reading": // a new reading of the second subscription
+				var percent int
+				if percent, err = strconv.Atoi(q.Get("percent")); err == nil {
+					err = st.UpdateQuota(2, store.QuotaUpdate{Status: "allowed", FiveHourUtil: float64(percent) / 100,
+						FiveHourResetsAt: time.Now().Add(time.Hour).Unix()})
+				}
+			case "worst":
+				stub.set(machineState(14, 3, 12, 12*time.Minute))
+				pilot.set(update.Status{Auto: true, Suspended: true, Waiting: "deux commandes en cours", Phase: update.PhaseWaiting})
+			}
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			}
+		}))
+		t.Cleanup(drive.Close)
+		run(t, "behaviour", srv.URL, drive.URL, "/tickets/"+strconv.FormatInt(tk.ID, 10))
+	})
 }
 
 func usageStore(t *testing.T) (*store.Store, string) {
