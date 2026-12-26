@@ -58,8 +58,8 @@ type Report struct {
 }
 
 // Assess compares the counted weight of each command with its real weight for the share sh (see RealWeight).
-// Commands without a weight from 1 to MaxWeight or a learned weight of 0 are ignored. workdir gives the working directory of a measure and
-// bucket, if not nil, the time bucket of its start.
+// Commands without a weight from 1 to MaxWeight or a learned or estimated weight of 0 are ignored. workdir gives the
+// working directory of a measure and bucket, if not nil, the time bucket of its start.
 func Assess(ms []store.CommandMeasure, workdir func(store.CommandMeasure) string, sh Share, bucket func(time.Time) string) Report {
 	r := Report{ByOrigin: map[Origin]Accuracy{}, ByProject: map[int64]Accuracy{}, ByBucket: map[string]Accuracy{}}
 	type key struct {
@@ -68,7 +68,8 @@ func Assess(ms []store.CommandMeasure, workdir func(store.CommandMeasure) string
 	}
 	actions := map[key]Accuracy{}
 	for _, m := range ms {
-		if m.Weight == nil || *m.Weight < 0 || *m.Weight > MaxWeight || *m.Weight == 0 && Origin(m.Origin) != OriginLearned {
+		if m.Weight == nil || *m.Weight < 0 || *m.Weight > MaxWeight ||
+			*m.Weight == 0 && Origin(m.Origin) != OriginLearned && Origin(m.Origin) != OriginEstimated {
 			continue
 		}
 		counted := *m.Weight

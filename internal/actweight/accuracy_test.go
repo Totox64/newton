@@ -96,9 +96,11 @@ func TestAssessZeroWeight(t *testing.T) {
 		light(judged(1, 1, "go list", 1, 1, "estimé")), // over
 		light(judged(1, 1, "ls", 0, 1, "aucune")),      // ignored
 		light(judged(1, 1, "go doc", 0, 1, "")),        // ignored
+		light(judged(1, 1, "go env", 0, 1, "estimé")),  // right
+		judged(1, 1, "go fix", 0, 4, "estimé"),         // under, heavy
 	}
 	r := Assess(ms, func(store.CommandMeasure) string { return "/w" }, sh, nil)
-	want := Accuracy{Weighed: 5, Evaluable: 5, Right: 1, Under: 2, UnderHeavy: 1, Over: 2}
+	want := Accuracy{Weighed: 7, Evaluable: 7, Right: 2, Under: 3, UnderHeavy: 2, Over: 2}
 	if r.Total != want {
 		t.Errorf("total %+v", r.Total)
 	}
