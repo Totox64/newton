@@ -121,12 +121,59 @@ async function reached(page, s, width) {
   }
 }
 
+// The summary of the bar followed from « Projets » itself: as it is, then after a live update that makes the bar
+// taller without reloading the page.
+async function followed(page, s, width) {
+  await suspend(s, false);
+  await page.goto(`${s.base}/projets`);
+  await page.js("window.__stay = 1");
+  const follow = async what => {
+    const name = `${s.name}, ${width} px, lien suivi dans la page ${what}`;
+    await page.js("window.scrollTo(0, document.documentElement.scrollHeight)");
+    await page.click("#machine-resume");
+    const m = await measure(page, "#pts-h");
+    check(name + " : titre visible sous la barre", m.scrolled > 0 && below(m), JSON.stringify(m));
+    check(name + " : page non rechargée", await page.js("window.__stay === 1 && location.hash === '#machine'"));
+    return m.bar;
+  };
+  const before = await follow("telle quelle");
+  await suspend(s, true);
+  await until("bandeau de suspension", () => page.js("!!document.querySelector('header.bar .susp')"));
+  await page.settle();
+  const after = await follow("après la mise à jour en direct");
+  check(`${s.name}, ${width} px : la barre a grandi`, after > before, `${before} puis ${after}`);
+}
+
+// A page that is not lengthened: the last section cannot reach the bar, its title must show all the same.
+async function short(page, s, width) {
+  const name = `${s.name}, ${width} px, page non allongée`;
+  await page.goto(`${s.base}/reglages#version`);
+  const m = await measure(page, "#version > h2");
+  check(name + ", /reglages#version : titre visible", below(m), JSON.stringify(m));
+  // Proves that the case is the wanted one, where the window is wide enough to tell.
+  if (width === 1280) {
+    const atEnd = await page.js("scrollY + innerHeight >= document.documentElement.scrollHeight - 1");
+    check(name + " : la section ne peut pas remonter jusqu'à la barre", atEnd && m.top > m.bar + 16, JSON.stringify(m));
+  }
+}
+
+// Without a section in the address, the page opens at its top, its content right below the bar.
+async function plain(page, s, width) {
+  for (const path of ["/reglages", "/projets", `/projets/${s.project}`]) {
+    await page.goto(s.base + path);
+    const m = await measure(page, "main");
+    check(`${s.name}, ${width} px, ${path} : en haut, sans espace ajouté`,
+      m.scrolled === 0 && Math.abs(m.top - m.bar) <= 1, JSON.stringify(m));
+  }
+}
+
 try {
   const page = await open();
   const states = JSON.parse(list);
-  // Lengthens the page before its load event, so that every section can be scrolled up to the bar.
-  await page.send("Page.addScriptToEvaluateOnNewDocument",
-    { source: "document.addEventListener('DOMContentLoaded', () => { document.querySelector('main').style.marginBottom = '2000px'; })" });
+  // Lengthens the page before its load event, so that every section can be scrolled up to the bar. A padding, not a
+  // margin: a margin would fall out of <body>, and the sticky bar would leave the window at the bottom of the page.
+  const { result: longer } = await page.send("Page.addScriptToEvaluateOnNewDocument",
+    { source: "document.addEventListener('DOMContentLoaded', () => { document.querySelector('main').style.paddingBottom = '2000px'; })" });
   for (const s of states) {
     await suspend(s, s.suspended);
     const bars = [];
@@ -135,8 +182,27 @@ try {
       await reached(page, s, width);
       bars.push(Math.round((await measure(page, "main")).bar));
     }
+    // Once per server, from the state without the banner: the banner then appears during the visit.
+    if (!s.suspended) {
+      for (const width of widths) {
+        await page.size(width);
+        await followed(page, s, width);
+      }
+      console.log(`fait  ${s.name}, lien suivi dans la page`);
+    }
     console.log(`fait  ${s.name} (barre de ${Math.min(...bars)} à ${Math.max(...bars)} px)`);
   }
+  await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: longer.identifier });
+  for (const s of states) {
+    await suspend(s, s.suspended);
+    for (const width of widths) {
+      // Taller than the last section: it cannot reach the bar.
+      await page.size(width, 1000);
+      await short(page, s, width);
+      await plain(page, s, width);
+    }
+  }
+  console.log("fait  page non allongée et sans section visée");
 } catch (e) {
   check("déroulement", false, e.message);
 } finally {
