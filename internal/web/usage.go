@@ -103,7 +103,8 @@ func (s *server) track(name func(*http.Request) string, screen string, h http.Ha
 			u.ProjectID = id
 		}
 		// A creation names what it created in the address it redirects to: a new project by its path, a new ticket
-		// by the board that confirms it.
+		// by the board that confirms it. A ticket created from a defect goes back to the sheet it was asked on, which
+		// names none: the line keeps that sheet's ticket.
 		if to := rec.Header().Get("Location"); u.Result == store.UsageAcceptee {
 			switch u.Action {
 			case store.ActCreerProjet:
@@ -112,7 +113,9 @@ func (s *server) track(name func(*http.Request) string, screen string, h http.Ha
 				}
 			case store.ActCreerTicket:
 				if dest, err := url.Parse(to); err == nil {
-					u.TicketID, _ = strconv.ParseInt(dest.Query().Get("ticket"), 10, 64)
+					if n, err := strconv.ParseInt(dest.Query().Get("ticket"), 10, 64); err == nil {
+						u.TicketID = n
+					}
 				}
 			}
 		}

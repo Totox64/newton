@@ -46,6 +46,8 @@ type Outcome struct {
 	PRTitle string
 	// Steps is the total number of steps of the architecture in force, from the Architect; 0 or less when unknown.
 	Steps int
+	// Findings are the defects reported outside the ticket; only their title and description are set.
+	Findings []store.Finding
 }
 
 // ValidAgentLimit lit la saisie du nombre d'agents en même temps.
