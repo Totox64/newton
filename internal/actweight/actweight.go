@@ -240,9 +240,23 @@ func containsAll(written, revealed []string) bool {
 
 // Normalize rend la forme normalisée d'une commande lancée dans workdir. ok est faux si la commande
 // n'est composée que de commandes non pesées : elle ne crée alors aucune action.
+// A command in which PreviousNormalize finds nothing to weigh is read again in strict mode: in "cd x\ngo test", the
+// newline ends the "cd".
+func Normalize(cmd, workdir string) (string, bool) {
+	if norm, ok := PreviousNormalize(cmd, workdir); ok {
+		return norm, true
+	}
+	if SleepUse(cmd) == SleepAlone {
+		return "", false
+	}
+	return joined(dropUnweighed(segments(replaceDir(stripHeredocs(cmd), workdir), true)))
+}
+
+// PreviousNormalize is Normalize without the strict second reading: the replay uses it to apply the previous
+// weighing rule.
 // A command keeps its text as written, unless reading it without here-documents reveals a weighed command it lacks.
 // The text of a here-document body or of a comment does not count: quoting a command does not run it.
-func Normalize(cmd, workdir string) (string, bool) {
+func PreviousNormalize(cmd, workdir string) (string, bool) {
 	kept := weighed(cmd, workdir)
 	// Without here-document text both readings below give kept: skip them, the accuracy tab normalizes every command.
 	if stripHeredocs(cmd) == cmd {
