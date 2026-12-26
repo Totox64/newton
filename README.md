@@ -636,6 +636,8 @@ scripts/docker-agents.sh uninstall     # --purge supprime aussi ses images
 Le script ne touche ni à ton Docker, ni à ton contexte `docker`, ni à `~/.docker`. Chaque exécution d'agent reçoit
 `DOCKER_HOST` vers un proxy qui lui est propre : il relaie vers le Docker réservé et note ce que l'agent crée, pour le
 supprimer à la fin. Sans Docker réservé, l'agent reçoit une erreur, jamais ton Docker. Les réglages disent s'il répond.
+When the daemon cannot be reached, the end of a run that created nothing reports nothing; if the run had created
+something, the cleanup failure goes into the technical journal.
 
 ### Ce qui protège Newton des agents, et ce qui ne le protège pas
 
