@@ -16,6 +16,17 @@
   var saving = false;    // a new order is being saved
   var moves = 0;         // bumped when a drag starts and when a save ends: a page read before is out of date
 
+  // Publishes the height of the sticky top bar, which varies with the width and with what it shows: the stylesheet
+  // keeps that much room above a section reached through a link. Nothing is scrolled here.
+  var bar = document.querySelector("header.bar");
+  if (bar) {
+    var publishBarHeight = function () {
+      document.documentElement.style.setProperty("--bar-height", bar.offsetHeight + "px");
+    };
+    publishBarHeight();
+    new ResizeObserver(publishBarHeight).observe(bar, { box: "border-box" });
+  }
+
   // Vrai si l'utilisateur est en train d'écrire ou de choisir : on ne touche alors à rien.
   function typing() {
     var active = document.activeElement;
