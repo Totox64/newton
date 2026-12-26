@@ -411,7 +411,7 @@ func (s *server) measuresRuns(w http.ResponseWriter, r *http.Request) {
 	st := s.d.Store
 	q := r.URL.Query()
 	axis, period := axisOf(q.Get("axe")), periodOf(q.Get("periode"), len(periods))
-	now := time.Now()
+	now := s.d.Now()
 	from, to := period.bounds(now)
 	d, _, err := s.mesuresFrame("Mesures")
 	if err != nil {
@@ -574,7 +574,7 @@ func clicksText(avg sql.NullFloat64) string {
 func (s *server) measuresUsage(w http.ResponseWriter, r *http.Request) {
 	st := s.d.Store
 	period := periodOf(r.URL.Query().Get("periode"), 4)
-	now := time.Now()
+	now := s.d.Now()
 	from, to := period.bounds(now)
 	d, _, err := s.mesuresFrame("Mesures · Usage de l'interface")
 	if err != nil {

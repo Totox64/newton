@@ -93,6 +93,9 @@ type Deps struct {
 	Usage UsageSink
 	// Log reçoit les erreurs du serveur (slog.Default() si nul). Celles de niveau Error vont aussi au journal technique.
 	Log *slog.Logger
+	// Now is the clock of the "Mesures" pages, which compute their periods from it; nothing else reads it.
+	// Nil means time.Now.
+	Now func() time.Time
 }
 
 // UsageSink est ce que les pages demandent à l'enregistreur des données d'usage. Record ne bloque jamais.
@@ -141,6 +144,9 @@ func (s *server) dockerUp() bool {
 func newServer(d Deps) *server {
 	if d.Log == nil {
 		d.Log = slog.Default()
+	}
+	if d.Now == nil {
+		d.Now = time.Now
 	}
 	s := &server{d: d, started: time.Now(), log: d.Log, pages: map[string]*template.Template{}}
 	if d.Store != nil {
