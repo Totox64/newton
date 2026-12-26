@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -298,6 +299,12 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 		t.PRNumber, t.PRURL, t.PushedSHA = pr.Number, pr.URL, head
 		return t
 	})
+	// Replies go once the fix is pushed, and before GitHub is asked to merge it.
+	threads, err := e.postReplies(ctx, p, t, pr)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
 	// Asked again after each push. A local remote has nothing to ask: Newton merges it itself.
 	refusal := ""
 	if _, local := f.(forge.Merger); !local {
@@ -318,7 +325,7 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 			return x, false
 		}
 		x = workflow.OpenedPR(x, pr, now.Unix())
-		x.AutoMergeRefusal = refusal
+		x.AutoMergeRefusal, x.Threads = refusal, threads
 		return x, true
 	})
 	// t is the ticket as it was before this integration: the same refusal on the same PR is noted once.
@@ -326,6 +333,35 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 		e.event(store.Event{Kind: store.EventFusionAutoRefusee, TicketID: id,
 			Message: fmt.Sprintf("PR #%d : %s. La PR est à fusionner à la main.", pr.Number, strings.TrimSuffix(refusal, "."))})
 	}
+}
+
+// postReplies posts the reply of the Developer in each thread given to them, without resolving any, and returns the
+// threads of the ticket marked as answered. A failure leaves them unmarked: the reply mark keeps the next try from
+// posting twice. A thread deleted since cannot be answered: it is skipped.
+func (e *Engine) postReplies(ctx context.Context, p store.Project, t store.Ticket, pr forge.PR) (store.ReviewThreads, error) {
+	if !workflow.Unanswered(t) {
+		return t.Threads, nil
+	}
+	f, repo := e.forgeOf(p), e.repoDir(p)
+	current, err := f.Threads(ctx, repo, pr)
+	if err != nil {
+		return "", err
+	}
+	threads := t.Threads.List()
+	for i, th := range threads {
+		if th.Answered || th.Reply == "" {
+			continue
+		}
+		j := slices.IndexFunc(current, func(c forge.Thread) bool { return c.ID == th.ID })
+		posted := j >= 0 && slices.ContainsFunc(current[j].Messages, func(m forge.Message) bool { return m.Answers == th.LastID })
+		if j >= 0 && !posted {
+			if err := f.Reply(ctx, repo, th.ID, th.Reply+"\n\n"+forge.ReplyMark(th.LastID)); err != nil {
+				return "", err
+			}
+		}
+		threads[i].Answered = true
+	}
+	return store.NewReviewThreads(threads), nil
 }
 
 // poll lit l'état de la PR d'un ticket en attente de CI et en tire la suite. Une lecture qui ne change rien

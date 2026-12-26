@@ -186,8 +186,12 @@ func TestThreadsAgainAndAgain(t *testing.T) {
 	b.ff.set(open("pass"))
 	b.ff.setThreads(thread("T1", 88, "copilot"))
 	tk := b.toCIWith(t, "Filtre", replies("fait", 1))
-	for range 4 {
+	for i := range 4 {
 		b.poll()
+		b.ff.mu.Lock()
+		b.ff.threads[0].Messages = append(b.ff.threads[0].Messages,
+			forge.Message{ID: fmt.Sprintf("T1-again%d", i), Author: "copilot", Text: "encore"})
+		b.ff.mu.Unlock()
 	}
 	got := b.reloadPR(t, tk.ID)
 	if got.State != "ci" || got.Error != "" || len(b.f.callsOf("developpeur")) != 5 ||

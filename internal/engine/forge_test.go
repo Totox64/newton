@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -33,10 +34,12 @@ type fakeForge struct {
 	autoMergeErr  error
 	threads       []forge.Thread // discussion threads of the pull request
 	threadsErr    error
-	logsBlock     chan struct{}   // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
-	rerunOK       bool            // Rerun is accepted; refused by default
-	rerunErr      error           // error of a refused Rerun
-	reruns        [][]forge.Check // checks received by each Rerun
+	replyErr      map[string]error // by thread
+	replies       []string         // bodies posted
+	logsBlock     chan struct{}    // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
+	rerunOK       bool             // Rerun is accepted; refused by default
+	rerunErr      error            // error of a refused Rerun
+	reruns        [][]forge.Check  // checks received by each Rerun
 	calls         []string
 	bodies        []string
 }
@@ -187,9 +190,29 @@ func (f *fakeForge) setThreads(t ...forge.Thread) {
 	f.threads = t
 }
 
-// Newton does not ask this yet.
-
-func (f *fakeForge) Reply(context.Context, string, string, string) error { return nil }
+// Reply posts in the thread of the fake, which shows it at the next read, as GitHub does.
+func (f *fakeForge) Reply(_ context.Context, _, threadID, body string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("Reply %s", threadID)
+	if err := f.replyErr[threadID]; err != nil {
+		return err
+	}
+	f.replies = append(f.replies, body)
+	for i := range f.threads {
+		if f.threads[i].ID != threadID {
+			continue
+		}
+		last := f.threads[i].Messages[len(f.threads[i].Messages)-1].ID
+		if !strings.HasSuffix(body, forge.ReplyMark(last)) {
+			last = ""
+		}
+		text, _, _ := strings.Cut(body, "\n\n<!-- newton:")
+		f.threads[i].Messages = append(slices.Clone(f.threads[i].Messages),
+			forge.Message{ID: threadID + "-reply-" + strconv.Itoa(len(f.replies)), Author: "newton", Text: text, Answers: last})
+	}
+	return nil
+}
 
 func (f *fakeForge) Close(ctx context.Context, _ string, pr forge.PR) error {
 	f.mu.Lock()
