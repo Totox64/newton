@@ -216,3 +216,63 @@ func TestSheetMarksCurrentStepTab(t *testing.T) {
 	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "backlog", "idle", "" })
 	check("backlog", "", "", "")
 }
+
+func TestSheetMarksNoStepAfterRecette(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	s.PutSection(tk.ID, "spec", "contenu")
+	s.PutSection(tk.ID, "recette", "contenu")
+	stepClass := regexp.MustCompile(`class="tab[^"]*\bstep\b`)
+	recetteShown := regexp.MustCompile(`<a class="tab done on"[^>]*aria-current="page"[^>]*>Recette<`)
+	page := func(query string) string { return main(t, do(h, "GET", "/tickets/1"+query, nil).Body.String()) }
+
+	for _, c := range []struct {
+		name, step, state string
+		paused            bool
+	}{
+		{"prêt pour l'intégration", "integration", "idle", false},
+		{"intégration en cours", "integration", "running", false},
+		{"CI en cours", "integration", "ci", false},
+		{"arrêté", "integration", "failed", false},
+		{"fichiers de CI à autoriser", "integration", "cifiles", false},
+		{"en pause", "integration", "idle", true},
+		{"terminé", "termine", "idle", false},
+	} {
+		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent, x.Paused = c.step, c.state, "", c.paused })
+		for _, query := range []string{"", "?partie=spec"} {
+			b := page(query)
+			if stepClass.MatchString(b) {
+				t.Errorf("%s %q : onglet de classe step", c.name, query)
+			}
+			if strings.Contains(b, `title="Étape en cours"`) {
+				t.Errorf("%s %q : infobulle « Étape en cours »", c.name, query)
+			}
+			if strings.Contains(b, "(étape en cours)") {
+				t.Errorf("%s %q : texte « (étape en cours) »", c.name, query)
+			}
+		}
+		b := page("")
+		if got := shown(b); got != "Recette" {
+			t.Errorf("%s : onglet affiché %q, attendu \"Recette\"", c.name, got)
+		}
+		if !recetteShown.MatchString(b) {
+			t.Errorf("%s : onglet « Recette » sans coche ou sans aria-current :\n%s", c.name, b)
+		}
+	}
+
+	marked := regexp.MustCompile(`<(?:a|span) class="tab[^"]*\bstep\b[^"]*"[^>]*title="Étape en cours"[^>]*>([^<]+)<span class="sr"> \(étape en cours\)</span>`)
+	// The last two cases are a ticket sent back by the integration: the recette is still written.
+	for _, c := range []struct{ step, state, agent, tab string }{
+		{"recette", "running", "testeur", "Recette"},
+		{"recette", "validation", "testeur", "Recette"},
+		{"developpement", "idle", "developpeur", "Développement"},
+		{"revue", "idle", "relecteur", "Revue"},
+	} {
+		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent, x.Paused = c.step, c.state, c.agent, false })
+		m := marked.FindAllStringSubmatch(page(""), -1)
+		if len(m) != 1 || m[0][1] != c.tab {
+			t.Errorf("%s / %s : repère %q, attendu sur %s", c.step, c.state, m, c.tab)
+		}
+	}
+}

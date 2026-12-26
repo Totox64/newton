@@ -119,7 +119,7 @@ func (s *server) loadTicket(r *http.Request) (store.Ticket, bool) {
 	return t, err == nil && !t.Archived
 }
 
-// defaultPart choisit la partie sur laquelle la fiche s'ouvre : celle de l'étape en cours.
+// defaultPart picks the part the sheet opens on: the current step's one, or the recette once the ticket is past it.
 func defaultPart(t store.Ticket) string {
 	switch {
 	case t.Step == "backlog", t.Step == store.StepPropositions:
@@ -342,9 +342,11 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 			data.Step.Status, data.Step.Class = data.Status, data.StatusClass
 		}
 	}
+	// Past the recette, current only picks the part to open: no step tab is in progress any more.
+	stepMarked := stepRank[t.Step] <= stepRank["recette"]
 	for _, p := range sheetParts {
 		tab := tabView{Key: p.key, Title: p.title, On: p.key == part, Written: sections[p.key] != "", Working: p.key == working,
-			HasPasses: len(passes[p.key]) > 0, Step: p.key == current}
+			HasPasses: len(passes[p.key]) > 0, Step: stepMarked && p.key == current}
 		if p.key == "design" && !tab.Written && !tab.Working && !t.TouchesUI && sections["spec"] != "" {
 			tab.Note = "Sans objet : ce ticket ne touche pas l'interface."
 		}
