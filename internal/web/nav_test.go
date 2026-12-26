@@ -109,4 +109,21 @@ func TestBarShowsPendingAndSubscription(t *testing.T) {
 	}
 }
 
+func TestBarWarnsForSecondSubscription(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	s.CreateSubscription("essai", "sk-un")
+	second, err := s.CreateSubscription("essai 2", "sk-deux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.UpdateQuota(second.ID, store.QuotaUpdate{Status: "allowed_warning", FiveHourUtil: 0.7, SevenDayUtil: 0.1})
+	b := bar(t, do(h, "GET", "/reglages", nil).Body.String())
+	for _, want := range []string{`class="sub warn"`, "essai 2 : bientôt à la limite", "5 heures : 70 % · 7 jours : 10 %"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("manque %q : %s", want, b)
+		}
+	}
+}
+
 func itoa(id int64) string { return strconv.FormatInt(id, 10) }

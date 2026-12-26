@@ -492,7 +492,6 @@ func subscriptionView(subs []store.Subscription, now time.Time) subView {
 	if len(subs) == 0 {
 		return subView{Label: "aucun abonnement", Class: "none", Title: "Les agents ne peuvent pas démarrer : ajoute un abonnement dans les réglages."}
 	}
-	sub := subs[0]
 	var ex *store.Subscription // l'abonnement épuisé dont la reprise est la plus proche
 	for i := range subs {
 		if subpick.Exhausted(subs[i], now) && (ex == nil || subs[i].ExhaustedUntil < ex.ExhaustedUntil) {
@@ -509,17 +508,37 @@ func subscriptionView(subs []store.Subscription, now time.Time) subView {
 	case firstExpiry(subs, now, "soon") != nil:
 		e := firstExpiry(subs, now, "soon")
 		return subView{Label: "⚠ " + e.Name + " expire bientôt", Class: "expiry", Title: "Le token de « " + e.Name + " » expire le " + day(e.ExpiresOn) + "."}
-	case sub.QuotaStatus == "allowed_warning":
-		// Le quota signale déjà « bientôt à la limite » : en rareté, le libellé porte les deux mentions, la teinte et l'infobulle disent la rareté.
-		if sc := firstScarce(subs, now); sc != nil {
-			return subView{Label: sc.Name + " : rareté · bientôt à la limite", Class: "scarce", Title: sc.Name + " en rareté, " + scarceWindows(subpick.Scarce(*sc, now)) + " : les tokens restants vont d'abord aux projets de plus gros poids."}
+	}
+	sc, w := firstScarce(subs, now), firstWarning(subs)
+	switch {
+	case sc != nil:
+		// The scarce subscription sets the colour and the tooltip. The label names the warned one only when it is another.
+		label := sc.Name + " : rareté"
+		switch {
+		case sc.QuotaStatus == "allowed_warning":
+			label += " · bientôt à la limite"
+		case w != nil:
+			label += " · " + w.Name + " : bientôt à la limite"
 		}
-		return subView{Label: "bientôt à la limite", Class: "warn", Title: usageTitle(usageRows(subs[:1], now)[0])}
-	case firstScarce(subs, now) != nil:
-		sc := firstScarce(subs, now)
-		return subView{Label: sc.Name + " : rareté", Class: "scarce", Title: scarceWindows(subpick.Scarce(*sc, now)) + " : les tokens restants vont d'abord aux projets de plus gros poids."}
+		title := scarceWindows(subpick.Scarce(*sc, now)) + " : les tokens restants vont d'abord aux projets de plus gros poids."
+		if w != nil {
+			title = sc.Name + " en rareté, " + title
+		}
+		return subView{Label: label, Class: "scarce", Title: title}
+	case w != nil:
+		return subView{Label: w.Name + " : bientôt à la limite", Class: "warn", Title: usageTitle(usageRows([]store.Subscription{*w}, now)[0])}
 	}
 	return subView{Class: "ok"}
+}
+
+// firstWarning returns the first subscription whose last reading is "allowed_warning", that is the oldest one.
+func firstWarning(subs []store.Subscription) *store.Subscription {
+	for i := range subs {
+		if subs[i].QuotaStatus == "allowed_warning" {
+			return &subs[i]
+		}
+	}
+	return nil
 }
 
 // firstScarce renvoie le premier abonnement en rareté.

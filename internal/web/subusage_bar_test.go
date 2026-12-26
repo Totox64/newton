@@ -191,7 +191,7 @@ func TestUsageBarAlerts(t *testing.T) {
 	expect("", "", "inconnu")
 
 	reading(t, s, perso.ID, store.QuotaUpdate{Status: "allowed_warning"})
-	expect("warn", "bientôt à la limite", "inconnu")
+	expect("warn", "perso : bientôt à la limite", "inconnu")
 	if b := bar(t, do(h, "GET", "/projets", nil).Body.String()); !strings.Contains(b, `title="5 heures : inconnu · 7 jours : inconnu"`) {
 		t.Error("infobulle :", b)
 	}
