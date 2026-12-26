@@ -446,31 +446,46 @@ A measure is **light** if it meets all three fixed thresholds, bounds included: 
 CPU time ≤ 1 s. A command whose latest usable measure is light, and so are 9 out of 10 of its last 10 usable measures
 (all of them when it has fewer than 10), has a **learned weight of 0**: it passes at once, even when the 10 points are
 taken, and holds none. It is still measured at each launch; as soon as these conditions stop being met, it weighs 1 to 5
-again. A weight of 0 is never estimated nor given at the start: it only comes from the command's own measures (the
-commands that are never weighed, such as `ls`, have 0 with the origin `aucune`). A measure whose peak RAM or CPU time is
-unknown is not usable.
+again. A weight of 0 can also be estimated (see below); it is never the start weight. The commands that are never
+weighed, such as `ls`, have 0 with the origin `aucune`. A measure whose peak RAM or CPU time is unknown is not usable.
 
-The weight is **appris** (learned) from the measures of the same command, else **estimé** (estimated) from close commands
-of the same project, else the **départ** (start) weight 3. Close commands share the same program and subcommand
-(`make lint`). `go` commands are further split by scope: named test (`-run`, even with `./...`), whole project (`./...`),
-and others (a named package, for instance). The text of a heredoc (`<<EOF`, `<<'EOF'`…) is never read to find close
-commands, and a command placed after it is always weighed, whether or not other weighed commands surround it: the
-command then takes the name read without the heredoc text (`cat > f <<EOF … EOF`, `go test ./...` and `make lint` on the
-following lines is `go test ./... && make lint`).
+The weight is **appris** (learned) from the measures of the same command, else **estimé** (estimated) from the closest
+measured pieces of the same project, else the **départ** (start) weight 3. Only the measures of the project of the command
+count, those recorded before this rule included.
 
-`./bin/newton rejeu` compares two rules on the recorded commands. The « ancienne » (previous) column estimates by program
-and subcommand only, reads heredoc text and counts CPU whatever the duration; the « nouvelle » (current) column is the rule
-above. Both columns are judged against the same real weight (0 for a light measure, else the band of the load, RAM only
-under 1 s), over the commands both rules weigh; the previous rule never gives 0. A command that
-only the current rule weighs, thanks to its place after a heredoc, is not compared. It gives weight origins, underestimated
-and overestimated commands, commands under 1 s (duration and CPU time) weighing 3 or more, and the split of the recorded
-weights of 3. It reads the database of the instance (`--data dossier` for another one) without changing it, works on a
-temporary copy without secrets and gives no command text. It can run while Newton is serving.
+**Estimate, piece by piece.** A command is cut into **pieces** at `&&`, `||`, `;`, `|`, a lone `&` and newlines, outside
+quotes, comments aside. The text of a heredoc (`<<EOF`, `<<'EOF'`…) is never read: it makes no piece, and a command placed
+after it is weighed. Pieces never weighed (`ls`, `echo`…) and repeated ones are dropped, as is a `sleep` next to another
+piece. Each piece is estimated on its own, and the command takes the weight of its **heaviest** piece:
+
+- a piece is compared with the measured pieces of the same **program** (the name of its first word, leading assignments
+  aside), the last 2,000 of them;
+- the resemblance comes from the words they share (letters, digits and `_`): a rarer word counts more, and a long past
+  piece counts a little less;
+- the **10** most alike are kept, the most recent at equal resemblance. The estimate is the lowest weight, from 0 to 5,
+  which covers **70 %** of their total resemblance: a careful choice, which prefers a weight too high to one too low;
+- a piece whose program was never measured is ignored. If all are, the command gets the start weight 3.
+
+**What a measure teaches.** Newton measures the whole command, not each piece. A measure of weight 0 is given to every
+piece. Any other goes to the single piece supposed the heaviest: its estimate at that moment, or 3 if its program was
+never measured; on a tie, a piece never measured wins over a measured one, then the first one. The other pieces learn
+nothing from it, so that a light piece chained with a heavy one stays light.
+
+`./bin/newton rejeu` compares two rules on the recorded commands. The « ancienne » (previous) column estimates a command
+as a whole, from the commands of the same program and subcommand (`go` commands split by scope), takes nearly their
+heaviest recent measure and never estimates 0. The « nouvelle » (current) column is the rule above. Both columns weigh each
+command with the measures finished before it, and are judged against the same real weight (0 for a light measure, else the
+band of the load, RAM only under 1 s), over the commands both rules weigh; a command that only the current rule weighs is
+not compared. It gives weight origins, under-estimated (with those of real weight 4 or 5) and over-estimated commands,
+commands under 1 s (duration and CPU time) weighing 3 or more, the number and percentage of right weights (« commandes
+justes »), and the split of the recorded weights of 3. It reads the database of the instance (`--data dossier` for another
+one) without changing it, works on a temporary copy without secrets and gives no command text. It can run while Newton is
+serving.
 
 **« Mesures » › « Apprentissage des poids »** (`/mesures/poids`) tells whether the learning works, over a period:
 « Aujourd'hui », « 7 jours » (default), « 30 jours », « 90 jours » or « Tout ». A command counts by its start date.
 
-- A **weighed command** was recorded with a counted weight of 1 to 5, or a learned weight of 0. Its **real weight** is 0
+- A **weighed command** was recorded with a counted weight of 1 to 5, or a learned or estimated weight of 0. Its **real weight** is 0
   if its measure is light, else the band (1 to 5) of its measured load, computed with the machine share set **today**:
   changing the share changes the figures of the past.
 - It is **evaluable** (« évaluable ») if its load is known. It is then **right** (« juste ») if the counted weight equals
