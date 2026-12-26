@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -133,5 +134,38 @@ func TestLoadChromeBin(t *testing.T) {
 	c, err := config.Load(nil, env(map[string]string{"HOME": "/h", "NEWTON_CHROME_BIN": "/opt/chrome"}))
 	if err != nil || c.ChromeBin != "/opt/chrome" {
 		t.Fatalf("%+v %v", c, err)
+	}
+}
+
+// The test instance never picks a Docker socket by itself; only an explicit NEWTON_DOCKER_SOCK gives it one.
+func TestLoadDockerSockTestMode(t *testing.T) {
+	const real = "/run/user/1000/newton-docker.sock"
+	fallback := filepath.Join("/run/user", strconv.Itoa(os.Getuid()), "newton-docker.sock")
+	for _, c := range []struct {
+		name string
+		args []string
+		env  map[string]string
+		want string
+	}{
+		{"test, unset", []string{"--test"}, nil, ""},
+		{"test, unset, runtime dir", []string{"--test"}, map[string]string{"XDG_RUNTIME_DIR": "/run/user/1000"}, ""},
+		{"test, empty", []string{"--test"}, map[string]string{"NEWTON_DOCKER_SOCK": ""}, ""},
+		{"test, empty, runtime dir", []string{"--test"}, map[string]string{"NEWTON_DOCKER_SOCK": "", "XDG_RUNTIME_DIR": "/run/user/1000"}, ""},
+		{"test with data", []string{"--test", "--data", "/tmp/essai"}, map[string]string{"XDG_RUNTIME_DIR": "/run/user/1000"}, ""},
+		{"test, explicit", []string{"--test"}, map[string]string{"NEWTON_DOCKER_SOCK": "/tmp/d.sock"}, "/tmp/d.sock"},
+		{"test with data, explicit", []string{"--test", "--data", "/tmp/essai"}, map[string]string{"NEWTON_DOCKER_SOCK": "/tmp/d.sock"}, "/tmp/d.sock"},
+		{"test, explicit real socket", []string{"--test"}, map[string]string{"NEWTON_DOCKER_SOCK": real, "XDG_RUNTIME_DIR": "/run/user/1000"}, real},
+		{"real, explicit", nil, map[string]string{"NEWTON_DOCKER_SOCK": "/tmp/d.sock", "XDG_RUNTIME_DIR": "/run/user/1000"}, "/tmp/d.sock"},
+		{"real, runtime dir", nil, map[string]string{"XDG_RUNTIME_DIR": "/run/user/1000"}, real},
+		{"real, no runtime dir", nil, nil, fallback},
+	} {
+		m := map[string]string{"HOME": "/h"}
+		for k, v := range c.env {
+			m[k] = v
+		}
+		got, err := config.Load(c.args, env(m))
+		if err != nil || got.DockerSock != c.want {
+			t.Errorf("%s: %q, want %q (%v)", c.name, got.DockerSock, c.want, err)
+		}
 	}
 }

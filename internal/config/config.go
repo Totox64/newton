@@ -17,7 +17,7 @@ type Config struct {
 	Addr       string // adresse d'écoute, toujours locale
 	ClaudeBin  string // exécutable du CLI Claude
 	GhBin      string // exécutable du CLI GitHub
-	DockerSock string // socket du Docker réservé aux agents
+	DockerSock string // socket of the Docker daemon reserved for agents; empty: no Docker
 	ChromeBin  string // exécutable de Chrome de l'Auditeur ; vide : cherché sur le PATH
 
 	Test     bool // instance de test : faux CLI, abonnement d'essai, dépôts locaux seulement
@@ -98,7 +98,8 @@ func Load(args []string, getenv func(string) string) (Config, error) {
 	if c.GhBin == "" {
 		c.GhBin = "gh"
 	}
-	if c.DockerSock == "" {
+	// The test instance gets no default: it must never reach the Docker daemon of the real instance.
+	if c.DockerSock == "" && !c.Test {
 		runtime := getenv("XDG_RUNTIME_DIR")
 		if runtime == "" {
 			runtime = filepath.Join("/run/user", strconv.Itoa(os.Getuid()))
