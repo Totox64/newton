@@ -206,7 +206,8 @@ func TestCommandZeroWeight(t *testing.T) {
 	m.counted["bouchon"] = &cmdState{weight: 10}
 	m.mu.Unlock()
 	waiting := make(chan string, 1)
-	go func() { waiting <- m.Hook(context.Background(), "marque", "go test ./b", false) }()
+	// Another program: a command close to the light one would be estimated at 0 and would not wait.
+	go func() { waiting <- m.Hook(context.Background(), "marque", "make b", false) }()
 	for deadline := time.Now().Add(10 * time.Second); len(e.Sched().Queue) == 0; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("la commande n'attend pas")

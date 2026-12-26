@@ -34,23 +34,25 @@ func TestGroup(t *testing.T) {
 	}
 }
 
+// The previous rule estimates from a group of close commands, Go commands split by scope.
 func TestBookSeparatesGoScopes(t *testing.T) {
-	b := actweight.NewBook()
+	b := actweight.NewOldBook()
 	b.Add("go test ./...", "/w/9", 0.9, true)
 	check(t, b, "go test ./internal/web", actweight.StartWeight, actweight.OriginStart)
 	check(t, b, "go test ./... -run TestX", actweight.StartWeight, actweight.OriginStart)
 	check(t, b, "go test -v ./...", 5, actweight.OriginEstimated)
 
-	b = actweight.NewBook()
+	b = actweight.NewOldBook()
 	b.Add("go test ./internal/web", "/w/9", 0.9, true)
 	check(t, b, "go test ./...", actweight.StartWeight, actweight.OriginStart)
 	check(t, b, "go test ./internal/store", 5, actweight.OriginEstimated)
 }
 
-func TestOldBookKeepsFamilies(t *testing.T) {
+func TestOldBookNeverEstimatesZero(t *testing.T) {
 	b := actweight.NewOldBook()
-	b.Add("go test ./...", "/w/9", 0.9, true)
-	check(t, b, "go test ./internal/web", 5, actweight.OriginEstimated)
+	addLight(b, "go test ./a")
+	check(t, b, "go test ./a", 0, actweight.OriginLearned)
+	check(t, b, "go test ./b", 1, actweight.OriginEstimated)
 }
 
 // A command placed after a heredoc is weighed, even if nothing else in the line is.
@@ -64,9 +66,10 @@ func TestWeighCommandAfterHeredoc(t *testing.T) {
 	check(t, b, "cat > f <<EOF\nbonjour\nEOF\necho ok\ngo test ./...", 5, actweight.OriginLearned)
 	check(t, b, "cat > f <<EOF\nbonjour\nEOF\nls", 0, actweight.OriginNone)
 
+	// The previous rule already read the command after a heredoc.
 	old := actweight.NewOldBook()
 	old.Add("go test ./...", "/w/9", 0.9, true)
-	check(t, old, cmd, 0, actweight.OriginNone)
+	check(t, old, cmd, 5, actweight.OriginLearned)
 }
 
 // A command placed after a heredoc is weighed even when another weighed command follows it.
