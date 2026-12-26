@@ -59,6 +59,7 @@ type Proxy struct {
 	containers []string
 	networks   []string
 	volumes    []string
+	made       bool // the run may have created something in the daemon
 }
 
 func dialer(sock string) func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -107,7 +108,7 @@ func StartWith(socketPath, daemonSock string, o Options) (*Proxy, error) {
 		Transport:      &http.Transport{DialContext: dialer(daemonSock)},
 		FlushInterval:  -1, // journaux et attachements en flux : rien n'est retenu
 		ModifyResponse: p.record,
-		ErrorHandler:   unavailable,
+		ErrorHandler:   p.failed,
 		ErrorLog:       log.New(io.Discard, "", 0), // une ligne par appel de l'agent noierait le journal de Newton
 	}
 	p.srv = &http.Server{Handler: p.handler(rp), ReadHeaderTimeout: 10 * time.Second}
@@ -124,6 +125,27 @@ func unavailable(w http.ResponseWriter, _ *http.Request, _ error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusServiceUnavailable)
 	json.NewEncoder(w).Encode(map[string]string{"message": unavailableMessage})
+}
+
+// failed handles a request the daemon did not answer. A creation that failed after the connection was
+// established may have succeeded in the daemon.
+func (p *Proxy) failed(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Method == http.MethodPost && created.MatchString(r.URL.Path) && !unreachable(err) {
+		p.setMade()
+	}
+	unavailable(w, r, err)
+}
+
+func (p *Proxy) setMade() {
+	p.mu.Lock()
+	p.made = true
+	p.mu.Unlock()
+}
+
+// unreachable reports whether err means the connection to the daemon could not be opened.
+func unreachable(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
 
 // handler enveloppe le relais : les créations reçoivent les étiquettes, et sont suivies jusqu'à la réponse du démon.
@@ -223,6 +245,7 @@ func (p *Proxy) record(resp *http.Response) error {
 	if resp.Request.Method != http.MethodPost || resp.StatusCode != http.StatusCreated || m == nil {
 		return nil
 	}
+	p.setMade() // before reading the body: the resource exists even if the answer is unreadable
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	resp.Body.Close()
 	if err != nil {
@@ -341,6 +364,8 @@ func deletePath(kind, id string) string {
 // volumes anonymes), les réseaux et les volumes créés par l'exécution : ce qu'elle a noté, et ce qui porte
 // son étiquette newton.run. Chaque suppression a son délai : une lente n'empêche pas les suivantes.
 // Ce qui a déjà disparu n'est pas une erreur.
+// Docker is optional: a list that fails because the daemon cannot be reached is ignored when the run cannot
+// have created anything.
 func (p *Proxy) Close(ctx context.Context) error {
 	p.srv.Close()
 	os.Remove(p.path)
@@ -349,12 +374,16 @@ func (p *Proxy) Close(ctx context.Context) error {
 	p.mu.Unlock()
 	done := make(chan struct{})
 	go func() { p.pending.Wait(); close(done) }()
+	abandoned := false
 	select {
 	case <-done:
 	case <-time.After(pendingWait):
+		abandoned = true
 	case <-ctx.Done():
+		abandoned = true
 	}
 	p.mu.Lock()
+	made := p.made || abandoned
 	byKind := map[string][]string{"containers": p.containers, "networks": p.networks, "volumes": p.volumes}
 	p.containers, p.networks, p.volumes = nil, nil, nil
 	p.mu.Unlock()
@@ -365,7 +394,9 @@ func (p *Proxy) Close(ctx context.Context) error {
 		for kind := range byKind {
 			items, err := list(ctx, c, kind, LabelRun+"="+mark)
 			if err != nil {
-				errs = append(errs, err)
+				if made || !unreachable(err) {
+					errs = append(errs, err)
+				}
 				continue
 			}
 			for _, it := range items {
