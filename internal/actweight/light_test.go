@@ -87,9 +87,9 @@ func TestBookZeroWeight(t *testing.T) {
 		if learned, _, _ := Learn(loads); weight != 0 && weight != learned {
 			t.Errorf("%s: %d differs from Learn %d", name, weight, learned)
 		}
-		// A close command is never estimated at 0.
+		// A close command may be estimated at 0: at most 2 of its 10 neighbours are heavy.
 		if len(loads) > 0 {
-			if weight, origin := b.Weigh("go test ./b", "/w"); weight < 1 || origin != OriginEstimated {
+			if weight, origin := b.Weigh("go test ./b", "/w"); weight != 0 || origin != OriginEstimated {
 				t.Errorf("%s: close command %d %q", name, weight, origin)
 			}
 		}

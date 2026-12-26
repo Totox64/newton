@@ -53,7 +53,7 @@ func ProjectActions(st *store.Store, dataDir string, q QuotaState, p store.Proje
 	return actweight.Actions(ms, workdir, sh), nil
 }
 
-// ProjectBook range les mesures d'un projet par action et par famille : le poids d'une commande en vient.
+// ProjectBook files the measures of a project by action and by piece: the weight of a command comes from it.
 func ProjectBook(st *store.Store, dataDir string, q QuotaState, p store.Project) (*actweight.Book, error) {
 	ms, sh, workdir, err := projectMeasures(st, dataDir, q, p)
 	if err != nil {

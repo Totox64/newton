@@ -3,7 +3,9 @@
 package rejeu
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,9 +16,10 @@ import (
 )
 
 // Counts sums up a rule over the commands with a known load that both rules weigh. Under: weight below the real
-// weight of the measure (see actweight.RealWeight); Over: weight above it.
+// weight of the measure (see actweight.RealWeight); Right: equal to it; Over: weight above it.
 type Counts struct {
 	Learned, Estimated, Start int // par origine du poids
+	Right                     int
 	Under                     int
 	UnderHeavy                int // under-estimated with a real weight of 4 or 5
 	Over                      int
@@ -43,6 +46,8 @@ func (c *Counts) add(weight int, origin actweight.Origin, real int, short bool) 
 		}
 	case weight > real:
 		c.Over++
+	default:
+		c.Right++
 	}
 }
 
@@ -54,7 +59,7 @@ type Result struct {
 	CPU, Mem, NCPU int // part de machine réglée au moment du rejeu, et cœurs
 	MemTotal       uint64
 	Commands       int    // commandes pesées par les deux règles, à charge connue
-	Old, New       Counts // previous rule (actweight.OldLoad and Family), current rule (Load and Group)
+	Old, New       Counts // previous rule (actweight.NewOldBook), current rule (actweight.NewBook)
 	Threes         Threes
 }
 
@@ -62,18 +67,19 @@ type Result struct {
 type replayed struct {
 	store.CommandMeasure
 	workdir   string
-	weighs    bool      // weighed by the current rule
-	compared  bool      // weighed by the previous rule too
 	hook, end time.Time // passage au hook, fin de la commande
-	old, cur  reading   // previous and current rule
 }
 
-// reading is how a rule sees a measure.
-type reading struct {
-	norm  string // action
-	group string // set of close commands, empty if none
-	load  float64
-	known bool // known load
+// Events of a replay, in the order they happen at the same instant.
+const (
+	eventEnd     = iota // a measure becomes known
+	eventHook           // a command is weighed
+	eventLateEnd        // end of a command which ends no later than its own hook: it must not see itself
+)
+
+type event struct {
+	at      time.Time
+	kind, i int
 }
 
 // Run rejoue les commandes de tous les projets. dataDir est le dossier de données de l'instance qui les a
@@ -98,48 +104,40 @@ func Run(st *store.Store, dataDir string, nCPU int, memTotal uint64) (Result, er
 			return r, err
 		}
 		all := make([]replayed, len(ms))
+		events := make([]event, 0, 2*len(ms))
 		for i, m := range ms {
 			x := replayed{CommandMeasure: m, workdir: engine.WorktreeDir(dataDir, p.Name, m.TicketID), hook: m.StartedAt,
 				end: m.StartedAt.Add(time.Duration(m.DurationMS) * time.Millisecond)}
 			if m.WaitMS != nil {
 				x.hook = m.StartedAt.Add(-time.Duration(*m.WaitMS) * time.Millisecond)
 			}
-			x.cur.norm, x.weighs = actweight.Normalize(m.Command, x.workdir)
-			x.old.norm, x.compared = actweight.OldNormalize(m.Command, x.workdir)
-			x.old.group, _ = actweight.Family(m.Command, x.workdir)
-			x.old.load, x.old.known = actweight.OldLoad(m, sh)
-			x.cur.group, _ = actweight.Group(m.Command, x.workdir)
-			x.cur.load, x.cur.known = actweight.Load(m, sh)
 			all[i] = x
+			end := event{x.end, eventEnd, i}
+			if !x.end.After(x.hook) {
+				end.kind = eventLateEnd
+			}
+			events = append(events, event{x.hook, eventHook, i}, end)
 		}
-		for i := range all {
-			r.replay(all, i, sh)
+		slices.SortFunc(events, func(a, b event) int {
+			return cmp.Or(a.at.Compare(b.at), cmp.Compare(a.kind, b.kind), cmp.Compare(a.i, b.i))
+		})
+		oldBook, book := actweight.NewOldBook(), actweight.NewBook()
+		for _, e := range events {
+			x := all[e.i]
+			if e.kind == eventHook {
+				r.weigh(x, oldBook, book, sh)
+				continue
+			}
+			oldBook.AddMeasure(x.CommandMeasure, x.workdir, sh)
+			book.AddMeasure(x.CommandMeasure, x.workdir, sh)
 		}
 	}
 	return r, nil
 }
 
-// replay pèse la commande all[i] avec les deux règles. all est dans l'ordre chronologique des commandes.
-func (r *Result) replay(all []replayed, i int, sh actweight.Share) {
-	x := all[i]
-	three := x.Weight != nil && *x.Weight == actweight.StartWeight
-	if !three && !(x.weighs && x.cur.known) {
-		return
-	}
-	// Only the measures of the same action or of the same set of close commands can count.
-	oldBook, book := actweight.NewOldBook(), actweight.NewBook()
-	for j, m := range all {
-		if j == i || !m.weighs || m.end.After(x.hook) {
-			continue
-		}
-		if m.old.norm == x.old.norm || (x.old.group != "" && m.old.group == x.old.group) {
-			oldBook.Add(m.Command, m.workdir, m.old.load, m.old.known)
-		}
-		if m.cur.norm == x.cur.norm || (x.cur.group != "" && m.cur.group == x.cur.group) {
-			book.AddMeasure(m.CommandMeasure, m.workdir, sh)
-		}
-	}
-	if three {
+// weigh pèse la commande x avec les deux règles, d'après les mesures que leurs livres ont déjà.
+func (r *Result) weigh(x replayed, oldBook, book *actweight.Book, sh actweight.Share) {
+	if x.Weight != nil && *x.Weight == actweight.StartWeight {
 		origin := actweight.Origin(x.Origin)
 		if origin == "" {
 			// Recorded before estimation existed: learned from the same action, or start.
@@ -158,16 +156,19 @@ func (r *Result) replay(all []replayed, i int, sh actweight.Share) {
 			r.Threes.Start++
 		}
 	}
-	if !x.compared || !x.cur.known {
+	// Both rules are judged against the same real weight.
+	real, known := actweight.RealWeight(x.CommandMeasure, sh)
+	if !known {
 		return
 	}
-	// Both rules are judged against the same real weight.
-	real, _ := actweight.RealWeight(x.CommandMeasure, sh)
+	weight, origin := book.Weigh(x.Command, x.workdir)
+	oldWeight, oldOrigin := oldBook.Weigh(x.Command, x.workdir)
+	if origin == actweight.OriginNone || oldOrigin == actweight.OriginNone {
+		return
+	}
 	short := x.DurationMS < actweight.ShortMS && *x.CPUMS < actweight.ShortMS
 	r.Commands++
-	weight, origin := oldBook.Weigh(x.Command, x.workdir)
-	r.Old.add(weight, origin, real, short)
-	weight, origin = book.Weigh(x.Command, x.workdir)
+	r.Old.add(oldWeight, oldOrigin, real, short)
 	r.New.add(weight, origin, real, short)
 }
 
@@ -193,6 +194,9 @@ func (r Result) Text() string {
 	} {
 		fmt.Fprintf(&b, "%-30s %9d %9d\n", l.name, l.old, l.new)
 	}
+	percent := func(n int) int { return (100*n + r.Commands/2) / max(r.Commands, 1) }
+	fmt.Fprintf(&b, "commandes justes : ancienne %d (%d %%), nouvelle %d (%d %%)\n",
+		r.Old.Right, percent(r.Old.Right), r.New.Right, percent(r.New.Right))
 	fmt.Fprintf(&b, "poids 3 enregistrés : %d (départ %d, appris %d, estimé %d)\n", r.Threes.Total, r.Threes.Start, r.Threes.Learned, r.Threes.Estimated)
 	return b.String()
 }

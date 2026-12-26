@@ -178,9 +178,11 @@ func TestWeightsZeroWeight(t *testing.T) {
 	a.addLight("alpha", "go test", 0)                       // right
 	a.add(1, "alpha", "go vet", 0, 1, "appris", time.Now()) // under
 	a.addLight("alpha", "go run", 2)                        // over
+	a.add(1, "alpha", "go env", 0, 1, "estimé", time.Now()) // estimated at 0, under
+	a.add(1, "alpha", "ls", 0, 1, "aucune", time.Now())     // not weighed
 	wantParts(t, a.text("/mesures/poids"),
 		"Le poids réel va de 0 à 5. Il vaut 0 si la commande est légère : durée ≤ 2 s, pic de RAM ≤ 100 Mo et temps CPU ≤ 1 s.",
-		"1 sur 3 évaluables", "Sous-estimées 1 · 33 % dont 0 de poids réel 4 ou 5", "Justes 1 · 33 %", "Surestimées 1 · 33 %")
+		"1 sur 4 évaluables", "Sous-estimées 2 · 50 % dont 0 de poids réel 4 ou 5", "Justes 1 · 25 %", "Surestimées 1 · 25 %")
 }
 
 // rows returns the text of each row of the table with this caption heading.

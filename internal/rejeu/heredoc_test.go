@@ -10,7 +10,7 @@ import (
 	"newton/internal/store/storetest"
 )
 
-// A command weighed by the current rule only is not compared, but the current rule learns from it.
+// A command placed after a heredoc is weighed by both rules.
 func TestReplayCommandAfterHeredoc(t *testing.T) {
 	s, err := storetest.Open(filepath.Join(t.TempDir(), "newton.db"))
 	if err != nil {
@@ -32,12 +32,13 @@ func TestReplayCommandAfterHeredoc(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Commands != 1 || got.Old != (rejeu.Counts{Start: 1, Under: 1, UnderHeavy: 1}) || got.New != (rejeu.Counts{Learned: 1}) {
+	want := rejeu.Counts{Start: 1, Learned: 1, Right: 1, Under: 1, UnderHeavy: 1}
+	if got.Commands != 2 || got.Old != want || got.New != want {
 		t.Errorf("%+v", got)
 	}
 }
 
-// The previous rule finds the measures of an action under its previous name, even if the current rule renames it.
+// The previous rule estimates from groups of commands, the current one from the pieces: only it knows "$T run".
 func TestReplayOldActionRenamedByCurrentRule(t *testing.T) {
 	s, err := storetest.Open(filepath.Join(t.TempDir(), "newton.db"))
 	if err != nil {
@@ -48,7 +49,7 @@ func TestReplayOldActionRenamedByCurrentRule(t *testing.T) {
 	s.CreateSubscription("a", "tok")
 	run, _ := s.StartProjectRun(p.ID, 1, "eclaireur", "haiku")
 	t0 := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
-	// "$T run" has no family: only the name of the action links the two measures.
+	// "$T run" has no family, but it is a program like any other for the current rule.
 	for i, cmd := range []string{"$T run", "cat > f <<EOF\nbonjour\nEOF\ngo test ./... && $T run"} {
 		peak, cpu := int64(7<<30), int64(1)
 		if err := s.AddCommandMeasure(store.CommandMeasure{RunID: run.ID, Command: cmd, StartedAt: t0.Add(time.Duration(i) * time.Minute),
@@ -60,9 +61,9 @@ func TestReplayOldActionRenamedByCurrentRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := rejeu.Counts{Start: 1, Learned: 1, Under: 1, UnderHeavy: 1}
-	renamed := rejeu.Counts{Start: 2, Under: 2, UnderHeavy: 2}
-	if got.Commands != 2 || got.Old != want || got.New != renamed {
+	previous := rejeu.Counts{Start: 2, Under: 2, UnderHeavy: 2}
+	current := rejeu.Counts{Start: 1, Estimated: 1, Right: 1, Under: 1, UnderHeavy: 1}
+	if got.Commands != 2 || got.Old != previous || got.New != current {
 		t.Errorf("%+v", got)
 	}
 }

@@ -53,7 +53,8 @@ func TestBookOrder(t *testing.T) {
 	b.Add("go test ./internal/a -run X", "/w/9", 0.05, true)
 	// Proche : même programme et même sous-commande.
 	check(t, b, "go test ./internal/b -run Y", 1, actweight.OriginEstimated)
-	check(t, b, "go build ./...", 3, actweight.OriginStart)
+	// A piece of the same program is compared, whatever its subcommand.
+	check(t, b, "go build ./...", 1, actweight.OriginEstimated)
 	check(t, b, "ls", 0, actweight.OriginNone)
 	// La mesure exacte l'emporte sur une famille plus lourde.
 	b.Add("go test ./lourd", "/w/9", 0.9, true)
