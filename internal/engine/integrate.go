@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -343,32 +344,9 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 	f, repo := e.forgeOf(p), e.repoDir(p)
 	s, err := e.prStatus(ctx, p, t)
 	if err != nil {
-		if ctx.Err() != nil {
-			return
-		}
-		e.logErr("lecture de l'état de la PR", err)
-		e.mu.Lock()
-		e.pollErrors[id]++
-		stop := e.pollErrors[id] >= maxPollErrors
-		if stop {
-			delete(e.pollErrors, id)
-		}
-		e.mu.Unlock()
-		if stop {
-			retry := false
-			_, applied := e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
-				if t.State != "ci" {
-					return t, false
-				}
-				return failedIn(t, fmt.Sprintf("État de la PR illisible %d fois de suite : %v", maxPollErrors, err), &retry), true
-			})
-			e.noteRetry(id, retry, applied)
-		}
+		e.pollFailed(ctx, id, err)
 		return
 	}
-	e.mu.Lock()
-	delete(e.pollErrors, id)
-	e.mu.Unlock()
 	inCI := func(apply func(store.Ticket) store.Ticket) (store.Ticket, bool) {
 		return e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
 			if t.State != "ci" {
@@ -394,7 +372,26 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 		}
 		return logs, true
 	}
+	var threads []forge.Thread // discussion threads to answer, read below
+	// discuss sends the ticket back with the threads; logs are those of a CI that is red at the same time.
+	discuss := func(logs string) (store.Ticket, bool) {
+		nt, ok := inCI(func(t store.Ticket) store.Ticket {
+			return workflow.Discuss(t, threads, logs, s.HeadSHA)
+		})
+		back(store.ReturnDiscussion, nt, ok)
+		if ok {
+			message := discussionMessage(nt)
+			if logs != "" {
+				message += fmt.Sprintf(" CI en échec transmise en même temps : %s.", workflow.CISignature(s.Checks))
+			}
+			e.event(store.Event{Kind: store.EventRetourDiscussion, TicketID: id, Message: message})
+		}
+		return nt, ok
+	}
 	red := func(logs string) (store.Ticket, bool) {
+		if len(threads) > 0 {
+			return discuss(cmp.Or(logs, "Journaux indisponibles."))
+		}
 		nt, ok := inCI(func(t store.Ticket) store.Ticket {
 			return workflow.CIRed(t, logs, s.HeadSHA)
 		})
@@ -419,7 +416,21 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 		e.markNoCI(p, false)
 	}
 	since := e.d.Now().Sub(time.Unix(t.CISince, 0))
-	switch d := workflow.DecideRerun(t, s, workflow.Decide(s, since), since); d {
+	d := workflow.DecideRerun(t, s, workflow.Decide(s, since), since)
+	// Threads are only read once the checks are over, on a pull request that GitHub could merge or that is red.
+	if _, local := f.(forge.Merger); !local &&
+		(d == workflow.Merge || d == workflow.MergeNoCI || d == workflow.Red || d == workflow.Rerun) {
+		all, err := f.Threads(ctx, repo, prOf(t))
+		if err != nil {
+			e.pollFailed(ctx, id, err)
+			return
+		}
+		threads = workflow.ToAnswer(all)
+	}
+	e.mu.Lock()
+	delete(e.pollErrors, id)
+	e.mu.Unlock()
+	switch d {
 	case workflow.Wait:
 	case workflow.Merge, workflow.MergeNoCI:
 		if rerunning {
@@ -437,6 +448,10 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 		}
 		// GitHub merges, or the user: Newton only notes that the CI is over.
 		e.markNoCI(p, noCI)
+		if len(threads) > 0 {
+			discuss("")
+			return
+		}
 		if workflow.Ready(t, noCI) != t {
 			inCI(func(t store.Ticket) store.Ticket { return workflow.Ready(t, noCI) })
 		}
@@ -474,6 +489,45 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 	case workflow.Stuck:
 		inCI(workflow.StuckCI)
 	}
+}
+
+// pollFailed counts a failed read of a pull request, and applies the failure of the integration after too many.
+func (e *Engine) pollFailed(ctx context.Context, id int64, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	e.logErr("lecture de l'état de la PR", err)
+	e.mu.Lock()
+	e.pollErrors[id]++
+	stop := e.pollErrors[id] >= maxPollErrors
+	if stop {
+		delete(e.pollErrors, id)
+	}
+	e.mu.Unlock()
+	if !stop {
+		return
+	}
+	retry := false
+	_, applied := e.setTicket(id, func(t store.Ticket) (store.Ticket, bool) {
+		if t.State != "ci" {
+			return t, false
+		}
+		return failedIn(t, fmt.Sprintf("État de la PR illisible %d fois de suite : %v", maxPollErrors, err), &retry), true
+	})
+	e.noteRetry(id, retry, applied)
+}
+
+// discussionMessage lists the threads just given to the Developer, each with the author who opened it.
+func discussionMessage(t store.Ticket) string {
+	var where []string
+	for _, th := range t.Threads.List() {
+		where = append(where, fmt.Sprintf("%s (%s)", th.Where, th.Messages[0].Author))
+	}
+	noun := "fil"
+	if len(where) > 1 {
+		noun = "fils"
+	}
+	return fmt.Sprintf("%d %s de la PR #%d transmis au Développeur : %s.", len(where), noun, t.PRNumber, strings.Join(where, ", "))
 }
 
 // rerunTimeout bounds a rerun request, which a normal stop of Newton does not cut.

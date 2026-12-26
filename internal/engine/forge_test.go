@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -30,6 +31,8 @@ type fakeForge struct {
 	mergeErr      error
 	refusal       string // answer of a declined AutoMerge
 	autoMergeErr  error
+	threads       []forge.Thread // discussion threads of the pull request
+	threadsErr    error
 	logsBlock     chan struct{}   // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
 	rerunOK       bool            // Rerun is accepted; refused by default
 	rerunErr      error           // error of a refused Rerun
@@ -164,10 +167,27 @@ func (f *fakeForge) AutoMerge(_ context.Context, _ string, pr forge.PR, method, 
 	return f.refusal, f.autoMergeErr
 }
 
-// Newton does not ask these yet.
 func (f *fakeForge) Threads(context.Context, string, forge.PR) ([]forge.Thread, error) {
-	return nil, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("Threads")
+	if f.threadsErr != nil {
+		return nil, f.threadsErr
+	}
+	out := slices.Clone(f.threads)
+	for i := range out {
+		out[i].Messages = slices.Clone(out[i].Messages)
+	}
+	return out, nil
 }
+
+func (f *fakeForge) setThreads(t ...forge.Thread) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.threads = t
+}
+
+// Newton does not ask this yet.
 
 func (f *fakeForge) Reply(context.Context, string, string, string) error { return nil }
 
