@@ -129,18 +129,19 @@ func (b *Book) add(cmd, workdir string, s sample, ok bool) {
 }
 
 // attribute records the measure of a whole command on its pieces. A measure of weight 0 applies to all of them.
-// Otherwise it goes to the single piece supposed the heaviest: a piece never measured counts as StartWeight, and the
-// first one wins a tie. The others learn nothing: a light piece would look heavy.
+// Otherwise it goes to the single piece supposed the heaviest: its estimate, or StartWeight if its program was never
+// measured. On a tie, a piece never measured wins over a measured one, which already has its own measures, then the
+// first one wins. The others learn nothing: a light piece would look heavy.
 func (b *Book) attribute(ps []string, weight int) {
 	if len(ps) > 1 && weight > 0 {
-		heaviest, high := 0, -1
+		heaviest, high, highSeen := 0, -1, false
 		for i, p := range ps {
-			w := StartWeight
-			if b.pieces.seen(p) {
-				w, _ = b.pieces.estimate(p)
+			w, known := b.pieces.estimate(p)
+			if !known {
+				w = StartWeight
 			}
-			if w > high {
-				heaviest, high = i, w
+			if seen := b.pieces.seen(p); w > high || w == high && highSeen && !seen {
+				heaviest, high, highSeen = i, w, seen
 			}
 		}
 		ps = ps[heaviest : heaviest+1]

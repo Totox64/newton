@@ -85,3 +85,17 @@ func TestBookWithoutResemblanceStarts(t *testing.T) {
 	addHeavy(b, "make test")
 	check(t, b, "go test ./... && npm ci", actweight.StartWeight, actweight.OriginStart)
 }
+
+// A piece never measured is supposed as heavy as what it looks like; it takes the measure over a measured piece of
+// the same supposed weight, wherever it is in the command.
+func TestBookNeverMeasuredPieceTakesTheMeasureOnATie(t *testing.T) {
+	b := actweight.NewBook()
+	addLight(b, "make fmt")
+	m := measure(10_000, 0.05, 0.1) // band 1
+	m.Command = "go vet"
+	b.AddMeasure(m, "/w/9", loadShare)
+	addHeavy(b, "go vet && make check")
+	// « go vet » is supposed at 1, « make check » at 0, as « make fmt »: the measure goes to « go vet ».
+	check(t, b, "make check -v", 0, actweight.OriginEstimated)
+	check(t, b, "go vet -x", 5, actweight.OriginEstimated)
+}
