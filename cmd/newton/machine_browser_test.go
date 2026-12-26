@@ -138,6 +138,15 @@ func TestMachineSummaryInBrowser(t *testing.T) {
 				first = p.ID
 			}
 		}
+		// The highest bar these anchors have to clear: three subscriptions and an alert.
+		for _, name := range []string{"perso", "pro", "équipe"} {
+			if _, err := st.CreateSubscription(name, "jeton-"+name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := st.SetExhaustedUntil(1, time.Now().Add(2*time.Hour).Unix()); err != nil {
+			t.Fatal(err)
+		}
 		cases := map[string]engine.SchedState{
 			"repos":   machineState(8, 8, 0, 0),
 			"attente": machineState(8, 8, 2, 0),

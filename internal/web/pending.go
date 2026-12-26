@@ -24,6 +24,7 @@ type chrome struct {
 	Path         string // adresse à relire pour mettre la page à jour
 	Keep         bool   // la page porte un message ou une saisie à garder : la mise à jour n'y touche pas
 	Sub          subView
+	Usage        []usageRow // consumption of each subscription, shown in the top bar
 	Alerts       []subAlert // abonnements dont le token expire bientôt ou a expiré
 	Test         bool       // instance de test
 	TempData     bool       // ses données sont temporaires
@@ -53,6 +54,7 @@ func (c *chrome) usage(screen, part string, project, ticket int64) {
 }
 
 // subView est l'état de l'abonnement montré dans la barre.
+// Class "ok" means that there is nothing to report: the bar then shows no alert.
 type subView struct{ Label, Class, Title string }
 
 // pendingItem est un ticket, ou un audit arrêté, qui attend quelque chose de l'utilisateur.
@@ -222,6 +224,7 @@ func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, err
 	c.Points = pointsOf(s.d.Engine.Sched(), nil, time.Now())
 	c.Pending = len(items)
 	c.Sub = subscriptionView(subs, time.Now())
+	c.Usage = usageRows(subs, time.Now())
 	c.Alerts = expiryAlerts(subs, time.Now())
 	return c, items, nil
 }
@@ -523,14 +526,9 @@ func subscriptionView(subs []store.Subscription, now time.Time) subView {
 		}
 		return subView{Label: label, Class: "scarce", Title: title}
 	case w != nil:
-		return subView{Label: w.Name + " : bientôt à la limite", Class: "warn", Title: ratesTitle(*w)}
+		return subView{Label: w.Name + " : bientôt à la limite", Class: "warn", Title: usageTitle(usageRows([]store.Subscription{*w}, now)[0])}
 	}
-	return subView{Label: subs[0].Name, Class: "ok", Title: ratesTitle(subs[0])}
-}
-
-// ratesTitle writes the recorded rates of both windows of a subscription.
-func ratesTitle(sub store.Subscription) string {
-	return "5 heures : " + percent(sub.FiveHourUtil) + " · 7 jours : " + percent(sub.SevenDayUtil)
+	return subView{Class: "ok"}
 }
 
 // firstWarning returns the first subscription whose last reading is "allowed_warning", that is the oldest one.

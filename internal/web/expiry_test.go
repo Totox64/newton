@@ -119,7 +119,7 @@ func TestSubscriptionViewExpiry(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 	// Sans expiration en vue, le comportement d'avant.
-	if v := subscriptionView([]store.Subscription{ok}, today); v.Class != "ok" || v.Label != "premier" {
+	if v := subscriptionView([]store.Subscription{ok}, today); v.Class != "ok" || v.Label != "" {
 		t.Fatalf("%+v", v)
 	}
 	w := ok

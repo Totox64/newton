@@ -65,7 +65,7 @@ func TestSubscriptionViewWarning(t *testing.T) {
 		{"expire bientôt avant l'alerte", []store.Subscription{warned("essai", 0.7), soon},
 			subView{Label: "⚠ autre expire bientôt", Class: "expiry", Title: "Le token de « autre » expire le 24/12/2026."}},
 		{"rien de particulier", []store.Subscription{quiet("essai"), quiet("essai 2")},
-			subView{Label: "essai", Class: "ok", Title: "5 heures : 10 % · 7 jours : 10 %"}},
+			subView{Class: "ok"}},
 	} {
 		if got := subscriptionView(c.subs, today); got != c.want {
 			t.Errorf("%s : %+v, attendu %+v", c.name, got, c.want)

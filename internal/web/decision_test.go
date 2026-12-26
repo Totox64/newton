@@ -162,6 +162,7 @@ func TestBoardConfirmation(t *testing.T) {
 		"renvoyer":              "Renvoyé au développement",
 		"autoriser-ci":          "Changements de CI autorisés",
 		"valider-proposition":   "Proposition validée, envoyée au Backlog",
+		"creer":                 "Ticket créé",
 	}
 	for key, label := range labels {
 		b := seen(t, h, "/projets/1?fait="+key+"&ticket=1")
@@ -180,7 +181,8 @@ func TestBoardConfirmation(t *testing.T) {
 	gone, _ := s.CreateTicket(p.ID, "feature", "annulé", "d")
 	s.UpdateTicket(gone.ID, func(x *store.Ticket) { x.Archived = true })
 	for _, query := range []string{"", "?fait=repondre", "?ticket=1", "?fait=inconnu&ticket=1", "?fait=modifier-revue&ticket=1",
-		"?fait=repondre&ticket=2", "?fait=repondre&ticket=3", "?fait=repondre&ticket=99", "?fait=repondre&ticket=x"} {
+		"?fait=repondre&ticket=2", "?fait=repondre&ticket=3", "?fait=repondre&ticket=99", "?fait=repondre&ticket=x",
+		"?fait=creer&ticket=2", "?fait=creer&ticket=3", "?fait=creer&ticket=99"} {
 		if b := seen(t, h, "/projets/1"+query); strings.Contains(b, "toast") {
 			t.Error(query, "montre une confirmation")
 		}

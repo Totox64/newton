@@ -92,9 +92,16 @@ func (s *server) dayNumber(now time.Time) int64 { return civil(now).Unix() / 864
 // des commandes (entrée, passage, fin), qui ne passent pas par la base. L'heure de démarrage s'y ajoute : le compteur
 // de la base repart de zéro à chaque ouverture, et un onglet ne doit pas retrouver après un redémarrage la valeur
 // qu'il connaît.
+// A quota window whose reset time goes by writes nothing either: the number of such windows is added, shifted so
+// that a new reading (one more write, one window less) cannot give the same value back.
 func (s *server) changes() (int64, error) {
 	n, err := s.d.Store.Changes()
-	n += s.dayNumber(time.Now()) + s.d.Engine.Sched().Version + s.started.UnixMilli()
+	if err != nil {
+		return 0, err
+	}
+	subs, err := s.d.Store.Subscriptions()
+	now := time.Now()
+	n += s.dayNumber(now) + s.d.Engine.Sched().Version + s.started.UnixMilli() + resetWindows(subs, now)<<20
 	if s.d.Updates != nil {
 		n += s.d.Updates.Revision()
 	}
@@ -105,4 +112,16 @@ func (s *server) changes() (int64, error) {
 		n++ // la fin du contrôle change les pages sans rien écrire
 	}
 	return n, err
+}
+
+// resetWindows counts the quota windows whose reset time has passed.
+func resetWindows(subs []store.Subscription, now time.Time) (n int64) {
+	for _, sub := range subs {
+		for _, at := range []int64{sub.FiveHourResetsAt, sub.SevenDayResetsAt} {
+			if windowPassed(at, now) {
+				n++
+			}
+		}
+	}
+	return n
 }

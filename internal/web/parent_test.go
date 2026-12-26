@@ -88,7 +88,14 @@ func TestCreateTicketWithParent(t *testing.T) {
 		if rec.Code != 303 {
 			t.Fatal(parent, rec.Code, rec.Body.String())
 		}
-		id, _ := strconv.ParseInt(strings.TrimPrefix(rec.Header().Get("Location"), "/tickets/"), 10, 64)
+		to, err := url.Parse(rec.Header().Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := strconv.ParseInt(to.Query().Get("ticket"), 10, 64)
+		if err != nil {
+			t.Fatal(parent, to)
+		}
 		if tk, _ := s.Ticket(id); tk.Parent != want {
 			t.Fatalf("parent %q: %+v", parent, tk)
 		}
