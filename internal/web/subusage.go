@@ -1,6 +1,7 @@
 package web
 
 import (
+	"strings"
 	"time"
 
 	"newton/internal/store"
@@ -19,6 +20,18 @@ type usageWindow struct {
 type usageRow struct {
 	Name    string
 	Windows [2]usageWindow // five hours, then seven days
+}
+
+// usageTitle writes both rates of a subscription: « 5 heures : 42 % · 7 jours : inconnu ».
+func usageTitle(row usageRow) string {
+	var parts []string
+	for _, w := range row.Windows {
+		if w.Percent == "" {
+			w.Percent = "inconnu"
+		}
+		parts = append(parts, w.Long+" : "+w.Percent)
+	}
+	return strings.Join(parts, " · ")
 }
 
 // usageRows prepares the consumption of the subscriptions, in the order received.
