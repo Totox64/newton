@@ -190,32 +190,34 @@ func ended(done chan struct{}) bool {
 	}
 }
 
-// Critères 6, 7, 8, 10 : à la fin du délai de l'appel, la commande rend ses points sans être arrêtée, la file avance,
-// et la mesure reste complète et unique.
-func TestBashTimeoutReturnsPoints(t *testing.T) {
+// The timeout of the Bash call changes nothing: the command keeps its points until the end of its shell, the next one
+// waits, and the measure is complete and unique.
+func TestBashTimeoutKeepsPoints(t *testing.T) {
 	t.Parallel()
 	var played atomic.Bool
 	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
-		upd := h.hookTimeout("sleep 1.5 #w7", 400*time.Millisecond)
+		upd := h.hookTimeout("sleep 1.5 #w7", 300*time.Millisecond)
 		if upd == "" {
 			return
 		}
-		began := time.Now()
 		_, done := launch(t, upd)
-		next := h.hook("true #w5") // 7 + 5 = 12 : attend
+		waiting := make(chan string, 1)
+		go func() { waiting <- h.hook("true #w5") }() // 7 + 5 = 12
+		waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
+		time.Sleep(900 * time.Millisecond)
+		if s := b.e.SchedForTest(); s.Used != 7 || len(s.Running) != 1 || len(s.Queue) != 1 || ended(done) {
+			t.Errorf("après le délai de l'appel : %+v", s)
+		}
+		next := <-waiting
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Error("passée avant la fin de la première")
+		}
 		if next == "" {
 			return
 		}
-		if d := time.Since(began); d < 350*time.Millisecond || d > 1400*time.Millisecond || ended(done) {
-			t.Errorf("passée après %s, commande lente finie : %v", d, ended(done))
-		}
-		s := b.e.SchedForTest()
-		if s.Used != 5 || len(s.Running) != 1 || s.Running[0].Weight != 5 {
-			t.Errorf("état : %+v", s)
-		}
 		runShell(t, next)
-		<-done
-		waitFor(t, "points rendus", func() bool { return b.e.SchedForTest().Used == 0 })
 		played.Store(true)
 	})
 	b.ticket(t, "feature", "A")
@@ -231,92 +233,8 @@ func TestBashTimeoutReturnsPoints(t *testing.T) {
 	}
 	for _, m := range ms {
 		if *m.Weight == 7 && (m.DurationMS < 1400 || m.WaitMS == nil) {
-			t.Errorf("mesure de la commande passée en arrière-plan : %+v", m)
+			t.Errorf("mesure de la commande lente : %+v", m)
 		}
-	}
-}
-
-// Critères 6, 9 : le délai est compté depuis le démarrage (l'attente dans la file n'en fait pas partie), et une
-// commande au délai plus long garde ses points quand une autre les a rendus.
-func TestBashTimeoutCountsFromStart(t *testing.T) {
-	t.Parallel()
-	var played atomic.Bool
-	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
-		first := h.run("sleep 1 #w9")
-		if first == nil {
-			return
-		}
-		queued := h.hookTimeout("sleep 3 #w4", 600*time.Millisecond) // attend la fin de la première, environ 1 s
-		first.Wait()
-		if queued == "" {
-			return
-		}
-		long := h.hookTimeout("sleep 3 #w3", 600*time.Second)
-		if long == "" {
-			return
-		}
-		_, d1 := launch(t, queued)
-		_, d2 := launch(t, long)
-		time.Sleep(250 * time.Millisecond)
-		if s := b.e.SchedForTest(); len(s.Running) != 2 || s.Used != 7 {
-			t.Errorf("délai pas encore écoulé : %+v", s)
-		}
-		time.Sleep(900 * time.Millisecond)
-		if s := b.e.SchedForTest(); len(s.Running) != 1 || s.Running[0].Weight != 3 || s.Used != 3 || ended(d1) {
-			t.Errorf("après le délai court : %+v", s)
-		}
-		<-d1
-		<-d2
-		played.Store(true)
-	})
-	b.ticket(t, "feature", "A")
-	b.drain()
-	if !played.Load() {
-		t.Fatal("scénario non joué")
-	}
-}
-
-// Critère 8 avec le plafond : la mesure attend le groupe vide et porte le pic de RAM et le CPU.
-func TestQuotaBashTimeoutMeasure(t *testing.T) {
-	t.Parallel()
-	var q *qbench
-	var once, played atomic.Bool
-	q = scriptedQuota(t, func(ctx context.Context, sp runner.Spec, h hooker) {
-		if once.Swap(true) {
-			return
-		}
-		upd := h.hookTimeout("sleep 1.2 #w7", 300*time.Millisecond)
-		if upd == "" {
-			return
-		}
-		tok := tokenOf(t, upd)
-		q.holdGroup(sliceOf(sp), tok, true, map[string]string{"memory.peak": "123456\n", "cpu.stat": "usage_usec 2500000\n"})
-		_, done := launch(t, upd)
-		waitFor(t, "points rendus au délai", func() bool { return q.e.SchedForTest().Used == 0 })
-		if ended(done) {
-			t.Error("la commande est déjà finie")
-		}
-		<-done
-		runs, _ := q.s.RunsByTicket(1)
-		if ms, _ := q.s.MeasuresByRun(runs[0].ID); len(ms) != 0 {
-			t.Errorf("mesure écrite avant le groupe vide : %+v", ms)
-		}
-		q.holdGroup(sliceOf(sp), tok, false, nil)
-		waitMeasures(t, q.s, runs[0].ID, 1)
-		if s := q.e.SchedForTest(); s.Used != 0 || len(s.Running) != 0 {
-			t.Errorf("total après la fin : %+v", s)
-		}
-		played.Store(true)
-	})
-	q.ticket(t, "feature", "A")
-	q.drain()
-	if !played.Load() {
-		t.Fatal("scénario non joué")
-	}
-	runs, _ := q.s.RunsByTicket(1)
-	m := waitMeasures(t, q.s, runs[0].ID, 1)[0]
-	if m.PeakBytes == nil || *m.PeakBytes != 123456 || m.CPUMS == nil || *m.CPUMS != 2500 || *m.Weight != 7 || m.WaitMS == nil || m.DurationMS < 1100 {
-		t.Errorf("mesure : %+v", m)
 	}
 }
 
@@ -345,74 +263,52 @@ func waitSleeping(t *testing.T, c *exec.Cmd) {
 	})
 }
 
-// Critères 11, 12, 18 : file pleine à cause d'une commande lente, son agent l'arrête, avant comme après son passage en
-// arrière-plan.
+// Critères 11, 12, 18 : file pleine à cause d'une commande lente, son agent l'arrête.
 func TestAgentStopsItsSlowCommandWithFullQueue(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		name    string
-		timeout time.Duration
-	}{{"avant le délai", 600 * time.Second}, {"après le passage en arrière-plan", 300 * time.Millisecond}} {
-		t.Run(c.name, func(t *testing.T) {
-			var played atomic.Bool
-			b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
-				upd := h.hookTimeout("sleep 30 #w9", c.timeout) // 1 point libre : file pleine
-				if upd == "" {
-					return
-				}
-				slow, done := launch(t, upd)
-				background := c.timeout < time.Second
-				var second *exec.Cmd
-				if background {
-					waitFor(t, "arrière-plan", func() bool { return len(b.e.SchedForTest().Running) == 0 })
-					other := h.hook("sleep 30 #w9") // la file est de nouveau pleine
-					if other == "" {
-						return
-					}
-					second, _ = launch(t, other)
-				}
-				waiting := make(chan string, 1)
-				go func() { waiting <- h.hook("sleep 0.1 #w5") }()
-				waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
+	var played atomic.Bool
+	b := playOnce(t, func(b *bench, sp runner.Spec, h hooker) {
+		upd := h.hook("sleep 30 #w9") // 1 point libre : file pleine
+		if upd == "" {
+			return
+		}
+		slow, done := launch(t, upd)
+		waiting := make(chan string, 1)
+		go func() { waiting <- h.hook("sleep 0.1 #w5") }()
+		waitFor(t, "file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
 
-				waitSleeping(t, slow)
-				asked := time.Now()
-				stop := h.hook(fmt.Sprintf("kill %d", slow.Process.Pid))
-				if stop == "" || time.Since(asked) > 2*time.Second || len(b.e.SchedForTest().Queue) != 1 || ended(done) {
-					t.Errorf("arrêt %q après %s", stop, time.Since(asked))
-					return
-				}
-				runShell(t, stop)
-				select {
-				case <-done:
-				case <-time.After(5 * time.Second):
-					t.Error("la commande lente n'est pas arrêtée")
-					return
-				}
-				if background { // la seconde commande lente tient toujours les points : arrêtée de même
-					waitSleeping(t, second)
-					runShell(t, h.hook(fmt.Sprintf("pkill -x nwt-absent || kill %d", second.Process.Pid)))
-				}
-				select {
-				case next := <-waiting:
-					if next == "" {
-						t.Error("la commande en file n'a pas de jeton")
-						return
-					}
-					runShell(t, next)
-				case <-time.After(5 * time.Second):
-					t.Error("la file n'avance pas")
-					return
-				}
-				played.Store(true)
-			})
-			b.e.SetWeighForTest(realWeigh)
-			b.ticket(t, "feature", "A")
-			b.drain()
-			if !played.Load() {
-				t.Fatal("scénario non joué")
+		waitSleeping(t, slow)
+		asked := time.Now()
+		stop := h.hook(fmt.Sprintf("kill %d", slow.Process.Pid))
+		if stop == "" || time.Since(asked) > 2*time.Second || len(b.e.SchedForTest().Queue) != 1 || ended(done) {
+			t.Errorf("arrêt %q après %s", stop, time.Since(asked))
+			return
+		}
+		runShell(t, stop)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("la commande lente n'est pas arrêtée")
+			return
+		}
+		select {
+		case next := <-waiting:
+			if next == "" {
+				t.Error("la commande en file n'a pas de jeton")
+				return
 			}
-		})
+			runShell(t, next)
+		case <-time.After(5 * time.Second):
+			t.Error("la file n'avance pas")
+			return
+		}
+		played.Store(true)
+	})
+	b.e.SetWeighForTest(realWeigh)
+	b.ticket(t, "feature", "A")
+	b.drain()
+	if !played.Load() {
+		t.Fatal("scénario non joué")
 	}
 }
 

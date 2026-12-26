@@ -19,6 +19,7 @@ type SchedCmd struct {
 	Forced    bool      // passée de force à l'approche du délai du hook
 	Protected bool      // waiting for at least ProtectAfter: only higher-priority commands may still pass it
 	Prio      bool      // waiting command of a PRIO ticket
+	Rest      bool      // running: its shell has ended, these are the points of the processes it left behind
 }
 
 // SchedState est l'état de l'ordonnancement par points.
@@ -28,7 +29,7 @@ type SchedState struct {
 	Free      int // jamais en dessous de 0
 	Agents    int
 	MaxAgents int
-	Running   []SchedCmd // commandes pesées en cours
+	Running   []SchedCmd // commandes pesées en cours, and processes left behind that hold points
 	Queue     []SchedCmd // commandes en attente, dans l'ordre de passage
 	Over      bool       // les points utilisés dépassent la capacité
 	Version   int64      // change à chaque entrée dans la file, passage et fin de commande, avec Stalled et Protected

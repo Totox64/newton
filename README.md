@@ -57,6 +57,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 | Terminé | | La PR est fusionnée, la branche et le worktree sont supprimés |
 
 - Un agent qui a un doute pose une question : le ticket attend ta réponse, puis l'agent reprend.
+- **Mockups**: the Designer runs with Opus. It writes `maquette.html` in the ticket's pieces, then publishes it on
+  claude.ai with the Artifact tool, which no other agent has. The published page is private by default, but the content
+  of the mockup does leave the machine. Newton shows the local file and keeps no claude.ai address.
 - **Long architecture**: the Architect returns the number of steps of the architecture. Up to 7 steps, one
   Développeur run does them all. From 8 steps, the first realisation takes several runs, one after the other: as few as
   possible, each with a group of 4 consecutive steps at most, the groups being as equal as possible, the largest first
@@ -85,7 +88,8 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   - Each report is independent: Newton does not match two reports of the same defect, and agents are not told which
     ones already have a ticket or were set aside.
 - **Parent ticket**: the « Nouveau ticket » window has an optional « Ticket parent (facultatif) » list with every ticket
-  of the project between Backlog and Intégration. The parent is chosen at creation only. While the parent is not in
+  of the project between Backlog and Intégration. The parent is chosen at creation, and can be changed with « Modifier la demande » while the child is still in the
+  Backlog. While the parent is not in
   « Terminé », the child stays in the Backlog: no agent, no branch, no agent slot, even after « Passer en premier ». Its
   card says « attend le parent #n » and its sheet links to the parent. Once the parent is merged (by Newton or by hand),
   or cancelled, the child starts on its own, from the main branch, under the usual rules (a paused child stays paused).
@@ -105,11 +109,24 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
     parent ticket, launches suspended for an update (see « Suspended launches »), the integration step (CI and merge) and the order of the Kanban column stay as they are. It is never
     set by an agent.
 - **Mode autonome** : réglable par projet et par ticket, à tout moment. Il saute les deux validations, jamais les questions.
+- **Early conflict check**: before a review and before an acceptance test, Newton updates the clone and checks with git
+  alone that the ticket's branch still merges with the main branch. The check launches no agent, takes no place in the
+  agent limit and leaves the worktree and the branch untouched. A result without conflict holds for 5 minutes: a ticket
+  that waits longer (pause, quota, no free slot) is checked again. On a conflict, the agent does not start: the ticket
+  goes back to the Developer, who merges the main branch into the branch (no rebase), resolves the conflicts and commits.
+  - Before the review, the normal review and acceptance test then run on the result, with no extra review.
+  - Before the acceptance test, the Reviewer comes back first and reviews the resolution only (see « Review after a
+    fix »), then the Tester runs.
+  These returns do not count in the 3 round trips. They share one count with the conflicts found at integration: the
+  third conflict in a row stops the ticket. If the check itself fails (fetch or git error), the agent starts anyway and
+  the error goes to the technical journal. Nothing is checked while a CI failure or a conflict found at integration is
+  being fixed, nor when a run already started is taken up again (answer, restart, resume).
 - **Review after a fix**: Newton records the branch commit covered by each review pass. When the Reviewer runs again
   after a return from the Reviewer or the Tester, it first checks that each blocking remark of the previous pass, or
   each failure of the recette, is fixed, then reviews only the branch's own changes since that commit (what comes from
-  merging the main branch is left out), reading the rest of the code if the fix touches it. The verdict still covers
-  the whole work, and the list of modified or deleted existing tests still covers the whole ticket. The review covers
+  merging the main branch is left out), reading the rest of the code if the fix touches it. The same limit applies after
+  a conflict found before the acceptance test: the Reviewer first checks that the conflict is resolved. The verdict
+  still covers the whole work, and the list of modified or deleted existing tests still covers the whole ticket. The review covers
   the whole diff again if that commit is no longer in the branch (rebase), if the spec, design or architecture changed
   since, after a return you decided (recette, CI files, no commit), or when no commit was recorded (ticket already in
   progress at update time). CI and conflict fixes keep their own limited review.
@@ -132,15 +149,26 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   it passes before it, so free points build up until it fits. Higher-priority commands may still pass first if they fit
   in the free points. Waiting time does not
   count in the measured duration of a command, and an agent run has no maximum duration. The hook timeout is 24 hours,
-  and a command that would wait that long is forced through. Les points sont rendus à la fin du shell de
-  la commande, même s'il reste des processus d'arrière-plan ; une commande `run_in_background` attend son tour puis ne
-  tient plus de points (la mesure, elle, attend le groupe vide, et le plafond dur s'applique à l'arrière-plan). La page Projets montre les points et la file.
-  Trois règles évitent qu'elle reste bloquée :
+  and a command that would wait that long is forced through. A command keeps its points until the end of its shell,
+  even beyond 10 minutes: Newton raises the Bash tool timeout of the CLI to 2 hours, so that no command is moved to the
+  background. The « Projets » page shows the points and the queue.
+- **Longest command**: a command still running 60 minutes after its start is stopped, with the processes it started.
+  Its points come back and the agent is told on the error output of the command. The time spent in the queue does not
+  count, and the `timeout` asked by the agent does not shorten this duration. Without a machine cap, a process detached
+  with `setsid` may survive until the end of the run.
+- **Processes left behind**: what a command leaves running once its shell has ended (a server or tests started with
+  `&`) holds points for what it uses. The command keeps its points until the first reading, 5 seconds later; then, at
+  every reading, the points follow the highest of the RAM held now (file cache left out) and the average CPU since the
+  previous reading, as a part of the machine share: 0 point up to 5 %, the usual 1 to 5 points beyond. Newton stops
+  nothing when this goes over the 10 points: the next commands wait. The points come back when the processes end or the
+  run ends. Those holding at least 1 point are listed with the running commands on the « Projets » page, marked
+  « laissée en arrière-plan ». Without a machine cap nothing can be read: they hold 0 point. Docker containers are not
+  counted.
+- **Queue never blocked**:
+  - when no foreground command holds points and processes left behind keep the queue from moving, the first weighted
+    command of the queue passes anyway, one at a time: the 10 points may then be exceeded;
   - une commande admise qui n'a pas démarré au bout de 30 s (refusée par le CLI, par exemple) rend ses points ; si
     elle démarre plus tard, elle est recomptée ;
-  - une commande encore en cours à la fin du délai de l'outil Bash (`timeout` demandé, sinon 120 s) passe en
-    arrière-plan côté CLI : Newton ne l'arrête pas, mais elle rend ses points. La machine peut alors faire plus de
-    travail que les 10 points ne l'indiquent ; le plafond dur (RAM, CPU) s'applique toujours ;
   - une commande qui ne fait qu'arrêter des processus (`kill`, `pkill`, `killall`, avec au plus des commandes déjà
     sans poids comme `echo` ou `ls`) passe aussitôt, même file pleine. Une commande mixte, comme
     « `pkill … ; timeout 50 python3 …` », garde un poids et attend son tour.
@@ -151,12 +179,12 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   `sleep 1m 30s`, comments aside) passes at once, even when the queue is full. A call that runs `sleep` and anything
   else, waiting loops included (`until …; do sleep 1; done`), is not executed: it is sent back to the agent, which is
   told to redo it in several calls with the `sleep` alone in its own (see « Mesure des commandes des agents »).
-- **Prompt cache**: Newton sets the cache duration of each ticket agent. The Analyste, Designer, Architecte and
-  Relecteur get 5 minutes, the Développeur and Testeur one hour. Writing a 5 minute cache is cheaper (1.25 times the
-  input price instead of 2), but the Développeur and Testeur often run commands longer than 5 minutes: the cache
-  would expire and the whole context would be written again. The duration is fixed, a
-  `CLAUDE_CODE_PROMPT_CACHE_TTL` inherited from Newton's environment is ignored, and the Éclaireur and Auditeur
-  keep the CLI default.
+- **Prompt cache**: Newton sets the cache duration of every agent but the Éclaireur. The Analyste, Designer,
+  Architecte, Relecteur and Auditeur get 5 minutes, the Développeur and Testeur one hour. Writing a 5 minute cache is
+  cheaper (1.25 times the input price instead of 2), but the Développeur and Testeur often run commands longer than
+  5 minutes: the cache would expire and the whole context would be written again. The duration is fixed, a
+  `CLAUDE_CODE_PROMPT_CACHE_TTL` inherited from Newton's environment is ignored, and only the Éclaireur keeps the CLI
+  default.
 - **Failure**: a failed run is retried once. On the second failure, the ticket stops and waits for you to retry it.
 - **Quota atteint** : plus rien ne démarre jusqu'à la réinitialisation, puis tout reprend seul.
 - **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
@@ -237,7 +265,7 @@ Makefile, dossier absent ou sans `origin`), aucun projet n'est reconnu.
 - **Red CI or conflict**: the ticket goes back to the Developer with the logs of the failing checks (or the
   instruction to integrate the main branch), then the Reviewer reviews only the fix, then it goes back to CI, without
   redoing the acceptance test. These returns do not count in the 3 round trips. Three failures in a row on the same
-  checks, or three conflicts in a row, stop the ticket. Newton waits for all checks to finish before sending back a red
+  checks, or three conflicts in a row (early ones included, see « Early conflict check »), stop the ticket. Newton waits for all checks to finish before sending back a red
   CI. For these fixes, the Developer and the Reviewer get a reduced brief: the whole spec, the last pass of the
   development and, for the Reviewer or after it returned the fix, of the review. The other parts and earlier passes are
   left out; the agent can still read the full sheet in `pieces/<ticket>/newton/fiche.md`.
@@ -342,13 +370,15 @@ devant la commande d'origine, qui reste intacte sur les lignes suivantes** et s'
 le même dossier courant et le même environnement. Cette ligne (`newton start-cmd`) dit à Newton, sans rien écrire, que
 la commande démarre et quel shell l'exécute. Newton place alors ce shell dans un sous-groupe du groupe plafonné
 (les limites s'appliquent toujours) et relève, quand le sous-groupe est vide (arrière-plan compris), `memory.peak`,
-`cpu.stat` et `memory.events`. Newton est hors du groupe : la mesure survit à une commande tuée par un signal, par le
-délai de l'outil Bash ou par le plafond mémoire. Le temps passé dans le hook n'est pas compté. Les points de la file sont rendus à la fin du shell ; la mesure, elle,
-attend le sous-groupe vide.
+`cpu.stat` et `memory.events`. Newton is outside the group: the measure survives a command killed by a signal, by the stop
+after 60 minutes or by the memory cap. Time spent in the hook is not counted. At the end of the shell, the points of the
+queue come back, or follow what is left in the sub-group (see « Processes left behind »); the measure waits for the
+empty sub-group.
 
-**Refused commands.** Before anything else, the hook may answer « deny » with a message in French instead: the command
-of a known run that mixes `sleep` and other commands does not run, does not enter the queue and leaves no measure, in
-the foreground as with `run_in_background`. The run goes on. Only what the command text shows is detected, including
+**Refused commands.** Before anything else, the hook may answer « deny » with a message in French instead: a command of
+a known run that asks for `run_in_background`, or that mixes `sleep` and other commands, does not run, does not enter
+the queue and leaves no measure. The message tells the agent to run it again in the foreground, or with `&` for a server
+to leave running. The run goes on. For `sleep`, only what the command text shows is detected, including
 subshells, substitutions, `sh -c`, `eval` and launchers such as `timeout` or `nohup`. A wait hidden in a script, a
 `make` target or another language, or behind `xargs`, `find -exec`, `docker exec`, `ssh` or a heredoc fed to a shell
 (`bash <<EOF`) is not seen, and a command with incomplete syntax is let through. Nothing is refused when Newton is
@@ -361,14 +391,15 @@ enregistrée avec sa durée seule ; pic de RAM, temps CPU et arrêts forcés son
 (`measure.ReachTimeout`) sans rien écrire, la commande d'origine s'exécute, sans mesure. Une mesure n'est jamais
 partielle : si Newton s'arrête ou si le groupe disparaît avant la fin de la commande, elle est abandonnée.
 
-**Points et mesure.** Une commande qui a rendu ses points parce qu'elle a dépassé le délai de l'outil Bash reste
-mesurée jusqu'au bout : une seule ligne, avec sa durée totale, son poids et son attente.
+**Points and measure.** A command is measured once, when its group is empty, processes left behind included: one line,
+with its total duration, its weight and its waiting time. The points followed after the end of its shell do not change
+the recorded weight.
 
 **Limites.**
 - Un agent peut contourner la mesure (sortir du groupe, ou envoyer lui-même un faux `start-cmd`) : voir la limite du
   plafond ci-dessus.
-- Ce qu'un agent laisse en arrière-plan ne tient aucun point : seuls le plafond dur et le nettoyage de fin d'exécution
-  s'y appliquent.
+- What an agent leaves behind is counted from readings: a server that suddenly starts working can take the machine
+  over the 10 points until the next commands wait for it. Only the machine cap bounds what it uses.
 - La dernière commande d'une exécution peut ne pas être mesurée si le CLI se termine aussitôt après elle : son groupe
   disparaît avec lui.
 - Les conteneurs Docker lancés par une commande restent sous le plafond, mais leur consommation n'entre pas dans la
@@ -395,8 +426,8 @@ ticket: you decide.
 - An **idle command** is one the agent is waiting for, running for at least 1 minute, with less than 1 s of CPU time.
   Idle commands running together count once. A short cheap command (`date`, `curl`) does not reset the count.
 - A command with at least 1 s of CPU time (tests, build) resets it.
-- Not counted: the time spent in the command queue; a command the agent does not wait for (`run_in_background`, a
-  server left behind a finished shell, a command moved to the background at the Bash tool delay); a command whose CPU
+- Not counted: the time spent in the command queue; a command the agent does not wait for (a
+  server left behind a finished shell); a command whose CPU
   time cannot be read.
 
 **Limits.** The CPU of Docker containers is not part of the command that started them: a long Docker build can be
@@ -484,7 +515,8 @@ every line (`cause=…`, `motif=…`; `"cause"` and `"motif"` in JSON).
 | `relecteur` | the fix after a return of the Relecteur |
 | `testeur` | the fix after a return of the Testeur |
 | `ci` | the fix after a CI failure |
-| `conflit` | the fix after a conflict with the main branch |
+| `conflit` | the fix after a conflict with the main branch, found once the pull request is open |
+| `conflit anticipé` | the integration of the main branch after a conflict found before the review or the acceptance test, and the review of the resolution before the latter |
 | `utilisateur` | the fix after you sent the ticket back to the Développeur |
 | `modification` | a part of the specification redone at your request at the first stop |
 | `hors ticket` | a run without a ticket (Éclaireur, Auditeur) |
@@ -502,6 +534,9 @@ every line (`cause=…`, `motif=…`; `"cause"` and `"motif"` in JSON).
   carries it, and so do the review and the acceptance test of that fix, until the next cycle.
 - A return of the Relecteur during the first realisation opens a `relecteur` cycle. On the review of a fix it opens none:
   a conflict fix refused by the Relecteur stays `conflit`.
+- An early conflict opens no lasting cycle: the ticket gets back its earlier cause, when the Developer is done if the
+  conflict was found before the review, at the verdict of the Relecteur on the resolution if it was found before the
+  acceptance test.
 - A change requested at the first stop gives `modification` to the part redone and to the parts downstream redone after
   it. The Développeur launched once that stop is validated is `premiere`.
 - The motive never changes the cause.
@@ -512,7 +547,8 @@ every line (`cause=…`, `motif=…`; `"cause"` and `"motif"` in JSON).
   request, specification handed to the Développeur); a return of the Relecteur is not enough.
 
 `tokens --par cause` groups runs, tokens and cost by cause, and `tokens --par motif` by motive; the groups add up to the
-total. By cause, each return counts in the group of its origin (`conflit`, `ci`, `utilisateur`, `relecteur`, `testeur`),
+total. By cause, each return counts in the group of its origin (`conflit`, `conflit anticipé`, `ci`, `utilisateur`,
+`relecteur`, `testeur`),
 and an automatic restart in the cause of the run it is attached to. By motive, a return or a restart follows its run.
 Without an attached run they count as « hors exécution ». The `relances` figure counts automatic restarts only, so it can
 be lower than the number of runs with the motive `relance`, which also includes « Relancer ».
@@ -605,9 +641,15 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | Projets | One line per project: the number of tickets at each step and what is running now. In the « Machine » block, each command fits on one line cut with « … »: a click unfolds it. A waiting command of a PRIO ticket carries the « PRIO » mark, and the agent count shows the real number, even above the limit. This is the home page when nothing waits for you. |
 | Kanban d'un projet | One column per step (including « Propositions » on the Newton project), one card per ticket with its state; a ticket waiting for its parent says « attend le parent #n », and a PRIO ticket carries the « PRIO » mark and a coloured left edge, without moving in its column. Cards can be dragged with the mouse to another place in their column: the order is saved, and at equal step the ticket placed higher goes first, bug or feature (a new ticket comes last). A card cannot be moved to another column, and the « Terminé » column cannot be reordered: it shows only the last 10 merged tickets, the most recent at the top, and its counter gives the total; with more than 10, a link at the bottom of the column (« Voir les 45 terminés », for instance) gives that total again and opens the list of finished tickets. Tickets are created there (with an optional parent ticket and the « Ticket prioritaire » box): the « Autonome » box of the « Nouveau ticket » dialog opens in the project's mode; left as is, the ticket follows the project, and changed, the ticket gets its own mode. That dialog opens with the cursor in « Titre », including when it reopens after a refusal, where the cursor goes to the end of the kept title. The launch sheet is read there, and the default autonomous mode and the merge method are set there. On the Newton project, an audit or a selection alone in the reserve (« Nouvelle sélection dans la réserve ») is started there and its state is read there. The « sans CI » mark appears if the project has no CI. The board takes the full width of the window; if the window is too small, it scrolls horizontally. After a decision taken on a sheet opened from one of its cards, a box at the bottom of the board says which one, on which ticket (number and title), with a « Voir la fiche » link. It goes away by itself after 8 seconds (the mouse or the focus on it holds it) and is not shown again when the board is reloaded or reopened. |
 | Tickets terminés d'un projet | Every finished ticket of the project, without limit (neither cancelled tickets nor rejected proposals), opened from the bottom of the « Terminé » column. One line per ticket with its number, type, title (with the « PRIO » mark if it has it) and merge date, year included. The most recently merged comes first, so the first 10 lines are the cards of the column. Tickets merged before Newton recorded merge dates show « inconnue » and come after all the others, ordered by the date of their PR, then by highest number. A click anywhere on a line opens the sheet of the ticket; the project name at the top goes back to its board. |
-| Fiche d'un ticket | The six parts as tabs. Without a part in the address (`?partie=`), the sheet opens on the part of the current step if it is written, else on the last written part, else on the current step with « Demande d'origine » unfolded (it is folded otherwise; a Backlog ticket or a proposal shows no part and the unfolded request). While the part of the current step is empty, a line above the content says where the ticket stands: « Le Développeur travaille sur la partie Développement » when an agent works on it, « Revue : pas encore commencée » when the ticket is « en attente », else the part and the status of the header (« Spec : question »); it replaces the empty part message of that tab. The tab of the current step has a dashed frame, and « (étape en cours) » for screen readers, whether it is displayed or not. The live update never changes the displayed part, nor unfolds or folds the request. A ticket which reported defects outside its scope lists them in « Défauts hors de ce ticket », between the request and the tabs, where a ticket is created from each one or the defect is set aside (« Écarter », « Rétablir »); a ticket created that way shows « Ticket d'origine » (see « Defects outside the ticket »). A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « PRIO » switch (absent on a finished ticket, which keeps its mark), the « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A ticket whose agent only waits shows a « L'agent ne fait qu'attendre » box (see « Idle wait warning »). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. When the ticket waits for your decision, a link under its status leads to the action block at the bottom of the page, whatever the tab; with nothing to decide, there is no link. When the sheet was opened from a card of the board, an accepted decision (validating, answering, restarting, asking for a change, sending back, allowing the CI changes, validating a proposal) goes back to that board; settings (pause, resume, « Passer en premier », « Autonome », « PRIO ») stay on the sheet, which keeps that origin across settings, refusals and tabs. Opened any other way (address, « Projets », « À traiter », the journal, a parent ticket link, the board's confirmation), the sheet reloads as before. A refused action stays on the sheet and keeps the typed text: its form comes back unfolded and filled, or, if the ticket no longer offers it, the text is shown under the error to be copied. A finished ticket has no « Autonome » switch, no « ⋯ » menu and no pause box, even if it was paused before; it keeps the journal and the link to its PR. |
+| Fiche d'un ticket | The six parts as tabs. Without a part in the address (`?partie=`), the sheet opens on the part of the current step if it is written, else on the last written part, else on the current step with « Demande d'origine » unfolded (it is folded otherwise; a Backlog ticket or a proposal shows no part and the unfolded request). While the part of the current step is empty, a line above the content says where the ticket stands: « Le Développeur travaille sur la partie Développement » when an agent works on it, « Revue : pas encore commencée » when the ticket is « en attente », else the part and the status of the header (« Spec : question »); it replaces the empty part message of that tab. The tab of the current step has a dashed frame, and « (étape en cours) » for screen readers, whether it is displayed or not. The live update never changes the displayed part, nor unfolds or folds the request. A ticket which reported defects outside its scope lists them in « Défauts hors de ce ticket », between the request and the tabs, where a ticket is created from each one or the defect is set aside (« Écarter », « Rétablir »); a ticket created that way shows « Ticket d'origine » (see « Defects outside the ticket »). A ticket with a parent shows « Ticket parent » with a link and its state (no link once the parent is cancelled), and an « En attente du ticket parent » box while it waits. The « PRIO » switch (absent on a finished ticket, which keeps its mark), the « Autonome » switch, the journal, and the « ⋯ » menu (« Mettre en pause », « Passer en premier », cancel). A ticket whose agent only waits shows a « L'agent ne fait qu'attendre » box (see « Idle wait warning »). A paused ticket shows a « Ticket en pause » box with a « Reprendre » button: it does not move forward until resumed (a run still going finishes first). When a part is rewritten, the tab shows the latest pass, which only holds what changed since the previous one; older passes stay folded below, newest first, even for a part that has to be redone. When the ticket waits for your decision, a link under its status leads to the action block at the bottom of the page, whatever the tab; with nothing to decide, there is no link. When the sheet was opened from a card of the board, an accepted decision (validating, answering, restarting, asking for a change, sending back, allowing the CI changes, validating a proposal) goes back to that board; settings (pause, resume, « Passer en premier », « Autonome », « PRIO ») stay on the sheet, which keeps that origin across settings, refusals and tabs. Opened any other way (address, « Projets », « À traiter », the journal, a parent ticket link, the board's confirmation), the sheet reloads as before. A refused action stays on the sheet and keeps the typed text: its form comes back unfolded and filled, or, if the ticket no longer offers it, the text is shown under the error to be copied. A finished ticket has no « Autonome » switch, no « ⋯ » menu and no pause box, even if it was paused before; it keeps the journal and the link to its PR. While a ticket is in the Backlog, not cancelled and not being started (paused, waiting for its parent or after a failed start included; an accepted proposal too, but not one still in « Propositions »), « Modifier la demande » opens a window filled with its type, title, description, parent and attachments. It has the limits of « Nouveau ticket », applied to the pieces kept plus the new ones; each current piece can be removed, and the Auditeur's capture is not listed. The parent list leaves out the ticket itself and the tickets already waiting for it; the current parent stays, even done or cancelled. Saving is all or nothing; « PRIO », « Autonome », the pause and the place in the column do not change. A refusal opens the window again with the input (new files have to be chosen again), and closing it goes back to the current request. If the ticket started during the input, nothing is saved and the typed title and description stay readable at the top of the sheet. |
 | Journal d'un ticket | Each run with its duration, tokens and cost, the totals, and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
+
+**Mockups of a ticket.** Each HTML piece written by the agents is read inside the ticket, on the ticket page (Design
+tab) as in « À traiter » (Design part of a spec), in a frame with its name and a link « Ouvrir dans sa propre page »
+that opens it alone in a new tab. Its scripts do not run and it cannot act on Newton, in the frame as in its own page.
+The frame has a fixed height, scrolls inside and can be stretched with its corner. The live update leaves an unchanged
+mockup as it is (scroll and height included) and reloads a rewritten one.
 
 **Images of a ticket.** The images the user attached to a ticket are shown as thumbnails on its page, like the
 agents' screenshots and the Auditor's capture; the other attached files stay links that open in a new tab. A click on
@@ -754,6 +796,22 @@ the CI never suspends anything. Nothing else is suspended: running agents finish
 commands are served, integrations run, and your actions are accepted (what needs an agent waits, nothing is lost).
 The update starts as soon as nothing is running. There is no limit to the suspension itself: a run that never ends
 keeps it until you resume.
+
+**Delay between two suspensions.** After a successful automatic update, Newton does not suspend launches for another
+automatic update before a delay, counted from the end of that update. « Réglages » › « Version » › « Suspension des
+lancements » sets it in whole hours, from 0 to 24 (3 by default; 0 means no delay). A new value applies at once,
+without a restart, still counted from the last successful automatic update; raising it does not lift a suspension
+already in place. During the delay, the update installs as soon as nothing is running, and the newer versions merged
+meanwhile are installed in one go. Once the delay is over, launches are suspended as soon as the update has waited 10
+minutes, including the time it waited during the delay. The delay survives restarts. An update asked for with the
+button (« Mettre à jour maintenant », « Installer quand même », « Réessayer cette version ») ignores the delay, and
+neither starts nor moves one; a failed or postponed update starts none. The button stays « Mise à jour demandée »,
+greyed out, while an automatic update waits, delay included. While the delay holds a waiting update back,
+« Réglages » › « Version » says which version is ready and from when Newton may suspend launches.
+
+The technical journal (« Mesures » and `newton mesures journal`) notes each suspension: « Lancements suspendus »
+(`suspension_debut`) when it starts and « Fin de suspension » (`suspension_fin`), with its cause, when it ends. A
+suspension cut short by a brutal stop gets its end at the next start.
 
 Launches resume on their own:
 

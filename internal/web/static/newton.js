@@ -43,6 +43,36 @@
     return !!drag || saving || document.querySelector("main").hasAttribute("data-keep") || !!document.querySelector("dialog[open]") || typing();
   }
 
+  // Replaces the content of <main> with that of the page just read. An <iframe> taken out of the document reloads: a
+  // frame whose address is already shown is moved into the new content with moveBefore, which keeps its document, its
+  // scroll and its chosen height. Without moveBefore the frames are simply reloaded.
+  function replaceMain(fresh) {
+    var main = document.querySelector("main");
+    var shown = {};
+    if (main.moveBefore) main.querySelectorAll("iframe[src]").forEach(function (f) { shown[f.getAttribute("src")] = f; });
+    if (!Object.keys(shown).length) {
+      main.innerHTML = fresh.innerHTML;
+      return;
+    }
+    var content = document.createDocumentFragment();
+    fresh.childNodes.forEach(function (node) { content.appendChild(document.importNode(node, true)); });
+    var kept = [];
+    content.querySelectorAll("iframe[src]").forEach(function (f) {
+      var old = shown[f.getAttribute("src")];
+      if (!old) return;
+      var mark = document.createComment("frame");
+      f.replaceWith(mark);
+      kept.push({ frame: old, mark: mark });
+    });
+    var stale = Array.prototype.slice.call(main.childNodes);
+    main.appendChild(content);
+    kept.forEach(function (k) {
+      k.mark.parentNode.moveBefore(k.frame, k.mark);
+      k.mark.remove();
+    });
+    stale.forEach(function (node) { node.remove(); });
+  }
+
   function refresh() {
     if (busy) return;
     busy = true;
@@ -96,7 +126,7 @@
         // The action block reached through its link keeps the focus: Tab would otherwise restart from the top.
         var onDecision = !!document.activeElement && document.activeElement.id === "decision";
 
-        document.querySelector("main").innerHTML = main.innerHTML;
+        replaceMain(main);
         document.title = doc.title;
         document.body.setAttribute("data-path", doc.body.getAttribute("data-path") || "");
 
@@ -272,13 +302,14 @@
     usageSave(s);
   }
 
-  // Modale « Nouveau ticket » : <dialog> natif, ouvert par showModal() (le reste de la page devient inerte,
-  // Échap ferme). On y ajoute le retour du focus, la liste des fichiers choisis et la vérification avant envoi.
-  // Délégué au document : le contenu de la page est remplacé par la mise à jour en direct. Essayé dans Chrome.
-  // On a sheet, the form names the button of the defect it was opened from.
-  function opener() {
-    var form = document.querySelector("#nouveau-ticket form");
-    return document.getElementById((form && form.getAttribute("data-ouvreur")) || "nouveau-ticket-ouvrir");
+  // Modales « Nouveau ticket » et « Modifier la demande » : <dialog> natif, ouvert par showModal() (le reste de la page
+  // devient inerte, Échap ferme). On y ajoute le retour du focus, la liste des fichiers choisis et la vérification avant
+  // envoi. Délégué au document : le contenu de la page est remplacé par la mise à jour en direct. Essayé dans Chrome.
+  var MODALS = ["nouveau-ticket", "modifier-demande"]; // each is opened by the button "<id>-ouvrir"
+  // On a sheet, the « Nouveau ticket » form names the button of the defect it was opened from.
+  function opener(dialog) {
+    var form = dialog.querySelector("form");
+    return document.getElementById((form && form.getAttribute("data-ouvreur")) || dialog.id + "-ouvrir");
   }
 
   // A defect's « Créer un ticket » button empties the window of its sheet and fills it with what the button carries.
@@ -301,17 +332,17 @@
   });
 
   document.addEventListener("click", function (e) {
-    var t = e.target && e.target.closest ? e.target.closest("#nouveau-ticket-ouvrir, [data-modal-close], [data-retirer]") : null;
+    var t = e.target && e.target.closest ? e.target.closest("#nouveau-ticket-ouvrir, #modifier-demande-ouvrir, [data-modal-close], [data-retirer]") : null;
     if (!t) return;
-    if (t.id === "nouveau-ticket-ouvrir") {
-      var d = document.getElementById("nouveau-ticket");
-      if (d && !d.open) d.showModal();
-    } else if (t.hasAttribute("data-modal-close")) {
+    if (t.hasAttribute("data-modal-close")) {
       var dlg = t.closest("dialog");
       if (dlg) dlg.close();
-    } else {
-      var input = document.querySelector('#nouveau-ticket input[type=file]');
+    } else if (t.hasAttribute("data-retirer")) {
+      var input = t.closest("dialog").querySelector("input[type=file]");
       if (input) { input._chosen.splice(Number(t.getAttribute("data-retirer")), 1); applyChosen(input); }
+    } else {
+      var d = document.getElementById(t.id.replace(/-ouvrir$/, ""));
+      if (d && !d.open) d.showModal();
     }
   });
 
@@ -339,13 +370,29 @@
     }
   }
 
+  // Closing « Modifier la demande » gives the input up: the window goes back to the current values of the ticket. After a
+  // refusal of the server, those of the page are the refused ones: the sheet is read again.
+  function resetModal(d) {
+    if (d.hasAttribute("data-open")) {
+      usageAuto();
+      location.replace(document.body.getAttribute("data-path") || location.href);
+      return;
+    }
+    d.querySelector("form").reset();
+    var input = d.querySelector("input[type=file]");
+    if (input) { input._chosen = []; applyChosen(input); }
+    d.querySelectorAll(".msg.error").forEach(function (m) { m.remove(); });
+  }
+
   // À la fermeture : la modale est vidée et le focus revient sur le bouton d'ouverture
   // (l'événement close ne remonte pas : écoute en capture).
   document.addEventListener("close", function (e) {
+    var d = e.target;
     // L'événement arrive en différé : une modale déjà rouverte garde ce qu'on y saisit.
-    if (!e.target || e.target.id !== "nouveau-ticket" || e.target.open) return;
-    emptyModal(e.target);
-    if (opener()) opener().focus();
+    if (!d || MODALS.indexOf(d.id) < 0 || d.open) return;
+    if (d.id === "nouveau-ticket") emptyModal(d);
+    else resetModal(d);
+    if (opener(d)) opener(d).focus();
   }, true);
 
   function size(n) {
@@ -359,7 +406,8 @@
     var dt = new DataTransfer();
     input._chosen.forEach(function (f) { dt.items.add(f); });
     input.files = dt.files;
-    var ul = document.getElementById("pieces-choisies");
+    var dialog = input.closest("dialog");
+    var ul = dialog && dialog.querySelector("ul[aria-live]");
     if (!ul) return;
     ul.textContent = "";
     input._chosen.forEach(function (f, i) {
@@ -378,7 +426,7 @@
   // Les choix successifs s'ajoutent : le navigateur remplace la sélection, on garde la somme.
   document.addEventListener("change", function (e) {
     var input = e.target;
-    if (!input || !input.matches || !input.matches("#nouveau-ticket input[type=file]")) return;
+    if (!input || !input.matches || !input.matches("dialog input[type=file]")) return;
     input._chosen = (input._chosen || []).concat(Array.prototype.slice.call(input.files));
     applyChosen(input);
   });
@@ -398,7 +446,11 @@
     var max = Number(input.dataset.maxFiles), maxSize = Number(input.dataset.maxSize);
     var exts = input.dataset.ext.split(",");
     var seen = {}, msg = "";
-    if (files.length > max) msg = files.length + " fichiers joints : la limite est de " + max + " fichiers par ticket.";
+    // The pieces the ticket keeps count in the limit and in the duplicates.
+    var kept = Array.prototype.slice.call(form.querySelectorAll("input[name=retirer]:not(:checked)"));
+    kept.forEach(function (k) { seen[k.value.toLowerCase()] = true; });
+    var total = files.length + kept.length;
+    if (files.length && total > max) msg = total + " fichiers joints : la limite est de " + max + " fichiers par ticket.";
     files.forEach(function (f) {
       if (msg) return;
       var dot = f.name.lastIndexOf(".");

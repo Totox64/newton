@@ -51,8 +51,8 @@ vues :
                clics_moyen : clics de parcours, tout ce qui a été cliqué depuis l'action précédente.
                clics_ecran_moyen : clics sur l'écran, depuis la dernière ouverture d'écran.
   tokens       totaux par agent, étape, modèle, projet, cause ou motif : cache, allers-retours, relances
-               cause : le cycle de travail (premiere, relecteur, testeur, ci, conflit, utilisateur, modification,
-               hors ticket, inconnue). motif : ce qui a lancé l'exécution (normal, question, relance, reprise, inconnu).
+               cause : le cycle de travail (premiere, relecteur, testeur, ci, conflit, conflit anticipé,
+               utilisateur, modification, hors ticket, inconnue). motif : ce qui a lancé l'exécution (normal, question, relance, reprise, inconnu).
 options :
   --depuis X, --jusqu-a X   période : date AAAA-MM-JJ ou RFC 3339 (UTC), ou durée en arrière (24h, 7j) ; défaut : 7 derniers jours
   --projet <id|courant>     un projet (courant : celui de l'exécution qui appelle)

@@ -56,6 +56,7 @@ const (
 	ActReordonner            = "reordonner"
 	ActReglerPrioTicket      = "regler_prio_ticket"
 	ActEcarterDefaut         = "ecarter_defaut"
+	ActModifierDemande       = "modifier_demande"
 )
 
 // Résultats d'une action.

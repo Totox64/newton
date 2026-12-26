@@ -135,6 +135,12 @@ func DeleteRemoteBranch(ctx context.Context, repoDir, branch string) error {
 
 // Conflicts dit si la branche entre en conflit avec origin/base. Le clone doit être à jour (Fetch).
 func Conflicts(ctx context.Context, repoDir, base, branch string) (bool, error) {
+	// merge-tree also exits with 1 when a ref does not exist: both are checked first, so that 1 means a conflict.
+	for _, ref := range []string{"origin/" + base, branch} {
+		if _, err := RevParse(ctx, repoDir, ref); err != nil {
+			return false, fmt.Errorf("référence %s introuvable : %w", ref, err)
+		}
+	}
 	_, err := git(ctx, repoDir, "merge-tree", "--write-tree", "origin/"+base, branch)
 	var exit *exec.ExitError
 	switch {

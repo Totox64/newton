@@ -21,6 +21,8 @@ var (
 	ErrNotFound = errors.New("introuvable")
 	// ErrBadParent signale un ticket parent inacceptable : introuvable, d'un autre projet, terminé, annulé ou proposition.
 	ErrBadParent = errors.New("ticket parent non disponible")
+	// ErrNotEditable reports a ticket whose request can no longer be changed (see Ticket.Editable).
+	ErrNotEditable = errors.New("la demande du ticket ne peut plus être modifiée")
 )
 
 //go:embed schema.sql

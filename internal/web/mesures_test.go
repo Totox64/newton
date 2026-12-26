@@ -320,7 +320,7 @@ var allActions = []string{store.ActOuvrirEcran, store.ActOuvrirPiece, store.ActO
 	store.ActValiderProposition, store.ActRejeterProposition,
 	store.ActLancerAudit, store.ActRelancerAudit, store.ActAbandonnerAudit, store.ActReordonner,
 	store.ActReprendreLancements, store.ActReglerPrioTicket, store.ActLancerSelection,
-	store.ActEcarterDefaut}
+	store.ActModifierDemande, store.ActEcarterDefaut}
 
 var allScreens = []string{store.ScreenATraiter, store.ScreenProjets, store.ScreenKanban, store.ScreenFiche, store.ScreenJournal, store.ScreenReglages, store.ScreenMesures}
 

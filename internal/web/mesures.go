@@ -131,6 +131,8 @@ var eventLabels = map[string]eventLabel{
 	store.EventMajEchec:          {"Mise à jour en échec", "err"},
 	store.EventRetourArriere:     {"Retour arrière", "warn"},
 	store.EventAttenteInactive:   {"Attente sans activité", "warn"},
+	store.EventSuspensionDebut:   {"Lancements suspendus", "warn"},
+	store.EventSuspensionFin:     {"Fin de suspension", "info"},
 
 	store.EventRelanceCI:           {"Relance CI", "info"},
 	store.EventRelanceCIVerte:      {"CI verte après relance", "ok"},
@@ -145,6 +147,7 @@ var actionLabels = map[string]string{
 	store.ActRelancer: "Relancer une exécution", store.ActAutoriserCI: "Autoriser les fichiers de CI", store.ActMettreEnPause: "Mettre un ticket en pause",
 	store.ActReprendre: "Reprendre un ticket", store.ActReglerAutonomeTicket: "Régler l'autonomie d'un ticket", store.ActPasserPremier: "Passer un ticket en premier",
 	store.ActReglerPrioTicket: "Régler la priorité d'un ticket",
+	store.ActModifierDemande:  "Modifier la demande",
 	store.ActAnnuler:          "Annuler un ticket", store.ActReglerAutonomeProjet: "Régler l'autonomie d'un projet", store.ActReglerFusion: "Choisir le mode de fusion",
 	store.ActRefaireFicheLancement: "Refaire la fiche de lancement", store.ActReglerPoids: "Régler les poids", store.ActReglerPartMachine: "Régler la part de machine", store.ActReglerLimiteAgents: "Régler le nombre d'agents",
 	store.ActAjouterAbonnement: "Ajouter un abonnement", store.ActTesterAbonnement: "Tester un abonnement", store.ActRemplacerToken: "Remplacer un token",

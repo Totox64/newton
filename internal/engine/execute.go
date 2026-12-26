@@ -547,7 +547,10 @@ func (e *Engine) limitReview(ctx context.Context, b *Brief, p store.Project, t s
 		return err
 	}
 	b.ReviewBase, b.ReviewUnchanged, b.ReviewAfter = t.ReviewedSHA, !changed, "relecteur"
-	if verdict == "ok" {
+	switch {
+	case t.HeldAgent == "testeur":
+		b.ReviewAfter = "conflit"
+	case verdict == "ok":
 		b.ReviewAfter = "testeur"
 	}
 	return nil

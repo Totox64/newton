@@ -109,3 +109,61 @@ func TestGroupCPU(t *testing.T) {
 		t.Fatal(d, ok)
 	}
 }
+
+// Kill writes into cgroup.kill, which the kernel creates: an absent file is an error, never created.
+func TestGroupKill(t *testing.T) {
+	g, dir := groupOn(t)
+	if err := g.Kill(); err == nil {
+		t.Fatal("cgroup.kill absent : une erreur est attendue")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "cgroup.kill")); !os.IsNotExist(err) {
+		t.Fatal("fichier créé", err)
+	}
+	put(dir, "cgroup.kill", "")
+	if err := g.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "cgroup.kill")); string(b) != "1" {
+		t.Fatalf("%q", b)
+	}
+}
+
+// RAM is the memory the group holds now, without the file cache the kernel can take back.
+func TestGroupRAM(t *testing.T) {
+	g, dir := groupOn(t)
+	if _, ok := g.RAM(); ok {
+		t.Fatal("memory.current absent : inconnu")
+	}
+	put(dir, "memory.current", "illisible\n")
+	if _, ok := g.RAM(); ok {
+		t.Fatal("memory.current illisible : inconnu")
+	}
+	put(dir, "memory.current", "500000000\n")
+	if n, ok := g.RAM(); !ok || n != 500000000 {
+		t.Fatal("sans memory.stat : memory.current", n, ok)
+	}
+	put(dir, "memory.stat", "anon 1000\nfile 400000000\ninactive_anon 5\nactive_anon 6\ninactive_file 300000000\nactive_file 100000000\n")
+	if n, ok := g.RAM(); !ok || n != 100000000 {
+		t.Fatal("sans le cache de fichiers", n, ok)
+	}
+	// The two files are not read at the same instant: never negative.
+	put(dir, "memory.current", "1000\n")
+	if n, ok := g.RAM(); !ok || n != 0 {
+		t.Fatal(n, ok)
+	}
+}
+
+// Populated tells whether processes are left in the group; an absent group has none.
+func TestGroupPopulated(t *testing.T) {
+	sfs := t.TempDir()
+	g := &Group{dir: sfs}
+	if g.Populated() {
+		t.Error("sans cgroup.events")
+	}
+	for content, want := range map[string]bool{"populated 1\nfrozen 0\n": true, "populated 0\n": false} {
+		os.WriteFile(filepath.Join(sfs, "cgroup.events"), []byte(content), 0o644)
+		if g.Populated() != want {
+			t.Errorf("%q : %v", content, !want)
+		}
+	}
+}

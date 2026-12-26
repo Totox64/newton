@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,11 +20,13 @@ const HookTimeout = measure.HookTimeout
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // withBashHook ajoute aux réglages le hook PreToolUse limité à l'outil Bash : command est la ligne de commande du hook.
+// It also raises the ceiling of the Bash timeout of the CLI to the value the hook writes into every call.
 func withBashHook(settings []byte, command string) ([]byte, error) {
 	var v map[string]any
 	if err := json.Unmarshal(settings, &v); err != nil {
 		return nil, err
 	}
+	v["env"] = map[string]any{"BASH_MAX_TIMEOUT_MS": strconv.FormatInt(measure.CLITimeout.Milliseconds(), 10)}
 	v["hooks"] = map[string]any{"PreToolUse": []any{map[string]any{
 		"matcher": "Bash",
 		"hooks":   []any{map[string]any{"type": "command", "command": command, "timeout": int(HookTimeout / time.Second)}},

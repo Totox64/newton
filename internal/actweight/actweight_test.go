@@ -2,6 +2,7 @@ package actweight
 
 import (
 	"testing"
+	"time"
 
 	"newton/internal/store"
 )
@@ -207,5 +208,44 @@ func TestDurationDoesNotChangeWeight(t *testing.T) {
 		if short != c.want || long != c.want {
 			t.Errorf("%s : %d sur 5 s, %d sur 1 h, attendu %d", name, short, long, c.want)
 		}
+	}
+}
+
+// A process left behind weighs nothing up to 5 % of the machine share, then the usual bands on the highest of its RAM
+// and its average CPU since the previous reading.
+func TestRestPoints(t *testing.T) {
+	sh := Share{RAMBytes: 1000, CPUCores: 4}
+	ram := func(n int64) *int64 { return &n }
+	cpu := func(d time.Duration) *time.Duration { return &d }
+	const elapsed = 5 * time.Second // 4 cores: 20 s of CPU is the whole share
+	for _, c := range []struct {
+		name string
+		ram  *int64
+		cpu  *time.Duration
+		want int
+	}{
+		{"rien", ram(0), cpu(0), 0},
+		{"RAM à 5 %", ram(50), cpu(0), 0},
+		{"RAM juste au-dessus", ram(51), cpu(0), 1},
+		{"RAM à 10 %", ram(100), nil, 1},
+		{"RAM à 10,1 %", ram(101), nil, 2},
+		{"RAM à plus de 50 %", ram(501), nil, 5},
+		{"RAM au-delà de la part", ram(3000), nil, 5},
+		{"CPU à 5 %", nil, cpu(time.Second), 0},
+		{"CPU juste au-dessus", nil, cpu(1010 * time.Millisecond), 1},
+		{"CPU à 10,1 %", nil, cpu(2020 * time.Millisecond), 2},
+		{"CPU plus haut que la RAM", ram(101), cpu(10 * time.Second), 5},
+		{"RAM plus haute que le CPU", ram(301), cpu(2 * time.Second), 4},
+		{"les deux illisibles", nil, nil, 0},
+	} {
+		if got := RestPoints(c.ram, c.cpu, elapsed, sh); got != c.want {
+			t.Errorf("%s : %d, attendu %d", c.name, got, c.want)
+		}
+	}
+	if got := RestPoints(ram(900), cpu(time.Second), elapsed, Share{}); got != 0 {
+		t.Error("part de machine inconnue :", got)
+	}
+	if got := RestPoints(nil, cpu(time.Second), 0, sh); got != 0 {
+		t.Error("durée nulle :", got)
 	}
 }

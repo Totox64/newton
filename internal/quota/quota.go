@@ -576,6 +576,12 @@ func parseUsageUsec(stat string) (int64, bool) {
 	return 0, false
 }
 
+// Populated tells whether processes are left in the group, false when it cannot be read.
+func (g *Group) Populated() bool {
+	b, err := os.ReadFile(filepath.Join(g.dir, "cgroup.events"))
+	return err == nil && populated(string(b))
+}
+
 // Wait attend que le groupe soit vide (tous les processus de la commande ont fini, arrière-plan compris) puis
 // le relève. Rend une erreur si ctx est annulé ou si le groupe a disparu : aucune mesure partielle.
 func (g *Group) Wait(ctx context.Context) (Usage, error) {
@@ -626,6 +632,34 @@ func (g *Group) CPU() (time.Duration, bool) {
 	}
 	us, ok := parseUsageUsec(string(b))
 	return time.Duration(us) * time.Microsecond, ok
+}
+
+// RAM reads the memory the processes of the group hold now, false when it cannot be read. The file cache is left out,
+// as the kernel can take it back: an idle server would otherwise weigh for the files it once read. It is counted when
+// memory.stat cannot be read.
+func (g *Group) RAM() (int64, bool) {
+	b, err := os.ReadFile(filepath.Join(g.dir, "memory.current"))
+	if err != nil {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	if stat, err := os.ReadFile(filepath.Join(g.dir, "memory.stat")); err == nil {
+		n -= int64(eventField(string(stat), "inactive_file")) + int64(eventField(string(stat), "active_file"))
+	}
+	return max(0, n), true
+}
+
+// Kill stops every process of the group. It fails on a system without cgroup.kill: the file is never created.
+func (g *Group) Kill() error {
+	f, err := os.OpenFile(filepath.Join(g.dir, "cgroup.kill"), os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString("1")
+	return errors.Join(err, f.Close())
 }
 
 // Remove supprime le groupe, vide.

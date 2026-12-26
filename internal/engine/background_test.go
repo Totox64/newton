@@ -1,7 +1,6 @@
 package engine_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"newton/internal/engine"
-	"newton/internal/measure"
 	"newton/internal/quota"
 	"newton/internal/runner"
 )
@@ -45,15 +43,6 @@ func scriptedQuota(t *testing.T, script func(ctx context.Context, sp runner.Spec
 
 var tokenInPrefix = regexp.MustCompile(` start-cmd \S+ ([0-9a-f]+) `)
 
-// hookBg est hook avec run_in_background: true.
-func (h hooker) hookBg(command string) string {
-	in, _ := json.Marshal(map[string]any{"hook_event_name": "PreToolUse", "tool_name": "Bash",
-		"tool_input": map[string]any{"command": command, "run_in_background": true}})
-	var out bytes.Buffer
-	measure.Hook(bytes.NewReader(in), &out, h.sock, []string{"NEWTON_RUN=" + h.mark}, h.self)
-	return updatedCommand(h.t, out.Bytes())
-}
-
 func updatedCommand(t *testing.T, out []byte) string {
 	if len(out) == 0 {
 		return ""
@@ -78,9 +67,14 @@ func tokenOf(t *testing.T, upd string) string {
 	return m[1]
 }
 
+// groupFile is the path of a file of the group of a command in the fake sysfs.
+func (q *qbench) groupFile(slice, tok, name string) string {
+	return filepath.Join(q.sfs, userRoot, quota.SlicePath(slice), strings.TrimSuffix(slice, ".slice")+"-agent.scope", "cmd-"+tok, name)
+}
+
 // holdGroup écrit l'état du sous-groupe de la commande, comme le noyau.
 func (q *qbench) holdGroup(slice, tok string, populated bool, extra map[string]string) {
-	dir := filepath.Join(q.sfs, userRoot, quota.SlicePath(slice), strings.TrimSuffix(slice, ".slice")+"-agent.scope", "cmd-"+tok)
+	dir := q.groupFile(slice, tok, "")
 	os.MkdirAll(dir, 0o755)
 	p := "0"
 	if populated {
@@ -100,8 +94,8 @@ func runShell(t *testing.T, upd string) {
 	}
 }
 
-// Critères 1, 2 : le shell fini rend les points, même si le groupe reste peuplé ; la commande suivante passe.
-func TestQuotaShellEndReleasesPoints(t *testing.T) {
+// Once the shell has ended, idle processes left in the group hold no points and the next command passes.
+func TestQuotaIdleRestReleasesPoints(t *testing.T) {
 	t.Parallel()
 	var q *qbench
 	var ok, nextPassed atomic.Bool
@@ -113,7 +107,7 @@ func TestQuotaShellEndReleasesPoints(t *testing.T) {
 		tok := tokenOf(t, upd)
 		q.holdGroup(sliceOf(sp), tok, true, nil)
 		runShell(t, upd)
-		waitFor(t, "points rendus à la fin du shell", func() bool {
+		waitFor(t, "points rendus après la fin du shell", func() bool {
 			s := q.e.SchedForTest()
 			return s.Used == 0 && len(s.Running) == 0
 		})
@@ -123,6 +117,7 @@ func TestQuotaShellEndReleasesPoints(t *testing.T) {
 		}
 		q.holdGroup(sliceOf(sp), tok, false, nil)
 	})
+	q.e.SetRestPollForTest(100 * time.Millisecond)
 	q.ticket(t, "feature", "A")
 	q.drain()
 	if !ok.Load() || !nextPassed.Load() {
@@ -171,171 +166,81 @@ func TestQuotaMeasureWaitsEmptyGroup(t *testing.T) {
 	}
 }
 
-// Critère 5 : une commande en arrière-plan attend son tour comme les autres.
-func TestBackgroundWaitsItsTurn(t *testing.T) {
+// A command started with run_in_background is refused: not run, not queued, not measured, and the agent goes on.
+func TestRunInBackgroundIsRefused(t *testing.T) {
 	t.Parallel()
+	witness := filepath.Join(t.TempDir(), "temoin")
+	var once, played atomic.Bool
 	var b *bench
-	var once, passedAfter atomic.Bool
-	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
-		if ticketOfSpec(sp) != 1 || once.Swap(true) {
-			return
-		}
-		began := time.Now()
-		a := h.run("sleep 1 #w8")
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			if upd := h.hookBg("sleep 0 #w3"); upd != "" { // 8 + 3 > 10
-				passedAfter.Store(time.Since(began) > 900*time.Millisecond) // le sleep 1 de la première est fini
-				runShell(t, upd)
-			}
-		}()
-		waitFor(t, "arrière-plan en file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
-		if q := b.e.SchedForTest().Queue[0]; q.Weight != 3 {
-			t.Errorf("file : %+v", q)
-		}
-		a.Wait()
-		<-done
-	})
-	b.ticket(t, "feature", "A")
-	b.drain()
-	if !passedAfter.Load() {
-		t.Fatal("la commande en arrière-plan a passé avant la fin de la première")
-	}
-}
-
-// Critère 6 : une fois passée, une commande en arrière-plan ne tient aucun point ; la suivante passe.
-func TestBackgroundHoldsNoPoints(t *testing.T) {
-	t.Parallel()
-	var b *bench
-	var ok, nextOK atomic.Bool
-	var once atomic.Bool
 	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		if once.Swap(true) {
 			return
 		}
-		upd := h.hookBg("sleep 1 #w3")
-		if upd == "" {
+		full := h.run("sleep 0.5 #w9") // a queued command would wait here
+		if full == nil {
 			return
 		}
-		c := exec.Command("sh", "-c", upd)
-		c.Start()
-		var ended atomic.Bool
-		waited := make(chan struct{})
-		go func() { c.Wait(); ended.Store(true); close(waited) }()
-		defer func() { <-waited }()
-		waitFor(t, "arrière-plan lancée", func() bool { return len(b.e.SchedForTest().Queue) == 0 })
-		time.Sleep(200 * time.Millisecond)
-		s := b.e.SchedForTest()
-		ok.Store(s.Used == 0 && len(s.Running) == 0)
-		if h.hook("true #w9") != "" { // 3 + 9 > 10 : ne passerait pas si la précédente comptait
-			nextOK.Store(!ended.Load())
+		defer full.Wait()
+		waitFor(t, "première commande démarrée", func() bool { return b.e.PendingMeasuresForTest() == 0 })
+		before, pending := b.e.SchedForTest(), b.e.PendingMeasuresForTest()
+		for _, command := range []string{"touch " + witness + " #w3", "touch " + witness} {
+			start := time.Now()
+			d, out := cli(t, h.sock, h.mark, h.self, command, true)
+			if d.Permission != "deny" || d.Updated.Command != "" || time.Since(start) > 3*time.Second {
+				t.Errorf("%q : %q après %s", command, out, time.Since(start))
+			}
+			for _, want := range []string{"non exécutée", "`run_in_background`", "au premier plan", "attend sa fin", "`&`", "serveur"} {
+				if !strings.Contains(d.Reason, want) {
+					t.Errorf("%q absent de %q", want, d.Reason)
+				}
+			}
 		}
+		after := b.e.SchedForTest()
+		if after.Used != before.Used || len(after.Queue) != 0 || len(after.Running) != len(before.Running) || b.e.PendingMeasuresForTest() != pending {
+			t.Errorf("le refus a touché la file : %+v", after)
+		}
+		played.Store(true)
 	})
-	b.ticket(t, "feature", "A")
+	tk := b.ticket(t, "feature", "A")
 	b.drain()
-	if !ok.Load() || !nextOK.Load() {
-		t.Fatalf("points libres %v, suivante passée pendant l'arrière-plan %v", ok.Load(), nextOK.Load())
+	if !played.Load() {
+		t.Fatal("scénario non joué")
+	}
+	if _, err := os.Stat(witness); !os.IsNotExist(err) {
+		t.Errorf("une commande refusée a été exécutée : %v", err)
+	}
+	runs, _ := b.s.RunsByTicket(tk.ID)
+	if len(runs) < 2 || runs[0].Status != "done" {
+		t.Fatalf("le ticket n'avance pas après un refus : %+v", runs)
+	}
+	if got := waitMeasures(t, b.s, runs[0].ID, 1); len(got) != 1 || got[0].Command != "sleep 0.5 #w9" {
+		t.Errorf("mesures : %+v", got)
 	}
 }
 
-// Une commande en arrière-plan admise ne retient pas celles qui la suivent dans le même passage.
-func TestBackgroundDoesNotBlockSameBatch(t *testing.T) {
+// run_in_background set to false, or absent, refuses nothing; an unknown run refuses nothing either.
+func TestForegroundIsNotRefused(t *testing.T) {
 	t.Parallel()
-	var b *bench
-	var once atomic.Bool
-	var both atomic.Bool
-	b = scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
-		if once.Swap(true) {
-			return
-		}
-		a := h.run("sleep 1 #w9") // 1 point libre
-		var got atomic.Int32
-		go func() {
-			if h.hookBg("true #w3") != "" {
-				got.Add(1)
-			}
-		}()
-		waitFor(t, "arrière-plan en file", func() bool { return len(b.e.SchedForTest().Queue) == 1 })
-		go func() {
-			if h.hook("true #w8") != "" {
-				got.Add(1)
-			}
-		}()
-		waitFor(t, "deux en file", func() bool { return len(b.e.SchedForTest().Queue) == 2 })
-		a.Wait()
-		waitFor(t, "les deux passent", func() bool { return got.Load() == 2 })
-		both.Store(true)
-	})
-	b.ticket(t, "feature", "A")
-	b.drain()
-	if !both.Load() {
-		t.Fatal("la seconde commande est restée bloquée")
-	}
-}
-
-// Critère 7 : une commande en arrière-plan est mesurée comme les autres.
-func TestBackgroundMeasured(t *testing.T) {
-	t.Parallel()
-	var once atomic.Bool
+	var once, played atomic.Bool
 	b := scripted(t, func(ctx context.Context, sp runner.Spec, h hooker) {
 		if once.Swap(true) {
 			return
 		}
-		if upd := h.hookBg("sleep 0.3 #w3"); upd != "" {
-			runShell(t, upd)
+		if d, out := cli(t, h.sock, h.mark, h.self, "true #w3", false); d.Permission != "allow" {
+			t.Errorf("false : %q", out)
 		}
+		if h.hook("true #w2") == "" {
+			t.Error("champ absent : pas de jeton")
+		}
+		if _, out := cli(t, h.sock, "inconnu-9", h.self, "true", true); out != "" {
+			t.Errorf("exécution inconnue : %q", out)
+		}
+		played.Store(true)
 	})
 	b.ticket(t, "feature", "A")
 	b.drain()
-	runs, _ := b.s.RunsByTicket(1)
-	m := waitMeasures(t, b.s, runs[0].ID, 1)[0]
-	if m.Weight == nil || *m.Weight != 3 || m.WaitMS == nil || m.DurationMS < 250 {
-		t.Fatalf("%+v", m)
-	}
-}
-
-// Critères 6, 7 avec plafond : une commande en arrière-plan ne tient aucun point
-// une fois son shell fini, et sa mesure n'est écrite qu'au groupe vide.
-func TestBackgroundMeasuredWithQuota(t *testing.T) {
-	t.Parallel()
-	var q *qbench
-	var once atomic.Bool
-	q = scriptedQuota(t, func(ctx context.Context, sp runner.Spec, h hooker) {
-		if once.Swap(true) {
-			return
-		}
-		upd := h.hookBg("true #w3")
-		if upd == "" {
-			return
-		}
-		tok := tokenOf(t, upd)
-		files := map[string]string{"memory.peak": "654321\n", "cpu.stat": "usage_usec 1500000\n"}
-		q.holdGroup(sliceOf(sp), tok, true, files)
-		runShell(t, upd)
-		waitFor(t, "aucun point tenu par la commande en arrière-plan", func() bool {
-			s := q.e.SchedForTest()
-			return s.Used == 0 && len(s.Running) == 0
-		})
-		time.Sleep(400 * time.Millisecond)
-		if s := q.e.SchedForTest(); s.Used != 0 || len(s.Running) != 0 {
-			t.Errorf("points tenus pendant que le groupe est peuplé : %+v", s)
-		}
-		runs, _ := q.s.RunsByTicket(1)
-		if ms, _ := q.s.MeasuresByRun(runs[0].ID); len(ms) != 0 {
-			t.Errorf("mesure écrite avant le groupe vide : %+v", ms)
-		}
-		q.holdGroup(sliceOf(sp), tok, false, nil)
-	})
-	q.ticket(t, "feature", "A")
-	q.drain()
-	runs, _ := q.s.RunsByTicket(1)
-	m := waitMeasures(t, q.s, runs[0].ID, 1)[0]
-	if m.Weight == nil || *m.Weight != 3 || m.WaitMS == nil {
-		t.Fatalf("poids/attente : %+v", m)
-	}
-	if m.PeakBytes == nil || *m.PeakBytes != 654321 || m.CPUMS == nil || *m.CPUMS != 1500 {
-		t.Fatalf("pic/CPU : %+v", m)
+	if !played.Load() {
+		t.Fatal("scénario non joué")
 	}
 }
 
@@ -364,7 +269,7 @@ func TestQuotaTwoServersDoNotBlock(t *testing.T) {
 				q.holdGroup(slice, tok, true, nil)
 				runShell(t, upd)
 				toks = append(toks, tok)
-				// Les points du serveur sont rendus à la fin de son shell, un instant après.
+				// An idle server gives its points back at the first reading after the end of its shell.
 				waitFor(t, "points du serveur rendus", func() bool { return len(q.e.SchedForTest().Running) == 0 })
 			}
 			defer func() {
@@ -388,6 +293,7 @@ func TestQuotaTwoServersDoNotBlock(t *testing.T) {
 			close(release)
 		}
 	})
+	q.e.SetRestPollForTest(100 * time.Millisecond)
 	q.project(t, "second")
 	q.ticketOf(t, 1, "A")
 	q.ticketOf(t, 2, "B")

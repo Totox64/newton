@@ -354,7 +354,7 @@ func TestSheetHoldsTheCreationWindow(t *testing.T) {
 	t.Parallel()
 	h, s, _, _ := app(t)
 	tk := sheet(t, s)
-	if body := do(h, "GET", "/tickets/1", nil).Body.String(); strings.Contains(body, "<dialog") {
+	if body := do(h, "GET", "/tickets/1", nil).Body.String(); strings.Contains(body, `<dialog id="nouveau-ticket"`) {
 		t.Fatal("modale sans défaut")
 	}
 	reported(t, s, tk.ID, "revue", "Un")

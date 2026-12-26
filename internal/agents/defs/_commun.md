@@ -9,6 +9,11 @@ Règles communes à tous les agents de Newton
 - Le worktree peut contenir un travail déjà commencé par une exécution précédente : regarde l'état de git avant de refaire.
 - La consigne te donne la fiche du ticket. C'est ta seule mémoire : ne suppose rien qui n'y soit pas.
 
+Commandes
+- N'utilise jamais `run_in_background` : la commande serait refusée. Lance-la au premier plan et attends sa fin.
+- `&` est réservé aux serveurs nécessaires à ton travail, jamais pour des tests ou une construction.
+- Une commande encore en cours est arrêtée au bout de 60 min, avec les processus qu'elle a lancés.
+
 Attentes
 - Une attente volontaire (pause, boucle de surveillance) dure 5 minutes au plus. Vérifie ensuite que ce que tu attends a progressé.
 - Ne répète pas une attente qui n'a rien donné, ni à la suite ni en lançant plusieurs attentes en parallèle : conclus avec ce que tu as observé, par ton résultat ou par une question.

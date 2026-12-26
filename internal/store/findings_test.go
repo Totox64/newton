@@ -112,20 +112,20 @@ func TestPartNotWrittenWhenAFindingFails(t *testing.T) {
 	wantFindings(t, s, tk.ID)
 }
 
-// A database at version 36 has no finding, keeps its usage rows and accepts the new action.
-func TestMigration037(t *testing.T) {
+// A database at version 39 has no finding, keeps its usage rows and accepts the new action and the former ones.
+func TestMigration040(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "newton.db")
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range migrations[:36] {
+	for _, m := range migrations[:39] {
 		if _, err := db.Exec(m); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, q := range []string{
-		`PRAGMA user_version = 36`,
+		`PRAGMA user_version = 39`,
 		`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('p','u','main','x')`,
 		`INSERT INTO tickets (project_id, kind, title, description, created_at) VALUES (1,'bug','t','d','x')`,
 		`INSERT INTO sections (ticket_id, part, content, updated_at) VALUES (1,'spec','ancien','2026-12-01T00:00:00Z')`,
@@ -156,8 +156,11 @@ func TestMigration037(t *testing.T) {
 	add := func(action string) error {
 		return s.AddUsage(Usage{Screen: ScreenFiche, Action: action, Result: UsageAcceptee, TicketID: 1})
 	}
-	if err := add(ActEcarterDefaut); err != nil {
-		t.Fatal(err)
+	// The table is rebuilt: the action added by migration 038 must stay in its closed list.
+	for _, action := range []string{ActEcarterDefaut, ActModifierDemande} {
+		if err := add(action); err != nil {
+			t.Fatal(action, err)
+		}
 	}
 	if err := add("inconnue"); err == nil {
 		t.Fatal("action inconnue acceptée")

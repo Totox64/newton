@@ -725,7 +725,7 @@ func TestProtectedCommandIsNotOvertaken(t *testing.T) {
 	}
 }
 
-// Une commande protégée passée de force libère aussitôt celles qu'elle retenait, même si elle ne tient pas de points.
+// Une commande protégée passée de force ne retient plus celles qui la suivent : elles passent dès qu'elle finit.
 func TestForcedPassReleasesHeldCommands(t *testing.T) {
 	t.Parallel()
 	var released atomic.Bool
@@ -742,7 +742,9 @@ func TestForcedPassReleasesHeldCommands(t *testing.T) {
 			a.Wait()
 		case 2:
 			afterRunning(t, b, 1)
-			h.hookBg("true #w5")
+			if c := h.run("true #w5"); c != nil {
+				c.Wait()
+			}
 			<-smallDone // la fin de cet agent ferait aussi réexaminer la file
 		case 3:
 			defer close(smallDone)

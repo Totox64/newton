@@ -32,7 +32,8 @@ type Brief struct {
 	FixFiles     []string // Relecteur d'un correctif de CI : fichiers du ticket, seuls à relire
 
 	// Reviewer only, after a return: the commit of the previous pass (empty for a full review), the agent that
-	// returned the ticket ("relecteur" or "testeur") and whether nothing changed since that commit.
+	// returned the ticket ("relecteur" or "testeur"), or "conflit" after a conflict found before the recette, and
+	// whether nothing changed since that commit.
 	ReviewBase      string
 	ReviewAfter     string
 	ReviewUnchanged bool
@@ -158,14 +159,19 @@ func quoteAll(paths []string) []string {
 
 // writeReviewAfterFix writes the section that limits a review to what changed since the previous pass.
 func writeReviewAfterFix(s *strings.Builder, b Brief) {
-	check := "chaque remarque bloquante de la passe de revue précédente"
-	if b.ReviewAfter == "testeur" {
-		check = "chaque échec de la recette"
+	check := "chaque remarque bloquante de la passe de revue précédente est corrigé"
+	switch b.ReviewAfter {
+	case "testeur":
+		check = "chaque échec de la recette est corrigé"
+	case "conflit":
+		check = "le conflit avec origin/" + b.Project.DefaultBranch + " est résolu"
 	}
 	s.WriteString("\n# Revue après correction\n\n")
 	fmt.Fprintf(s, "Commit relu à la passe précédente : %s.\n\n", b.ReviewBase)
-	fmt.Fprintf(s, "1. Vérifie d'abord que %s est corrigé.\n", check)
-	if b.ReviewUnchanged {
+	fmt.Fprintf(s, "1. Vérifie d'abord que %s.\n", check)
+	if b.ReviewUnchanged && b.ReviewAfter == "conflit" {
+		s.WriteString("2. Rien de propre à la branche n'a changé depuis ce commit : la résolution n'ajoute rien à relire.\n")
+	} else if b.ReviewUnchanged {
 		s.WriteString("2. Rien n'a changé depuis ce commit : rappelle les remarques bloquantes non corrigées.\n")
 	} else {
 		fmt.Fprintf(s, "2. Relis ensuite la correction : `git log --cc --reverse %s..HEAD --not origin/%s`. "+
@@ -241,6 +247,12 @@ func BuildPrompt(b Brief) string {
 	}
 	if t.Feedback != "" {
 		fmt.Fprintf(&s, "\n# %s\n\n%s\n", feedbackTitle(t.FeedbackFrom), t.Feedback)
+	}
+	// Not in Feedback: it would erase a comment of the user and be shown to the Reviewer and the Tester.
+	if b.Agent == "developpeur" && t.HeldAgent != "" {
+		fmt.Fprintf(&s, "\n# Conflit avec la branche principale\n\nLa branche est en conflit avec origin/%[1]s. "+
+			"Fusionne origin/%[1]s dans la branche du ticket (une fusion, pas de rebase), résous les conflits, "+
+			"vérifie que les tests passent et commite.\n", b.Project.DefaultBranch)
 	}
 	if b.Agent == "developpeur" || b.Agent == "testeur" {
 		if b.LaunchSheet != "" {

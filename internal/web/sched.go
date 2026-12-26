@@ -18,6 +18,7 @@ type pointsCmd struct {
 	Why      string // pourquoi elle attend, pour la file
 	Next     bool   // la prochaine à passer
 	Forced   bool
+	Rest     bool // running: processes left behind by a command whose shell has ended
 	// Protected : waiting command that only higher-priority commands may still pass.
 	Protected bool
 	Prio      bool   // command of a PRIO ticket
@@ -63,7 +64,7 @@ func pointsOf(st engine.SchedState, names map[int64]string, now time.Time) point
 	}
 	key := func(c engine.SchedCmd) string { return fmt.Sprintf("%d-%d", c.TicketID, c.Since.UnixNano()) }
 	for _, c := range st.Running {
-		m := pointsCmd{Ticket: label(c), TicketID: c.TicketID, Command: c.Command, Weight: c.Weight, Forced: c.Forced, Key: key(c)}
+		m := pointsCmd{Ticket: label(c), TicketID: c.TicketID, Command: c.Command, Weight: c.Weight, Forced: c.Forced, Rest: c.Rest, Key: key(c)}
 		v.Running = append(v.Running, m)
 		if c.Forced {
 			v.Forced = append(v.Forced, m)

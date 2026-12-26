@@ -14,7 +14,7 @@ func TestDefaultModel(t *testing.T) {
 	cases := []struct{ agent, kind, want string }{
 		{"analyste", "feature", "fable"}, {"analyste", "bug", "opus"},
 		{"architecte", "feature", "opus"}, {"relecteur", "bug", "opus"}, {"auditeur", "feature", "opus"},
-		{"designer", "feature", "sonnet"}, {"developpeur", "bug", "sonnet"}, {"testeur", "feature", "sonnet"},
+		{"designer", "feature", "opus"}, {"designer", "bug", "opus"}, {"developpeur", "bug", "sonnet"}, {"testeur", "feature", "sonnet"},
 		{"eclaireur", "feature", "haiku"},
 	}
 	for _, c := range cases {
@@ -77,8 +77,10 @@ func TestSixAgents(t *testing.T) {
 		tools []string
 		must  []string
 	}{
-		"analyste":    {"spec", []string{"Read", "Glob", "Grep", "Bash"}, []string{"Critères d'acceptation", "Hors périmètre", "Ne tranche pas"}},
-		"designer":    {"design", []string{"Read", "Glob", "Grep", "Bash", "Write", "Edit"}, []string{"maquette", "composants", "dossier des pièces"}},
+		"analyste": {"spec", []string{"Read", "Glob", "Grep", "Bash"}, []string{"Critères d'acceptation", "Hors périmètre", "Ne tranche pas"}},
+		"designer": {"design", []string{"Read", "Glob", "Grep", "Bash", "Write", "Edit", "Artifact"}, []string{"maquette", "composants", "dossier des pièces",
+			"puis publie ce fichier avec l'outil Artifact", "Le fichier local reste en place", "Ne mets jamais l'URL claude.ai dans ta partie",
+			"cite son nom de fichier", "Si la publication échoue"}},
 		"architecte":  {"architecture", []string{"Read", "Glob", "Grep", "Bash"}, []string{"la plus simple", "Étapes", "Fichiers", "`steps`", "de 1 à N sans trou", "entière et renumérotée"}},
 		"developpeur": {"developpement", []string{"Read", "Glob", "Grep", "Bash", "Write", "Edit"}, []string{"TDD", "Un commit par étape", "test qui le reproduit", "lint"}},
 		"relecteur":   {"revue", []string{"Read", "Glob", "Grep", "Bash"}, []string{"bloquante", "verdict", "testent vraiment"}},
@@ -354,12 +356,12 @@ func TestSheetAgentsReturnOnlyWhatChanged(t *testing.T) {
 	}
 }
 
-// Every ticket agent gets an explicit prompt cache duration; the others keep the CLI default.
+// Every agent gets an explicit prompt cache duration, except the Éclaireur which keeps the CLI default.
 func TestCacheTTL(t *testing.T) {
 	want := map[string]string{
 		"analyste": "5m", "designer": "5m", "architecte": "5m", "relecteur": "5m",
 		"developpeur": "1h", "testeur": "1h",
-		"auditeur": "", "eclaireur": "",
+		"auditeur": "5m", "eclaireur": "",
 	}
 	for agent, ttl := range want {
 		if got := agents.CacheTTL(agent); got != ttl {
@@ -429,5 +431,55 @@ func TestSchemaAcceptsOptionalFindings(t *testing.T) {
 	}
 	if !slices.Equal(schema.Required, []string{"status"}) {
 		t.Fatal(schema.Required)
+	}
+}
+
+// Every agent is told the rules of its Bash commands: no run_in_background, « & » for needed servers only, and the stop
+// after 60 minutes.
+func TestCommandRules(t *testing.T) {
+	for _, name := range append(agents.Names(), "eclaireur", "auditeur") {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, want := range []string{"N'utilise jamais `run_in_background`",
+			"`&` est réservé aux serveurs nécessaires à ton travail", "jamais pour des tests ou une construction",
+			"est arrêtée au bout de 60 min"} {
+			if !strings.Contains(d.Prompt, want) {
+				t.Errorf("%s : consigne absente : %s", name, want)
+			}
+		}
+	}
+}
+
+// Only the Designer publishes pages: no other agent is given the Artifact tool.
+func TestOnlyDesignerHasArtifact(t *testing.T) {
+	for _, name := range append(agents.Names(), "eclaireur", "auditeur") {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if got := slices.Contains(d.Tools, "Artifact"); got != (name == "designer") {
+			t.Errorf("%s: Artifact = %v", name, got)
+		}
+	}
+}
+
+// Every spec shares one format: these headings, in this order, and no other.
+func TestAnalysteSpecFormat(t *testing.T) {
+	d, err := agents.Get("analyste")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for line := range strings.SplitSeq(d.Prompt, "\n") {
+		if rest, ok := strings.CutPrefix(line, "- `## "); ok {
+			title, _, _ := strings.Cut(rest, "`")
+			got = append(got, title)
+		}
+	}
+	want := []string{"Besoin", "Reproduction", "Cause", "Décisions", "Critères d'acceptation", "Hors périmètre"}
+	if !slices.Equal(got, want) {
+		t.Errorf("titres de la spec : %q, attendu %q", got, want)
 	}
 }
