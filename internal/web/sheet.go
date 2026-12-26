@@ -517,7 +517,8 @@ type journalData struct {
 	Ticket  store.Ticket
 	Project store.Project
 	RunTable
-	QA []journalQA
+	Events []eventView // technical events of the ticket, oldest first
+	QA     []journalQA
 }
 
 // RunTable est le tableau des exécutions et ses totaux, partagé par le journal d'un ticket et le Kanban.
@@ -605,6 +606,19 @@ func (s *server) journal(w http.ResponseWriter, r *http.Request) {
 	data.Path = ticketPath(t.ID) + "/journal"
 	data.usage(store.ScreenJournal, "", t.ProjectID, t.ID)
 	data.RunTable = runRows(runs, names)
+	events, err := st.EventsByTicket(t.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	tokens, err := st.SubscriptionTokens()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	for _, e := range events {
+		data.Events = append(data.Events, eventViewOf(e.At, e.Kind, e.Message, tokens))
+	}
 	agentOf := map[int64]string{}
 	for _, run := range runs {
 		agentOf[run.ID] = run.Agent

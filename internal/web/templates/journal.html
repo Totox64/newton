@@ -6,6 +6,13 @@
 {{template "runs" .RunTable}}
 <p class="muted">Les tokens d'entrée comptent ceux relus depuis le cache.</p>
 {{else}}<p class="muted">Aucune exécution pour l'instant.</p>{{end}}
+{{if .Events}}
+<h2>Événements</h2>
+<p class="note">Gardés 90 jours.</p>
+<div class="scroll"><table class="journal ev"><thead><tr><th>Date</th><th>Type</th><th>Message</th></tr></thead><tbody>
+{{range .Events}}<tr><td class="t">{{.When}}</td><td><span class="badge t-{{.Tone}}">{{.Kind}}</span></td><td class="msg-c">{{.Message}}</td></tr>
+{{end}}</tbody></table></div>
+{{end}}
 {{if .QA}}
 <h2>Questions et réponses</h2>
 {{range .QA}}

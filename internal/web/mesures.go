@@ -138,6 +138,19 @@ var eventLabels = map[string]eventLabel{
 	store.EventRelanceCIVerte:      {"CI verte après relance", "ok"},
 	store.EventRelanceCIEchec:      {"CI en échec après relance", "err"},
 	store.EventRelanceCIImpossible: {"Relance CI impossible", "warn"},
+
+	store.EventFusionAutoRefusee: {"Fusion automatique refusée", "warn"},
+	store.EventRetourDiscussion:  {"Retour pour discussion", "info"},
+}
+
+// eventViewOf is what a table of events shows of one, wherever it is listed. Messages are masked at display: those
+// recorded before the masking existed are covered too.
+func eventViewOf(at time.Time, kind, message string, tokens []string) eventView {
+	lab, ok := eventLabels[kind]
+	if !ok {
+		lab = eventLabel{kind, "info"}
+	}
+	return eventView{When: when(at), Kind: lab.Label, Tone: lab.Tone, Message: journal.Mask(message, tokens)}
 }
 
 var actionLabels = map[string]string{
@@ -531,16 +544,12 @@ func (s *server) measuresTech(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d.Pager, d.Path = pg, link(pg.Page)
-	// Les messages sont masqués à l'affichage : ceux enregistrés avant que le masquage existe sont couverts aussi.
 	tokens, _ := st.SubscriptionTokens()
 	for _, e := range evs {
-		lab, ok := eventLabels[e.Kind]
-		if !ok {
-			lab = eventLabel{e.Kind, "info"}
-		}
-		d.Events = append(d.Events, eventView{When: when(e.At), Kind: lab.Label, Tone: lab.Tone, Message: journal.Mask(e.Message, tokens),
-			Subscription: e.SubscriptionName, Project: projectCellOf(e.ProjectID, e.ProjectName),
-			Ticket: ticketCellOf(e.TicketID, e.TicketTitle, e.TicketCanceled, 0, false)})
+		v := eventViewOf(e.At, e.Kind, e.Message, tokens)
+		v.Subscription, v.Project = e.SubscriptionName, projectCellOf(e.ProjectID, e.ProjectName)
+		v.Ticket = ticketCellOf(e.TicketID, e.TicketTitle, e.TicketCanceled, 0, false)
+		d.Events = append(d.Events, v)
 	}
 	s.render(w, http.StatusOK, "mesures", d)
 }

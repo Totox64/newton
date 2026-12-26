@@ -27,7 +27,7 @@
 {{template "pager" .Pager}}
 {{else}}
 <p class="note">{{.PeriodNote}} Une exécution compte par sa date de début. Les commandes (CPU, RAM, poids, attente) sont celles de ces exécutions. <span class="part-mark">◐</span> = chiffre calculé sur les valeurs connues seulement.</p>
-{{if .ReturnsNote}}<p class="note">Allers-retours : sur cet axe, seuls les retours rattachés à une exécution (Relecteur, Testeur) sont comptés. Ceux venant de la CI, d'un conflit ou de toi n'y figurent pas.</p>{{end}}
+{{if .ReturnsNote}}<p class="note">Allers-retours : sur cet axe, seuls les retours rattachés à une exécution (Relecteur, Testeur) sont comptés. Ceux venant de la CI, d'un conflit, d'une discussion de PR ou de toi n'y figurent pas.</p>{{end}}
 <div class="scroll"><table class="axis">
 <thead>
 <tr class="grp"><th></th><th colspan="4" class="sep">Exécutions</th><th colspan="2" class="sep">Tokens</th><th colspan="2" class="sep">Échanges</th><th colspan="4" class="sep">Commandes</th></tr>
