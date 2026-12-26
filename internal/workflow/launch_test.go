@@ -55,7 +55,7 @@ func TestLaunchCauseAndMotive(t *testing.T) {
 		{"développeur", workflow.Done(launched("developpement", "running", "developpeur", store.CauseCI), done(""), false), store.CauseCI, normal},
 		{"relecteur ok", workflow.Done(launched("revue", "running", "relecteur", store.CauseTester), done("ok"), false), store.CauseTester, normal},
 		{"testeur retour", workflow.Done(launched("recette", "running", "testeur", store.CauseConflict), done("retour"), false), store.CauseTester, normal},
-		{"ci", workflow.CIRed(launched("integration", "ci", "", store.CauseFirst), "journal", "test", "sha"), store.CauseCI, normal},
+		{"ci", workflow.CIRed(launched("integration", "ci", "", store.CauseFirst), "journal", "sha"), store.CauseCI, normal},
 		{"conflit", workflow.Conflict(launched("integration", "ci", "", store.CauseTester), "main", "sha"), store.CauseConflict, normal},
 		{"renvoi depuis la recette", sentBack("recette", "validation", "", ""), store.CauseUser, normal},
 		{"renvoi depuis les fichiers de CI", sentBack("revue", "cifiles", "relecteur", ""), store.CauseUser, normal},
@@ -83,36 +83,30 @@ func TestReviewerReturnCause(t *testing.T) {
 	}
 }
 
-// A cap stops the ticket instead of returning it: « Relancer » then runs the fix of that return.
-func TestRetryAfterACapKeepsTheCauseOfTheReturn(t *testing.T) {
-	capped := func(agent, cause string) store.Ticket {
-		x := launched("recette", "running", agent, cause)
-		x.Returns = workflow.MaxReturns
-		return workflow.Done(x, done("retour"), false)
-	}
-	integration := func(rule func(store.Ticket) store.Ticket) store.Ticket {
-		x := launched("integration", "ci", "", store.CauseFirst)
-		for range workflow.MaxCIFailures {
-			x = rule(x)
+// However many returns came before, the ticket goes back with the cause of the last one.
+func TestRepeatedReturnsKeepTheirCause(t *testing.T) {
+	verdict := func(agent string) func(store.Ticket) store.Ticket {
+		return func(x store.Ticket) store.Ticket {
+			x.Step, x.Agent, x.State = workflow.StepOf(agent), agent, "running"
+			return workflow.Done(x, done("retour"), false)
 		}
-		return x
 	}
 	for _, c := range []struct {
 		name  string
-		in    store.Ticket
+		rule  func(store.Ticket) store.Ticket
 		cause string
 	}{
-		{"testeur", capped("testeur", store.CauseFirst), store.CauseTester},
-		{"relecteur", capped("relecteur", store.CauseFirst), store.CauseReviewer},
-		{"ci", integration(func(x store.Ticket) store.Ticket { return workflow.CIRed(x, "j", "test", "sha") }), store.CauseCI},
-		{"conflit", integration(func(x store.Ticket) store.Ticket { return workflow.Conflict(x, "main", "sha") }), store.CauseConflict},
+		{"testeur", verdict("testeur"), store.CauseTester},
+		{"relecteur", verdict("relecteur"), store.CauseReviewer},
+		{"ci", func(x store.Ticket) store.Ticket { return workflow.CIRed(x, "j", "sha") }, store.CauseCI},
+		{"conflit", func(x store.Ticket) store.Ticket { return workflow.Conflict(x, "main", "sha") }, store.CauseConflict},
 	} {
-		if c.in.State != "failed" {
-			t.Fatalf("%s: pas arrêté : %+v", c.name, c.in)
+		x := launched("integration", "ci", "", store.CauseFirst)
+		for range 4 {
+			x = c.rule(x)
 		}
-		got := must(workflow.Retry(c.in))
-		if got.Cause != c.cause || got.Motive != store.MotiveRetry {
-			t.Errorf("%s: cause %q motif %q", c.name, got.Cause, got.Motive)
+		if x.State != "idle" || x.Agent != "developpeur" || x.Cause != c.cause {
+			t.Errorf("%s: %+v", c.name, x)
 		}
 	}
 }

@@ -1,7 +1,6 @@
 package workflow_test
 
 import (
-	"strings"
 	"testing"
 
 	"newton/internal/store"
@@ -53,12 +52,12 @@ func TestNeedsMergeCheck(t *testing.T) {
 
 func TestEarlyConflictBeforeReview(t *testing.T) {
 	x := waiting("revue", "relecteur", store.CauseFirst)
-	x.Returns, x.Feedback, x.FeedbackFrom, x.ReviewedSHA, x.TestedSHA = 2, "commentaire", "recette", "r", "v"
-	y := workflow.EarlyConflict(x, "main")
+	x.Feedback, x.FeedbackFrom, x.ReviewedSHA, x.TestedSHA = "commentaire", "recette", "r", "v"
+	y := workflow.EarlyConflict(x)
 	if y.Agent != "developpeur" || y.Step != "developpement" || y.State != "idle" || y.Motive != store.MotiveNormal ||
 		y.Cause != store.CauseEarlyConflict || y.HeldAgent != "relecteur" || y.HeldCause != store.CauseFirst ||
-		y.Returns != 2 || y.CIFix || y.Feedback != "commentaire" || y.FeedbackFrom != "recette" || y.ReviewedSHA != "r" ||
-		y.TestedSHA != "v" || y.CIFailures != 1 {
+		y.CIFix || y.Feedback != "commentaire" || y.FeedbackFrom != "recette" || y.ReviewedSHA != "r" ||
+		y.TestedSHA != "v" {
 		t.Fatalf("%+v", y)
 	}
 	o := done("")
@@ -78,12 +77,11 @@ func TestEarlyConflictBeforeReview(t *testing.T) {
 func TestEarlyConflictBeforeRecette(t *testing.T) {
 	for _, c := range []struct {
 		verdict, agent, cause string
-		returns               int
 	}{
-		{"ok", "testeur", store.CauseFirst, 0},
-		{"retour", "developpeur", store.CauseReviewer, 1},
+		{"ok", "testeur", store.CauseFirst},
+		{"retour", "developpeur", store.CauseReviewer},
 	} {
-		x := workflow.EarlyConflict(waiting("recette", "testeur", store.CauseFirst), "main")
+		x := workflow.EarlyConflict(waiting("recette", "testeur", store.CauseFirst))
 		if x.HeldAgent != "testeur" || x.Agent != "developpeur" || x.Cause != store.CauseEarlyConflict {
 			t.Fatalf("%+v", x)
 		}
@@ -92,7 +90,7 @@ func TestEarlyConflictBeforeRecette(t *testing.T) {
 			t.Fatalf("%+v", y)
 		}
 		z := run(y, done(c.verdict))
-		if z.Agent != c.agent || z.State != "idle" || z.Cause != c.cause || z.HeldAgent != "" || z.HeldCause != "" || z.Returns != c.returns {
+		if z.Agent != c.agent || z.State != "idle" || z.Cause != c.cause || z.HeldAgent != "" || z.HeldCause != "" {
 			t.Fatalf("%s : %+v", c.verdict, z)
 		}
 	}
@@ -100,33 +98,27 @@ func TestEarlyConflictBeforeRecette(t *testing.T) {
 
 // A second conflict while the first one is being handled keeps the cause the ticket had before both.
 func TestEarlyConflictKeepsTheFirstCause(t *testing.T) {
-	x := workflow.EarlyConflict(waiting("recette", "testeur", store.CauseTester), "main")
-	x = workflow.EarlyConflict(run(x, done("")), "main")
-	if x.HeldAgent != "testeur" || x.HeldCause != store.CauseTester || x.CIFailures != 2 {
+	x := workflow.EarlyConflict(waiting("recette", "testeur", store.CauseTester))
+	x = workflow.EarlyConflict(run(x, done("")))
+	if x.HeldAgent != "testeur" || x.HeldCause != store.CauseTester {
 		t.Fatalf("%+v", x)
 	}
 }
 
-func TestThreeConflictsInARowStopTheTicket(t *testing.T) {
-	// Early ones and the one found at integration share the same count.
-	x := workflow.EarlyConflict(waiting("revue", "relecteur", store.CauseFirst), "main")
-	x = workflow.EarlyConflict(run(run(x, done("")), done("ok")), "main")
+// Conflicts in a row, early or found at integration, never stop the ticket.
+func TestConflictsInARowNeverStopTheTicket(t *testing.T) {
+	x := workflow.EarlyConflict(waiting("revue", "relecteur", store.CauseFirst))
+	for range 4 {
+		x = workflow.EarlyConflict(run(run(x, done("")), done("ok")))
+		if x.State != "idle" || x.Agent != "developpeur" || x.Error != "" || x.Cause != store.CauseEarlyConflict {
+			t.Fatalf("%+v", x)
+		}
+	}
 	x.Step, x.Agent, x.State = "integration", "", "ci"
 	x.HeldAgent, x.HeldCause = "", ""
 	late := workflow.Conflict(x, "main", "sha")
-	if late.State != "failed" || !strings.Contains(late.Error, "3 fois de suite") || !strings.Contains(late.Error, "origin/main") {
+	if late.State != "idle" || late.Agent != "developpeur" || late.Error != "" || late.Cause != store.CauseConflict {
 		t.Fatalf("%+v", late)
-	}
-	y := workflow.Conflict(integ(), "main", "sha")
-	y.CIFix, y.Branch = false, "b"
-	y = workflow.EarlyConflict(y, "main")
-	y = workflow.EarlyConflict(y, "main")
-	if y.State != "failed" || !strings.Contains(y.Error, "3 fois de suite") || !strings.Contains(y.Error, "origin/main") {
-		t.Fatalf("%+v", y)
-	}
-	r, err := workflow.Retry(y)
-	if err != nil || r.CIFailures != 0 || r.CISignature != "" || r.HeldAgent == "" {
-		t.Fatalf("%+v %v", r, err)
 	}
 }
 

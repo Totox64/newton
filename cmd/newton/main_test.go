@@ -162,7 +162,10 @@ func scripts(t *testing.T) string {
 		os.WriteFile(filepath.Join(dir, a+".jsonl"), line(`,"verdict":"ok"`), 0o644)
 	}
 	// Le faux Développeur commite un fichier : sans commit, l'intégration s'arrêterait.
-	os.WriteFile(filepath.Join(dir, "developpeur.sh"), []byte(`echo "ticket $NEWTON_TICKET $(date +%s%N)" >> livre.txt
+	// Every ticket writes the same file: the fake integrates the main branch first, as a conflict is sent back for as
+	// long as it lasts.
+	os.WriteFile(filepath.Join(dir, "developpeur.sh"), []byte(`git -c user.name=dev -c user.email=dev@newton.invalid merge -q --no-edit -X ours origin/main >/dev/null 2>&1
+echo "ticket $NEWTON_TICKET $(date +%s%N)" >> livre.txt
 git add livre.txt && git -c user.name=dev -c user.email=dev@newton.invalid commit -qm "dev du ticket $NEWTON_TICKET"
 `), 0o644)
 	return dir

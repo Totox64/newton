@@ -355,9 +355,9 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 			return apply(t), true
 		})
 	}
-	// back note le retour du ticket au Développeur, sauf si un plafond l'a arrêté à la place.
+	// back note le retour du ticket au Développeur.
 	back := func(origin string, t store.Ticket, applied bool) {
-		if applied && t.Agent == "developpeur" && t.State != "failed" {
+		if applied && t.Agent == "developpeur" {
 			e.logErr("enregistrement du retour", e.d.Store.AddReturn(id, origin, 0))
 		}
 	}
@@ -374,7 +374,7 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 	}
 	red := func(logs string) (store.Ticket, bool) {
 		nt, ok := inCI(func(t store.Ticket) store.Ticket {
-			return workflow.CIRed(t, logs, workflow.CISignature(s.Checks), s.HeadSHA)
+			return workflow.CIRed(t, logs, s.HeadSHA)
 		})
 		back(store.ReturnCI, nt, ok)
 		return nt, ok
@@ -410,10 +410,10 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 		if !ok {
 			return
 		}
-		if nt, ok := red(logs); ok && rerunning {
+		if _, ok := red(logs); ok && rerunning {
 			e.event(store.Event{Kind: store.EventRelanceCIEchec, TicketID: id,
-				Message: fmt.Sprintf("Encore en échec après la relance : %s (commit %s). %s",
-					workflow.CISignature(s.Checks), shortSHA(s.HeadSHA), afterRed(nt))})
+				Message: fmt.Sprintf("Encore en échec après la relance : %s (commit %s). Retour au Développeur.",
+					workflow.CISignature(s.Checks), shortSHA(s.HeadSHA))})
 		}
 	case workflow.Conflicting:
 		// La branche principale a avancé : le Développeur doit en voir l'état à jour.
@@ -464,8 +464,8 @@ func (e *Engine) rerunCI(ctx context.Context, p store.Project, t store.Ticket, s
 		if errors.As(err, &external) {
 			reason = fmt.Sprintf("Contrôle externe « %s » : Newton ne peut pas le relancer.", external.Name)
 		}
-		if after, ok := red(logs); ok {
-			reason += " " + afterRed(after)
+		if _, ok := red(logs); ok {
+			reason += " Retour au Développeur."
 		}
 		e.event(store.Event{Kind: store.EventRelanceCIImpossible, TicketID: t.ID, Message: reason})
 		return
@@ -485,14 +485,6 @@ func (e *Engine) rerunCI(ctx context.Context, p store.Project, t store.Ticket, s
 func forgetRerun(t store.Ticket) store.Ticket {
 	t.CIRerunChecks = ""
 	return t
-}
-
-// afterRed says, in a journal message, what became of a ticket whose CI is red.
-func afterRed(t store.Ticket) string {
-	if t.State == "failed" {
-		return "Ticket arrêté."
-	}
-	return "Retour au Développeur."
 }
 
 func shortSHA(sha string) string { return sha[:min(7, len(sha))] }

@@ -20,7 +20,6 @@ type Ticket struct {
 	Paused     bool
 	Archived   bool // ticket annulé
 	TouchesUI  bool // la spec dit que le ticket change l'interface
-	Returns    int  // retours du Relecteur ou du Testeur vers le Développeur
 	Retries    int  // relances automatiques de l'exécution en cours
 	Position   int64
 	Prio       bool   // PRIO tag: goes before all other tickets, for agents and commands
@@ -44,13 +43,11 @@ type Ticket struct {
 	TestedSHA string
 	// HeldAgent is the agent an early conflict with the main branch kept from starting, until the branch is integrated
 	// (and, for the Tester, reviewed); empty otherwise. HeldCause is the cause the ticket had before that conflict.
-	HeldAgent   string
-	HeldCause   string
-	CIFailures  int    // échecs de CI de suite sur la même erreur
-	CISignature string // contrôles en échec lors du dernier échec de CI
-	CIPending   string // empreinte des fichiers de CI modifiés, en attente d'autorisation
-	CIApproved  string // empreinte des fichiers de CI modifiés autorisée par l'utilisateur
-	PushedSHA   string // dernier commit poussé par Newton sur la branche du ticket
+	HeldAgent  string
+	HeldCause  string
+	CIPending  string // empreinte des fichiers de CI modifiés, en attente d'autorisation
+	CIApproved string // empreinte des fichiers de CI modifiés autorisée par l'utilisateur
+	PushedSHA  string // dernier commit poussé par Newton sur la branche du ticket
 	// CIRerunSHA is the commit that already had its CI rerun; never cleared, so that it gets only one.
 	CIRerunSHA string
 	// CIRerunChecks are the checks of the rerun still waiting for its outcome, as they were before it; empty otherwise.
@@ -197,8 +194,8 @@ const waitsParent = `step = 'backlog' AND EXISTS (SELECT 1 FROM ticket_parents t
 		WHERE tp.ticket_id = tickets.id AND parent.archived = 0 AND parent.step != 'termine')`
 
 const ticketCols = `id, project_id, kind, title, description, step, state, branch, error,
-	agent, autonomous, paused, archived, touches_ui, returns, retries, position, feedback, feedback_from,
-	pr_number, pr_url, ci_since, ci_fix, fix_base, ci_failures, ci_signature, ci_pending, ci_approved, pushed_sha, cleanup_tries, port_base, pr_title,
+	agent, autonomous, paused, archived, touches_ui, retries, position, feedback, feedback_from,
+	pr_number, pr_url, ci_since, ci_fix, fix_base, ci_pending, ci_approved, pushed_sha, cleanup_tries, port_base, pr_title,
 	COALESCE((SELECT origin_audit FROM proposals WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT origin_pass FROM proposals WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT capture FROM proposals WHERE ticket_id = tickets.id), ''),
@@ -223,8 +220,8 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 		auto sql.NullBool
 	)
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
-		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Returns, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
-		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIFailures, &t.CISignature, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio, &t.ReviewedSHA, &t.CIRerunSHA, &t.CIRerunChecks, &t.TestedSHA, &t.StepsTotal, &t.StepsDone,
+		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
+		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio, &t.ReviewedSHA, &t.CIRerunSHA, &t.CIRerunChecks, &t.TestedSHA, &t.StepsTotal, &t.StepsDone,
 		&t.Cause, &t.Motive, &t.HeldAgent, &t.HeldCause)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
@@ -419,12 +416,12 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 		auto = *t.Autonomous
 	}
 	if _, err := tx.Exec(`UPDATE tickets SET step = ?, state = ?, branch = ?, error = ?, agent = ?, autonomous = ?,
-		paused = ?, archived = ?, touches_ui = ?, returns = ?, retries = ?, position = ?, feedback = ?, feedback_from = ?,
-		pr_number = ?, pr_url = ?, ci_since = ?, ci_fix = ?, fix_base = ?, ci_failures = ?, ci_signature = ?,
+		paused = ?, archived = ?, touches_ui = ?, retries = ?, position = ?, feedback = ?, feedback_from = ?,
+		pr_number = ?, pr_url = ?, ci_since = ?, ci_fix = ?, fix_base = ?,
 		ci_pending = ?, ci_approved = ?, pushed_sha = ?, cleanup_tries = ?, port_base = ?, pr_title = ? WHERE id = ?`,
 		t.Step, t.State, t.Branch, t.Error, t.Agent, auto,
-		t.Paused, t.Archived, t.TouchesUI, t.Returns, t.Retries, t.Position, t.Feedback, t.FeedbackFrom,
-		t.PRNumber, t.PRURL, t.CISince, t.CIFix, t.FixBase, t.CIFailures, t.CISignature,
+		t.Paused, t.Archived, t.TouchesUI, t.Retries, t.Position, t.Feedback, t.FeedbackFrom,
+		t.PRNumber, t.PRURL, t.CISince, t.CIFix, t.FixBase,
 		t.CIPending, t.CIApproved, t.PushedSHA, t.CleanupTries, t.PortBase, t.PRTitle, id); err != nil {
 		return Ticket{}, err
 	}

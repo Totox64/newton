@@ -74,22 +74,26 @@ func TestBugNeverGetsDesigner(t *testing.T) {
 	}
 }
 
-// Review Focus 4 : boucle revue/recette.
-func TestReturnCap(t *testing.T) {
-	x := tk("revue", "running", "relecteur")
-	for i := 1; i <= 3; i++ {
-		x = workflow.Done(x, done("retour"), false)
-		if x.State != "idle" || x.Returns != i {
-			t.Fatalf("retour %d: %+v", i, x)
+// A review or recette loop never stops the ticket: only the user does.
+func TestReturnsNeverStopTheTicket(t *testing.T) {
+	for _, agent := range []string{"relecteur", "testeur"} {
+		x := tk("revue", "running", agent)
+		for i := 1; i <= 5; i++ {
+			x = workflow.Done(x, done("retour"), false)
+			if x.State != "idle" || x.Agent != "developpeur" || x.Error != "" {
+				t.Fatalf("%s, retour %d: %+v", agent, i, x)
+			}
+			x.Step, x.Agent, x.State = "recette", agent, "running"
 		}
-		x.Step, x.Agent = "recette", "testeur" // le développeur a corrigé, la revue est passée
 	}
-	x = workflow.Done(x, done("retour"), false)
-	if x.State != "failed" || x.Agent != "developpeur" || x.Step != "developpement" || !strings.Contains(x.Error, "Plafond de 3 allers-retours") {
-		t.Fatalf("%+v", x)
-	}
+}
+
+// A ticket stopped by a former cap is still restarted by « Relancer ».
+func TestRetryRestartsAStoppedTicket(t *testing.T) {
+	x := tk("developpement", "failed", "developpeur")
+	x.Error, x.Retries = "Plafond de 3 allers-retours atteint entre le développement, la revue et la recette.", 1
 	y, err := workflow.Retry(x)
-	if err != nil || y.State != "idle" || y.Returns != 0 || y.Retries != 0 || y.Error != "" || y.Agent != "developpeur" {
+	if err != nil || y.State != "idle" || y.Retries != 0 || y.Error != "" || y.Agent != "developpeur" {
 		t.Fatalf("%+v %v", y, err)
 	}
 	if _, err := workflow.Retry(tk("revue", "idle", "relecteur")); !errors.Is(err, workflow.ErrNotWaiting) {
@@ -161,9 +165,8 @@ func TestRequestChange(t *testing.T) {
 
 func TestSendBack(t *testing.T) {
 	in := tk("recette", "validation", "")
-	in.Returns = 2
 	got, err := workflow.SendBack(in, "le total est faux")
-	if err != nil || got.Step != "developpement" || got.Agent != "developpeur" || got.State != "idle" || got.Feedback != "le total est faux" || got.Returns != 2 {
+	if err != nil || got.Step != "developpement" || got.Agent != "developpeur" || got.State != "idle" || got.Feedback != "le total est faux" {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if _, err := workflow.SendBack(tk("specification", "validation", ""), "c"); !errors.Is(err, workflow.ErrNotWaiting) {
@@ -232,7 +235,6 @@ func TestStepAndPart(t *testing.T) {
 
 func TestCIFilesGate(t *testing.T) {
 	in := tk("revue", "idle", "relecteur")
-	in.Returns = 1
 	stopped := workflow.StopForCIFiles(in, "h1", ".github/workflows/ci.yml")
 	if stopped.State != "cifiles" || stopped.CIPending != "h1" || !strings.Contains(stopped.Error, ".github/workflows/ci.yml") {
 		t.Fatalf("%+v", stopped)
@@ -246,19 +248,19 @@ func TestCIFilesGate(t *testing.T) {
 	}
 	back, err := workflow.SendBack(stopped, "remets la CI comme avant")
 	if err != nil || back.Agent != "developpeur" || back.State != "idle" || back.FeedbackFrom != "cifiles" ||
-		back.Feedback != "remets la CI comme avant" || back.Returns != 1 {
+		back.Feedback != "remets la CI comme avant" {
 		t.Fatalf("%+v %v", back, err)
 	}
 }
 
 func TestSendBackFromNoCommit(t *testing.T) {
-	stopped := workflow.NoCommit(store.Ticket{ID: 1, Step: "integration", State: "running", Returns: 2, CIFix: true, FixBase: "x", Retries: 1}, "main")
+	stopped := workflow.NoCommit(store.Ticket{ID: 1, Step: "integration", State: "running", CIFix: true, FixBase: "x", Retries: 1}, "main")
 	if !workflow.IsNoCommit(stopped) {
 		t.Fatal("ticket sans commit non reconnu")
 	}
 	got, err := workflow.SendBack(stopped, "  fais un vrai commit ")
 	if err != nil || got.Step != "developpement" || got.Agent != "developpeur" || got.State != "idle" || got.Feedback != "fais un vrai commit" ||
-		got.FeedbackFrom != "nocommit" || got.Returns != 2 || got.CIFix || got.FixBase != "" || got.Retries != 0 || got.Error != "" {
+		got.FeedbackFrom != "nocommit" || got.CIFix || got.FixBase != "" || got.Retries != 0 || got.Error != "" {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if _, err := workflow.SendBack(stopped, " "); err == nil {

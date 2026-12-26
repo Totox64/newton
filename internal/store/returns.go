@@ -20,7 +20,7 @@ type Return struct {
 	At                  time.Time
 }
 
-// AddReturn enregistre un retour du ticket vers le Développeur. Contrairement à tickets.returns, il n'est jamais remis à zéro.
+// AddReturn enregistre un retour du ticket vers le Développeur. Il n'est jamais effacé.
 func (s *Store) AddReturn(ticketID int64, origin string, runID int64) error {
 	var run any
 	if runID != 0 {

@@ -48,12 +48,12 @@ func TestStepGroups(t *testing.T) {
 
 func TestIntermediateGroup(t *testing.T) {
 	x := devWith(12)
-	x.Returns, x.Retries, x.PRTitle = 2, 1, "ci: ancien"
+	x.Retries, x.PRTitle = 1, "ci: ancien"
 	got := workflow.Done(x, workflow.Outcome{Status: "done", Section: "x", PRTitle: "feat: partiel"}, true)
 	if got.Step != "developpement" || got.State != "idle" || got.Agent != "developpeur" || got.StepsDone != 4 || got.StepsTotal != 12 {
 		t.Fatalf("%+v", got)
 	}
-	if got.Returns != 2 || got.Retries != 0 || got.PRTitle != "ci: ancien" {
+	if got.Retries != 0 || got.PRTitle != "ci: ancien" {
 		t.Fatalf("%+v", got)
 	}
 	// Only the title of the last group is kept.
@@ -96,7 +96,7 @@ func TestCorrectionsAreNotSplit(t *testing.T) {
 		"relecteur": workflow.Done(x, done("retour"), false),
 		"testeur":   workflow.Done(tester, done("retour"), false),
 		"renvoi":    sentBack,
-		"ci":        workflow.CIRed(x, "test", "journal", "abc"),
+		"ci":        workflow.CIRed(x, "journal", "abc"),
 		"conflit":   workflow.Conflict(x, "conflit", "abc"),
 	} {
 		if _, _, ok := workflow.StepGroup(got); ok {

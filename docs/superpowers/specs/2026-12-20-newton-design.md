@@ -150,14 +150,12 @@ Propositions → Backlog → Spécification → ⏸ → Développement → Revue
 - En autonome, le ticket va jusqu'à la fusion sans validation.
 - Le mode autonome ne saute jamais la CI ni les questions.
 
-### Limites contre les boucles
+### Loops
 
-- Les retours du Relecteur et du Testeur vers le Développeur sont plafonnés
-  (3 par ticket par défaut **[choix de rédaction pour la valeur]**). Au-delà, le
-  ticket s'arrête et pose la question à l'utilisateur.
-- Les retours dus à la CI ne comptent **pas** dans ce plafond.
-- Filet séparé pour la CI : si elle échoue 3 fois de suite sur la même erreur,
-  le ticket s'arrête et pose la question. **[choix de rédaction]**
+- No repetition ever stops a ticket: returns from the Reviewer or the Tester to the Developer, CI failures on the
+  same error and conflicts with the main branch are sent back however many times they happen.
+- A ticket that goes round in circles therefore consumes tokens until the user pauses or cancels it. There is no
+  replacement safeguard (no cost cap, no alert).
 
 ### Propositions
 
@@ -737,13 +735,10 @@ saisi, cause d'échec, message du journal ni texte de commande.
   est dans `runs.error`. Seule exception, une erreur interne du serveur garde son
   texte, avec la valeur exacte de chaque token d'abonnement masquée. Les erreurs
   continuent d'aller aussi sur la sortie d'erreur.
-- **Retours vers le Développeur.** Chaque retour est enregistré avec sa date, son
-  ticket et son origine : Relecteur, Testeur, CI, conflit ou utilisateur (action
-  « Renvoyer au développement »). Pour le Relecteur et le Testeur, l'exécution
-  du verdict est référencée. Un ticket arrêté par un plafond au lieu d'être
-  renvoyé ne produit pas de retour. « Relancer » remet le compteur du ticket à
-  zéro sans effacer ces retours. Le nombre de questions d'une exécution se lit
-  par la vue `run_questions`.
+- **Returns to the Developer.** Every return is recorded with its date, its ticket and its origin: Reviewer,
+  Tester, CI, conflict or user (action « Renvoyer au développement »). For the Reviewer and the Tester, the run of
+  the verdict is referenced. These returns are never erased. The number of questions of a run is read through the
+  `run_questions` view.
 - **Conservation.** Les événements du journal technique sont gardés **90 jours**
   (constante `store.EventRetention`) ; Newton supprime les plus anciens au
   démarrage, et seulement à ce moment. Les mesures, les exécutions, les

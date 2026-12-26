@@ -187,7 +187,7 @@ func TestUpdateTicketRoundTrip(t *testing.T) {
 	yes := true
 	got, err := s.UpdateTicket(tk.ID, func(x *store.Ticket) {
 		x.Step, x.State, x.Agent, x.Branch, x.Error = "revue", "idle", "relecteur", "b", "e"
-		x.Autonomous, x.Paused, x.TouchesUI, x.Returns, x.Retries, x.Feedback = &yes, true, true, 2, 1, "plus court"
+		x.Autonomous, x.Paused, x.TouchesUI, x.Retries, x.Feedback = &yes, true, true, 1, "plus court"
 		x.Title, x.Kind = "interdit", "feature" // ignorés à l'écriture
 	})
 	if err != nil {
@@ -196,7 +196,7 @@ func TestUpdateTicketRoundTrip(t *testing.T) {
 	again, _ := s.Ticket(tk.ID)
 	for _, g := range []store.Ticket{got, again} {
 		if g.Step != "revue" || g.Agent != "relecteur" || g.Autonomous == nil || !*g.Autonomous || !g.Paused ||
-			!g.TouchesUI || g.Returns != 2 || g.Retries != 1 || g.Feedback != "plus court" || g.Error != "e" || g.Branch != "b" {
+			!g.TouchesUI || g.Retries != 1 || g.Feedback != "plus court" || g.Error != "e" || g.Branch != "b" {
 			t.Fatalf("%+v", g)
 		}
 		if g.Title != "t" || g.Kind != "bug" {

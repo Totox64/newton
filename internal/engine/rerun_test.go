@@ -41,7 +41,7 @@ func TestRerunGreenMergesWithoutAgent(t *testing.T) {
 	tk := b.toCI(t, "Filtre")
 	b.poll()
 	got, _ := b.s.Ticket(tk.ID)
-	if got.State != "ci" || got.CIRerunSHA != rerunSHA || got.CIRerunChecks == "" || got.CIFailures != 0 || got.CISince != b.clock().Unix() {
+	if got.State != "ci" || got.CIRerunSHA != rerunSHA || got.CIRerunChecks == "" || got.CISince != b.clock().Unix() {
 		t.Fatalf("%+v", got)
 	}
 	for range 3 {
@@ -79,7 +79,7 @@ func TestRerunStillRedGoesBackWithNewLogs(t *testing.T) {
 		t.Fatalf("%d appels du développeur", len(dev))
 	}
 	got, _ := b.s.Ticket(tk.ID)
-	if got.CIFailures != 1 || got.CIRerunChecks != "" || b.ff.count("Rerun") != 1 {
+	if got.CIRerunChecks != "" || b.ff.count("Rerun") != 1 {
 		t.Fatalf("%+v", got)
 	}
 	if n := rerunKinds(t, b); n != [4]int{1, 0, 1, 0} {
@@ -113,14 +113,14 @@ func TestRerunOnceAcrossRestarts(t *testing.T) {
 	}
 }
 
-// Each new commit gets its own rerun; only confirmed failures count, and three of them stop the ticket.
-func TestRerunPerCommitThenStops(t *testing.T) {
+// Each new commit gets its own rerun, and however many confirmed failures follow, the Developer gets the ticket back.
+func TestRerunPerCommitNeverStops(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.rerunOK = true
 	b.ff.set(open("pending"))
 	tk := b.toCI(t, "Filtre")
-	for i, sha := range []string{"a1", "b2", "c3"} {
+	for i, sha := range []string{"a1", "b2", "c3", "d4"} {
 		b.ff.set(ciAt(sha, "fail", 2*i+1))
 		b.poll()
 		if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || b.ff.count("Rerun") != i+1 {
@@ -130,11 +130,11 @@ func TestRerunPerCommitThenStops(t *testing.T) {
 		b.poll()
 	}
 	got, _ := b.s.Ticket(tk.ID)
-	if got.State != "failed" || !strings.Contains(got.Error, "3 fois de suite") || b.ff.count("Rerun") != 3 || len(b.f.callsOf("developpeur")) != 3 {
+	if got.State != "ci" || got.Error != "" || b.ff.count("Rerun") != 4 || len(b.f.callsOf("developpeur")) != 5 {
 		t.Fatalf("%+v %v", got, b.ff.calls)
 	}
 	failed := eventsOf(t, b.s, store.EventRelanceCIEchec)
-	if len(failed) != 3 || !strings.HasSuffix(failed[2].Message, "Ticket arrêté.") {
+	if len(failed) != 4 || !strings.HasSuffix(failed[3].Message, "Retour au Développeur.") {
 		t.Fatalf("%+v", failed)
 	}
 }
@@ -183,7 +183,7 @@ func TestRerunImpossibleGoesBackAtOnce(t *testing.T) {
 			if len(dev) != 2 || !strings.Contains(dev[1].Prompt, "PREMIER-JOURNAL") {
 				t.Fatalf("%d appels du développeur", len(dev))
 			}
-			if got, _ := b.s.Ticket(tk.ID); got.CIFailures != 1 || got.CIRerunChecks != "" || b.ff.count("FailedLogs") != 1 {
+			if got, _ := b.s.Ticket(tk.ID); got.CIRerunChecks != "" || b.ff.count("FailedLogs") != 1 {
 				t.Fatalf("%+v", got)
 			}
 			if n := rerunKinds(t, b); n != [4]int{0, 0, 0, 1} {

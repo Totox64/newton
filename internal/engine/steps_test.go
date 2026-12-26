@@ -67,7 +67,7 @@ func TestLongArchitectureTakesSeveralRuns(t *testing.T) {
 		t.Fatal(len(review))
 	}
 	got, _ := b.s.Ticket(tk.ID)
-	if got.PRTitle != "feat: trois" || got.StepsTotal != 0 || got.StepsDone != 0 || got.Returns != 0 {
+	if got.PRTitle != "feat: trois" || got.StepsTotal != 0 || got.StepsDone != 0 {
 		t.Fatalf("%+v", got)
 	}
 	// Neither a return nor a restart.

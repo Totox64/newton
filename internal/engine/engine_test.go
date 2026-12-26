@@ -127,28 +127,52 @@ func TestAutonomousSkipsAndReleasesGates(t *testing.T) {
 	}
 }
 
-// Review Focus 4 : boucle revue/recette.
-func TestReviewLoopStopsAtCap(t *testing.T) {
+// Review Focus 4 : a review loop goes on until the user pauses or cancels the ticket.
+func TestReviewLoopGoesOnUntilTheUserStopsIt(t *testing.T) {
 	t.Parallel()
-	b := newBench(t)
-	b.happy()
-	b.s.SetProjectAutonomous(1, true)
-	b.f.set("relecteur", out(`,"verdict":"retour"`)) // toujours un retour
-	tk := b.ticket(t, "feature", "A")
-	b.drain()
-	got, _ := b.s.Ticket(tk.ID)
-	if got.State != "failed" || !strings.Contains(got.Error, "Plafond de 3 allers-retours") {
-		t.Fatalf("%+v", got)
-	}
-	if n := len(b.f.callsOf("developpeur")); n != 4 {
-		t.Fatal("développeur lancé", n, "fois")
-	}
-	if n := len(b.f.callsOf("relecteur")); n != 4 {
-		t.Fatal("relecteur lancé", n, "fois")
-	}
-	// Le développeur reçoit la revue dans sa consigne.
-	if !strings.Contains(b.f.callsOf("developpeur")[1].Prompt, "Fiche — Revue") {
-		t.Fatal("revue absente de la consigne du développeur")
+	for _, stop := range []string{"pause", "annulation"} {
+		t.Run(stop, func(t *testing.T) {
+			t.Parallel()
+			b := newBench(t)
+			b.happy()
+			b.s.SetProjectAutonomous(1, true)
+			b.f.set("relecteur", out(`,"verdict":"retour"`)) // toujours un retour
+			tk := b.ticket(t, "feature", "A")
+			runs := 0
+			b.f.do("developpeur", func(string) {
+				if runs++; runs != 5 {
+					return
+				}
+				if got, _ := b.s.Ticket(tk.ID); got.Error != "" {
+					t.Errorf("%+v", got)
+				}
+				if stop == "pause" {
+					if err := b.e.SetPaused(tk.ID, true); err != nil {
+						t.Error(err)
+					}
+					return
+				}
+				// The context is already done: Cancel must not wait for the very run that calls it.
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				b.e.Cancel(ctx, tk.ID)
+			})
+			b.drain()
+			got, _ := b.s.Ticket(tk.ID)
+			if stop == "pause" && (!got.Paused || got.State == "failed") || stop == "annulation" && !got.Archived {
+				t.Fatalf("%+v", got)
+			}
+			if n := len(b.f.callsOf("developpeur")); n != 5 {
+				t.Fatal("développeur lancé", n, "fois")
+			}
+			// Le développeur reçoit la revue dans sa consigne.
+			if !strings.Contains(b.f.callsOf("developpeur")[1].Prompt, "Fiche — Revue") {
+				t.Fatal("consigne sans la revue")
+			}
+			if rs, _ := b.s.Returns(tk.ID); len(rs) < 4 {
+				t.Fatalf("%+v", rs)
+			}
+		})
 	}
 }
 

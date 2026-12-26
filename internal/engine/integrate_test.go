@@ -171,7 +171,7 @@ func TestRedCIGoesBackThenReturns(t *testing.T) {
 		t.Fatal("recette refaite", n)
 	}
 	got, _ := b.s.Ticket(tk.ID)
-	if got.State != "ci" || got.Returns != 0 || got.CIFix || b.ff.count("OpenPR création") != 1 || b.ff.count("OpenPR reprise") != 1 {
+	if got.State != "ci" || got.CIFix || b.ff.count("OpenPR création") != 1 || b.ff.count("OpenPR reprise") != 1 {
 		t.Fatalf("%+v %v", got, b.ff.calls)
 	}
 	b.poll()
@@ -180,18 +180,20 @@ func TestRedCIGoesBackThenReturns(t *testing.T) {
 	}
 }
 
-func TestRedCIThreeTimesStops(t *testing.T) {
+// The same red CI, four times in a row, always goes back to the Developer.
+func TestRedCIAgainAndAgainGoesBack(t *testing.T) {
 	// Not parallel: toCI changes the environment of the process.
 	b := newBench(t)
 	b.ff.set(open("fail"))
 	tk := b.toCI(t, "Filtre")
-	for i := 0; i < 5; i++ {
+	for range 4 {
 		b.poll()
 	}
 	got, _ := b.s.Ticket(tk.ID)
-	if got.State != "failed" || !strings.Contains(got.Error, "3 fois de suite") || len(b.f.callsOf("developpeur")) != 3 {
+	if got.State != "ci" || got.Error != "" || len(b.f.callsOf("developpeur")) != 5 {
 		t.Fatalf("%+v, %d développeurs", got, len(b.f.callsOf("developpeur")))
 	}
+	expect(t, b.returns(t, tk.ID), store.ReturnCI, store.ReturnCI, store.ReturnCI, store.ReturnCI)
 }
 
 func TestConflictGoesBack(t *testing.T) {
@@ -204,8 +206,7 @@ func TestConflictGoesBack(t *testing.T) {
 	if len(dev) != 2 || !strings.Contains(dev[1].Prompt, "en conflit avec origin/main") {
 		t.Fatal("consigne de conflit absente")
 	}
-	// Le conflit ne compte pas dans les allers-retours, mais dans le filet des retours d'intégration.
-	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || got.Returns != 0 || got.CIFailures != 1 {
+	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -633,7 +634,7 @@ func TestShutdownDuringRedCIApplyingNothing(t *testing.T) {
 	stop()
 	b.e.Wait()
 	got, _ := b.s.Ticket(tk.ID)
-	if got.State != "ci" || got.CIFailures != 0 || got.Feedback != "" || got.Step != "integration" {
+	if got.State != "ci" || got.Feedback != "" || got.Step != "integration" {
 		t.Fatalf("%+v", got)
 	}
 	reads := b.ff.count("Status")
@@ -899,7 +900,7 @@ func TestNoCommitSentBackToDeveloper(t *testing.T) {
 		t.Fatalf("%d relectures", n)
 	}
 	b.poll()
-	if got, _ := b.s.Ticket(tk.ID); got.Step != "termine" || got.Returns != 0 {
+	if got, _ := b.s.Ticket(tk.ID); got.Step != "termine" {
 		t.Fatalf("%+v", got)
 	}
 }

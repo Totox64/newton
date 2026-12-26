@@ -99,7 +99,7 @@ func TestEarlyConflictBeforeTheReview(t *testing.T) {
 	if strings.Contains(b.lastBrief("relecteur"), fixTitle) || len(*reviewed) != 1 || !(*reviewed)[0] {
 		t.Fatal(*reviewed, b.lastBrief("relecteur"))
 	}
-	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || got.Returns != 0 || got.HeldAgent != "" || got.CIFix {
+	if got, _ := b.s.Ticket(tk.ID); got.State != "ci" || got.HeldAgent != "" || got.CIFix {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -195,37 +195,28 @@ func TestEarlyConflictOnlyAfterTheLastRunOfALongArchitecture(t *testing.T) {
 	expect(t, b.returns(t, tk.ID), store.ReturnEarlyConflict)
 }
 
-func TestEarlyConflictNeverResolvedStopsTheTicket(t *testing.T) {
+func TestEarlyConflictUnresolvedNeverStopsTheTicket(t *testing.T) {
 	// Not parallel: gitIdentity changes the environment of the process.
 	b := conflictBench(t)
-	resolve, runs := false, 0
+	runs := 0
 	b.f.do("developpeur", func(dir string) {
 		switch runs++; {
 		case runs == 1:
 			commitFile(t, dir, "code.txt", "branche\n")
 			b.seed(t, "code.txt", "principale\n")
-		case resolve:
+		case runs == 5:
 			mergeMain(t, dir)
 		}
 	})
 	tk := b.ticket(t, "feature", "Filtre")
 	b.drain()
 	got, _ := b.s.Ticket(tk.ID)
-	if got.State != "failed" || !strings.Contains(got.Error, "conflit avec origin/main 3 fois de suite") ||
-		len(b.f.callsOf("developpeur")) != 3 || len(b.f.callsOf("relecteur")) != 0 {
+	if got.State != "ci" || got.Error != "" || len(b.f.callsOf("developpeur")) != 5 || len(b.f.callsOf("relecteur")) != 1 ||
+		!strings.Contains(b.f.callsOf("developpeur")[4].Prompt, earlyTitle) {
 		t.Fatalf("%+v, %d développeurs", got, len(b.f.callsOf("developpeur")))
 	}
-	expect(t, b.returns(t, tk.ID), store.ReturnEarlyConflict, store.ReturnEarlyConflict)
-	resolve = true
-	if err := b.e.Retry(tk.ID); err != nil {
-		t.Fatal(err)
-	}
-	b.drain()
-	got, _ = b.s.Ticket(tk.ID)
-	if got.State != "ci" || got.CIFailures != 0 || len(b.f.callsOf("relecteur")) != 1 ||
-		!strings.Contains(b.f.callsOf("developpeur")[3].Prompt, earlyTitle) {
-		t.Fatalf("%+v", got)
-	}
+	expect(t, b.returns(t, tk.ID), store.ReturnEarlyConflict, store.ReturnEarlyConflict, store.ReturnEarlyConflict,
+		store.ReturnEarlyConflict)
 }
 
 // After the recette, a conflict follows its own way: nothing is checked while it is fixed, even if it persists.
