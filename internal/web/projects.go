@@ -759,7 +759,7 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.d.Engine.Wake() // le ticket part tout seul, selon les priorités et les limites
-	http.Redirect(w, r, "/tickets/"+strconv.FormatInt(t.ID, 10), http.StatusSeeOther)
+	http.Redirect(w, r, boardDonePath(t, "creer"), http.StatusSeeOther)
 }
 
 func (s *server) projectAutonomous(w http.ResponseWriter, r *http.Request) {

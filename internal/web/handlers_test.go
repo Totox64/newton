@@ -133,8 +133,14 @@ func TestProjectAndTicketFlow(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 	rec := do(h, "POST", "/projets/1/tickets", url.Values{"kind": {"feature"}, "title": {"<b>Filtre</b>"}, "description": {"desc"}})
-	if rec.Code != 303 || rec.Header().Get("Location") != "/tickets/1" {
+	if rec.Code != 303 || rec.Header().Get("Location") != "/projets/1?fait=creer&ticket=1" {
 		t.Fatal(rec.Code, rec.Header())
+	}
+	landed := do(h, "GET", rec.Header().Get("Location"), nil).Body.String()
+	for _, want := range []string{`href="/tickets/1?de=kanban"`, `Ticket créé</b>#1 · &lt;b&gt;Filtre&lt;/b&gt;</div><a href="/tickets/1">Voir la fiche</a>`} {
+		if !strings.Contains(landed, want) {
+			t.Fatal("absent après la création :", want, landed)
+		}
 	}
 	if home := do(h, "GET", "/projets", nil).Body.String(); !strings.Contains(home, "boutique") || !strings.Contains(home, `href="/projets/1"`) {
 		t.Fatal(home)
