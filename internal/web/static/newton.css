@@ -37,8 +37,6 @@ p { margin: .5rem 0; }
 .bar .tab.on { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
 .sub { display: inline-flex; align-items: center; gap: .4rem; font-size: .85rem; color: var(--muted); }
 .sub .dot { width: .55rem; height: .55rem; border-radius: 50%; background: var(--ok); }
-.sub.warn .dot { background: var(--warn); }
-.sub.quota .dot { display: none; }
 .sub.none { color: var(--error); }
 .sub.none .dot { background: var(--error); }
 .gear { font-size: 1.15rem; line-height: 1; color: var(--muted); padding: .2rem .35rem; border-radius: 6px; }
@@ -242,10 +240,6 @@ form.inline select { width: auto; }
 .alerts li { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; }
 .alerts li.expired { border-color: var(--error); color: var(--error); background: var(--error-bg); }
 .alerts a { font-weight: 600; margin-left: auto; }
-.bar .sub.expiry { color: var(--warn); font-weight: 600; }
-.bar .sub.expiry .dot { background: var(--warn); }
-.bar .sub.expired { color: var(--error); font-weight: 600; }
-.bar .sub.expired .dot { background: var(--error); }
 tr.soon td:first-child, tr.gone td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
 tr.gone td:first-child { box-shadow: inset 3px 0 0 var(--error); }
 .badge.err { color: var(--error); background: var(--error-bg); }
@@ -261,7 +255,6 @@ tr.gone td:first-child { box-shadow: inset 3px 0 0 var(--error); }
 .hint.field { margin: -.5rem 0 0; }
 .badge.zero { color: var(--error); background: var(--error-bg); }
 .badge.pause { color: var(--warn); background: var(--warn-bg); }
-.sub.quota { color: var(--warn); font-weight: 600; }
 .s.blocked { color: var(--error); }
 .s.parent { color: var(--warn); }
 
@@ -271,8 +264,6 @@ tr.scarce td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
 .scarce-note { font-size: .82rem; color: var(--warn); display: block; margin-top: .15rem; }
 .s.scarce { color: var(--warn); }
 td.scarce { color: var(--warn); }
-.bar .sub.scarce { color: var(--warn); font-weight: 600; }
-.bar .sub.scarce .dot { background: var(--warn); }
 
 /* Part de machine (ticket #7) */
 .machine { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: .25rem 1.1rem 1rem; max-width: 46rem; }
@@ -588,6 +579,54 @@ html:has(dialog.lightbox[open]) { overflow: hidden; }
 .bar .susp p { margin: 0; }
 .bar .susp form { margin: 0; }
 @media (max-width: 760px) { .bar .susp { flex-basis: calc(100% + 1.8rem); margin: .2rem -.9rem -.5rem; padding: .45rem .9rem; justify-content: flex-start; } }
+
+/* Subscriptions in the top bar (ticket #104): the alert, the consumption with its detail, then the gear. */
+.bar .usage-zone { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .3rem .6rem; margin-left: auto; min-width: 0; max-width: 100%; }
+.bar .usage-bar { position: relative; margin: 0; min-width: 0; max-width: 100%; }
+.bar .usage-bar > summary { list-style: none; display: flex; align-items: center; gap: .6rem; width: auto; font-size: .85rem; color: var(--muted);
+  font-variant-numeric: tabular-nums; padding: .15rem .6rem; border: 1px solid var(--line); border-radius: 8px; }
+.bar .usage-bar > summary::-webkit-details-marker { display: none; }
+.bar .usage-bar > summary:hover, .bar .usage-bar[open] > summary { background: var(--sunk); }
+.bar .usage-subs { display: flex; flex-wrap: wrap; gap: 0 1.4rem; min-width: 0; }
+.bar .usage-sub { display: flex; gap: .7rem; min-width: 0; white-space: nowrap; }
+.bar .usage-name { color: var(--fg); min-width: 0; max-width: 9rem; overflow: hidden; text-overflow: ellipsis; }
+.bar .usage-win b { color: var(--fg); font-weight: 600; }
+.bar .usage-win .unknown, .usage-detail .unknown { font-weight: 400; font-style: italic; color: var(--muted); }
+.bar .usage-bar .chev { flex: none; width: .6rem; height: .6rem; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.bar .usage-bar[open] .chev { transform: rotate(180deg); }
+/* newton.js bounds the height to what is left below the bar; 60vh without it. */
+.usage-detail { position: absolute; right: 0; top: 100%; z-index: 5; width: 27rem; max-width: calc(100vw - 2rem); max-height: 60vh; overflow-y: auto;
+  margin-top: .35rem; padding: .3rem .4rem .5rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .12); font-size: .88rem; }
+.usage-table, .usage-group { display: block; font-variant-numeric: tabular-nums; }
+.usage-row { display: grid; grid-template-columns: 6rem 6rem minmax(0, 1fr); }
+.usage-row > * { padding: .2rem .6rem; min-width: 0; color: var(--fg); }
+.usage-row > [role=rowheader] { color: var(--muted); }
+.usage-row > .who { grid-column: 1 / -1; padding-top: .55rem; color: var(--fg); font-weight: 600; overflow-wrap: anywhere; }
+.usage-head .usage-row > * { padding-top: .35rem; color: var(--muted); font-size: .82rem; font-weight: 500; }
+.usage-group + .usage-group { border-top: 1px solid var(--line); padding-bottom: .3rem; }
+/* The alert: a filled and bold pill, unlike the neutral frame of the consumption. */
+.bar .sub:not(.none) { padding: .15rem .6rem; border: 1px solid currentColor; border-radius: 8px; background: var(--warn-bg); color: var(--warn);
+  font-weight: 600; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.bar .sub.expired { background: var(--error-bg); color: var(--error); }
+.bar .sub.warn .dot, .bar .sub.scarce .dot { background: var(--warn); }
+/* These labels already start with their own sign. */
+.bar .sub.quota .dot, .bar .sub.expiry .dot, .bar .sub.expired .dot { display: none; }
+.bar .sub .dot { flex: none; }
+@media (max-width: 760px) {
+  .bar .grow { display: none; }
+  .bar .usage-zone { display: contents; } /* the gear goes up to the first line, the alert and the consumption go below the tabs */
+  .bar .gear { margin-left: auto; }
+  .bar .sub { order: 1; }
+  .bar .usage-bar { order: 1; position: static; flex: 1 1 100%; }
+  .bar .usage-subs { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 .8rem; }
+  .bar .usage-sub { display: contents; }
+  .bar .usage-name { max-width: none; }
+  .bar .usage-win { white-space: nowrap; }
+  .usage-detail { left: .9rem; right: .9rem; width: auto; max-width: none; }
+  .usage-row { grid-template-columns: 4.8rem 5.4rem minmax(0, 1fr); }
+  .usage-row > * { padding-left: .35rem; padding-right: .35rem; }
+}
 
 /* PRIO tag */
 .badge.prio { color: var(--card); background: var(--warn); border-color: var(--warn); letter-spacing: .05em; vertical-align: .1em; }
