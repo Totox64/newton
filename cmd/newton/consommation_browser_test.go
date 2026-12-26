@@ -162,5 +162,7 @@ func usageSeed(t *testing.T, st *store.Store, first string) store.Ticket {
 	long := strings.Repeat("Un paragraphe de la spec, assez long pour occuper de la place à l'écran.\n\n", 60)
 	must(st.PutSection(tk.ID, "spec", long))
 	must(st.PutSection(tk.ID, "architecture", long))
+	// A defect reported outside the ticket: its address leads to its line on the sheet.
+	must(st.PutPart(tk.ID, "spec", long, true, []store.Finding{{Title: "Un défaut", Description: "Constaté ailleurs."}}))
 	return tk
 }

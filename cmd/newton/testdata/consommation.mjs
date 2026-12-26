@@ -139,6 +139,13 @@ async function layout(page, pages) {
       margin: parseFloat(getComputedStyle(document.getElementById('decision')).scrollMarginTop) }))()`);
     // The margin too: at the end of a page the block stays low whatever it is.
     check(`${width} px, le bloc d'action reste sous la barre`, m.block >= m.bar && m.margin >= m.bar, JSON.stringify(m));
+    // The line of a defect reported outside the ticket, reached the same way.
+    await page.goto(sheet + "#defaut-1");
+    await sleep(500);
+    const d = await page.js(`(() => ({ bar: Math.round(document.querySelector('header.bar').getBoundingClientRect().bottom),
+      line: Math.round(document.getElementById('defaut-1').getBoundingClientRect().top),
+      margin: parseFloat(getComputedStyle(document.getElementById('defaut-1')).scrollMarginTop) }))()`);
+    check(`${width} px, la ligne d'un défaut reste sous la barre`, d.line >= d.bar && d.margin >= d.bar, JSON.stringify(d));
   }
 }
 
