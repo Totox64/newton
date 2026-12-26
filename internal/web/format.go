@@ -133,7 +133,12 @@ func ticketStatus(t store.Ticket) string {
 	case t.Step == "termine":
 		return "fusionné"
 	case t.Step == "integration" && t.State == "ci":
-		if t.CIRerunChecks != "" {
+		switch {
+		case t.PRReady != "" && t.AutoMergeRefusal != "":
+			return "à fusionner à la main"
+		case t.PRReady != "":
+			return "attend la fusion par GitHub"
+		case t.CIRerunChecks != "":
 			return "CI relancée"
 		}
 		return "CI en cours"

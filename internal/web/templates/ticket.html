@@ -107,6 +107,20 @@
     {{if eq .Wait.Link "reglages"}}<p><a href="/reglages">Remplacer le token dans les réglages</a></p>{{end}}
   </section>
   {{end}}
+  {{with .Pull}}
+  <section class="callout{{if not (and .Ready .Refusal)}} info{{end}}" id="attente">
+    {{if not .Ready}}<h2>En attente : la CI, puis une fusion à la main</h2>
+    <p>GitHub a refusé la fusion automatique, et Newton ne fusionne jamais lui-même. Quand la CI sera verte, ce sera à toi de fusionner la PR.</p>
+    {{else if .Refusal}}<h2>À toi : fusionner la PR sur GitHub</h2>
+    <p>{{if .NoCI}}La PR n'a aucun contrôle de CI{{else}}La CI est verte{{end}}, mais GitHub a refusé la fusion automatique, et Newton ne fusionne jamais lui-même. Une fois la PR fusionnée, le ticket passera seul à « Terminé ».</p>
+    {{else}}<h2>En attente : fusion par GitHub</h2>
+    <p>{{if .NoCI}}La PR n'a aucun contrôle de CI{{else}}La CI est verte{{end}}. GitHub fusionnera la PR dès que les conditions du dépôt seront remplies (revue, validation, conversations résolues). Le ticket attend sans limite de durée.</p>
+    {{end}}
+    {{with .Refusal}}<p class="msg warn">Réponse de GitHub : {{.}}</p>{{end}}
+    {{if .Ready}}<p class="muted">Un nouveau message dans un fil non résolu de la PR renvoie le ticket au Développeur.</p>{{end}}
+    {{if $.PRLink}}<p><a href="{{$.PRLink}}" rel="noopener noreferrer" data-usage="ouvrir_pr">Ouvrir la PR #{{$.Ticket.PRNumber}} sur GitHub ↗</a></p>{{end}}
+  </section>
+  {{end}}
   <details id="demande-{{.Ticket.ID}}" class="request"{{if .RequestOpen}} open{{end}}>
     <summary>Demande d'origine</summary>
     {{if .Ticket.Description}}<div class="prose">{{markdown .Ticket.Description}}</div>{{else}}<p class="muted">Aucune description.</p>{{end}}

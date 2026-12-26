@@ -102,7 +102,7 @@ func TestNoCIBadge(t *testing.T) {
 	s.SetNoCI(p.ID, true)
 	for _, path := range []string{"/projets", "/projets/1"} {
 		b := main(t, do(h, "GET", path, nil).Body.String())
-		if !strings.Contains(b, "sans CI") || !strings.Contains(b, "fusionnés sans contrôle de CI") {
+		if !strings.Contains(b, "sans CI") || !strings.Contains(b, "Aucun contrôle de CI") {
 			t.Errorf("%s : marque « sans CI » absente", path)
 		}
 	}
