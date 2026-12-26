@@ -312,6 +312,10 @@ func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
 		Launch    string `json:"launch_sheet"`
 		PRTitle   string `json:"pr_title"`
 		Steps     int    `json:"steps"`
+		Findings  []struct {
+			Title       string `json:"title"`
+			Description string `json:"description"`
+		} `json:"findings"`
 	}
 	if len(raw) == 0 || string(raw) == "null" {
 		return workflow.Outcome{}, errors.New("aucun résultat structuré")
@@ -319,5 +323,9 @@ func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
 	if err := json.Unmarshal(raw, &o); err != nil {
 		return workflow.Outcome{}, errors.New("résultat structuré illisible")
 	}
-	return workflow.Outcome{Status: o.Status, Section: o.Section, Question: o.Question, TouchesUI: o.TouchesUI, Verdict: o.Verdict, LaunchSheet: o.Launch, PRTitle: o.PRTitle, Steps: o.Steps}, nil
+	var findings []store.Finding
+	for _, f := range o.Findings {
+		findings = append(findings, store.Finding{Title: f.Title, Description: f.Description})
+	}
+	return workflow.Outcome{Status: o.Status, Section: o.Section, Question: o.Question, TouchesUI: o.TouchesUI, Verdict: o.Verdict, LaunchSheet: o.Launch, PRTitle: o.PRTitle, Steps: o.Steps, Findings: findings}, nil
 }

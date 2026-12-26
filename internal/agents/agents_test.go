@@ -388,6 +388,52 @@ func TestReviewerAfterFix(t *testing.T) {
 	}
 }
 
+func TestAgentsThatWriteASheetPartReportFindings(t *testing.T) {
+	const rule = "`findings`"
+	for _, name := range []string{"analyste", "designer", "architecte", "developpeur", "relecteur", "testeur"} {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{rule, "sans le corriger", "titre court", "comment le reproduire"} {
+			if !strings.Contains(d.Prompt, s) {
+				t.Errorf("%s : consigne absente : %s", name, s)
+			}
+		}
+	}
+	for _, name := range []string{"auditeur", "eclaireur"} {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(d.Prompt, rule) {
+			t.Errorf("%s reçoit la consigne de signalement", name)
+		}
+	}
+}
+
+func TestSchemaAcceptsOptionalFindings(t *testing.T) {
+	var schema struct {
+		Properties map[string]struct {
+			Type  string `json:"type"`
+			Items struct {
+				Required []string `json:"required"`
+			} `json:"items"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal([]byte(agents.Schema), &schema); err != nil {
+		t.Fatal(err)
+	}
+	f := schema.Properties["findings"]
+	if f.Type != "array" || !slices.Equal(f.Items.Required, []string{"title", "description"}) {
+		t.Fatalf("%+v", f)
+	}
+	if !slices.Equal(schema.Required, []string{"status"}) {
+		t.Fatal(schema.Required)
+	}
+}
+
 // Every agent is told the rules of its Bash commands: no run_in_background, « & » for needed servers only, and the stop
 // after 60 minutes.
 func TestCommandRules(t *testing.T) {

@@ -352,11 +352,7 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	if agent == "testeur" && strings.TrimSpace(o.LaunchSheet) != "" {
 		e.logErr("fiche de lancement corrigée par le Testeur", st.CorrectLaunch(p.ID, strings.TrimSpace(o.LaunchSheet)))
 	}
-	write := st.PutSection
-	if split {
-		write = st.ReplaceSection
-	}
-	if err := write(ticketID, workflow.PartOf(agent), o.Section); err != nil {
+	if err := st.PutPart(ticketID, workflow.PartOf(agent), o.Section, split, e.cleanFindings(runID, o.Findings)); err != nil {
 		finish("failed", err.Error())
 		fail(err.Error())
 		return
@@ -385,6 +381,30 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	if (agent == "relecteur" || agent == "testeur") && o.Verdict == "retour" && after.Agent == "developpeur" && after.State != "failed" {
 		e.logErr("enregistrement du retour", st.AddReturn(ticketID, agent, runID))
 	}
+}
+
+// cleanFindings trims the reported defects and cuts them to the bounds of a ticket, so that each one can become a
+// ticket. A defect without a title or a description is dropped: it is not worth a whole new run.
+func (e *Engine) cleanFindings(runID int64, found []store.Finding) []store.Finding {
+	var out []store.Finding
+	for _, f := range found {
+		f.Title = truncate(strings.Join(strings.Fields(f.Title), " "), store.MaxTitle)
+		f.Description = truncate(strings.TrimSpace(strings.ReplaceAll(f.Description, "\r\n", "\n")), store.MaxDescription)
+		if f.Title == "" || f.Description == "" {
+			e.d.Log.Warn("défaut signalé sans titre ou sans description, ignoré", "execution", runID)
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// truncate keeps the first n characters of s.
+func truncate(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // sessionID : un identifiant de session est un nom simple, jamais un motif de recherche ni un chemin.

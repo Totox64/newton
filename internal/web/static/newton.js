@@ -306,7 +306,30 @@
   // devient inerte, Échap ferme). On y ajoute le retour du focus, la liste des fichiers choisis et la vérification avant
   // envoi. Délégué au document : le contenu de la page est remplacé par la mise à jour en direct. Essayé dans Chrome.
   var MODALS = ["nouveau-ticket", "modifier-demande"]; // each is opened by the button "<id>-ouvrir"
-  function opener(dialog) { return document.getElementById(dialog.id + "-ouvrir"); }
+  // On a sheet, the « Nouveau ticket » form names the button of the defect it was opened from.
+  function opener(dialog) {
+    var form = dialog.querySelector("form");
+    return document.getElementById((form && form.getAttribute("data-ouvreur")) || dialog.id + "-ouvrir");
+  }
+
+  // A defect's « Créer un ticket » button empties the window of its sheet and fills it with what the button carries.
+  // Tried in Chrome by TestFindingsInBrowser.
+  document.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest ? e.target.closest("button[data-send]") : null;
+    var d = b && document.getElementById("nouveau-ticket");
+    if (!d || d.open) return;
+    emptyModal(d);
+    var form = d.querySelector("form");
+    form.setAttribute("action", b.getAttribute("data-send"));
+    form.setAttribute("data-ouvreur", b.id);
+    form.querySelector("select[name=kind]").value = "bug";
+    var title = form.querySelector("input[name=title]");
+    title.value = b.getAttribute("data-title");
+    form.querySelector("textarea[name=description]").value = b.getAttribute("data-description");
+    form.querySelector("[data-defect-part]").textContent = b.getAttribute("data-part");
+    d.showModal();
+    title.setSelectionRange(title.value.length, title.value.length);
+  });
 
   document.addEventListener("click", function (e) {
     var t = e.target && e.target.closest ? e.target.closest("#nouveau-ticket-ouvrir, #modifier-demande-ouvrir, [data-modal-close], [data-retirer]") : null;

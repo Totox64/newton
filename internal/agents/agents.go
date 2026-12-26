@@ -5,6 +5,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -66,6 +67,14 @@ func Get(name string) (Def, error) {
 	if name == "auditeur" {
 		d.Prompt += "\n\n" + MesuresHint()
 	}
+	// Only the agents which write a part of a sheet report the defects they see outside their ticket.
+	if slices.Contains(Names(), name) {
+		rule, err := defs.ReadFile("defs/_findings.md")
+		if err != nil {
+			return Def{}, fmt.Errorf("consigne de signalement : %w", err)
+		}
+		d.Prompt += "\n\n" + strings.TrimSpace(string(rule))
+	}
 	return d, nil
 }
 
@@ -110,7 +119,7 @@ func CheckModel(agent, model string) error {
 }
 
 // Schema est le schéma JSON du résultat que tout agent doit rendre.
-const Schema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"question":{"type":"string"},"touches_ui":{"type":"boolean"},"verdict":{"type":"string","enum":["ok","retour"]},"launch_sheet":{"type":"string"},"pr_title":{"type":"string"},"steps":{"type":"integer"}},"required":["status"]}`
+const Schema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"question":{"type":"string"},"touches_ui":{"type":"boolean"},"verdict":{"type":"string","enum":["ok","retour"]},"launch_sheet":{"type":"string"},"pr_title":{"type":"string"},"steps":{"type":"integer"},"findings":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"description":{"type":"string"}},"required":["title","description"]}}},"required":["status"]}`
 
 // AuditSchema est le schéma du résultat de l'Auditeur : des propositions de tickets à la place d'une partie de fiche.
 const AuditSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["done","question"]},"section":{"type":"string"},"proposals":{"type":"array","items":{"type":"object","properties":{"type":{"type":"string","enum":["feature","bug"]},"title":{"type":"string"},"description":{"type":"string"}},"required":["type","title","description"]}}},"required":["status","proposals"]}`

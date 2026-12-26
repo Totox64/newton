@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -101,11 +102,14 @@ type ticketData struct {
 	Verdict     string
 	VerdictOK   bool
 	Action      actionView
-	PRLink      string        // adresse de la PR, seulement si elle est en https
-	Local       bool          // dépôt distant local : intégration sans plateforme
-	Parent      *store.Ticket // parent ticket, nil if none
-	Unsent      *unsentText   // text of a refused form that is no longer shown
-	Edit        *editView     // « Modifier la demande », nil unless the ticket is editable
+	PRLink      string           // adresse de la PR, seulement si elle est en https
+	Local       bool             // dépôt distant local : intégration sans plateforme
+	Parent      *store.Ticket    // parent ticket, nil if none
+	Source      *store.Ticket    // ticket whose reported defect gave this one, nil if none
+	Findings    *findingsView    // defects reported outside the ticket, nil if none
+	Window      *newTicketWindow // creation of a ticket from one of them, nil if none
+	Unsent      *unsentText      // text of a refused form that is no longer shown
+	Edit        *editView        // « Modifier la demande », nil unless the ticket is editable
 	Gone        *goneEdit
 }
 
@@ -210,8 +214,9 @@ type sheetState struct {
 	Error     string // why the action was refused
 	FromBoard bool   // the sheet was opened from the board
 	Typed     typedText
-	Edit      *refusedEdit // input of a refused save of the request
-	Gone      *goneEdit    // the ticket left during the input of its request
+	Refused   *refusedDefect // refused creation of a ticket from a defect
+	Edit      *refusedEdit   // input of a refused save of the request
+	Gone      *goneEdit      // the ticket left during the input of its request
 }
 
 func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket, state sheetState) {
@@ -279,6 +284,13 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 			return
 		}
 		data.Parent = &parent
+	}
+	switch source, err := st.SourceTicket(t.ID); {
+	case err == nil:
+		data.Source = &source
+	case !errors.Is(err, store.ErrNotFound):
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	data.Gone = state.Gone
 	if t.Editable() && state.Gone == nil {
@@ -354,6 +366,17 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 			tab.Note = "Étape en cours"
 		}
 		data.Tabs = append(data.Tabs, tab)
+	}
+	if data.Findings, err = s.findings(t, passes, state.FromBoard); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if data.Findings != nil {
+		if data.Window, err = s.defectTicketWindow(project, t, part, state.FromBoard, state.Refused); err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		data.Keep = data.Keep || state.Refused != nil // the refused window keeps what was typed
 	}
 	data.Content = sections[part]
 	data.Pass, data.OldPasses = splitPasses(passes[part])
