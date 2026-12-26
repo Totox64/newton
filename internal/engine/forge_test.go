@@ -152,6 +152,17 @@ func (f *fakeForge) Merge(_ context.Context, _ string, pr forge.PR, _, _, method
 	return f.mergeErr
 }
 
+// Newton does not ask these yet.
+func (f *fakeForge) AutoMerge(context.Context, string, forge.PR, string, string) (string, error) {
+	return "", nil
+}
+
+func (f *fakeForge) Threads(context.Context, string, forge.PR) ([]forge.Thread, error) {
+	return nil, nil
+}
+
+func (f *fakeForge) Reply(context.Context, string, string, string) error { return nil }
+
 func (f *fakeForge) Close(ctx context.Context, _ string, pr forge.PR) error {
 	f.mu.Lock()
 	ch := f.closeCh

@@ -47,6 +47,12 @@ type Forge interface {
 	Rerun(ctx context.Context, repoDir string, checks []Check) error
 	// Merge fusionne la PR, seulement si sa tête est toujours headSHA.
 	Merge(ctx context.Context, repoDir string, pr PR, branch, base, method, headSHA, title string) error
+	// AutoMerge asks the platform to merge the pull request by itself; refusal says why it declines.
+	AutoMerge(ctx context.Context, repoDir string, pr PR, method, title string) (refusal string, err error)
+	// Threads returns the discussion threads of the pull request.
+	Threads(ctx context.Context, repoDir string, pr PR) ([]Thread, error)
+	// Reply posts body in a discussion thread, without resolving it.
+	Reply(ctx context.Context, repoDir, threadID, body string) error
 	Close(ctx context.Context, repoDir string, pr PR) error
 	// PRState rend l'état de la PR (OPEN, MERGED ou CLOSED) sans lire ses contrôles ; "" s'il n'y a pas de PR.
 	PRState(ctx context.Context, repoDir string, pr PR) (string, error)

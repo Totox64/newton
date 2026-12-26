@@ -42,6 +42,13 @@ func (Local) Merge(ctx context.Context, repoDir string, _ PR, branch, base, _, _
 	return gitops.SquashMerge(ctx, repoDir, base, branch, title)
 }
 
+// A local remote has no pull request: nothing to merge on demand, no discussion.
+func (Local) AutoMerge(context.Context, string, PR, string, string) (string, error) { return "", nil }
+
+func (Local) Threads(context.Context, string, PR) ([]Thread, error) { return nil, nil }
+
+func (Local) Reply(context.Context, string, string, string) error { return nil }
+
 func (Local) Close(context.Context, string, PR) error { return nil }
 
 func (Local) PRState(context.Context, string, PR) (string, error) { return "", nil }
