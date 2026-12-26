@@ -483,3 +483,25 @@ func TestAnalysteSpecFormat(t *testing.T) {
 		t.Errorf("titres de la spec : %q, attendu %q", got, want)
 	}
 }
+
+// The Designer looks for the project's brand guidelines and applies them on top of the existing components.
+func TestDesignerFollowsBrandGuidelines(t *testing.T) {
+	d, err := agents.Get("designer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{
+		"Avant de dessiner, cherche si le projet a une charte graphique",
+		"lis-la et applique-la à la maquette",
+		"livre quand même ta maquette",
+		"ne pose pas de question pour cette seule raison",
+		"Réutilise les composants et le style existants du projet. Lis-les avant de dessiner.",
+		"elle ne les remplace pas",
+		"`maquette.html`",
+		"rien dans le worktree",
+	} {
+		if !strings.Contains(d.Prompt, s) {
+			t.Errorf("consigne absente : %s", s)
+		}
+	}
+}

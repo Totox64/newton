@@ -57,9 +57,11 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 | Terminé | | La PR est fusionnée, la branche et le worktree sont supprimés |
 
 - Un agent qui a un doute pose une question : le ticket attend ta réponse, puis l'agent reprend.
-- **Mockups**: the Designer runs with Opus. It writes `maquette.html` in the ticket's pieces, then publishes it on
-  claude.ai with the Artifact tool, which no other agent has. The published page is private by default, but the content
-  of the mockup does leave the machine. Newton shows the local file and keeps no claude.ai address.
+- **Mockups**: the Designer runs with Opus. Before drawing, it looks for the project's brand guidelines (colors, fonts,
+  logos, layout rules) and applies them if there are any, on top of the existing components. It writes `maquette.html`
+  in the ticket's pieces, then publishes it on claude.ai with the Artifact tool, which no other agent has. The published
+  page is private by default, but the content of the mockup does leave the machine. Newton shows the local file and
+  keeps no claude.ai address.
 - **Long architecture**: the Architect returns the number of steps of the architecture. Up to 7 steps, one
   Développeur run does them all. From 8 steps, the first realisation takes several runs, one after the other: as few as
   possible, each with a group of 4 consecutive steps at most, the groups being as equal as possible, the largest first
