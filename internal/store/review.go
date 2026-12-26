@@ -11,8 +11,9 @@ type ReviewMessage struct {
 // ReviewThread is a discussion thread given to the Developer.
 type ReviewThread struct {
 	ID       string          `json:"id"`
-	LastID   string          `json:"last_id"` // last message given: the reply of Newton answers it
-	Where    string          `json:"where"`   // file:line
+	LastID   string          `json:"last_id"`           // last message given: the reply of Newton answers it
+	Where    string          `json:"where"`             // file:line
+	Omitted  int             `json:"omitted,omitempty"` // older messages not read
 	Messages []ReviewMessage `json:"messages"`
 	Reply    string          `json:"reply,omitempty"`    // written by the Developer
 	Answered bool            `json:"answered,omitempty"` // the reply has been posted

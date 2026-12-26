@@ -36,7 +36,7 @@ func TestDecide(t *testing.T) {
 		{"rouge mais d'autres contrôles tournent : on attend la fin", open("MERGEABLE", "pending", "fail"), time.Hour, workflow.Wait},
 		{"en attente", open("MERGEABLE", "pass", "pending"), time.Hour, workflow.Wait},
 		{"en attente depuis 2 h 1 s", open("MERGEABLE", "pending"), 2*time.Hour + time.Second, workflow.Stuck},
-		{"mergeable inconnu depuis 2 h 1 s", open("UNKNOWN", "pass"), 2*time.Hour + time.Second, workflow.Stuck},
+		{"mergeable inconnu depuis 2 h 1 s : pas de limite", open("UNKNOWN", "pass"), 2*time.Hour + time.Second, workflow.Wait},
 		{"en attente depuis 1 h 59", open("MERGEABLE", "pending"), 119 * time.Minute, workflow.Wait},
 		{"vert après 3 h", open("MERGEABLE", "pass"), 3 * time.Hour, workflow.Merge},
 		{"rouge après 3 h", open("MERGEABLE", "fail"), 3 * time.Hour, workflow.Red},

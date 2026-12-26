@@ -19,7 +19,7 @@ const (
 	NoCIGrace = 3 * time.Minute
 	// CIPoll : délai minimal entre deux lectures de l'état d'une PR.
 	CIPoll = 30 * time.Second
-	// CIStuck : une CI « en attente » plus longtemps que ce délai arrête le ticket.
+	// CIStuck : des contrôles « en attente » plus longtemps que ce délai arrête le ticket.
 	CIStuck = 2 * time.Hour
 )
 
@@ -58,7 +58,7 @@ func Decide(s forge.Status, sinceOpen time.Duration) Decision {
 	case slices.ContainsFunc(s.Checks, failed):
 		return Red
 	case s.Mergeable == "UNKNOWN":
-		return waitOrStuck(sinceOpen)
+		return Wait // the checks are over: GitHub is computing, or the pull request waits for a condition
 	case len(s.Checks) == 0 && sinceOpen < NoCIGrace && !s.NoCI:
 		return Wait
 	case len(s.Checks) == 0:
@@ -135,7 +135,7 @@ func OpenedPR(t store.Ticket, pr forge.PR, now int64) store.Ticket {
 	return t
 }
 
-// fix renvoie le ticket au Développeur pour corriger un échec de CI ou un conflit : le Relecteur relira
+// fix renvoie le ticket au Développeur pour corriger un échec de CI, un conflit ou des fils de discussion : le Relecteur relira
 // le correctif seul, à partir de head, puis le ticket retournera à la CI sans refaire la recette.
 func fix(t store.Ticket, from, feedback, head string) store.Ticket {
 	t = to(t, "developpeur")
@@ -192,6 +192,7 @@ func ClosedOutside(t store.Ticket) store.Ticket {
 	t.Error = fmt.Sprintf("La PR #%d a été fermée hors de Newton.", t.PRNumber)
 	t.PRNumber, t.PRURL = 0, ""
 	t.CIRerunChecks = ""
+	t.AutoMergeRefusal, t.PRReady, t.Threads = "", "", ""
 	return t
 }
 
