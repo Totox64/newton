@@ -117,6 +117,15 @@
     document.getElementById("consommation-resume").focus({ preventScroll: true });
   });
 
+  // The anchors (« Machine », the action block) must clear the top bar, whose height changes with its content. Set
+  // at once, for the anchor of the address, then whenever the bar changes size.
+  (function () {
+    var bar = document.querySelector("header.bar");
+    function measure() { document.documentElement.style.setProperty("--bar", bar.offsetHeight + "px"); }
+    measure();
+    new ResizeObserver(measure).observe(bar);
+  })();
+
   function refresh() {
     if (busy) return;
     busy = true;

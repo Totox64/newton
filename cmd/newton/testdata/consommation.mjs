@@ -126,6 +126,20 @@ async function layout(page, pages) {
     await until("réglages", () => page.js("location.pathname === '/reglages'"));
     check(`${width} px, un clic sur ⚙ ouvre « Réglages »`, true);
   }
+  // The action block reached through its link stays below the bar, three subscriptions and an alert included.
+  const sheet = pages.find(p => p.nom.startsWith("trois abonnements · /tickets/")).url;
+  for (const width of [1280, 800, 420, 360]) {
+    await page.view(width, "light", 800);
+    await page.goto(sheet);
+    await page.click("main .goto");
+    await until("bloc d'action", () => page.js("location.hash === '#decision'"));
+    await sleep(500);
+    const m = await page.js(`(() => ({ bar: Math.round(document.querySelector('header.bar').getBoundingClientRect().bottom),
+      block: Math.round(document.getElementById('decision').getBoundingClientRect().top),
+      margin: parseFloat(getComputedStyle(document.getElementById('decision')).scrollMarginTop) }))()`);
+    // The margin too: at the end of a page the block stays low whatever it is.
+    check(`${width} px, le bloc d'action reste sous la barre`, m.block >= m.bar && m.margin >= m.bar, JSON.stringify(m));
+  }
 }
 
 const SUMMARY = `document.querySelector('#consommation-resume').textContent.replace(/\\s+/g, '')`;

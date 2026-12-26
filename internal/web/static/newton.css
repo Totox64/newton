@@ -560,7 +560,7 @@ html:has(dialog.lightbox[open]) { overflow: hidden; }
 .goto.proposition { background: var(--accent-bg); border-color: var(--accent); }
 .goto-id { display: none; }
 /* The sticky top bar must not cover the block once the link has led to it. */
-#decision { scroll-margin-top: 7rem; }
+#decision { scroll-margin-top: calc(var(--bar, 6.5rem) + .5rem); }
 .inbox:has(> .goto) { grid-template-rows: auto 1fr; }
 .inbox:has(> .goto) > .goto { grid-column: 2; grid-row: 1; justify-self: start; margin: 0; }
 .inbox:has(> .goto) > .inbox-list { grid-column: 1; grid-row: 1 / span 2; }
@@ -662,8 +662,9 @@ label.check.prio-field .muted { display: block; font-size: .82rem; }
 .bar .machine-sum.over { color: var(--error); background: var(--error-bg); border-color: var(--error); }
 .bar .machine-sum.over b, .bar .machine-sum.stalled b, .bar .machine-sum.over .wait-n, .bar .machine-sum.stalled .wait-n { color: inherit; }
 /* The sticky top bar must not cover the « Machine » block once the summary has led to it. */
-#machine { scroll-margin-top: 4rem; }
-@media (max-width: 760px) { #machine { scroll-margin-top: 10rem; } }
+/* --bar is the height of the top bar, measured by newton.js: it grows with the subscriptions and the alerts. */
+#machine { scroll-margin-top: var(--bar, 4rem); }
+@media (max-width: 760px) { #machine { scroll-margin-top: var(--bar, 10rem); } }
 /* A long project name without any space must not widen the page. */
 #attente p, .points .queue li { overflow-wrap: anywhere; }
 
