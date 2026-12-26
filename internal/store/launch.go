@@ -9,10 +9,12 @@ const (
 	CauseConflict = "conflit"   // fix after a conflict with the main branch
 	// CauseEarlyConflict has the same value as ReturnEarlyConflict: tokens by cause files a return under its origin.
 	CauseEarlyConflict = "conflit anticipé" // integration of the main branch before the review or the acceptance test
-	CauseUser          = "utilisateur"      // fix after the user sent the ticket back to the Developer
-	CauseChange        = "modification"     // part of the specification redone at the request of the user
-	CauseNoTicket      = "hors ticket"      // run of a project (scout, auditor)
-	CauseUnknown       = "inconnue"         // run recorded before causes, or of a ticket whose cycle is not known
+	// CauseDiscussion has the same value as ReturnDiscussion.
+	CauseDiscussion = "discussion"   // fix after unresolved discussion threads on the pull request
+	CauseUser       = "utilisateur"  // fix after the user sent the ticket back to the Developer
+	CauseChange     = "modification" // part of the specification redone at the request of the user
+	CauseNoTicket   = "hors ticket"  // run of a project (scout, auditor)
+	CauseUnknown    = "inconnue"     // run recorded before causes, or of a ticket whose cycle is not known
 )
 
 // Motive of a launch: why the run started at that moment. It never changes the cause.

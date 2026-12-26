@@ -52,6 +52,12 @@ type Ticket struct {
 	CIRerunSHA string
 	// CIRerunChecks are the checks of the rerun still waiting for its outcome, as they were before it; empty otherwise.
 	CIRerunChecks CIRerunChecks
+	// AutoMergeRefusal is why GitHub refused to merge the pull request by itself; empty when it did not.
+	AutoMergeRefusal string
+	// PRReady says the CI of the pull request is over and Newton waits for its merge: "", "verte" or "sans ci".
+	PRReady string
+	// Threads are the discussion threads of the pull request given to the Developer.
+	Threads ReviewThreads
 
 	CleanupTries int // essais ratés du nettoyage distant (PR, branche distante) d'un ticket annulé ou terminé
 	PortBase     int // premier port de la plage réservée au ticket, 0 si aucune
@@ -212,7 +218,10 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 	COALESCE((SELECT cause FROM ticket_launches WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT motive FROM ticket_launches WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT agent FROM ticket_early_conflicts WHERE ticket_id = tickets.id), ''),
-	COALESCE((SELECT cause FROM ticket_early_conflicts WHERE ticket_id = tickets.id), '')`
+	COALESCE((SELECT cause FROM ticket_early_conflicts WHERE ticket_id = tickets.id), ''),
+	COALESCE((SELECT refusal FROM ticket_pulls WHERE ticket_id = tickets.id), ''),
+	COALESCE((SELECT ready FROM ticket_pulls WHERE ticket_id = tickets.id), ''),
+	COALESCE((SELECT threads FROM ticket_pulls WHERE ticket_id = tickets.id), '')`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -222,7 +231,7 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
 		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio, &t.ReviewedSHA, &t.CIRerunSHA, &t.CIRerunChecks, &t.TestedSHA, &t.StepsTotal, &t.StepsDone,
-		&t.Cause, &t.Motive, &t.HeldAgent, &t.HeldCause)
+		&t.Cause, &t.Motive, &t.HeldAgent, &t.HeldCause, &t.AutoMergeRefusal, &t.PRReady, &t.Threads)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -460,6 +469,12 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 	if t.HeldAgent != frozen.HeldAgent || t.HeldCause != frozen.HeldCause {
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO ticket_early_conflicts (ticket_id, agent, cause) VALUES (?, ?, ?)`,
 			id, t.HeldAgent, t.HeldCause); err != nil {
+			return Ticket{}, err
+		}
+	}
+	if t.AutoMergeRefusal != frozen.AutoMergeRefusal || t.PRReady != frozen.PRReady || t.Threads != frozen.Threads {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO ticket_pulls (ticket_id, refusal, ready, threads) VALUES (?, ?, ?, ?)`,
+			id, t.AutoMergeRefusal, t.PRReady, t.Threads); err != nil {
 			return Ticket{}, err
 		}
 	}

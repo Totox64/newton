@@ -11,6 +11,8 @@ const (
 	ReturnUtilisateur = "utilisateur"
 	// ReturnEarlyConflict: conflict with the main branch found before the review or the acceptance test.
 	ReturnEarlyConflict = "conflit anticipé"
+	// ReturnDiscussion: unresolved discussion threads on the pull request.
+	ReturnDiscussion = "discussion"
 )
 
 // Return est un retour daté d'un ticket vers le Développeur. RunID vaut 0 quand aucune exécution ne l'a rendu.
