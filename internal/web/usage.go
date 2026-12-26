@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -63,7 +64,7 @@ func pauseAction(r *http.Request) string {
 	return store.ActMettreEnPause
 }
 
-var createdRe = regexp.MustCompile(`^/(tickets|projets)/([0-9]+)(?:$|[/?#])`)
+var createdProjectRe = regexp.MustCompile(`^/projets/([0-9]+)(?:$|[/?#])`)
 
 // fromInterface tells whether a browser sent the action: a form submission (navigation), or a fetch of newton.js
 // (same origin and declared by X-Newton-Direct).
@@ -101,14 +102,21 @@ func (s *server) track(name func(*http.Request) string, screen string, h http.Ha
 		case strings.HasPrefix(r.URL.Path, "/projets/"):
 			u.ProjectID = id
 		}
-		// Une création rend l'identifiant de ce qu'elle a créé dans l'adresse de redirection.
-		if m := createdRe.FindStringSubmatch(rec.Header().Get("Location")); m != nil && u.Result == store.UsageAcceptee {
-			n, _ := strconv.ParseInt(m[2], 10, 64)
-			switch {
-			case u.Action == store.ActCreerProjet && m[1] == "projets":
-				u.ProjectID = n
-			case u.Action == store.ActCreerTicket && m[1] == "tickets":
-				u.TicketID = n
+		// A creation names what it created in the address it redirects to: a new project by its path, a new ticket
+		// by the board that confirms it. A ticket created from a defect goes back to the sheet it was asked on, which
+		// names none: the line keeps that sheet's ticket.
+		if to := rec.Header().Get("Location"); u.Result == store.UsageAcceptee {
+			switch u.Action {
+			case store.ActCreerProjet:
+				if m := createdProjectRe.FindStringSubmatch(to); m != nil {
+					u.ProjectID, _ = strconv.ParseInt(m[1], 10, 64)
+				}
+			case store.ActCreerTicket:
+				if dest, err := url.Parse(to); err == nil {
+					if n, err := strconv.ParseInt(dest.Query().Get("ticket"), 10, 64); err == nil {
+						u.TicketID = n
+					}
+				}
 			}
 		}
 		s.recordUsage(u)

@@ -1,4 +1,4 @@
-// The way back to the board after a decision, tried in a real Chrome driven by its debugging protocol. No dependency
+// The way back to the board after a decision or a ticket creation, tried in a real Chrome driven by its debugging protocol. No dependency
 // (Node 22 or later). Started by TestReturnToBoardInBrowser, which serves Newton.
 //   node retour.mjs <Newton URL> <Chrome executable> <ticket numbers as JSON> <screenshot directory or "">
 //     <control URL>
@@ -212,6 +212,78 @@ async function main(page) {
   await page.size(sizes[1]);
   check("formulaire disparu : pas de défilement horizontal", await js("document.documentElement.scrollWidth <= document.documentElement.clientWidth"));
   await page.shot("parti-390");
+
+  // Creation from the dialog of the board: it stays on the board, which confirms it.
+  const open = `document.querySelector('#nouveau-ticket').open`;
+  const card = (step, id) => `!!document.querySelector('.col[data-step="${step}"] a[data-carte="${id}"]')`;
+  const create = async (title, fill = "") => {
+    await click("#nouveau-ticket-ouvrir");
+    await set("#nouveau-ticket [name=title]", title);
+    if (fill) await js(fill);
+    // The mark goes away with the page: what is read next belongs to the one the form leads to.
+    await js(`window.sent = true; 1`);
+    await click("#nouveau-ticket button[type=submit]");
+    await until("page après l'envoi", () => js(`!window.sent && document.readyState === 'complete' && !!document.querySelector('.board')`));
+  };
+  const created = () => js(`Number(document.querySelector('.toast a').getAttribute('href').split('/').pop())`);
+  await page.size(sizes[0]);
+  await page.open("/projets/1");
+  await create("Premier ticket créé", `(() => {
+    const f = document.querySelector('#nouveau-ticket form');
+    f.description.value = "Une description";
+    f.parent.selectedIndex = 1;
+    f.autonome.checked = !f.autonome.checked;
+    const files = new DataTransfer();
+    files.items.add(new File(["x"], "note.txt", { type: "text/plain" }));
+    f.pieces.files = files.files;
+    return 1;
+  })()`);
+  await at("/projets/1");
+  const first = await created();
+  check("création : Kanban, modale fermée, carte au Backlog", !(await js(open)) && await js(card("backlog", first)));
+  check("création : confirmation avec numéro, titre et lien",
+    (await text(".toast")).includes(`Ticket créé#${first} · Premier ticket créé`) && (await text(".toast a")) === "Voir la fiche" && await js(visible), await text(".toast"));
+  await page.shot("creation-1280");
+  await drive(`specify&id=${first}`);
+  await until("la nouvelle carte mise à jour", () => js(card("specification", first)), 6000);
+  check("création : mise à jour en direct, confirmation toujours là", await js(visible));
+  await click("#nouveau-ticket-ouvrir");
+  const fields = await js(`(() => { const f = document.querySelector('#nouveau-ticket form'); return JSON.stringify(
+    [f.title.value, f.description.value, f.parent.value, f.pieces.files.length, !!f.querySelector('.msg.error'), f.autonome.checked === (f.autonome_defaut.value === '1')]); })()`);
+  check("modale rouverte : vide, sans erreur, « Autonome » dans le mode du projet", fields === JSON.stringify(["", "", "", 0, false, true]), fields);
+  await click("#nouveau-ticket [data-modal-close]");
+
+  const long = "<b>Filtre</b> " + "titre très long ".repeat(11) + "0123456789";
+  await create(long);
+  await at("/projets/1");
+  const second = await created();
+  check("second ticket : un seul encadré, à son numéro et son titre tel quel",
+    second !== first && await js(`document.querySelectorAll('.toast').length === 1 && !document.querySelector('.toast b b')`) && (await text(".toast")).includes(`#${second} · ${long}`), await text(".toast"));
+  for (const s of [sizes[0], { width: 360, height: 740 }]) {
+    await page.size(s);
+    const box = await js(`(() => { const r = document.querySelector('.toast').getBoundingClientRect(); return JSON.stringify([r.left, r.top, r.right, r.bottom]); })()`);
+    const [left, top, right, bottom] = JSON.parse(box);
+    check(`titre de ${long.length} caractères : encadré dans la fenêtre à ${s.width} px`, left >= 0 && top >= 0 && right <= s.width && bottom <= s.height, box);
+    await page.shot(`creation-longue-${s.width}`);
+  }
+  await page.size(sizes[0]);
+  await js(`window.sent = true; 1`);
+  await page.send("Page.reload");
+  await until("rechargement", () => js(`!window.sent && document.readyState === 'complete' && !!document.querySelector('.board')`));
+  check("création puis rechargement : pas de confirmation", !(await js(`!!document.querySelector('.toast')`)));
+  await create("Troisième ticket");
+  await at("/projets/1");
+  await js(`window.sent = true; history.back(); 1`);
+  await sleep(1000);
+  await until("retour arrière", () => js(`document.readyState === 'complete' && !!document.querySelector('.board')`));
+  check("création puis retour arrière : pas de confirmation", !(await js(visible)));
+  console.log(`info  après le retour arrière : modale ${await js(open) ? "ouverte" : "fermée"}, titre ${JSON.stringify(await js(`document.querySelector('#nouveau-ticket [name=title]').value`))}`);
+
+  // Refused: the dialog comes back with what was typed.
+  await page.open("/projets/1");
+  await create("   ", `document.querySelector('#nouveau-ticket [name=description]').value = "Gardée"; 1`);
+  check("création refusée : modale rouverte, saisie et motif, pas de confirmation",
+    await js(`${open} && document.querySelector('#nouveau-ticket [name=description]').value === "Gardée" && !document.querySelector('.toast')`) && (await text("#nouveau-ticket-erreur")).includes("obligatoire"), await text("#nouveau-ticket-erreur"));
 }
 
 try {

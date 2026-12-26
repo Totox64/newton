@@ -757,7 +757,7 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 		s.renderBoard(w, http.StatusUnprocessableEntity, p, "", form)
 	})
 	if ok {
-		http.Redirect(w, r, "/tickets/"+strconv.FormatInt(t.ID, 10), http.StatusSeeOther)
+		http.Redirect(w, r, boardDonePath(t, "creer"), http.StatusSeeOther)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ import (
 	"newton/internal/web"
 )
 
-// The way back to the board after a decision is taken in a real Chrome. Skipped where Node or Chrome are missing.
+// The way back to the board after a decision, or a ticket creation, is taken in a real Chrome. Skipped where Node or Chrome are missing.
 // NEWTON_CAPTURES=<directory> also keeps screenshots.
 func TestReturnToBoardInBrowser(t *testing.T) {
 	t.Parallel()
@@ -88,6 +89,11 @@ func TestReturnToBoardInBrowser(t *testing.T) {
 			_, err = st.UpdateTicket(other.ID, func(x *store.Ticket) { x.Step = "revue" })
 		case "start": // the ticket no longer waits for its decision
 			_, err = st.UpdateTicket(ids["gone"], func(x *store.Ticket) { x.Step, x.State = "developpement", "running" })
+		case "specify": // a new ticket leaves the backlog
+			var id int64
+			if id, err = strconv.ParseInt(q.Get("id"), 10, 64); err == nil {
+				_, err = st.UpdateTicket(id, func(x *store.Ticket) { x.Step = "specification" })
+			}
 		case "usage":
 			sink.mu.Lock()
 			defer sink.mu.Unlock()

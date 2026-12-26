@@ -133,39 +133,44 @@ try {
   await tab1.set("#nouveau-ticket [name=title]", "TITRE-secret-1");
   await tab1.set("#nouveau-ticket [name=description]", "DESCR-secrete-1");
   await tab1.click("#nouveau-ticket button[type=submit]");
-  await tab1.waitFor("fiche du ticket créé", 'location.pathname === "/tickets/2" && document.readyState === "complete"');
+  await tab1.waitFor("Kanban avec la confirmation", 'location.pathname === "/projets/1" && !!document.querySelector(".toast") && document.readyState === "complete"');
   r = await lines(3);
   check("créer un ticket : creer_ticket, 4 clics, rang 3", show(r[2]).startsWith("creer_ticket/kanban p1 t2 rang 3 clics 4 acceptee"), show(r[2]));
   check("les deux ouvertures et l'action forment un seul parcours", r[0].journey === r[1].journey && r[1].journey === r[2].journey && r[0].journey.length === 16);
   await stable(3, "la page affichée après l'action n'ajoute aucune ligne");
+  await tab1.click(".toast a");
+  await tab1.waitFor("fiche du ticket créé", 'location.pathname === "/tickets/2" && document.readyState === "complete"');
+  r = await lines(4);
+  check("« Voir la fiche » : ouverture d'écran normale, 1 clic, rang 4", // The part shown depends on how far the ticket has gone.
+    /^ouvrir_ecran\/fiche(\/\w+)? p1 t2 rang 4 clics 1 acceptee /.test(show(r[3])), show(r[3]));
   await tab1.click("#menu-2 > summary");
   await tab1.click('form[action="/tickets/2/premier"] button');
-  r = await lines(4);
-  check("l'action suivante repart d'un compte neuf (2 clics)", show(r[3]).startsWith("passer_premier/fiche p1 t2 rang 4 clics 2"), show(r[3]));
-  await stable(4, "l'action sur la fiche n'ajoute pas de ligne pour la page qui suit");
+  r = await lines(5);
+  check("l'action suivante compte aussi le clic du lien (3 clics)", show(r[4]).startsWith("passer_premier/fiche p1 t2 rang 5 clics 3"), show(r[4]));
+  await stable(5, "l'action sur la fiche n'ajoute pas de ligne pour la page qui suit");
 
   // Retour arrière.
   await tab1.js("history.back(); 1");
-  r = await lines(5);
-  check("un retour arrière ajoute une ouverture d'écran qui compte 1 clic", r[4].action === "ouvrir_ecran" && r[4].clicks === 1 && r[4].rank === 5, show(r[4]));
+  r = await lines(6);
+  check("un retour arrière ajoute une ouverture d'écran qui compte 1 clic", r[5].action === "ouvrir_ecran" && r[5].clicks === 1 && r[5].rank === 6, show(r[5]));
 
   // Deux onglets.
   const tab2 = await newTab("about:blank");
   await tab2.goto("/projets");
-  r = await lines(6);
-  check("un second onglet commence un parcours neuf", r[5].journey !== r[0].journey && r[5].rank === 1 && r[5].clicks === 1, show(r[5]));
+  r = await lines(7);
+  check("un second onglet commence un parcours neuf", r[6].journey !== r[0].journey && r[6].rank === 1 && r[6].clicks === 1, show(r[6]));
   await tab1.click("a.brand");
   await tab1.waitFor("accueil", 'location.pathname === "/a-traiter" && document.readyState === "complete"');
   await tab2.click('a[href="/projets/1"]');
   await tab2.waitFor("projet dans l'onglet 2", 'location.pathname === "/projets/1" && document.readyState === "complete"');
-  r = await lines(8);
-  const t1 = r.find((x, i) => i === 6), t2 = r[7];
+  r = await lines(9);
+  const t1 = r[7], t2 = r[8];
   check("les clics des deux onglets ne se mélangent pas",
-    t1.journey === r[0].journey && t1.rank === 6 && t1.clicks === 2 && t2.journey === r[5].journey && t2.rank === 2 && t2.clicks === 2, `${show(t1)} | ${show(t2)}`);
+    t1.journey === r[0].journey && t1.rank === 7 && t1.clicks === 2 && t2.journey === r[6].journey && t2.rank === 2 && t2.clicks === 2, `${show(t1)} | ${show(t2)}`);
   const known = new Set((await (await fetch(devtools("/json/list"))).json()).map(t => t.id));
   await tab2.js("window.open(location.href); 1", true);
-  r = await lines(9);
-  check("un onglet ouvert depuis un autre ne reprend pas ses clics", r[8].journey !== r[5].journey && r[8].journey !== r[0].journey && r[8].rank === 1 && r[8].clicks === 1, show(r[8]));
+  r = await lines(10);
+  check("un onglet ouvert depuis un autre ne reprend pas ses clics", r[9].journey !== r[6].journey && r[9].journey !== r[0].journey && r[9].rank === 1 && r[9].clicks === 1, show(r[9]));
   for (const t of await (await fetch(devtools("/json/list"))).json()) if (!known.has(t.id) && t.type === "page") await fetch(devtools("/json/close/" + t.id));
   await tab2.js("window.close(); 1").catch(() => {});
 

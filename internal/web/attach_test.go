@@ -108,7 +108,7 @@ func TestCreateTicketWithAttachments(t *testing.T) {
 	pdf := []byte("%PDF-1.4\n\x00\xff binaire")
 	files := []part{{"capture.png", png}, {"erreur.txt", []byte("boom\n")}, {"cahier.pdf", pdf}}
 	rec := postMultipart(h, "/projets/1/tickets", okForm, files)
-	if rec.Code != 303 || rec.Header().Get("Location") != "/tickets/1" || !slices.Contains(fe.got(), "Wake") {
+	if rec.Code != 303 || rec.Header().Get("Location") != "/projets/1?fait=creer&ticket=1" || !slices.Contains(fe.got(), "Wake") {
 		t.Fatal(rec.Code, rec.Header().Get("Location"), rec.Body.String())
 	}
 	dir := filepath.Join(data, "pieces", "1", "utilisateur")
@@ -205,7 +205,7 @@ func TestCreateTicketWithoutAttachments(t *testing.T) {
 	s.CreateProject("boutique", "u", "main")
 	// Multipart sans fichier choisi : le navigateur envoie une partie vide.
 	rec := postMultipart(h, "/projets/1/tickets", okForm, []part{{"", nil}})
-	if rec.Code != 303 || rec.Header().Get("Location") != "/tickets/1" {
+	if rec.Code != 303 || rec.Header().Get("Location") != "/projets/1?fait=creer&ticket=1" {
 		t.Fatal(rec.Code, rec.Body.String())
 	}
 	if _, err := os.Stat(filepath.Join(data, "pieces", "1", "utilisateur")); err == nil {
@@ -430,7 +430,7 @@ func TestCreateTicketAutonomousMode(t *testing.T) {
 			s.CreateProject("boutique", "u", "main")
 			s.SetProjectAutonomous(1, project)
 			name := fmt.Sprintf("défaut %q, case %q, projet %v", c.def, c.box, project)
-			if rec := postMultipart(h, "/projets/1/tickets", withAuto(c.def, c.box), nil); rec.Code != 303 || rec.Header().Get("Location") != "/tickets/1" {
+			if rec := postMultipart(h, "/projets/1/tickets", withAuto(c.def, c.box), nil); rec.Code != 303 || rec.Header().Get("Location") != "/projets/1?fait=creer&ticket=1" {
 				t.Fatal(name, rec.Code, rec.Body.String())
 			}
 			tk, _ := s.Ticket(1)

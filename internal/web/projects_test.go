@@ -186,7 +186,7 @@ func TestKanbanForms(t *testing.T) {
 		}
 	}
 	rec := do(h, "POST", "/projets/1/tickets", url.Values{"kind": {"bug"}, "title": {"Total faux"}, "description": {"d"}})
-	if rec.Code != 303 || rec.Header().Get("Location") != "/tickets/1" || !slices.Contains(fe.got(), "Wake") {
+	if rec.Code != 303 || rec.Header().Get("Location") != "/projets/1?fait=creer&ticket=1" || !slices.Contains(fe.got(), "Wake") {
 		t.Fatal(rec.Code, rec.Header().Get("Location"), fe.got())
 	}
 	// Une saisie refusée réaffiche le Kanban avec le motif, sans perdre ce qui était écrit.
@@ -195,6 +195,9 @@ func TestKanbanForms(t *testing.T) {
 		t.Fatal(rec.Code)
 	}
 	page := rec.Body.String()
+	if strings.Contains(page, `class="toast"`) {
+		t.Fatal("une création refusée montre une confirmation")
+	}
 	if !strings.Contains(page, "Le titre du ticket est obligatoire") || !strings.Contains(page, `data-step="backlog"`) || !strings.Contains(page, "ma longue description") {
 		t.Fatal(page)
 	}

@@ -10,8 +10,9 @@ import (
 // A sheet opened from the board of its project carries that origin in its address (?de=kanban) and in its forms.
 
 // An accepted decision taken on such a sheet goes back to the board, which names it from the key in its address.
+// The creation of a ticket, made on the board, is confirmed the same way.
 
-// decisionLabels is what the board says of each decision; its keys are the only ones it accepts.
+// decisionLabels is what the board says of each decision, or of a creation; its keys are the only ones it accepts.
 var decisionLabels = map[string]string{
 	"valider-spec":          "Spécification validée",
 	"valider-recette":       "Recette validée",
@@ -23,9 +24,10 @@ var decisionLabels = map[string]string{
 	"renvoyer":              "Renvoyé au développement",
 	"autoriser-ci":          "Changements de CI autorisés",
 	"valider-proposition":   "Proposition validée, envoyée au Backlog",
+	"creer":                 "Ticket créé",
 }
 
-// confirmation is the box of the board that follows a decision.
+// confirmation is the box of the board that follows a decision or a creation.
 type confirmation struct {
 	Label  string
 	Ticket store.Ticket
@@ -60,7 +62,7 @@ func boardSheetPath(id int64, fromBoard bool) string {
 	return ticketPath(id)
 }
 
-// boardDonePath is the address of the board that confirms the decision key, taken on the ticket.
+// boardDonePath is the address of the board that confirms what key names, done on the ticket.
 func boardDonePath(t store.Ticket, key string) string {
 	return "/projets/" + strconv.FormatInt(t.ProjectID, 10) + "?fait=" + key + "&ticket=" + strconv.FormatInt(t.ID, 10)
 }
