@@ -57,7 +57,13 @@ func (e *Engine) dockerFor(runID int64, slice string) (env []string, stop func()
 			return nil, nil, err
 		}
 	}
-	stop = func() { e.logErr("suppression des conteneurs de l'exécution", px.Close(context.Background())) }
+	stop = func() {
+		// Close always runs, to shut the proxy down. Without a configured Docker nothing could be created, so
+		// the failure to list resources is not an error.
+		if err := px.Close(context.Background()); e.d.DockerSock != "" {
+			e.logErr("suppression des conteneurs de l'exécution", err)
+		}
+	}
 	return []string{"DOCKER_HOST=unix://" + sock, "DOCKER_CONFIG=" + config}, stop, nil
 }
 

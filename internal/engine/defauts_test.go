@@ -1,8 +1,10 @@
 package engine_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -214,5 +216,36 @@ func TestRecoverCleansRunDirs(t *testing.T) {
 	}
 	if _, err := os.Stat(stale); err == nil {
 		t.Fatal("dossier d'instance mort resté")
+	}
+}
+
+// Without a configured Docker (test instance), the run's proxy answers 503 and closing it logs no error.
+func TestDockerForWithoutDocker(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	var logs bytes.Buffer
+	d := b.deps()
+	d.DockerSock = ""
+	d.Log = slog.New(slog.NewTextHandler(&logs, nil))
+	env, stop, err := engine.New(d).DockerForTest(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := strings.TrimPrefix(env[0], "DOCKER_HOST=unix://")
+	c := &http.Client{Transport: &http.Transport{DialContext: func(_ context.Context, _, _ string) (net.Conn, error) { return net.Dial("unix", sock) }}}
+	r, err := c.Post("http://docker/containers/create", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	if r.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("statut %d", r.StatusCode)
+	}
+	stop()
+	if _, err := os.Stat(sock); !os.IsNotExist(err) {
+		t.Errorf("socket du proxy encore là : %v", err)
+	}
+	if strings.Contains(logs.String(), "level=ERROR") {
+		t.Errorf("erreur au journal : %s", logs.String())
 	}
 }
