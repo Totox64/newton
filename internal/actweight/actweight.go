@@ -268,11 +268,6 @@ func PreviousNormalize(cmd, workdir string) (string, bool) {
 	return joined(kept)
 }
 
-// OldNormalize is Normalize without the here-document case: the replay uses it to apply the previous weighing rule.
-func OldNormalize(cmd, workdir string) (string, bool) {
-	return joined(weighed(cmd, workdir))
-}
-
 func joined(kept []string) (string, bool) {
 	if len(kept) == 0 {
 		return "", false
@@ -293,11 +288,6 @@ func Load(m store.CommandMeasure, sh Share) (load float64, ok bool) {
 	if m.DurationMS < ShortMS {
 		m.DurationMS = 0 // no average CPU
 	}
-	return OldLoad(m, sh)
-}
-
-// OldLoad is the load rule without the short measure case: the replay uses it to apply the previous weighing rule.
-func OldLoad(m store.CommandMeasure, sh Share) (load float64, ok bool) {
 	if m.PeakBytes == nil || m.CPUMS == nil {
 		return 0, false
 	}

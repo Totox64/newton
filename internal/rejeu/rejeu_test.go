@@ -79,8 +79,8 @@ func TestReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := rejeu.Result{CPU: 50, Mem: 50, NCPU: 8, MemTotal: 16 << 30, Commands: 15,
-		Old:    rejeu.Counts{Learned: 1, Estimated: 7, Start: 7, Under: 5, UnderHeavy: 5, Over: 5, ShortHigh: 2},
-		New:    rejeu.Counts{Learned: 1, Estimated: 6, Start: 8, Under: 5, UnderHeavy: 5, Over: 3, ShortHigh: 1},
+		Old:    rejeu.Counts{Learned: 1, Estimated: 6, Start: 8, Right: 7, Under: 5, UnderHeavy: 5, Over: 3, ShortHigh: 1},
+		New:    rejeu.Counts{Learned: 1, Estimated: 8, Start: 6, Right: 6, Under: 5, UnderHeavy: 5, Over: 4, ShortHigh: 1},
 		Threes: rejeu.Threes{Total: 4, Start: 2, Learned: 1, Estimated: 1}}
 	if got != want {
 		t.Errorf("%+v\nattendu %+v", got, want)
@@ -96,7 +96,7 @@ func TestReplay(t *testing.T) {
 	}
 }
 
-// A light command is learned at 0 the second time: right with the new rule, over-estimated with the old one.
+// A light command is learned at 0 the second time, by both rules.
 func TestReplayZeroWeight(t *testing.T) {
 	s, err := storetest.Open(filepath.Join(t.TempDir(), "newton.db"))
 	if err != nil {
@@ -118,10 +118,10 @@ func TestReplayZeroWeight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (rejeu.Counts{Learned: 1, Start: 1, Over: 2, ShortHigh: 1}); got.Old != want {
+	if want := (rejeu.Counts{Learned: 1, Start: 1, Right: 1, Over: 1, ShortHigh: 1}); got.Old != want {
 		t.Errorf("ancienne %+v", got.Old)
 	}
-	if want := (rejeu.Counts{Learned: 1, Start: 1, Over: 1, ShortHigh: 1}); got.New != want {
+	if want := (rejeu.Counts{Learned: 1, Start: 1, Right: 1, Over: 1, ShortHigh: 1}); got.New != want {
 		t.Errorf("nouvelle %+v", got.New)
 	}
 }

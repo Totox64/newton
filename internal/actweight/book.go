@@ -15,15 +15,8 @@ var (
 	subcommandWord  = regexp.MustCompile(`^[a-z][a-z0-9_:-]*$`)
 )
 
-// Family rend la famille d'une commande lancée dans workdir : le programme et la sous-commande de son premier
-// segment pesé reconnaissable (« go test », « python3 »). Deux commandes de même famille sont proches. ok est
-// faux si aucun segment n'est reconnaissable.
-func Family(cmd, workdir string) (string, bool) {
-	name, _, ok := family(weighed(cmd, workdir))
-	return name, ok
-}
-
-// family is Family over weighed segments, with the words of the segment it was read from, leading assignments removed.
+// family returns the program and subcommand of the first readable segment among weighed segments (« go test »,
+// « python3 »), with the words of that segment, leading assignments removed. ok is false if no segment is readable.
 func family(segs []string) (string, []string, bool) {
 	for _, s := range segs {
 		words := strings.Fields(s)
@@ -42,7 +35,7 @@ func family(segs []string) (string, []string, bool) {
 	return "", nil, false
 }
 
-// Group returns the set of close commands used to estimate the weight of a command: its Family, read without the
+// Group returns the set of close commands the previous rule estimates a command from: its family, read without the
 // text of its here-documents. Go commands are further split by scope: named test (-run), whole project (./...), others.
 func Group(cmd, workdir string) (string, bool) {
 	name, words, ok := family(withoutHeredocs(cmd, workdir))
