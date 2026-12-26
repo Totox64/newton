@@ -672,6 +672,15 @@ changes colour, when the capacity is exceeded (« capacité dépassée ») or th
 bloquée »). It follows the live update. A click opens the « Machine » block of the « Projets » screen, which gives
 the detail.
 
+The top bar also shows the consumption of every subscription, in the order of the « Réglages » table: its name and
+the rate used in the « 5 heures » and « 7 jours » windows, on every screen, without hovering. A click on that frame,
+or Tab then Enter, opens a detail with the next reset time of each window; Escape, or a click or focus elsewhere,
+closes it. A window for which Newton has never received a reading is shown « inconnu », never 0 %. Once the reset
+time of a window has passed with no reading since, the bar shows 0 % and the detail says the time has passed (Newton
+does not see usage made outside it); « Réglages » may then still show the previous rate. The alerts (exhausted,
+expired, expiring soon, scarce, close to the limit) stay in front of the consumption, and « ⚙ » opens « Réglages »
+in one click.
+
 Les pages se mettent à jour seules, environ toutes les 2 secondes, sans jamais écraser un texte en cours de saisie.
 Les parties écrites par les agents sont du Markdown : Newton l'affiche sans exécuter de HTML ni charger d'image extérieure.
 

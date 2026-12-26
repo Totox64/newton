@@ -84,6 +84,50 @@
     stale.forEach(function (node) { node.remove(); });
   }
 
+  // The bar is rebuilt around what the user holds in it: the open subscription detail, its scroll and the keyboard
+  // focus. Tried in Chrome by TestUsageBarInBrowser.
+  function replaceBar(fresh) {
+    var bar = document.querySelector("header.bar");
+    var focused = bar.contains(document.activeElement) ? document.activeElement.id : "";
+    var usage = document.getElementById("consommation");
+    var open = !!usage && usage.open;
+    var scrolled = open ? document.getElementById("consommation-detail").scrollTop : 0;
+    bar.innerHTML = fresh.innerHTML;
+    usage = document.getElementById("consommation");
+    if (open && usage) {
+      usage.open = true;
+      fitUsage();
+      document.getElementById("consommation-detail").scrollTop = scrolled;
+    }
+    var target = focused && document.getElementById(focused);
+    if (target) target.focus({ preventScroll: true });
+  }
+
+  // Subscription detail of the top bar. Its height is what is left below it: the bar stays stuck at the top, so
+  // whatever went past the window could never be reached.
+  function fitUsage() {
+    var detail = document.getElementById("consommation-detail");
+    if (!detail || !detail.parentElement.open) return;
+    var room = window.innerHeight - detail.getBoundingClientRect().top - 8;
+    detail.style.maxHeight = Math.max(120, Math.floor(room)) + "px";
+  }
+  // "toggle" does not bubble: captured.
+  document.addEventListener("toggle", function (e) { if (e.target.id === "consommation") fitUsage(); }, true);
+  window.addEventListener("resize", fitUsage);
+  // It closes on Escape, and on a click or a focus elsewhere. Not on "focusout", which rebuilding the bar fires.
+  function closeUsage(e) {
+    var usage = document.getElementById("consommation");
+    if (usage && usage.open && !usage.contains(e.target)) usage.open = false;
+  }
+  document.addEventListener("click", closeUsage);
+  document.addEventListener("focusin", closeUsage);
+  document.addEventListener("keydown", function (e) {
+    var usage = document.getElementById("consommation");
+    if (e.key !== "Escape" || !usage || !usage.open || document.querySelector("dialog[open]")) return;
+    usage.open = false;
+    document.getElementById("consommation-resume").focus({ preventScroll: true });
+  });
+
   function refresh() {
     if (busy) return;
     busy = true;
@@ -111,11 +155,7 @@
         if (version > seen) seen = version;
 
         // La barre du haut ne porte aucune saisie : elle suit toujours.
-        // The machine summary keeps the keyboard focus it had: the bar is rebuilt around it.
-        var onMachine = !!document.activeElement && document.activeElement.id === "machine-resume";
-        document.querySelector("header.bar").innerHTML = bar.innerHTML;
-        var summary = onMachine && document.getElementById("machine-resume");
-        if (summary) summary.focus({ preventScroll: true });
+        replaceBar(bar);
         staleBar = false;
         // The content waits: retried when the input is over, or with a read more recent than the last drag.
         if (blocked() || moves !== movesAtStart) return;

@@ -455,7 +455,7 @@ try {
       await page.goto(path);
       const m = await page.js(`({
         scroll: document.documentElement.scrollWidth, width: document.documentElement.clientWidth,
-        links: [...document.querySelectorAll('header.bar a')].map(a => {
+        links: [...document.querySelectorAll('header.bar a, header.bar .usage-bar > summary')].map(a => {
           const r = a.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
           return { nom: a.textContent.trim().slice(0, 20), ok: r.width > 0 && r.left >= 0 && r.right <= document.documentElement.clientWidth && a.contains(hit) };
         }),
@@ -464,7 +464,7 @@ try {
       check(`${width} px, ${ecran} : la barre tient`, bar);
       // À 420 px, les tableaux de Mesures débordent d'eux-mêmes, avec ou sans lien de projet : seule la barre y est jugée.
       if (ecran !== "mesures" || width > 420) check(`${width} px, ${ecran} : pas de défilement horizontal`, m.scroll <= m.width, m.scroll + " / " + m.width);
-      // Newton, À traiter, le projet, Projets, Mesures, le résumé de la machine, l'abonnement et ⚙.
+      // Newton, À traiter, le projet, Projets, Mesures, the machine summary, the subscriptions (a frame that opens, not a link) and ⚙.
       check(`${width} px, ${ecran} : les 8 liens de la barre sont visibles et cliquables`, m.links.length === 8 && m.links.every(l => l.ok), JSON.stringify(m.links.filter(l => !l.ok)));
       await capture(`barre-${width}-${ecran}.png`);
     }

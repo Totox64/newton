@@ -24,6 +24,7 @@ type chrome struct {
 	Path         string // adresse à relire pour mettre la page à jour
 	Keep         bool   // la page porte un message ou une saisie à garder : la mise à jour n'y touche pas
 	Sub          subView
+	Usage        []usageRow // consumption of each subscription, shown in the top bar
 	Alerts       []subAlert // abonnements dont le token expire bientôt ou a expiré
 	Test         bool       // instance de test
 	TempData     bool       // ses données sont temporaires
@@ -53,6 +54,7 @@ func (c *chrome) usage(screen, part string, project, ticket int64) {
 }
 
 // subView est l'état de l'abonnement montré dans la barre.
+// Class "ok" means that there is nothing to report: the bar then shows no alert.
 type subView struct{ Label, Class, Title string }
 
 // pendingItem est un ticket, ou un audit arrêté, qui attend quelque chose de l'utilisateur.
@@ -222,6 +224,7 @@ func (s *server) frame(title, active, errMsg string) (chrome, []pendingItem, err
 	c.Points = pointsOf(s.d.Engine.Sched(), nil, time.Now())
 	c.Pending = len(items)
 	c.Sub = subscriptionView(subs, time.Now())
+	c.Usage = usageRows(subs, time.Now())
 	c.Alerts = expiryAlerts(subs, time.Now())
 	return c, items, nil
 }
@@ -490,7 +493,6 @@ func subscriptionView(subs []store.Subscription, now time.Time) subView {
 		return subView{Label: "aucun abonnement", Class: "none", Title: "Les agents ne peuvent pas démarrer : ajoute un abonnement dans les réglages."}
 	}
 	sub := subs[0]
-	usage := "5 heures : " + percent(sub.FiveHourUtil) + " · 7 jours : " + percent(sub.SevenDayUtil)
 	var ex *store.Subscription // l'abonnement épuisé dont la reprise est la plus proche
 	for i := range subs {
 		if subpick.Exhausted(subs[i], now) && (ex == nil || subs[i].ExhaustedUntil < ex.ExhaustedUntil) {
@@ -512,12 +514,12 @@ func subscriptionView(subs []store.Subscription, now time.Time) subView {
 		if sc := firstScarce(subs, now); sc != nil {
 			return subView{Label: sc.Name + " : rareté · bientôt à la limite", Class: "scarce", Title: sc.Name + " en rareté, " + scarceWindows(subpick.Scarce(*sc, now)) + " : les tokens restants vont d'abord aux projets de plus gros poids."}
 		}
-		return subView{Label: "bientôt à la limite", Class: "warn", Title: usage}
+		return subView{Label: "bientôt à la limite", Class: "warn", Title: usageTitle(usageRows(subs[:1], now)[0])}
 	case firstScarce(subs, now) != nil:
 		sc := firstScarce(subs, now)
 		return subView{Label: sc.Name + " : rareté", Class: "scarce", Title: scarceWindows(subpick.Scarce(*sc, now)) + " : les tokens restants vont d'abord aux projets de plus gros poids."}
 	}
-	return subView{Label: sub.Name, Class: "ok", Title: usage}
+	return subView{Class: "ok"}
 }
 
 // firstScarce renvoie le premier abonnement en rareté.
