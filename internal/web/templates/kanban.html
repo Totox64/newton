@@ -155,7 +155,31 @@
 {{if .AuditRuns.Runs}}
 <details id="executions-auditeur" class="audit-runs">
   <summary>Exécutions de l'Auditeur <span class="muted">· {{runCount (len .AuditRuns.Runs)}} · {{.AuditRuns.TotalDuration}} · {{.AuditRuns.TotalCost}}</span></summary>
-  {{template "runs" .AuditRuns}}
+  <div class="scroll">
+  <table class="journal">
+    {{template "runs-head"}}
+    <tbody>
+    {{range .LastAudit.Runs}}{{template "run-row" .}}{{end}}
+    </tbody>
+    <tfoot><tr><th colspan="5">Total{{if .PastAudits}} <span class="muted">des {{runCount (len .AuditRuns.Runs)}}, audits précédents compris</span>{{end}}</th><td class="n">{{.AuditRuns.TotalDuration}}</td><td class="n">{{.AuditRuns.TotalTokens}}</td><td class="n">{{.AuditRuns.TotalCost}}</td></tr></tfoot>
+  </table>
+  </div>
+  {{if .PastAudits}}
+  <details id="audits-precedents">
+    <summary>{{pastAudits (len .PastAudits)}}</summary>
+    <div class="scroll">
+    <table class="journal">
+      {{template "runs-head"}}
+      {{range .PastAudits}}
+      <tbody>
+      <tr class="group"><th colspan="8" scope="rowgroup">{{.Title}} <span class="muted">· {{runCount (len .Runs)}}</span></th></tr>
+      {{range .Runs}}{{template "run-row" .}}{{end}}
+      </tbody>
+      {{end}}
+    </table>
+    </div>
+  </details>
+  {{end}}
   <p class="muted">Les tokens d'entrée comptent ceux relus depuis le cache.</p>
 </details>
 {{end}}

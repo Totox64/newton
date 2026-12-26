@@ -131,6 +131,16 @@ th { color: var(--muted); font-weight: 500; font-size: .82rem; white-space: nowr
 .journal .err { color: var(--error); font-size: .85rem; overflow-wrap: anywhere; white-space: normal; }
 .journal tfoot th, .journal tfoot td { font-weight: 600; color: var(--fg); font-size: .92rem; }
 
+/* Runs of the Auditeur on the board: same fixed columns in both tables, so that they line up. */
+.audit-runs table { table-layout: fixed; min-width: 56rem; }
+.audit-runs th:nth-child(1) { width: 11%; } .audit-runs th:nth-child(2) { width: 10%; }
+.audit-runs th:nth-child(3) { width: 12%; } .audit-runs th:nth-child(4) { width: 8%; }
+.audit-runs th:nth-child(6) { width: 11%; } .audit-runs th:nth-child(7) { width: 18%; } .audit-runs th:nth-child(8) { width: 9%; }
+.audit-runs td { overflow-wrap: anywhere; }
+.audit-runs .group th { width: auto; background: var(--sunk); color: var(--fg); font-weight: 600; font-size: .92rem; }
+.audit-runs tfoot .muted, .audit-runs .group .muted { font-weight: 400; }
+.audit-runs details tbody:last-child tr:last-child td { border-bottom: 0; }
+
 /* Finished tickets: link under the column of the board, and the list it opens. */
 .col .all { display: block; padding: .45rem .65rem; text-align: center; font-size: .85rem; border-radius: 6px; }
 .col .all:hover { background: var(--card); }

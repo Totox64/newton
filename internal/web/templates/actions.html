@@ -182,17 +182,24 @@
 <ol class="passes" aria-label="Étapes de l'audit">{{range .}}<li class="{{.Class}}" title="{{.State}}" aria-label="{{.Name}} : {{.State}}">{{.Name}}</li>{{end}}</ol>
 {{end}}
 
-{{define "runs"}}
-<div class="scroll">
-<table class="journal">
-  <thead><tr><th>Début</th><th>Agent</th><th>Abonnement</th><th>Modèle</th><th>État</th><th class="n">Durée</th><th class="n">Tokens entrée / sortie</th><th class="n">Coût</th></tr></thead>
-  <tbody>
-  {{range .Runs}}
+{{/* The head and one row of a table of runs, shared with the tables of the Auditeur on the board. */}}
+{{define "runs-head"}}<thead><tr><th>Début</th><th>Agent</th><th>Abonnement</th><th>Modèle</th><th>État</th><th class="n">Durée</th><th class="n">Tokens entrée / sortie</th><th class="n">Coût</th></tr></thead>{{end}}
+
+{{define "run-row"}}
   <tr>
     <td>{{when .StartedAt}}</td><td>{{agent .Agent}}</td><td class="sub-col">{{.Sub}}</td><td>{{.Model}}</td>
     <td><span class="s {{.Status}}">{{runState .Status}}</span>{{if eq .Status "refused"}} <span class="badge warn">reprise refusée</span>{{end}}{{if .OOMKills}} <span class="badge stopf" title="{{.OOMKills}} processus tués par le plafond mémoire">mémoire ×{{.OOMKills}}</span>{{end}}{{if .Note}}<div class="muted">{{.Note}}</div>{{end}}{{if .Error}}<div class="err">{{.Error}}</div>{{end}}</td>
     <td class="n">{{.Duration}}</td><td class="n">{{tokens .Run}}</td><td class="n">{{runCost .CostUSD .CostKind}}</td>
   </tr>
+{{end}}
+
+{{define "runs"}}
+<div class="scroll">
+<table class="journal">
+  {{template "runs-head"}}
+  <tbody>
+  {{range .Runs}}
+  {{template "run-row" .}}
   {{end}}
   </tbody>
   <tfoot><tr><th colspan="5">Total</th><td class="n">{{.TotalDuration}}</td><td class="n">{{.TotalTokens}}</td><td class="n">{{.TotalCost}}</td></tr></tfoot>
