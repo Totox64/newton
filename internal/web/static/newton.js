@@ -16,6 +16,17 @@
   var saving = false;    // a new order is being saved
   var moves = 0;         // bumped when a drag starts and when a save ends: a page read before is out of date
 
+  // Publishes the height of the sticky top bar, which varies with the width and with what it shows: the stylesheet
+  // keeps that much room above a section reached through a link. Nothing is scrolled here.
+  var bar = document.querySelector("header.bar");
+  if (bar) {
+    var publishBarHeight = function () {
+      document.documentElement.style.setProperty("--bar-height", bar.offsetHeight + "px");
+    };
+    publishBarHeight();
+    new ResizeObserver(publishBarHeight).observe(bar, { box: "border-box" });
+  }
+
   // Vrai si l'utilisateur est en train d'écrire ou de choisir : on ne touche alors à rien.
   function typing() {
     var active = document.activeElement;
@@ -116,15 +127,6 @@
     usage.open = false;
     document.getElementById("consommation-resume").focus({ preventScroll: true });
   });
-
-  // The anchors (« Machine », the action block) must clear the top bar, whose height changes with its content. Set
-  // at once, for the anchor of the address, then whenever the bar changes size.
-  (function () {
-    var bar = document.querySelector("header.bar");
-    function measure() { document.documentElement.style.setProperty("--bar", bar.offsetHeight + "px"); }
-    measure();
-    new ResizeObserver(measure).observe(bar);
-  })();
 
   function refresh() {
     if (busy) return;
@@ -355,7 +357,30 @@
   // devient inerte, Échap ferme). On y ajoute le retour du focus, la liste des fichiers choisis et la vérification avant
   // envoi. Délégué au document : le contenu de la page est remplacé par la mise à jour en direct. Essayé dans Chrome.
   var MODALS = ["nouveau-ticket", "modifier-demande"]; // each is opened by the button "<id>-ouvrir"
-  function opener(dialog) { return document.getElementById(dialog.id + "-ouvrir"); }
+  // On a sheet, the « Nouveau ticket » form names the button of the defect it was opened from.
+  function opener(dialog) {
+    var form = dialog.querySelector("form");
+    return document.getElementById((form && form.getAttribute("data-ouvreur")) || dialog.id + "-ouvrir");
+  }
+
+  // A defect's « Créer un ticket » button empties the window of its sheet and fills it with what the button carries.
+  // Tried in Chrome by TestFindingsInBrowser.
+  document.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest ? e.target.closest("button[data-send]") : null;
+    var d = b && document.getElementById("nouveau-ticket");
+    if (!d || d.open) return;
+    emptyModal(d);
+    var form = d.querySelector("form");
+    form.setAttribute("action", b.getAttribute("data-send"));
+    form.setAttribute("data-ouvreur", b.id);
+    form.querySelector("select[name=kind]").value = "bug";
+    var title = form.querySelector("input[name=title]");
+    title.value = b.getAttribute("data-title");
+    form.querySelector("textarea[name=description]").value = b.getAttribute("data-description");
+    form.querySelector("[data-defect-part]").textContent = b.getAttribute("data-part");
+    d.showModal();
+    title.setSelectionRange(title.value.length, title.value.length);
+  });
 
   document.addEventListener("click", function (e) {
     var t = e.target && e.target.closest ? e.target.closest("#nouveau-ticket-ouvrir, #modifier-demande-ouvrir, [data-modal-close], [data-retirer]") : null;

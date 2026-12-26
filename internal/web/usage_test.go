@@ -85,6 +85,9 @@ func TestEveryActionIsRecordedOnce(t *testing.T) {
 	h, s, _ := usageApp(t, sink)
 	p, tk, sub := seed(t, s)
 	tid, pid, sid := fmt.Sprint(tk.ID), fmt.Sprint(p.ID), fmt.Sprint(sub.ID)
+	if err := s.PutPart(tk.ID, "revue", "t", false, []store.Finding{{Title: "t", Description: "d"}}); err != nil {
+		t.Fatal(err)
+	}
 	// Le projet d'une action sur un ticket n'est pas connu de la route : le stockage le déduit du ticket (voir AddUsage).
 	cases := []struct {
 		action, screen string
@@ -105,6 +108,7 @@ func TestEveryActionIsRecordedOnce(t *testing.T) {
 		{store.ActReglerAutonomeTicket, "fiche", "/tickets/" + tid + "/autonome", url.Values{"mode": {"oui"}}, 0, tk.ID},
 		{store.ActPasserPremier, "fiche", "/tickets/" + tid + "/premier", nil, 0, tk.ID},
 		{store.ActReglerPrioTicket, "fiche", "/tickets/" + tid + "/prio", url.Values{"on": {"1"}}, 0, tk.ID},
+		{store.ActEcarterDefaut, "fiche", "/tickets/" + tid + "/defauts/1/ecarter", url.Values{"on": {"1"}}, 0, tk.ID},
 		{store.ActAnnuler, "fiche", "/tickets/" + tid + "/annuler", nil, 0, tk.ID},
 		{store.ActValiderProposition, "fiche", "/tickets/" + tid + "/valider-proposition", nil, 0, tk.ID},
 		{store.ActRejeterProposition, "fiche", "/tickets/" + tid + "/rejeter-proposition", url.Values{"reason": {"non"}}, 0, tk.ID},

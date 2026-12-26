@@ -318,6 +318,40 @@ type ticketForm struct {
 	Prio              bool  // PRIO tag asked at creation
 }
 
+// newTicketWindow is what the « Nouveau ticket » window shows, on the board and on a sheet.
+type newTicketWindow struct {
+	Action  string // address the window is sent to; empty on a sheet until a defect is chosen
+	Form    ticketForm
+	Parents []parentOption // tickets offered as parent
+	Rows    int            // height of the description
+	// Bornes des pièces jointes, dites dans la modale et lues par son script.
+	AttachLimits, AttachAccept, AttachExt string
+	MaxFiles, MaxSize                     int
+	Defect                                *defectWindow // nil on the board
+}
+
+// defectWindow is what the window of a sheet adds: where the defect comes from and where to go back.
+type defectWindow struct {
+	TicketID  int64
+	PartTitle string // part which reported the defect, empty until one is chosen
+	Tab       string // tab of the sheet, to come back to it
+	FromBoard bool
+	Opener    string // button the focus returns to when a refused window is closed
+}
+
+// newWindow is the window of a project. An untouched form takes the project's autonomous mode.
+func newWindow(p store.Project, tickets []store.Ticket, form ticketForm) newTicketWindow {
+	if form.AutonomousDefault == "" {
+		form.Autonomous, form.AutonomousDefault = p.Autonomous, "0"
+		if p.Autonomous {
+			form.AutonomousDefault = "1"
+		}
+	}
+	return newTicketWindow{Form: form, Parents: parentOptions(tickets), AttachLimits: attachLimits(),
+		AttachAccept: attachAccept(), AttachExt: strings.Join(attachExtList(), ","),
+		MaxFiles: maxAttachments, MaxSize: maxAttachmentSize}
+}
+
 // parentOption is a ticket offered as parent in the creation and edit windows.
 type parentOption struct {
 	ID    int64
@@ -351,17 +385,17 @@ type boardData struct {
 	chrome
 	Project store.Project
 	Columns []boardColumn
-	Form    ticketForm
-	Parents []parentOption // tickets offered as parent
+	Window  newTicketWindow
 	Total   int
-	// Bornes des pièces jointes, dites dans la modale et lues par son script.
-	AttachLimits, AttachAccept, AttachExt string
-	MaxFiles, MaxSize                     int
 	// ScoutRuns : exécutions de l'Éclaireur, sans ticket ; vide s'il n'y en a pas.
 	ScoutRuns RunTable
 	// Audit : le bloc « Audit », nil hors du projet Newton. AuditRuns : les exécutions de l'Auditeur.
 	Audit     *auditView
 	AuditRuns RunTable
+	// LastAudit and PastAudits split the rows of AuditRuns: the most recent audit, then the older ones, most
+	// recent first. AuditRuns keeps every row and the totals.
+	LastAudit  auditGroup
+	PastAudits []auditGroup
 
 	Weights     []weightRow // poids des abonnements pour ce projet
 	WeightsNote string      // « Poids enregistrés. »
@@ -427,12 +461,6 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 	}
 	frame.Keep = frame.Keep || form.Error != "" // la modale refusée garde sa saisie
 	frame.Done = done
-	if form.AutonomousDefault == "" {
-		form.Autonomous, form.AutonomousDefault = p.Autonomous, "0"
-		if p.Autonomous {
-			form.AutonomousDefault = "1"
-		}
-	}
 	tickets, err := s.d.Store.TicketsByProject(p.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -458,9 +486,8 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	data := boardData{chrome: frame, Project: p, Form: form, Parents: parentOptions(tickets), Total: len(tickets),
-		AttachLimits: attachLimits(), AttachAccept: attachAccept(), AttachExt: strings.Join(attachExtList(), ","),
-		MaxFiles: maxAttachments, MaxSize: maxAttachmentSize}
+	data := boardData{chrome: frame, Project: p, Window: newWindow(p, tickets, form), Total: len(tickets)}
+	data.Window.Action, data.Window.Rows = "/projets/"+strconv.FormatInt(p.ID, 10)+"/tickets", 5
 	data.Weights = weightRows(subs, wc.weights[p.ID], typed, wc)
 	data.WeightsNote = note
 	data.WeightsOpen = len(typed) > 0 || note != ""
@@ -511,6 +538,9 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 					}
 				}
 			}
+			if groups := auditGroups(data.AuditRuns.Runs, passes); len(groups) > 0 {
+				data.LastAudit, data.PastAudits = groups[0], groups[1:]
+			}
 		}
 	}
 	steps := boardSteps
@@ -541,6 +571,55 @@ func (s *server) renderBoardWith(w http.ResponseWriter, status int, p store.Proj
 		data.Columns = append(data.Columns, col)
 	}
 	s.render(w, status, "kanban", data)
+}
+
+// auditGroup holds the runs of one audit of the Auditeur, the oldest first.
+type auditGroup struct {
+	Audit int64  // 0 if no run of the group belongs to an audit
+	Title string // « Audit N » or « Sélection seule »
+	Runs  []journalRun
+}
+
+// auditGroups splits the runs of the Auditeur, given oldest first, by audit, the most recent audit first. Only one
+// audit is open at a time, so their numbers follow the order in which they were started. A run without an audit (just
+// created, not linked yet) stays with the run before it, or with the first audit if it comes first: no run is lost
+// and no extra audit is counted.
+func auditGroups(runs []journalRun, passes map[int64]store.AuditRun) []auditGroup {
+	var groups []auditGroup
+	var orphans []journalRun // runs without an audit seen before the first audit
+	index := map[int64]int{} // audit number to position in groups
+	at := -1                 // group of the previous run
+	for _, r := range runs {
+		ar, ok := passes[r.ID]
+		if !ok {
+			if at < 0 {
+				orphans = append(orphans, r)
+			} else {
+				groups[at].Runs = append(groups[at].Runs, r)
+			}
+			continue
+		}
+		i, seen := index[ar.Audit]
+		if !seen {
+			g := auditGroup{Audit: ar.Audit, Title: fmt.Sprintf("Audit %d", ar.Audit)}
+			if ar.SelectionOnly {
+				g.Title = "Sélection seule"
+			}
+			if len(groups) == 0 {
+				g.Runs, orphans = orphans, nil
+			}
+			i = len(groups)
+			index[ar.Audit] = i
+			groups = append(groups, g)
+		}
+		at = i
+		groups[at].Runs = append(groups[at].Runs, r)
+	}
+	if len(orphans) > 0 {
+		groups = append(groups, auditGroup{Runs: orphans})
+	}
+	slices.Reverse(groups)
+	return groups
 }
 
 // maxDone is the number of cards of the « Terminé » column. Older tickets are only in the list of finished tickets.
@@ -668,6 +747,28 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	create := func(parent int64, prio bool, kind, title, description string, autonomous *bool) (store.Ticket, error) {
+		if prio {
+			return s.d.Store.CreatePrioTicket(p.ID, parent, kind, title, description, autonomous)
+		}
+		return s.d.Store.CreateChildTicketWithMode(p.ID, parent, kind, title, description, autonomous)
+	}
+	t, ok := s.newTicket(w, r, create, func(form ticketForm) {
+		s.renderBoard(w, http.StatusUnprocessableEntity, p, "", form)
+	})
+	if ok {
+		http.Redirect(w, r, "/tickets/"+strconv.FormatInt(t.ID, 10), http.StatusSeeOther)
+	}
+}
+
+// createTicketFunc writes the ticket of a checked « Nouveau ticket » window.
+type createTicketFunc func(parent int64, prio bool, kind, title, description string, autonomous *bool) (store.Ticket, error)
+
+// newTicket reads a sent « Nouveau ticket » window, checks it, creates the ticket with its attachments and wakes the
+// engine. A refusal is shown by refused, which has then answered: newTicket returns false.
+func (s *server) newTicket(w http.ResponseWriter, r *http.Request, create createTicketFunc,
+	refused func(form ticketForm)) (store.Ticket, bool) {
+	var none store.Ticket
 	files, unreadable, done := readRequest(w, r)
 	defer done()
 	form := ticketForm{Kind: r.FormValue("kind"), Title: strings.TrimSpace(r.FormValue("title")),
@@ -695,29 +796,29 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 			msg += " Choisis de nouveau les fichiers à joindre."
 		}
 		form.Error = msg
-		s.renderBoard(w, http.StatusUnprocessableEntity, p, "", form)
+		refused(form)
 	}
 	if unreadable != "" {
 		refuse(unreadable)
-		return
+		return none, false
 	}
 	names, msg := checkAttachments(files)
 	switch {
 	case !validKind(form.Kind):
 		refuse(badKindMsg)
-		return
+		return none, false
 	case !validMode:
 		refuse("Mode autonome invalide.")
-		return
+		return none, false
 	case textError(form.Title, form.Description) != "":
 		refuse(textError(form.Title, form.Description))
-		return
+		return none, false
 	case msg != "":
 		refuse(msg)
-		return
+		return none, false
 	case !parentOK:
 		refuse(badParentMsg)
-		return
+		return none, false
 	}
 	// Les fichiers sont d'abord écrits dans un dossier provisoire, sur le même disque que le dossier final.
 	stage := ""
@@ -725,14 +826,10 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 		var err error
 		if stage, err = s.stagePieces(func(dir string) error { return stageAttachments(files, names, dir) }); err != nil {
 			refuse(unsavedFiles(err))
-			return
+			return none, false
 		}
 	}
-	createTicket := s.d.Store.CreateChildTicketWithMode
-	if form.Prio {
-		createTicket = s.d.Store.CreatePrioTicket
-	}
-	t, err := createTicket(p.ID, form.Parent, form.Kind, form.Title, form.Description, autonomous)
+	t, err := create(form.Parent, form.Prio, form.Kind, form.Title, form.Description, autonomous)
 	if err != nil {
 		if stage != "" {
 			os.RemoveAll(stage)
@@ -740,10 +837,10 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, store.ErrBadParent) {
 			form.Parent = 0
 			refuse(badParentMsg)
-			return
+			return none, false
 		}
 		refuse(err.Error())
-		return
+		return none, false
 	}
 	if stage != "" {
 		dir := s.d.Engine.PiecesDir(t.ID)
@@ -755,11 +852,11 @@ func (s *server) addTicket(w http.ResponseWriter, r *http.Request) {
 			os.RemoveAll(stage)
 			s.d.Engine.Cancel(r.Context(), t.ID) // le ticket n'a pas ses pièces : il est annulé, rien ne part
 			refuse(unsavedFiles(err))
-			return
+			return none, false
 		}
 	}
 	s.d.Engine.Wake() // le ticket part tout seul, selon les priorités et les limites
-	http.Redirect(w, r, "/tickets/"+strconv.FormatInt(t.ID, 10), http.StatusSeeOther)
+	return t, true
 }
 
 func (s *server) projectAutonomous(w http.ResponseWriter, r *http.Request) {

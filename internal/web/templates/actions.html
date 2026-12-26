@@ -182,20 +182,51 @@
 <ol class="passes" aria-label="Étapes de l'audit">{{range .}}<li class="{{.Class}}" title="{{.State}}" aria-label="{{.Name}} : {{.State}}">{{.Name}}</li>{{end}}</ol>
 {{end}}
 
-{{define "runs"}}
-<div class="scroll">
-<table class="journal">
-  <thead><tr><th>Début</th><th>Agent</th><th>Abonnement</th><th>Modèle</th><th>État</th><th class="n">Durée</th><th class="n">Tokens entrée / sortie</th><th class="n">Coût</th></tr></thead>
-  <tbody>
-  {{range .Runs}}
+{{/* The head and one row of a table of runs, shared with the tables of the Auditeur on the board. */}}
+{{define "runs-head"}}<thead><tr><th>Début</th><th>Agent</th><th>Abonnement</th><th>Modèle</th><th>État</th><th class="n">Durée</th><th class="n">Tokens entrée / sortie</th><th class="n">Coût</th></tr></thead>{{end}}
+
+{{define "run-row"}}
   <tr>
     <td>{{when .StartedAt}}</td><td>{{agent .Agent}}</td><td class="sub-col">{{.Sub}}</td><td>{{.Model}}</td>
     <td><span class="s {{.Status}}">{{runState .Status}}</span>{{if eq .Status "refused"}} <span class="badge warn">reprise refusée</span>{{end}}{{if .OOMKills}} <span class="badge stopf" title="{{.OOMKills}} processus tués par le plafond mémoire">mémoire ×{{.OOMKills}}</span>{{end}}{{if .Note}}<div class="muted">{{.Note}}</div>{{end}}{{if .Error}}<div class="err">{{.Error}}</div>{{end}}</td>
     <td class="n">{{.Duration}}</td><td class="n">{{tokens .Run}}</td><td class="n">{{runCost .CostUSD .CostKind}}</td>
   </tr>
+{{end}}
+
+{{define "runs"}}
+<div class="scroll">
+<table class="journal">
+  {{template "runs-head"}}
+  <tbody>
+  {{range .Runs}}
+  {{template "run-row" .}}
   {{end}}
   </tbody>
   <tfoot><tr><th colspan="5">Total</th><td class="n">{{.TotalDuration}}</td><td class="n">{{.TotalTokens}}</td><td class="n">{{.TotalCost}}</td></tr></tfoot>
 </table>
 </div>
+{{end}}
+
+{{/* The « Nouveau ticket » window, shared by the board and the sheet. Data: newTicketWindow. */}}
+{{define "nouveau-ticket"}}
+<dialog id="nouveau-ticket" aria-labelledby="nouveau-ticket-titre"{{if .Form.Error}} data-open{{end}}>
+  <div class="modal-h"><h2 id="nouveau-ticket-titre">Nouveau ticket</h2><button class="quiet" type="button" data-modal-close>✕ Fermer</button></div>
+  <form method="post"{{with .Action}} action="{{.}}"{{end}} enctype="multipart/form-data"{{with .Defect}}{{with .Opener}} data-ouvreur="{{.}}"{{end}}{{end}}>
+    {{with .Defect}}<p class="from-defect">Depuis un défaut signalé dans <b>#{{.TicketID}}</b> (<span data-defect-part>{{.PartTitle}}</span>). Le ticket créé l'indiquera.</p>
+    <input type="hidden" name="partie" value="{{.Tab}}">{{if .FromBoard}}{{template "de-kanban"}}{{end}}{{end}}
+    {{if .Form.Error}}<p class="msg error" id="nouveau-ticket-erreur" role="alert">{{.Form.Error}}</p>{{end}}
+    <label>Type <select name="kind"><option value="feature">Feature</option><option value="bug"{{if eq .Form.Kind "bug"}} selected{{end}}>Bug</option></select></label>
+    <label class="check prio-field"><input type="checkbox" name="prio" value="1"{{if .Form.Prio}} checked{{end}}><span>{{template "prio"}} Ticket prioritaire<span class="muted">Passe devant tous les tickets : agents et file des commandes, même au-dessus de la limite d'agents.</span></span></label>
+    <label>Titre <input name="title" required maxlength="200" value="{{.Form.Title}}" autofocus{{if .Form.Error}} aria-describedby="nouveau-ticket-erreur"{{end}}></label>
+    <label>Description <textarea name="description" rows="{{.Rows}}" maxlength="20000">{{.Form.Description}}</textarea></label>
+    <label>Ticket parent (facultatif) <select name="parent"><option value="">Aucun</option>{{range .Parents}}<option value="{{.ID}}"{{if eq .ID $.Form.Parent}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+    <p class="hint field">Le ticket reste au Backlog tant que son parent n'est pas terminé ou annulé.</p>
+    <label>Pièces jointes <input type="file" name="pieces" multiple accept="{{.AttachAccept}}" data-max-files="{{.MaxFiles}}" data-max-size="{{.MaxSize}}" data-ext="{{.AttachExt}}"></label>
+    <p class="muted limits">{{.AttachLimits}}</p>
+    <ul class="files" id="pieces-choisies" aria-live="polite"></ul>
+    <input type="hidden" name="autonome_defaut" value="{{.Form.AutonomousDefault}}">
+    <label class="check"><input type="checkbox" name="autonome" value="1"{{if .Form.Autonomous}} checked{{end}}> Autonome</label>
+    <div class="actions"><button type="submit">Créer le ticket</button><button class="quiet" type="button" data-modal-close>Annuler</button></div>
+  </form>
+</dialog>
 {{end}}

@@ -27,6 +27,10 @@
         {{- else if and .Local (or (eq .Ticket.Step "integration") (eq .Ticket.Step "termine"))}} · intégration locale{{end}}</p>
       {{template "goto" .Action}}
       {{template "origine" .Ticket.Origin}}
+      {{with .Source}}<p class="origin">Ticket d'origine :{{" "}}
+        {{- if .Archived}}#{{.ID}} · {{.Title}} · annulé
+        {{- else}}<a href="/tickets/{{.ID}}">#{{.ID}} · {{.Title}}</a>
+        {{- end}}</p>{{end}}
       {{with .Parent}}<p class="origin">Ticket parent :{{" "}}
         {{- if .Archived}}#{{.ID}} · {{.Title}} · annulé, plus attendu
         {{- else}}<a href="/tickets/{{.ID}}">#{{.ID}} · {{.Title}}</a> · {{if eq .Step "termine"}}<span class="s done">terminé</span>{{else}}<span class="s parent">pas encore terminé</span>{{end}}
@@ -116,6 +120,52 @@
       {{- range .UserFiles}}<a href="/tickets/{{$.Ticket.ID}}/jointes/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece">{{.}}</a>{{end}}</div>{{end}}
   </details>
 
+  {{with .Findings}}
+  <section class="found{{if .AllDone}} all-done{{end}}">
+    <h2>Défauts hors de ce ticket <span>{{.Summary}}</span></h2>
+    <ul>
+      {{range .Items}}
+      <li id="defaut-{{.ID}}"{{if .Dismissed}} class="dismissed"{{end}}>
+        <div>
+          <h3>{{.Title}}</h3>
+          <p class="from">{{if .Dismissed}}<span class="badge">écarté</span>{{end}}Signalé par : <a href="{{.PartPath}}">{{.PartTitle}}</a>{{if .ShownPass}}, passe {{.ShownPass}}{{end}}</p>
+          {{if .Dismissed}}
+          <details id="defaut-{{.ID}}-description">
+            <summary>Voir la description</summary>
+            <div class="prose">{{markdown .Description}}</div>
+            {{if and .Ticket .Ticket.Archived}}{{template "defaut-annule" .Ticket}}{{end}}
+          </details>
+          {{else}}<div class="prose">{{markdown .Description}}</div>{{end}}
+        </div>
+        {{if not .Dismissed}}
+        <div class="do">
+          {{if .Ticket}}
+          {{if .Ticket.Archived}}{{template "defaut-annule" .Ticket}}
+          {{else}}<p>Ticket créé : <a href="/tickets/{{.Ticket.ID}}">#{{.Ticket.ID}} · {{.Ticket.Title}}</a></p>
+          {{step .Ticket.Step}} · <span class="s {{.Class}}">{{.Status}}</span>{{end}}
+          {{end}}
+          {{if .Open}}<div class="acts">
+            <button type="button" id="defaut-{{.ID}}-creer" data-send="{{.Path}}" data-title="{{.Title}}" data-description="{{.Description}}" data-part="{{.PartTitle}}">Créer un ticket</button>
+            <form method="post" action="{{.DismissPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
+              <input type="hidden" name="on" value="1"><input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet">Écarter</button>
+            </form>
+          </div>{{end}}
+        </div>
+        {{else}}
+        <div class="do">
+          <form method="post" action="{{.DismissPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
+            <input type="hidden" name="on" value="0"><input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet" id="defaut-{{.ID}}-retablir">Rétablir</button>
+          </form>
+        </div>
+        {{end}}
+      </li>
+      {{end}}
+    </ul>
+  </section>
+  {{end}}
+
+  {{with .Window}}{{template "nouveau-ticket" .}}{{end}}
+
   {{if ne .Ticket.Step "propositions"}}
   <nav class="tabs" aria-label="Parties de la fiche">
     {{range .Tabs}}
@@ -176,3 +226,4 @@
   {{end}}
 </article>
 {{end}}
+{{define "defaut-annule"}}<p class="muted">#{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}
