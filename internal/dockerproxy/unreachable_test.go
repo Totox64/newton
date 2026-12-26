@@ -120,9 +120,9 @@ func TestCloseUnreachableWithCreationInFlight(t *testing.T) {
 	}()
 	<-started
 	ln.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	if err := p.Close(ctx); err == nil {
+	// The context must stay alive: an expired one would make the lists fail with an error that is always reported.
+	defer dockerproxy.SetPendingWaitForTest(100 * time.Millisecond)()
+	if err := p.Close(context.Background()); err == nil {
 		t.Fatal("cleanup failure not reported")
 	}
 }
