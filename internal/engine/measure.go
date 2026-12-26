@@ -455,8 +455,8 @@ func (m *measurer) expire(tok string) {
 	m.admit()
 }
 
-// defaultWeigh rend le poids d'une commande dans son projet et son origine : appris de son action, sinon estimé
-// d'après les commandes proches, sinon 3 ; 0 si elle n'est pas pesée.
+// defaultWeigh returns the weight of a command in its project and its origin: learned from its action, else
+// estimated from the closest measured pieces (which may give 0), else 3; 0 if it is not weighed.
 func (m *measurer) defaultWeigh(info runInfo, command string) (int, actweight.Origin) {
 	if _, ok := actweight.Normalize(command, info.Workdir); !ok {
 		return 0, actweight.OriginNone
