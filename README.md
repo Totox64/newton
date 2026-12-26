@@ -34,7 +34,7 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 | `--addr` | `NEWTON_ADDR` | `127.0.0.1:7777` |
 | | `NEWTON_CLAUDE_BIN` | `claude` |
 | | `NEWTON_GH_BIN` | `gh` |
-| | `NEWTON_DOCKER_SOCK` | `$XDG_RUNTIME_DIR/newton-docker.sock` |
+| | `NEWTON_DOCKER_SOCK` | `$XDG_RUNTIME_DIR/newton-docker.sock`; with `--test`, no Docker |
 | | `NEWTON_CHROME_BIN` | `google-chrome`, sinon `chromium` |
 | `--test` | | instance de test, voir plus bas |
 
@@ -335,7 +335,8 @@ est borné. Le serveur Newton reste hors du groupe : l'interface répond toujour
   affichée dans les réglages avec le numéro de l'exécution : le plafond n'est jamais ignoré en silence.
 - **Plusieurs instances** : chaque dossier de données a son réglage et son groupe. Une instance lancée par un agent
   (la recette du Testeur) s'imbrique dans le groupe de l'exécution qui l'a lancée : elle ne fait pas sortir ses propres
-  agents du plafond. L'instance de test (`--test`) ne touche jamais au Docker réservé de l'instance réelle.
+  agents du plafond. The test instance (`--test`) has no Docker by default, so it does not touch the reserved Docker of
+  the real instance, unless `NEWTON_DOCKER_SOCK` is set explicitly.
   Le groupe d'une instance disparue sans arrêt propre (instance de test tuée) est retiré au démarrage de l'instance
   suivante. Ne sont jamais touchés : le groupe d'une instance vivante, même au repos, un groupe qui contient encore des
   processus, ni un groupe hors de l'exécution qui englobe l'instance.
@@ -887,6 +888,8 @@ cette copie, jamais dans le dépôt donné. Elle n'appelle jamais `gh`, ne met p
 Ajouter le projet Newton (le dossier source, ou un dépôt local qui a le même `origin`) y crée une proposition
 d'exemple, une seule fois. Elle ne lance **aucun audit automatique** (l'automatique est couvert par les tests du
 moteur). Un bandeau rayé la distingue de l'instance réelle. Pour recetter un ticket de Newton sans toucher à ton instance.
+It has no Docker by default: « Réglages » shows « absent » and Docker calls from its agents fail. To give it one, and see
+« disponible », set `NEWTON_DOCKER_SOCK` explicitly at launch.
 
 *Rejouer une bascule d'abonnement.* Le dossier de données est affiché au démarrage ; son sous-dossier `scenario/`
 accepte deux fichiers témoins, consommés à l'usage :
