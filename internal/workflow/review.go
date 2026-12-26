@@ -3,7 +3,10 @@ package workflow
 // Discussion threads of a pull request: which ones are waiting for an answer, and the return to the Developer.
 
 import (
+	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 
 	"newton/internal/forge"
 	"newton/internal/store"
@@ -44,4 +47,44 @@ func Discuss(t store.Ticket, threads []forge.Thread, logs, head string) store.Ti
 	}
 	t.Threads = store.NewReviewThreads(given)
 	return t
+}
+
+// maxReply bounds a reply, in characters: GitHub refuses a comment of more than 65,536.
+const maxReply = 60_000
+
+// Reply is the answer of the Developer to one thread, known by its number in the brief.
+type Reply struct {
+	Thread int
+	Text   string
+}
+
+// Unanswered says whether some threads of the ticket still wait for the reply of Newton.
+func Unanswered(t store.Ticket) bool {
+	return slices.ContainsFunc(t.Threads.List(), func(th store.ReviewThread) bool { return !th.Answered })
+}
+
+// TakeReplies notes the replies of the Developer on the threads of the ticket, numbered from 1: each one needs its
+// own, and they replace those of the previous pass. Without any thread to answer, replies are ignored.
+func TakeReplies(t store.Ticket, replies []Reply) (store.ReviewThreads, error) {
+	if !Unanswered(t) {
+		return t.Threads, nil
+	}
+	threads := t.Threads.List()
+	texts := make([]string, len(threads))
+	for _, r := range replies {
+		if r.Thread < 1 || r.Thread > len(threads) {
+			return "", fmt.Errorf("%w : réponse à un fil %d inconnu", ErrBadOutcome, r.Thread)
+		}
+		texts[r.Thread-1] = strings.TrimSpace(r.Text)
+	}
+	for i, text := range texts {
+		if text == "" {
+			return "", fmt.Errorf("%w : réponse manquante pour le fil %d", ErrBadOutcome, i+1)
+		}
+		if long := []rune(text); len(long) > maxReply {
+			text = string(long[:maxReply])
+		}
+		threads[i].Reply = text
+	}
+	return store.NewReviewThreads(threads), nil
 }

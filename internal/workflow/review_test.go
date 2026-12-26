@@ -1,6 +1,7 @@
 package workflow_test
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
@@ -113,5 +114,27 @@ func TestRetryKeepsThreadsAndClosedOutsideForgetsThePR(t *testing.T) {
 	z := workflow.ClosedOutside(x)
 	if z.Threads != "" || z.AutoMergeRefusal != "" || z.PRReady != "" {
 		t.Fatalf("%+v", z)
+	}
+}
+
+func TestTakeReplies(t *testing.T) {
+	ticket := store.Ticket{Threads: store.NewReviewThreads([]store.ReviewThread{{ID: "T1"}, {ID: "T2"}})}
+	got, err := workflow.TakeReplies(ticket, []workflow.Reply{{Thread: 2, Text: " deux "}, {Thread: 1, Text: "un"}})
+	if list := got.List(); err != nil || len(list) != 2 || list[0].Reply != "un" || list[1].Reply != "deux" {
+		t.Fatalf("%+v %v", list, err)
+	}
+	for name, replies := range map[string][]workflow.Reply{
+		"missing": {{Thread: 1, Text: "un"}},
+		"empty":   {{Thread: 1, Text: "un"}, {Thread: 2, Text: "  "}},
+		"unknown": {{Thread: 1, Text: "un"}, {Thread: 2, Text: "deux"}, {Thread: 0, Text: "zéro"}},
+	} {
+		if _, err := workflow.TakeReplies(ticket, replies); !errors.Is(err, workflow.ErrBadOutcome) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Threads already answered expect nothing more: what an agent returns then is ignored.
+	done := store.Ticket{Threads: store.NewReviewThreads([]store.ReviewThread{{ID: "T1", Reply: "un", Answered: true}})}
+	if got, err := workflow.TakeReplies(done, []workflow.Reply{{Thread: 7, Text: "x"}}); err != nil || got != done.Threads {
+		t.Fatalf("%+v %v", got, err)
 	}
 }
