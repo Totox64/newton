@@ -673,7 +673,7 @@
     if (card) card.draggable = !card.querySelector("details[open]");
   }, true);
 
-  // Confirmation of a decision, on the board it sent back to. It goes away by itself; the mouse or the focus on it
+  // Confirmation of a decision or creation, on the board it sent back to. It goes away by itself; the mouse or the focus on it
   // holds it, and leaving starts the whole delay again. Tried in Chrome by TestReturnToBoardInBrowser.
   var TOAST = 8000;
   (function () {
