@@ -28,6 +28,8 @@ type anchorState struct {
 	Project int64  `json:"project"`
 	Ticket  int64  `json:"ticket"` // a ticket waiting for a decision
 	Bar     string `json:"bar"`    // selector proving that the bar is in the wanted state
+
+	Suspended bool `json:"suspended"` // whether the launches are suspended, which adds a banner to the bar
 }
 
 // A link to a section shows its title below the sticky top bar, whatever the height of the bar: tried in a real Chrome.
@@ -52,8 +54,9 @@ func TestSectionLinksInBrowser(t *testing.T) {
 		t.Skip("Chrome absent")
 	}
 
-	// serve starts Newton with that machine state and that project, and returns the state of its bar.
-	serve := func(project string, sched engine.SchedState) anchorState {
+	// serve starts Newton with that machine state and that project, and returns the state of its bar. With longest, the
+	// bar also announces a new version and an exhausted subscription.
+	serve := func(project string, sched engine.SchedState, longest bool) anchorState {
 		t.Helper()
 		data := t.TempDir()
 		st, err := storetest.Open(filepath.Join(data, "newton.db"))
@@ -65,7 +68,11 @@ func TestSectionLinksInBrowser(t *testing.T) {
 		stub.set(sched)
 		pilot := &held{}
 		pilot.set(update.Status{Auto: true})
-		srv := httptest.NewServer(web.New(web.Deps{Store: st, Engine: stub, DataDir: data, Updates: pilot}))
+		deps := web.Deps{Store: st, Engine: stub, DataDir: data, Updates: pilot}
+		if longest {
+			deps.Update = func() string { return "d89c8ebaaaaaaa" }
+		}
+		srv := httptest.NewServer(web.New(deps))
 		t.Cleanup(srv.Close)
 		// The first page seeded is the one of the ticket waiting for the validation of its spec.
 		pages := seedNarrow(t, st, "", "ancre", project)
@@ -73,6 +80,15 @@ func TestSectionLinksInBrowser(t *testing.T) {
 		ticket, err := strconv.ParseInt(id, 10, 64)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if longest {
+			subs, err := st.Subscriptions()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetExhaustedUntil(subs[0].ID, time.Now().Add(2*time.Hour).Unix()); err != nil {
+				t.Fatal(err)
+			}
 		}
 		// A long part, so that the action block is far below the top of the page.
 		if err := st.PutSection(ticket, "spec", strings.Repeat("Un paragraphe de la spec.\n\n", 60)); err != nil {
@@ -90,13 +106,24 @@ func TestSectionLinksInBrowser(t *testing.T) {
 			pilot.set(s)
 		}))
 		t.Cleanup(drive.Close)
-		return anchorState{Base: srv.URL, Drive: drive.URL, Project: projects[0].ID, Ticket: ticket, Bar: "header.bar"}
+		return anchorState{Base: srv.URL, Drive: drive.URL, Project: projects[0].ID, Ticket: ticket}
 	}
 
-	normal := serve("newton", machineState(8, 8, 0, 0))
-	normal.Name = "barre normale"
-
-	list, err := json.Marshal([]anchorState{normal})
+	// with names a state of that server, with the suspension banner or not, and what its bar must show.
+	with := func(s anchorState, name string, suspended bool, bar string) anchorState {
+		s.Name, s.Suspended, s.Bar = name, suspended, "header.bar"+bar
+		return s
+	}
+	normal := serve("newton", machineState(8, 8, 0, 0), false)
+	longest := serve(strings.Repeat("m", 80), machineState(14, 3, 12, 12*time.Minute), true)
+	// Proves that the measured bar is the longest one.
+	long := ":has(.update):has(.sub.quota):has(#machine-resume.over.stalled)"
+	list, err := json.Marshal([]anchorState{
+		with(normal, "barre normale", false, ":not(:has(.susp))"),
+		with(normal, "suspension", true, ":has(.susp)"),
+		with(longest, "au plus long", false, long+":not(:has(.susp))"),
+		with(longest, "au plus long avec suspension", true, long+":has(.susp)"),
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

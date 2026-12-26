@@ -1,6 +1,6 @@
 // Links to a section of a page, tried in a real Chrome: the sticky top bar must not cover the title of the section.
 // No dependency (Node 22 or later). Started by TestSectionLinksInBrowser, which serves Newton.
-//   node ancre.mjs <Chrome executable> <states as JSON: [{name, base, drive, project, ticket, bar}]> <screenshots or "">
+//   node ancre.mjs <Chrome executable> <states as JSON: [{name, base, drive, project, ticket, bar, suspended}]> <screenshots or "">
 // Exit code: 0 all is well, 1 a check fails, 77 cannot be tried here.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -88,6 +88,12 @@ const measure = (page, selector) => page.js(`(() => {
 })()`);
 const below = m => m.top >= m.bar && m.bottom <= m.height;
 
+// Suspends the launches of a server, or resumes them.
+const suspend = async (s, on) => {
+  const r = await fetch(`${s.drive}/${on ? "?suspendu" : ""}`);
+  if (!r.ok) throw new Error("pilotage " + r.status);
+};
+
 // The titles reached by their address.
 const titles = s => [
   ["/reglages#agents", "#agents > h2"],
@@ -122,11 +128,14 @@ try {
   await page.send("Page.addScriptToEvaluateOnNewDocument",
     { source: "document.addEventListener('DOMContentLoaded', () => { document.querySelector('main').style.marginBottom = '2000px'; })" });
   for (const s of states) {
+    await suspend(s, s.suspended);
+    const bars = [];
     for (const width of widths) {
       await page.size(width);
       await reached(page, s, width);
+      bars.push(Math.round((await measure(page, "main")).bar));
     }
-    console.log(`fait  ${s.name}`);
+    console.log(`fait  ${s.name} (barre de ${Math.min(...bars)} à ${Math.max(...bars)} px)`);
   }
 } catch (e) {
   check("déroulement", false, e.message);
