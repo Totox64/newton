@@ -1,10 +1,15 @@
 package engine_test
 
 import (
+	"context"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"newton/internal/store"
 )
 
 func TestRunGetsDockerHost(t *testing.T) {
@@ -45,5 +50,87 @@ func TestRunGetsDockerHost(t *testing.T) {
 	}
 	if fi, err := os.Stat(config); err != nil || fi.Mode().Perm() != 0o700 {
 		t.Fatal("dossier DOCKER_CONFIG :", err)
+	}
+}
+
+// cleanupErrors returns the server errors about the containers of a run.
+func cleanupErrors(t *testing.T, b *bench) []string {
+	t.Helper()
+	var out []string
+	for _, ev := range eventsOf(t, b.s, store.EventErreurServeur) {
+		if strings.Contains(ev.Message, "suppression des conteneurs de l'exécution") {
+			out = append(out, ev.Message)
+		}
+	}
+	return out
+}
+
+func TestNoServerErrorWithoutDocker(t *testing.T) {
+	t.Parallel()
+	stale := filepath.Join(shortTemp(t), "stale.sock")
+	ln, err := net.Listen("unix", stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.(*net.UnixListener).SetUnlinkOnClose(false)
+	ln.Close()
+	for name, dsock := range map[string]string{
+		"empty path":  "",
+		"no file":     filepath.Join(shortTemp(t), "absent.sock"),
+		"no listener": stale,
+	} {
+		b := newBench(t)
+		_, stop, err := b.withDocker(dsock).DockerForTest(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop()
+		if got := cleanupErrors(t, b); len(got) != 0 {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+func TestServerErrorWhenDockerDiesAfterCreation(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	dsock := filepath.Join(shortTemp(t), "d.sock")
+	ln, err := net.Listen("unix", dsock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: &labDaemon{}}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	env, stop, err := b.withDocker(dsock).DockerForTest(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := strings.TrimPrefix(env[0], "DOCKER_HOST=unix://")
+	c := &http.Client{Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) { return net.Dial("unix", sock) }}}
+	r, err := c.Post("http://docker/containers/create", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	srv.Close()
+	stop()
+	if got := cleanupErrors(t, b); len(got) != 1 {
+		t.Fatalf("%q", got)
+	}
+}
+
+// Project runs (Scout, audit) go through projectrun.go, not through the ticket path.
+func TestProjectRunNoServerErrorWithoutDocker(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.sheetless()
+	b.f.set("eclaireur", out(""))
+	b.drain()
+	if n := len(b.f.callsOf("eclaireur")); n != 1 {
+		t.Fatal("Éclaireur calls:", n)
+	}
+	if got := cleanupErrors(t, b); len(got) != 0 {
+		t.Fatalf("%q", got)
 	}
 }
