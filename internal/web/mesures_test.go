@@ -618,13 +618,16 @@ func keepsView(t *testing.T, h http.Handler, path, want string) {
 	}
 }
 
+// fixedClock is a clock stopped at noon, for the tests that read a page several times: no day passes between two reads.
+func fixedClock() time.Time { return time.Date(2026, 6, 17, 12, 0, 0, 0, time.Local) }
+
 func TestMesuresLiveUpdateKeepsView(t *testing.T) {
 	t.Parallel()
 	const model = "modèle & co ? #1 100%+"
 	// filled ajoute à mesData de quoi remplir trois pages de liste et des actions d'usage d'âges différents.
 	filled := func(t *testing.T) (http.Handler, *sql.DB) {
-		h, s, db := mesData(t)
-		now := time.Now()
+		h, s, db := mesDataAt(t, fixedClock)
+		now := fixedClock()
 		for i := 0; i < 120; i++ {
 			mustExec(t, db, `INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, duration_ms, started_at) VALUES (1,1,1,'testeur',?,'done',?,?)`,
 				model, i*1000, stamp(now))
@@ -683,7 +686,7 @@ func TestMesuresLiveUpdateKeepsView(t *testing.T) {
 	})
 
 	t.Run("base vide", func(t *testing.T) {
-		h, _, _ := mesApp(t)
+		h, _, _ := mesAppAt(t, fixedClock)
 		keepsView(t, h, "/mesures?axe=agent&periode=30j", "/mesures?axe=agent&periode=30j")
 		keepsView(t, h, "/mesures?axe=agent&periode=30j&valeur=testeur", "/mesures?axe=agent&periode=30j&valeur=testeur")
 		keepsView(t, h, "/mesures/usage?periode=30j", "/mesures/usage?periode=30j")
@@ -695,7 +698,7 @@ func TestMesuresLiveUpdateKeepsView(t *testing.T) {
 		if strings.Contains(getPage(h, declared).Body.String(), "Architecte") {
 			t.Fatal("aucune exécution d'architecte au départ")
 		}
-		mustExec(t, db, `INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at) VALUES (1,1,1,'architecte','opus','done',?)`, stamp(time.Now()))
+		mustExec(t, db, `INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at) VALUES (1,1,1,'architecte','opus','done',?)`, stamp(fixedClock()))
 		if !strings.Contains(getPage(h, declared).Body.String(), "Architecte") {
 			t.Fatalf("%s : la nouvelle exécution n'apparaît pas", declared)
 		}
