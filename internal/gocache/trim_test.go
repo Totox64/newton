@@ -199,9 +199,7 @@ func TestAgentEnteringDuringATrimIsProtected(t *testing.T) {
 
 func TestTrimReportsFailuresAndGoesOn(t *testing.T) {
 	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("root ignore les droits des dossiers")
-	}
+	skipIfRightsAreIgnored(t)
 	dir := t.TempDir()
 	put(t, dir, "00/stuck-a", 5*time.Hour)
 	put(t, dir, "01/free-a", 4*time.Hour)
@@ -217,6 +215,18 @@ func TestTrimReportsFailuresAndGoesOn(t *testing.T) {
 	os.Chmod(locked, 0o700)
 	trim(t, c)
 	wantFiles(t, dir, false, "00/stuck-a")
+}
+
+// skipIfRightsAreIgnored skips when a file can be written in a read-only directory: root, or a user namespace that
+// kept its capabilities.
+func skipIfRightsAreIgnored(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	os.Chmod(dir, 0o500)
+	defer os.Chmod(dir, 0o700)
+	if os.WriteFile(filepath.Join(dir, "essai"), nil, 0o600) == nil {
+		t.Skip("les droits des dossiers sont ignorés (root ou capacités conservées)")
+	}
 }
 
 func TestTrimOfAMissingDirectory(t *testing.T) {
