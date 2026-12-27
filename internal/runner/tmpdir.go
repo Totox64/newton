@@ -1,10 +1,16 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // tmpScript runs as sh in a new user and mount namespace: $1 is the directory to mount on /tmp, the rest is the
@@ -48,4 +54,78 @@ func ProbeTmp(dir string) error {
 		return fmt.Errorf("%w : %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// killTmpWait bounds KillTmp: a process stuck in the kernel dies only when it leaves it.
+const killTmpWait = 5 * time.Second
+
+// errMachineTmp protects the machine: every process of the user has that /tmp.
+var errMachineTmp = errors.New("ce dossier est le /tmp de la machine")
+
+// KillTmp stops every process of the user whose /tmp is dir: what an agent launched, even out of its process group,
+// without its marker or in another systemd group, like Chrome. A process cannot shed this mark. It starts over until
+// it sees none left, for 5 s at most, and returns the number of processes stopped. A missing dir has none.
+func KillTmp(dir string) (int, error) {
+	want, err := os.Stat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if machine, err := os.Stat("/tmp"); err != nil || os.SameFile(want, machine) {
+		return 0, errors.Join(errMachineTmp, err)
+	}
+	killed := map[int]bool{}
+	for begin := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+		entries, err := os.ReadDir("/proc")
+		if err != nil {
+			return len(killed), nil // no /proc: nothing to do
+		}
+		left := 0
+		for _, e := range entries {
+			pid, err := strconv.Atoi(e.Name())
+			if err != nil || pid == os.Getpid() {
+				continue
+			}
+			// Fails for the process of another user, and for one that has ended.
+			got, err := os.Stat("/proc/" + e.Name() + "/root/tmp")
+			if err != nil || !os.SameFile(want, got) {
+				continue
+			}
+			left++
+			if syscall.Kill(pid, syscall.SIGKILL) == nil {
+				killed[pid] = true
+			}
+		}
+		if left == 0 {
+			return len(killed), nil
+		}
+		if time.Since(begin) > killTmpWait {
+			return len(killed), fmt.Errorf("%d processus tournent encore avec %s comme /tmp", left, dir)
+		}
+	}
+}
+
+// RemoveTmp stops the processes whose /tmp is dir, then deletes it. Read-only directories, like those of the Go
+// module cache, are made writable for a second try.
+func RemoveTmp(dir string) error {
+	_, killErr := KillTmp(dir)
+	if errors.Is(killErr, errMachineTmp) {
+		return killErr
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if d != nil && d.IsDir() {
+				if info, err := d.Info(); err == nil {
+					os.Chmod(path, info.Mode()|0o700)
+				}
+			}
+			return nil // what cannot be fixed makes the second removal fail
+		})
+		if err := os.RemoveAll(dir); err != nil {
+			return errors.Join(killErr, err)
+		}
+	}
+	return killErr
 }
