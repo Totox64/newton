@@ -109,10 +109,20 @@ func TestWeightsTabAndPeriods(t *testing.T) {
 	for _, p := range []string{"/mesures", "/mesures/technique", "/mesures/usage"} {
 		wantParts(t, a.get(p), `href="/mesures/poids">Apprentissage des poids</a>`)
 	}
-	body := a.get("/mesures/poids")
+	// The page reads the clock itself: read it again if midnight passed meanwhile, so that the expected dates are its own.
+	const f = "02/01/2006"
+	var body, note string
+	for {
+		now := time.Now()
+		body = a.get("/mesures/poids")
+		note = "Du " + now.AddDate(0, 0, -6).Format(f) + " au " + now.Format(f) + "."
+		if time.Now().Format(f) == now.Format(f) {
+			break
+		}
+	}
 	wantParts(t, body, `class="on" href="/mesures/poids">Apprentissage des poids</a>`, `class="on" href="/mesures/poids?periode=7j"`,
 		`href="/mesures/poids?periode=jour"`, `href="/mesures/poids?periode=30j"`, `href="/mesures/poids?periode=90j"`, `href="/mesures/poids?periode=tout"`,
-		"Du "+time.Now().AddDate(0, 0, -6).Format("02/01/2006")+" au "+time.Now().Format("02/01/2006")+".")
+		note)
 	wantParts(t, a.get("/mesures/poids?periode=zzz"), `class="on" href="/mesures/poids?periode=7j"`)
 	wantParts(t, plain(body), "juste", "sous-estimée", "surestimée", "part de machine réglée aujourd'hui")
 }
