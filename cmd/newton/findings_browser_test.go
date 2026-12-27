@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -76,6 +77,24 @@ func TestFindingsInBrowser(t *testing.T) {
 	_, err = st.UpdateTicket(gone.ID, func(x *store.Ticket) { x.Archived = true })
 	must(err)
 
+	// A second ticket for « Traiter ici » and « Pas le même sujet », with an existing ticket an agent works on.
+	other, err := st.CreateTicket(p.ID, "bug", "Menu de la fiche coupé sur petit écran, avec TestButtonInstallsTheTargetAndEveryOtherTarget", "d")
+	must(err)
+	_, err = st.UpdateTicket(other.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "developpement", "running", "developpeur" })
+	must(err)
+	here, err := st.CreateTicket(p.ID, "feature", "Exporter les mesures d'un projet", "Demande d'origine.")
+	must(err)
+	_, err = st.UpdateTicket(here.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "developpement", "running", "developpeur" })
+	must(err)
+	must(st.PutSection(here.ID, "spec", "Contenu de la partie."))
+	must(st.PutPart(here.ID, "developpement", "Contenu de la partie.", false, []store.Finding{
+		{Title: "L'export CSV perd les accents", Description: "Le fichier exporté s'ouvre avec des caractères illisibles."},
+		{Title: "Le menu « ⋯ » sort de l'écran sur mobile", Description: "Constaté sur la fiche.", Existing: other.ID},
+		{Title: "La date d'un ticket terminé est en UTC", Description: "Constaté dans la liste."},
+	}))
+	treated, err := st.Findings(here.ID)
+	must(err)
+
 	srv := httptest.NewServer(web.New(web.Deps{Store: st, Engine: engine.New(engine.Deps{Store: st, DataDir: data}), DataDir: data, Version: "aaa"}))
 	defer srv.Close()
 	// What happens elsewhere while the browser looks, and the number of tickets.
@@ -99,7 +118,8 @@ func TestFindingsInBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/findings.mjs", srv.URL, chrome, os.Getenv("NEWTON_CAPTURES"), drive.URL).CombinedOutput()
+	out, err := exec.CommandContext(ctx, node, "testdata/findings.mjs", srv.URL, chrome, os.Getenv("NEWTON_CAPTURES"), drive.URL,
+		fmt.Sprint(here.ID), fmt.Sprint(treated[0].ID), fmt.Sprint(treated[1].ID)).CombinedOutput()
 	t.Logf("\n%s", strings.TrimSpace(string(out)))
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 77 {

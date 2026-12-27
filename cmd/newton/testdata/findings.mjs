@@ -1,13 +1,14 @@
 // The defects reported outside a ticket, tried in a real Chrome driven by its debugging protocol. No dependency
 // (Node 22 or later). Started by TestFindingsInBrowser, which serves Newton.
 //   node findings.mjs <Newton URL> <Chrome executable> <screenshot directory or ""> <control URL>
+//     <second ticket> <its defect to treat here> <its defect with an existing ticket>
 // Exit code: 0 all is well, 1 a check fails, 77 cannot be tried here.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const [base, chrome, shots, control] = process.argv.slice(2);
+const [base, chrome, shots, control, second, treated, matched] = process.argv.slice(2);
 if (typeof WebSocket === "undefined") { console.log("Node sans WebSocket intégré"); process.exit(77); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(what, test, ms = 20000) {
@@ -147,7 +148,7 @@ async function main(page) {
   // Set aside, read, restored.
   await page.size({ width: 1280, height: 400 });
   await page.open("/tickets/1");
-  await click("#defaut-2 .acts button.quiet");
+  await click('#defaut-2 form[action$="/ecarter"] button');
   await loaded("le défaut écarté", `location.hash === '#defaut-2' && document.querySelector('#defaut-2.dismissed')`);
   await sleep(200);
   const place = await js(`(() => { const r = document.getElementById('defaut-2').getBoundingClientRect(), b = document.querySelector('header.bar').getBoundingClientRect();
@@ -158,8 +159,8 @@ async function main(page) {
     (await live("Encore un autre texte")) && (await js(`document.querySelector('#defaut-2 details').open`)));
   await click("#defaut-2-retablir");
   await loaded("le défaut rétabli", `document.querySelector('#defaut-2:not(.dismissed) .acts')`);
-  check("Rétablir : les deux boutons", await js(`!!document.getElementById('defaut-2-creer') && !!document.querySelector('#defaut-2 .acts form button')`));
-  await click("#defaut-2 .acts button.quiet");
+  check("Rétablir : les trois boutons", await js(`!!document.getElementById('defaut-2-creer') && document.querySelectorAll('#defaut-2 .acts form button').length === 2`));
+  await click('#defaut-2 form[action$="/ecarter"] button');
   await loaded("écarté de nouveau", `document.querySelector('#defaut-2.dismissed')`);
 
   // Layout: with a defect without ticket, one with a long ticket title, one with a cancelled ticket and one set aside.
@@ -184,7 +185,7 @@ async function main(page) {
     } else {
       check(at + "texte et action côte à côte", m.rows.every(r => r.beside), JSON.stringify(m.rows));
       check(at + "colonnes d'au moins 16rem et 12rem", m.rows.every(r => r.columns[0] >= 16 * m.rem - 1 && r.columns[1] >= 12 * m.rem - 1), JSON.stringify(m.rows.map(r => r.columns)));
-      check(at + "boutons sur une ligne", m.rows.some(r => r.buttons === 2) && m.rows.every(r => r.oneLine), JSON.stringify(m.rows));
+      check(at + "boutons sur une ligne", m.rows.some(r => r.buttons === 3) && m.rows.every(r => r.oneLine), JSON.stringify(m.rows));
     }
     check(at + "pas de défilement horizontal", m.scroll <= 0, String(m.scroll));
     await js(`document.querySelector('.found').scrollIntoView(); window.scrollBy(0, -(document.querySelector('header.bar').offsetHeight + 8)); 1`);
@@ -195,6 +196,50 @@ async function main(page) {
     check(at + "la modale tient dans la fenêtre", d.left >= 0 && d.right <= d.w && d.top >= 0 && d.bottom <= d.h && d.sideways <= 0, JSON.stringify(d));
     if (width !== 900) await page.shot("defauts-modale-" + width);
   }
+
+  // « Traiter ici » and « Pas le même sujet »: same tab, page at the defect, and nothing overflows in either theme.
+  const layout = async state => {
+    for (const scheme of ["light", "dark"]) {
+      await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+      for (const width of [1300, 900, 375]) {
+        await page.size({ width, height: 900 });
+        await page.open(`/tickets/${second}`);
+        const m = await js(`(() => {
+          const block = document.querySelector('.found').getBoundingClientRect();
+          const out = [...document.querySelectorAll('.found h2, .found h2 span, .found .hint, .found li, .found .do, .found .do p, .found button, .found .badge')]
+            .filter(e => { const r = e.getBoundingClientRect(); return r.left < block.left - 1 || r.right > block.right + 1 || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline'; })
+            .map(e => e.tagName + ' ' + e.textContent.trim().slice(0, 40));
+          return { out, scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            dark: matchMedia('(prefers-color-scheme: dark)').matches };
+        })()`);
+        check(`${state}, ${width} px, ${scheme} : rien ne déborde`, m.scroll <= 0 && m.out.length === 0 && m.dark === (scheme === "dark"), JSON.stringify(m));
+        await js(`document.querySelector('.found').scrollIntoView(); window.scrollBy(0, -(document.querySelector('header.bar').offsetHeight + 8)); 1`);
+        await page.shot(`ici-${state}-${width}-${scheme}`);
+      }
+    }
+    await send("Emulation.setEmulatedMedia", { features: [] });
+  };
+  const atDefect = async (name, id, done) => {
+    await loaded(name, `location.hash === '#defaut-${id}' && (${done})`);
+    await sleep(200);
+    const p = await js(`(() => { const r = document.getElementById('defaut-${id}').getBoundingClientRect();
+      return { path: location.pathname + location.search, top: r.top, bar: document.querySelector('header.bar').getBoundingClientRect().bottom, height: innerHeight }; })()`);
+    check(name + " : même onglet, page au niveau du défaut",
+      p.path === `/tickets/${second}?partie=spec` && p.top >= p.bar - 1 && p.top < p.height, JSON.stringify(p));
+  };
+
+  await layout("avant");
+  await page.size({ width: 1300, height: 400 });
+  await page.open(`/tickets/${second}?partie=spec`);
+  await click(`#defaut-${treated} form[action$="/ici"] button`);
+  await atDefect("Traiter ici", treated, `document.querySelector('#defaut-${treated} .badge.here')`);
+  check("Traiter ici : plus de bouton, le Développeur est annoncé", await js(`(() => { const li = document.getElementById('defaut-${treated}');
+    return !li.querySelector('button') && li.textContent.includes("dès que l'exécution en cours sera finie"); })()`));
+  await click(`#defaut-${matched} form[action$="/rapprochement"] button`);
+  await atDefect("Pas le même sujet", matched, `document.querySelector('#defaut-${matched} form[action$="/ici"]')`);
+  check("Pas le même sujet : trois boutons et plus de ticket existant", await js(`(() => { const li = document.getElementById('defaut-${matched}');
+    return li.querySelectorAll('.acts button').length === 3 && !li.textContent.includes('Ticket existant'); })()`));
+  await layout("après");
 }
 
 try {
