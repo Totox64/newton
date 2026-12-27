@@ -152,7 +152,7 @@ func weightsURL(period string, page int) string {
 func (s *server) measuresWeights(w http.ResponseWriter, r *http.Request) {
 	st := s.d.Store
 	period := periodOf(r.URL.Query().Get("periode"), len(periods))
-	now := time.Now()
+	now := s.d.Now()
 	from, to := period.bounds(now)
 	d, _, err := s.mesuresFrame("Mesures · Apprentissage des poids")
 	if err != nil {

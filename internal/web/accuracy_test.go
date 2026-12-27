@@ -26,6 +26,12 @@ type weightsApp struct {
 
 func newWeightsApp(t *testing.T) *weightsApp {
 	t.Helper()
+	return newWeightsAppAt(t, time.Now)
+}
+
+// newWeightsAppAt is newWeightsApp whose pages read the clock now.
+func newWeightsAppAt(t *testing.T, now func() time.Time) *weightsApp {
+	t.Helper()
 	data := t.TempDir()
 	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
@@ -36,7 +42,7 @@ func newWeightsApp(t *testing.T) *weightsApp {
 	if err := s.SetMachineShare(50, 50); err != nil {
 		t.Fatal(err)
 	}
-	a := &weightsApp{t: t, h: web.New(web.Deps{Store: s, Engine: fake, DataDir: data}), s: s, runs: map[string]int64{}}
+	a := &weightsApp{t: t, h: web.New(web.Deps{Store: s, Engine: fake, DataDir: data, Now: now}), s: s, runs: map[string]int64{}}
 	sub, err := s.CreateSubscription("perso", "tok-perso-0123456789")
 	if err != nil {
 		t.Fatal(err)
@@ -361,9 +367,9 @@ func TestWeightsMaskTokens(t *testing.T) {
 
 func TestWeightsLiveUpdateAndReadOnly(t *testing.T) {
 	t.Parallel()
-	a := newWeightsApp(t)
+	a := newWeightsAppAt(t, fixedClock)
 	for i := range 51 {
-		a.add(1, "alpha", fmt.Sprintf("make target-%02d", i), 3, 1, "appris", time.Now())
+		a.add(1, "alpha", fmt.Sprintf("make target-%02d", i), 3, 1, "appris", fixedClock())
 	}
 	before, err := a.s.Changes()
 	if err != nil {

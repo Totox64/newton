@@ -21,6 +21,12 @@ import (
 // mesApp est une instance avec un accès direct à sa base, pour poser des exécutions à des dates choisies.
 func mesApp(t *testing.T) (http.Handler, *store.Store, *sql.DB) {
 	t.Helper()
+	return mesAppAt(t, time.Now)
+}
+
+// mesAppAt is mesApp whose "Mesures" pages read the clock now.
+func mesAppAt(t *testing.T, now func() time.Time) (http.Handler, *store.Store, *sql.DB) {
+	t.Helper()
 	data := t.TempDir()
 	path := filepath.Join(data, "newton.db")
 	s, err := storetest.Open(path)
@@ -33,7 +39,7 @@ func mesApp(t *testing.T) (http.Handler, *store.Store, *sql.DB) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	return web.New(web.Deps{Store: s, Engine: &fakeEngine{data: data}, DataDir: data}), s, db
+	return web.New(web.Deps{Store: s, Engine: &fakeEngine{data: data}, DataDir: data, Now: now}), s, db
 }
 
 func mustExec(t *testing.T, db *sql.DB, q string, args ...any) {
@@ -55,7 +61,12 @@ func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 // mesData pose deux projets, deux abonnements, trois tickets (dont un annulé) et des exécutions récentes.
 func mesData(t *testing.T) (http.Handler, *store.Store, *sql.DB) {
-	h, s, db := mesApp(t)
+	return mesDataAt(t, time.Now)
+}
+
+// mesDataAt is mesData whose runs and measures are dated by the clock now, which the pages read too.
+func mesDataAt(t *testing.T, now func() time.Time) (http.Handler, *store.Store, *sql.DB) {
+	h, s, db := mesAppAt(t, now)
 	for _, q := range []string{
 		`INSERT INTO projects (name, remote_url, default_branch, created_at) VALUES ('alpha','u','main','x'), ('beta','u','main','x')`,
 		`INSERT INTO subscriptions (name, token, created_at) VALUES ('perso','tok-perso-0123456789','x'), ('pro','tok-pro-9876543210','x')`,
@@ -64,11 +75,11 @@ func mesData(t *testing.T) (http.Handler, *store.Store, *sql.DB) {
 	} {
 		mustExec(t, db, q)
 	}
-	now := stamp(time.Now())
+	at := stamp(now())
 	run := func(ticket any, project, sub int, agent, model, status string) int64 {
 		res, err := db.Exec(`INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, duration_ms, input_tokens, output_tokens,
 			cache_read_tokens, cache_creation_tokens, cost_usd, started_at) VALUES (?,?,?,?,?,?,125000,1000,200,300,400,0.75,?)`,
-			ticket, project, sub, agent, model, status, now)
+			ticket, project, sub, agent, model, status, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -80,7 +91,7 @@ func mesData(t *testing.T) (http.Handler, *store.Store, *sql.DB) {
 	run(3, 2, 2, "relecteur", "sonnet", "done")
 	run(nil, 1, 1, "eclaireur", "sonnet", "running")
 	mustExec(t, db, `INSERT INTO command_measures (run_id, ticket_id, project_id, command, started_at, duration_ms, peak_bytes, cpu_ms, wait_ms, weight)
-		VALUES (?,1,1,'x',?,1,2147483648,60000,5000,3), (?,1,1,'y',?,1,NULL,NULL,NULL,NULL)`, dev, now, dev, now)
+		VALUES (?,1,1,'x',?,1,2147483648,60000,5000,3), (?,1,1,'y',?,1,NULL,NULL,NULL,NULL)`, dev, at, dev, at)
 	return h, s, db
 }
 
@@ -529,6 +540,49 @@ func TestMesuresUnderOneSecond(t *testing.T) {
 	}
 }
 
+// Without a fixed clock the pages follow the time: read again after midnight, a view shows the new day.
+func TestMesuresFollowClock(t *testing.T) {
+	t.Parallel()
+	clock := time.Date(2026, 6, 17, 23, 59, 59, 0, time.Local)
+	h, s, _ := mesDataAt(t, func() time.Time { return clock })
+	if err := s.AddUsage(store.Usage{At: clock, Screen: store.ScreenKanban, Action: store.ActCreerTicket, Result: store.UsageAcceptee, Rank: 1, Clicks: 2}); err != nil {
+		t.Fatal(err)
+	}
+	// Each view, with what it shows when it has data in the period and what it says when it has none.
+	views := []struct{ path, data, empty string }{
+		{"/mesures?periode=", "<table", "Aucune exécution"},
+		{"/mesures/usage?periode=", "<ol", "Aucune utilisation"},
+		{"/mesures/poids?periode=", "<table", "Aucune commande pesée sur cette période"},
+	}
+	read := func(path string) string {
+		t.Helper()
+		rec := getPage(h, path)
+		m := mesuresMain.FindStringSubmatch(rec.Body.String())
+		if rec.Code != 200 || m == nil {
+			t.Fatal(path, rec.Code)
+		}
+		return html.UnescapeString(m[1])
+	}
+	check := func(path string, wants ...string) {
+		t.Helper()
+		body := read(path)
+		for _, want := range wants {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s at %s: %q missing", path, clock.Format(time.DateTime), want)
+			}
+		}
+	}
+	for _, v := range views {
+		check(v.path+"jour", "Aujourd'hui, 17/06/2026.", v.data)
+		check(v.path+"7j", "Du 11/06/2026 au 17/06/2026.")
+	}
+	clock = clock.Add(time.Second)
+	for _, v := range views {
+		check(v.path+"jour", v.empty) // the empty state has no period note: 7j shows the new day
+		check(v.path+"7j", "Du 12/06/2026 au 18/06/2026.", v.data)
+	}
+}
+
 var mesuresMain = regexp.MustCompile(`(?s)<main[^>]*>(.*)</main>`)
 
 // keepsView ouvre une page puis la relit deux fois, comme la mise à jour en direct, par l'adresse qu'elle déclare.
@@ -564,13 +618,16 @@ func keepsView(t *testing.T, h http.Handler, path, want string) {
 	}
 }
 
+// fixedClock is a clock stopped at noon, for the tests that read a page several times: no day passes between two reads.
+func fixedClock() time.Time { return time.Date(2026, 6, 17, 12, 0, 0, 0, time.Local) }
+
 func TestMesuresLiveUpdateKeepsView(t *testing.T) {
 	t.Parallel()
 	const model = "modèle & co ? #1 100%+"
 	// filled ajoute à mesData de quoi remplir trois pages de liste et des actions d'usage d'âges différents.
 	filled := func(t *testing.T) (http.Handler, *sql.DB) {
-		h, s, db := mesData(t)
-		now := time.Now()
+		h, s, db := mesDataAt(t, fixedClock)
+		now := fixedClock()
 		for i := 0; i < 120; i++ {
 			mustExec(t, db, `INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, duration_ms, started_at) VALUES (1,1,1,'testeur',?,'done',?,?)`,
 				model, i*1000, stamp(now))
@@ -629,7 +686,7 @@ func TestMesuresLiveUpdateKeepsView(t *testing.T) {
 	})
 
 	t.Run("base vide", func(t *testing.T) {
-		h, _, _ := mesApp(t)
+		h, _, _ := mesAppAt(t, fixedClock)
 		keepsView(t, h, "/mesures?axe=agent&periode=30j", "/mesures?axe=agent&periode=30j")
 		keepsView(t, h, "/mesures?axe=agent&periode=30j&valeur=testeur", "/mesures?axe=agent&periode=30j&valeur=testeur")
 		keepsView(t, h, "/mesures/usage?periode=30j", "/mesures/usage?periode=30j")
@@ -641,7 +698,7 @@ func TestMesuresLiveUpdateKeepsView(t *testing.T) {
 		if strings.Contains(getPage(h, declared).Body.String(), "Architecte") {
 			t.Fatal("aucune exécution d'architecte au départ")
 		}
-		mustExec(t, db, `INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at) VALUES (1,1,1,'architecte','opus','done',?)`, stamp(time.Now()))
+		mustExec(t, db, `INSERT INTO runs (ticket_id, project_id, subscription_id, agent, model, status, started_at) VALUES (1,1,1,'architecte','opus','done',?)`, stamp(fixedClock()))
 		if !strings.Contains(getPage(h, declared).Body.String(), "Architecte") {
 			t.Fatalf("%s : la nouvelle exécution n'apparaît pas", declared)
 		}
