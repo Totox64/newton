@@ -16,6 +16,7 @@ import (
 
 	"newton/internal/agents"
 	"newton/internal/forge"
+	"newton/internal/gocache"
 	"newton/internal/journal"
 	"newton/internal/measure"
 	"newton/internal/navigateur"
@@ -101,6 +102,8 @@ type Engine struct {
 
 	measure *measurer // mesure des commandes des agents
 
+	goCache *gocache.Cache // Go build cache reserved for the agents
+
 	journal *journal.Recorder // journal technique (nul sans base)
 
 	scouting   map[int64]bool // Éclaireurs en cours, par projet
@@ -158,6 +161,7 @@ func New(d Deps) *Engine {
 		mergeChecked: map[int64]time.Time{},
 		repoLocks:    map[string]*sync.Mutex{}, scouting: map[int64]bool{}, scoutTries: map[int64]int{}}
 	e.measure = newMeasurer(e)
+	e.goCache = newGoCache(d.DataDir, goCacheLimit)
 	return e
 }
 
