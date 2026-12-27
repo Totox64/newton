@@ -97,7 +97,7 @@ func TestMockupsInBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/maquette.mjs", srv.URL, drive.URL, chrome,
+	out, err := browserCommand(t, ctx, node, "testdata/maquette.mjs", srv.URL, drive.URL, chrome,
 		strconv.FormatInt(tk.ID, 10), os.Getenv("NEWTON_CAPTURES")).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError

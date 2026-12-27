@@ -102,7 +102,7 @@ func TestSheetOpeningInBrowser(t *testing.T) {
 	for _, id := range ids {
 		args = append(args, strconv.FormatInt(id, 10))
 	}
-	out, err := exec.CommandContext(ctx, node, args...).CombinedOutput()
+	out, err := browserCommand(t, ctx, node, args...).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 77 {

@@ -1,6 +1,6 @@
 // Essai de la mise à jour en direct dans un vrai Chrome, piloté par son protocole de débogage.
 // Aucune dépendance : Node 22 ou plus (WebSocket intégré). Lancé par TestLiveUpdateInBrowser.
-//   node navigateur.mjs <adresse de Newton> <dépôt git à cloner> <exécutable Chrome> <dossier de données> <dossier des fichiers à choisir>
+//   node navigateur.mjs <adresse de Newton> <dépôt git à cloner> <exécutable Chrome> <dossier de données>
 // Avec NEWTON_CAPTURES=<dossier>, les captures de la barre du haut y sont enregistrées.
 // Code de sortie : 0 tout est bon, 1 un contrôle échoue, 77 essai impossible ici.
 import { spawn } from "node:child_process";
@@ -9,7 +9,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const [base, remote, chrome, data, dir] = process.argv.slice(2);
+const [base, remote, chrome, data] = process.argv.slice(2);
 if (typeof WebSocket === "undefined") { console.log("Node sans WebSocket intégré"); process.exit(77); }
 let DatabaseSync;
 try { ({ DatabaseSync } = await import("node:sqlite")); } catch { console.log("node:sqlite absent"); process.exit(77); }
@@ -35,10 +35,9 @@ async function until(what, test, ms = 20000) {
 const state = (id, want) => until(`ticket ${id} : ${want}`, async () => (await get(`/tickets/${id}/etat`)).includes(want));
 
 // The files chosen in the "new ticket" modal. Written before Chrome starts, so that a test can cut the script here.
-// They must not outlive the run: the Go test removes their directory, but dies without doing so on Ctrl-C, so the
-// script removes it on exit too, and makes SIGINT go through that exit.
-process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
-process.on("SIGINT", () => process.exit(130));
+// They must not outlive the run: they go to the temporary directory, which the browser guard removes however the
+// script ends.
+const dir = mkdtempSync(join(tmpdir(), "newton-pieces-"));
 const fichier = (nom, taille) => { const f = join(dir, nom); writeFileSync(f, "x".repeat(taille)); return f; };
 const f1 = fichier("erreur.log", 2048), f2 = fichier("capture.png", 3 * 1024 * 1024), f3 = fichier("archive.zip", 10);
 

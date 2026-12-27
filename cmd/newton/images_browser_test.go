@@ -178,7 +178,7 @@ func TestImagesInBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/images.mjs", srv.URL, drive.URL, chrome,
+	out, err := browserCommand(t, ctx, node, "testdata/images.mjs", srv.URL, drive.URL, chrome,
 		fmt.Sprint(full.ID), fmt.Sprint(proposal.ID), os.Getenv("NEWTON_CAPTURES")).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError

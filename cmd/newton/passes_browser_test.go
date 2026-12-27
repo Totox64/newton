@@ -72,7 +72,7 @@ func TestPassesInBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/passes.mjs", chrome, srv.URL, strconv.FormatInt(tk.ID, 10)).CombinedOutput()
+	out, err := browserCommand(t, ctx, node, "testdata/passes.mjs", chrome, srv.URL, strconv.FormatInt(tk.ID, 10)).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 77 {

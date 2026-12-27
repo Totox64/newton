@@ -106,7 +106,7 @@ func TestSheetHeaderInBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/entete.mjs", chrome, string(list)).CombinedOutput()
+	out, err := browserCommand(t, ctx, node, "testdata/entete.mjs", chrome, string(list)).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 77 {

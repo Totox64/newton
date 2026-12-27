@@ -42,7 +42,7 @@ func TestLiveUpdateInBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/navigateur.mjs", base, remote(t), chrome, data, t.TempDir()).CombinedOutput()
+	out, err := browserCommand(t, ctx, node, "testdata/navigateur.mjs", base, remote(t), chrome, data).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 77 {
