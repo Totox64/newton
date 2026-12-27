@@ -182,21 +182,26 @@ func TestWeightChangeAppliesToNextRun(t *testing.T) {
 	b.happy()
 	b.twoSubs(t)
 	b.weights(t, 1, map[int64]int{1: 5, 2: 1})
-	b.ticket(t, "feature", "A")
+	first := b.ticket(t, "feature", "A")
 	release := b.f.hold()
 	b.e.Tick(context.Background())
 	b.weights(t, 1, map[int64]int{1: 1, 2: 5})
-	b.ticket(t, "feature", "B")
+	second := b.ticket(t, "feature", "B")
 	if n := b.e.Tick(context.Background()); n != 1 {
 		t.Fatal(n)
 	}
 	release()
 	b.e.Wait()
+	// Both runs start in their own goroutine: calls are matched by ticket, not by order.
 	c := b.f.callsOf("analyste")
-	if len(c) != 2 || c[0].Token != "tok" || c[1].Token != "tokB" {
+	tokens := map[string]string{} // by ticket ID, the last element of the worktree path
+	for _, sp := range c {
+		tokens[filepath.Base(sp.WorkDir)] = sp.Token
+	}
+	if len(c) != 2 || tokens[itoa(first.ID)] != "tok" || tokens[itoa(second.ID)] != "tokB" {
 		t.Fatalf("%+v", c)
 	}
-	if runs, _ := b.s.RunsByTicket(1); len(runs) == 0 || runs[0].Status == "interrupted" {
+	if runs, _ := b.s.RunsByTicket(first.ID); len(runs) == 0 || runs[0].Status == "interrupted" {
 		t.Fatalf("exécution en cours interrompue : %+v", runs)
 	}
 }
