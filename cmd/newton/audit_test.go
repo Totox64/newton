@@ -59,7 +59,7 @@ func newTestInstance(t *testing.T) (in *testInstance, source string) {
 	addr := ln.Addr().String()
 	ln.Close()
 	in = &testInstance{bin: bin, data: t.TempDir(), addr: addr, base: "http://" + addr,
-		env: append(os.Environ(), "NEWTON_CLAUDE_BIN="+buildFake(t), "NEWTON_GH_BIN=gh-absent", "XDG_RUNTIME_DIR="+t.TempDir(),
+		env: append(os.Environ(), "NEWTON_CLAUDE_BIN="+buildFake(t), "NEWTON_GH_BIN=gh-absent", "XDG_RUNTIME_DIR="+shortDir(t),
 			"FAKECLAUDE_SCRIPT_DIR=", "FAKECLAUDE_RECORD_DIR=", "FAKECLAUDE_SCRIPT=", "FAKECLAUDE_RECORD=")}
 	t.Cleanup(in.kill)
 	in.start(t)
