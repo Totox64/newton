@@ -34,6 +34,11 @@ async function until(what, test, ms = 20000) {
 }
 const state = (id, want) => until(`ticket ${id} : ${want}`, async () => (await get(`/tickets/${id}/etat`)).includes(want));
 
+// The files chosen in the "new ticket" modal. Written before Chrome starts, so that a test can cut the script here.
+const dir = mkdtempSync(join(tmpdir(), "newton-pieces-"));
+const fichier = (nom, taille) => { const f = join(dir, nom); writeFileSync(f, "x".repeat(taille)); return f; };
+const f1 = fichier("erreur.log", 2048), f2 = fichier("capture.png", 3 * 1024 * 1024), f3 = fichier("archive.zip", 10);
+
 // Chrome sans affichage, avec un profil jetable.
 const profile = mkdtempSync(join(tmpdir(), "newton-chrome-"));
 const proc = spawn(chrome, ["--headless=new", "--no-sandbox", "--disable-gpu", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "about:blank"], { stdio: "ignore" });
@@ -148,9 +153,6 @@ try {
   check("un ticket annulé ramène à une page utile", !(await page.js("location.pathname")).startsWith("/tickets/"), await page.js("location.pathname"));
 
   // 4. La modale « Nouveau ticket » : clavier, focus, fichiers choisis et mise à jour en direct.
-  const dir = mkdtempSync(join(tmpdir(), "newton-pieces-"));
-  const fichier = (nom, taille) => { const f = join(dir, nom); writeFileSync(f, "x".repeat(taille)); return f; };
-  const f1 = fichier("erreur.log", 2048), f2 = fichier("capture.png", 3 * 1024 * 1024), f3 = fichier("archive.zip", 10);
   const D = "document.getElementById('nouveau-ticket')";
   const OPEN = "document.getElementById('nouveau-ticket-ouvrir')";
   const key = async (k, code) => {
