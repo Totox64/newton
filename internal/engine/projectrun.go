@@ -120,7 +120,11 @@ func (e *Engine) projectRun(ctx context.Context, p store.Project, sub store.Subs
 		return abort(err)
 	}
 	slice := e.startQuota(run.ID)
-	dockerEnv, stopDocker, err := e.dockerFor(run.ID, slice)
+	spec.TmpDir = e.prepareTmp(e.runTmp(run.ID))
+	if spec.TmpDir != "" {
+		defer e.removeTmp(spec.TmpDir) // after stopDocker: deferred calls run in reverse order
+	}
+	dockerEnv, stopDocker, err := e.dockerFor(run.ID, slice, spec.TmpDir)
 	if err != nil {
 		e.finishQuota(slice)
 		return abort(err)

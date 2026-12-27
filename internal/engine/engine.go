@@ -101,6 +101,9 @@ type Engine struct {
 
 	measure *measurer // mesure des commandes des agents
 
+	tmpOnce    sync.Once // whether agents can have their own /tmp is found out once
+	tmpPrivate bool
+
 	journal *journal.Recorder // journal technique (nul sans base)
 
 	scouting   map[int64]bool // Éclaireurs en cours, par projet
