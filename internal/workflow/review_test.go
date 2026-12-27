@@ -4,6 +4,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"newton/internal/forge"
 	"newton/internal/store"
@@ -136,5 +137,33 @@ func TestTakeReplies(t *testing.T) {
 	done := store.Ticket{Threads: store.NewReviewThreads([]store.ReviewThread{{ID: "T1", Reply: "un", Answered: true}})}
 	if got, err := workflow.TakeReplies(done, []workflow.Reply{{Thread: 7, Text: "x"}}); err != nil || got != done.Threads {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func summary(id string, messages ...forge.Message) forge.Thread {
+	paris := time.FixedZone("CET", 3600)
+	return forge.Thread{ID: id, ReviewedAt: time.Date(2026, 12, 27, 10, 6, 46, 0, paris),
+		Messages: append([]forge.Message{msg(id, "claude", "1 point Minor", "")}, messages...)}
+}
+
+func TestDiscussCarriesTheSummaries(t *testing.T) {
+	x := workflow.Discuss(integ(), []forge.Thread{discussed()[1], summary("R1")}, "", "sha")
+	want := []store.ReviewThread{wantThreads()[1], {ID: "R1", LastID: "R1", Review: true,
+		Where:    "synthèse de la revue du 27/12/2026 à 09:06 UTC",
+		Messages: []store.ReviewMessage{{Author: "claude", Text: "1 point Minor"}}}}
+	if got := x.Threads.List(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	if _, err := workflow.TakeReplies(x, []workflow.Reply{{Thread: 1, Text: "un"}}); !errors.Is(err, workflow.ErrBadOutcome) {
+		t.Fatal("a summary without any reply is accepted:", err)
+	}
+}
+
+func TestToAnswerWithSummaries(t *testing.T) {
+	resolved := summary("R2")
+	resolved.Resolved = true
+	got := workflow.ToAnswer([]forge.Thread{summary("R1"), resolved, summary("R3", msg("IC1", "totox", "corrigé", "R3"))})
+	if len(got) != 1 || got[0].ID != "R1" {
+		t.Fatalf("%+v", got)
 	}
 }

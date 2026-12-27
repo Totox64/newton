@@ -39,6 +39,9 @@ func Discuss(t store.Ticket, threads []forge.Thread, logs, head string) store.Ti
 		if th.Line > 0 {
 			g.Where += ":" + strconv.Itoa(th.Line)
 		}
+		if !th.ReviewedAt.IsZero() {
+			g.Review, g.Where = true, "synthèse de la revue du "+th.ReviewedAt.UTC().Format("02/01/2006 à 15:04 UTC")
+		}
 		for _, m := range th.Messages {
 			g.LastID = m.ID
 			g.Messages = append(g.Messages, store.ReviewMessage{Author: m.Author, Text: m.Text})
