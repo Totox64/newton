@@ -21,14 +21,17 @@ type Finding struct {
 	Title, Description string
 	Dismissed          bool  // set aside by the user
 	Created            int64 // latest ticket created from it, cancelled or not; 0 if none
+	// Existing is the ticket the agent named as already being about this defect, cancelled or not since; 0 if none.
+	Existing int64
 }
 
 const findingCols = `id, ticket_id, part, pass, title, description, dismissed,
-	COALESCE((SELECT MAX(ticket_id) FROM finding_tickets WHERE finding_id = findings.id), 0)`
+	COALESCE((SELECT MAX(ticket_id) FROM finding_tickets WHERE finding_id = findings.id), 0),
+	COALESCE(existing_id, 0)`
 
 func scanFinding(row interface{ Scan(...any) error }) (Finding, error) {
 	var f Finding
-	err := row.Scan(&f.ID, &f.TicketID, &f.Part, &f.Pass, &f.Title, &f.Description, &f.Dismissed, &f.Created)
+	err := row.Scan(&f.ID, &f.TicketID, &f.Part, &f.Pass, &f.Title, &f.Description, &f.Dismissed, &f.Created, &f.Existing)
 	return f, mapErr(err)
 }
 
@@ -74,10 +77,12 @@ func (s *Store) CreateTicketFromFinding(projectID, findingID, parentID int64, pr
 	return s.createTicket(projectID, parentID, findingID, prio, kind, title, description, autonomous)
 }
 
-// hasTicket reports whether the defect has a ticket which is not cancelled.
+// hasTicket reports whether the defect has a ticket which is not cancelled, created from it or existing before it.
 func hasTicket(tx *sql.Tx, findingID int64) (taken bool, err error) {
 	err = tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM finding_tickets ft JOIN tickets t ON t.id = ft.ticket_id
-		WHERE ft.finding_id = ? AND t.archived = 0)`, findingID).Scan(&taken)
+		WHERE ft.finding_id = ? AND t.archived = 0)
+		OR EXISTS (SELECT 1 FROM findings f JOIN tickets t ON t.id = f.existing_id
+		WHERE f.id = ? AND t.archived = 0)`, findingID, findingID).Scan(&taken)
 	return taken, err
 }
 
@@ -123,4 +128,20 @@ func (s *Store) SetFindingDismissed(ticketID, findingID int64, on bool) error {
 		_, err := tx.Exec(`UPDATE findings SET dismissed = ? WHERE id = ?`, on, findingID)
 		return err
 	})
+}
+
+// UnlinkFinding removes the existing ticket named for a defect reported by ticketID: the user says it is not about the
+// same subject.
+func (s *Store) UnlinkFinding(ticketID, findingID int64) error {
+	res, err := s.db.Exec(`UPDATE findings SET existing_id = NULL WHERE id = ? AND ticket_id = ?`, findingID, ticketID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		if err != nil {
+			return err
+		}
+		return ErrNotFound
+	}
+	return nil
 }

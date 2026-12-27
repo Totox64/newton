@@ -577,8 +577,9 @@ func (s *Store) PutSection(ticketID int64, part, content string) error {
 }
 
 // PutPart writes a part of the sheet with the defects its agent reported outside the ticket, in a single
-// transaction: the current pass is archived first, unless replace is set. Only the title and the description of the
-// findings are read; they are recorded with the number of the pass written.
+// transaction: the current pass is archived first, unless replace is set. Only the title, the description and the
+// existing ticket of the findings are read; they are recorded with the number of the pass written. An existing ticket is
+// kept only if it is another ticket of the same project, neither cancelled nor done; the defect is recorded anyway.
 func (s *Store) PutPart(ticketID int64, part, content string, replace bool, findings []Finding) error {
 	err := s.inTx(func(tx *sql.Tx) error {
 		if !replace {
@@ -590,9 +591,11 @@ func (s *Store) PutPart(ticketID int64, part, content string, replace bool, find
 			return err
 		}
 		for _, f := range findings {
-			if _, err := tx.Exec(`INSERT INTO findings (ticket_id, part, pass, title, description, created_at)
-				VALUES (?, ?, 1 + (SELECT COUNT(*) FROM section_passes WHERE ticket_id = ? AND part = ?), ?, ?, ?)`,
-				ticketID, part, ticketID, part, f.Title, f.Description, now()); err != nil {
+			if _, err := tx.Exec(`INSERT INTO findings (ticket_id, part, pass, title, description, created_at, existing_id)
+				VALUES (?, ?, 1 + (SELECT COUNT(*) FROM section_passes WHERE ticket_id = ? AND part = ?), ?, ?, ?,
+				(SELECT e.id FROM tickets e JOIN tickets own ON own.project_id = e.project_id
+				WHERE e.id = ? AND own.id = ? AND e.id != own.id AND e.archived = 0 AND e.step != 'termine'))`,
+				ticketID, part, ticketID, part, f.Title, f.Description, now(), f.Existing, ticketID); err != nil {
 				return err
 			}
 		}
