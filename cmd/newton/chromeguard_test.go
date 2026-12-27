@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -382,4 +383,50 @@ func TestChromeGuardOutlivesTest(t *testing.T) {
 			checkNothingLeft(t, tmp, r.values["node"])
 		})
 	}
+}
+
+// Killing the node of one guard touches neither the processes nor the files of another browser.
+func TestChromeGuardLeavesOthersAlone(t *testing.T) {
+	t.Parallel()
+	node, chrome := guardTools(t)
+	tmp := shortTmp(t)
+	goFile := filepath.Join(t.TempDir(), "go")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	start := func(args ...string) *trial {
+		args = append([]string{"testdata/chromeguard.mjs", chrome}, args...)
+		r := startTrial(t, browserCommand(t, ctx, node, args...), tmp)
+		r.until(t, "prêt")
+		return r
+	}
+	killed, other := start("wait"), start("0", goFile)
+
+	pid, err := strconv.Atoi(killed.values["node"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	if code := killed.wait(); code != 1 {
+		t.Errorf("code %d, attendu 1 :\n%s", code, killed.output.String())
+	}
+	profile := other.values["profil"]
+	if _, err := os.Stat(filepath.Join(profile, "DevToolsActivePort")); err != nil {
+		t.Error("profil de l'autre navigateur touché :", err)
+	}
+	if line, err := os.ReadFile("/proc/" + other.values["chrome"] + "/cmdline"); err != nil || !bytes.Contains(line, []byte(profile)) {
+		t.Error("Chrome de l'autre navigateur arrêté :", err)
+	}
+	if n := processesCiting(filepath.Dir(killed.values["profil"])); n != 0 {
+		t.Error("processus restants du navigateur interrompu :", n)
+	}
+
+	if err := os.WriteFile(goFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := other.wait(); code != 0 {
+		t.Errorf("code %d, attendu 0 :\n%s", code, other.output.String())
+	}
+	checkNothingLeft(t, tmp, other.values["node"])
 }
