@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -33,6 +34,10 @@ func browserCommand(t *testing.T, ctx context.Context, name string, args ...stri
 	// group, SIGTERM instead of the default SIGKILL, and no WaitDelay.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	// Nothing is ever written: the pipe closes when the test process dies, whatever the cause.
+	if _, err := cmd.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
 	return cmd
 }
 
@@ -63,6 +68,11 @@ func runGuard(args []string) int {
 		os.RemoveAll(dir)
 		return fail("lancement", err)
 	}
+	orphaned := make(chan struct{})
+	go func() {
+		io.Copy(io.Discard, os.Stdin)
+		close(orphaned)
+	}()
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
 	code := 1
@@ -72,6 +82,9 @@ func runGuard(args []string) int {
 			code = fail("commande interrompue", err)
 		}
 	case <-stop:
+		cmd.Process.Kill()
+		<-ended
+	case <-orphaned:
 		cmd.Process.Kill()
 		<-ended
 	}
@@ -308,6 +321,63 @@ func TestChromeGuard(t *testing.T) {
 			code := r.wait()
 			if code != c.code {
 				t.Errorf("code %d, attendu %d :\n%s", code, c.code, r.output.String())
+			}
+			checkNothingLeft(t, tmp, r.values["node"])
+		})
+	}
+}
+
+// victimEnv gives TestChromeGuardVictim the temporary directory of the outer test.
+const victimEnv = "NEWTON_CHROME_VICTIM"
+
+// Not a test by itself: the test process that TestChromeGuardOutlivesTest interrupts.
+func TestChromeGuardVictim(t *testing.T) {
+	t.Parallel()
+	tmp := os.Getenv(victimEnv)
+	if tmp == "" {
+		t.Skip("lancé seulement par TestChromeGuardOutlivesTest")
+	}
+	node, chrome := guardTools(t)
+	r := startTrial(t, browserCommand(t, context.Background(), node, "testdata/chromeguard.mjs", chrome, "wait"), tmp)
+	for _, key := range []string{"node", "prêt"} {
+		fmt.Println(key, r.until(t, key))
+	}
+	r.wait()
+}
+
+// The test process dies while its browser runs: nothing remains, though the script would never end.
+func TestChromeGuardOutlivesTest(t *testing.T) {
+	t.Parallel()
+	guardTools(t)
+	for _, c := range []struct {
+		name    string
+		timeout string
+		stop    func(pid int) error
+	}{
+		// Ctrl-C signals the whole foreground group.
+		{name: "SIGINT au groupe", stop: func(pid int) error { return syscall.Kill(-pid, syscall.SIGINT) }},
+		{name: "SIGTERM au processus de test", stop: func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }},
+		{name: "délai de go test dépassé", timeout: "15s"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			tmp := shortTmp(t)
+			if c.timeout == "" {
+				c.timeout = "1m"
+			}
+			victim := exec.Command(os.Args[0], "-test.run=^TestChromeGuardVictim$", "-test.timeout="+c.timeout)
+			victim.Env = append(os.Environ(), victimEnv+"="+tmp)
+			victim.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			// The victim keeps the outer TMPDIR: tmp is given to the command it starts only.
+			r := startTrial(t, victim, os.TempDir())
+			r.until(t, "prêt")
+			if c.stop != nil {
+				if err := c.stop(victim.Process.Pid); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if code := r.wait(); code == 0 {
+				t.Errorf("le processus de test n'a pas été interrompu :\n%s", r.output.String())
 			}
 			checkNothingLeft(t, tmp, r.values["node"])
 		})
