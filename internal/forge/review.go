@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Thread is a discussion thread of a pull request.
@@ -20,6 +21,9 @@ type Thread struct {
 	Line     int // 0 when GitHub gives none
 	Omitted  int // older messages not read
 	Messages []Message
+	// ReviewedAt is set for the summary of a review only: it is the date of that review. Such a thread has no file,
+	// and its first message is the summary, under the identifier of the review.
+	ReviewedAt time.Time
 }
 
 // Message is one message of a thread.
@@ -229,4 +233,64 @@ const replyMutation = `mutation($thread:ID!,$body:String!){` +
 // Reply posts body in the thread. It does not resolve it.
 func (g GitHub) Reply(ctx context.Context, repoDir, threadID, body string) error {
 	return g.graphql(ctx, repoDir, nil, replyMutation, [2]string{"thread", threadID}, [2]string{"body", body})
+}
+
+// Reviews reads the summaries of the reviews that ask for something: commented or requesting changes, with a text.
+// The summary of a dismissed review, or of an author who approved afterwards, is returned as resolved: a reply
+// already written for it can still be posted. A general comment of Newton carrying the reply mark of a review ends
+// the thread of that review; every other general comment is ignored.
+func (g GitHub) Reviews(ctx context.Context, repoDir string, pr PR) ([]Thread, error) {
+	type author struct{ Login string }
+	var v struct {
+		Reviews []struct {
+			ID, State, Body string
+			Author          author
+			SubmittedAt     time.Time
+		}
+		Comments []struct {
+			ID, Body        string
+			Author          author
+			ViewerDidAuthor bool
+		}
+	}
+	if err := g.view(ctx, repoDir, pr, "reviews,comments", &v); err != nil {
+		return nil, err
+	}
+	approved := map[string]time.Time{} // latest approval of each author
+	for _, r := range v.Reviews {
+		if r.State == "APPROVED" && r.Author.Login != "" && r.SubmittedAt.After(approved[r.Author.Login]) {
+			approved[r.Author.Login] = r.SubmittedAt
+		}
+	}
+	var out []Thread
+	for _, r := range v.Reviews {
+		switch r.State {
+		case "COMMENTED", "CHANGES_REQUESTED", "DISMISSED":
+		default:
+			continue
+		}
+		if strings.TrimSpace(r.Body) == "" {
+			continue
+		}
+		name := r.Author.Login
+		if name == "" {
+			name = "ghost"
+		}
+		t := Thread{ID: r.ID, ReviewedAt: r.SubmittedAt, Messages: []Message{{ID: r.ID, Author: name, Text: r.Body}},
+			Resolved: r.State == "DISMISSED" || approved[r.Author.Login].After(r.SubmittedAt)}
+		for _, c := range v.Comments {
+			mark := replyMark.FindStringSubmatchIndex(c.Body)
+			if mark != nil && c.ViewerDidAuthor && c.Body[mark[2]:mark[3]] == r.ID {
+				t.Messages = append(t.Messages, Message{ID: c.ID, Author: c.Author.Login, Text: c.Body[:mark[0]], Answers: r.ID})
+			}
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
+// Comment posts body as a general comment of the pull request. It goes through the standard input, as it is.
+func (g GitHub) Comment(ctx context.Context, repoDir string, pr PR, body string) error {
+	_, err := g.call(ctx, repoDir, body, "pr", "comment", strconv.Itoa(pr.Number), "--body-file", "-")
+	return err
 }

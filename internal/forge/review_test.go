@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"newton/internal/forge"
 )
@@ -223,6 +224,120 @@ func TestLocalForgeHasNoDiscussion(t *testing.T) {
 		t.Fatal(ts, err)
 	}
 	if err := l.Reply(bg, "", "T", "b"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func review(id, author, state, body, at string) string {
+	date := "null" // as GitHub gives it for a draft
+	if at != "" {
+		date = fmt.Sprintf("%q", at)
+	}
+	return fmt.Sprintf(`{"id":%q,"author":{"login":%q},"state":%q,"body":%q,"submittedAt":%s}`, id, author, state, body, date)
+}
+
+func comment(id, author, body string, mine bool) string {
+	return fmt.Sprintf(`{"id":%q,"author":{"login":%q},"body":%q,"viewerDidAuthor":%t}`, id, author, body, mine)
+}
+
+func discussion(comments []string, reviews ...string) map[string]string {
+	return map[string]string{"pr-view.out": fmt.Sprintf(`{"reviews":[%s],"comments":[%s]}`,
+		strings.Join(reviews, ","), strings.Join(comments, ","))}
+}
+
+func at(hour int) string { return fmt.Sprintf("2026-12-27T%02d:00:00Z", hour) }
+
+func TestReviewsKeepsTheSummariesToHandle(t *testing.T) {
+	summary := func(id, author string, hour int, resolved bool) forge.Thread {
+		return forge.Thread{ID: id, Resolved: resolved, ReviewedAt: time.Date(2026, 12, 27, hour, 0, 0, 0, time.UTC),
+			Messages: []forge.Message{{ID: id, Author: author, Text: "à revoir"}}}
+	}
+	for name, c := range map[string]struct {
+		reviews []string
+		want    []forge.Thread
+	}{
+		"commented":         {[]string{review("R1", "claude", "COMMENTED", "à revoir", at(9))}, []forge.Thread{summary("R1", "claude", 9, false)}},
+		"changes requested": {[]string{review("R1", "ana", "CHANGES_REQUESTED", "à revoir", at(9))}, []forge.Thread{summary("R1", "ana", 9, false)}},
+		"approved":          {[]string{review("R1", "ana", "APPROVED", "à revoir", at(9))}, nil},
+		"pending":           {[]string{review("R1", "ana", "PENDING", "à revoir", "")}, nil},
+		"no text":           {[]string{review("R1", "ana", "COMMENTED", "", at(9)), review("R2", "ana", "CHANGES_REQUESTED", " \r\n\t ", at(9))}, nil},
+		"dismissed":         {[]string{review("R1", "ana", "DISMISSED", "à revoir", at(9))}, []forge.Thread{summary("R1", "ana", 9, true)}},
+		"approved afterwards": {[]string{review("R1", "ana", "COMMENTED", "à revoir", at(9)), review("R2", "ana", "APPROVED", "", at(10))},
+			[]forge.Thread{summary("R1", "ana", 9, true)}},
+		"approved before": {[]string{review("R1", "ana", "APPROVED", "", at(8)), review("R2", "ana", "COMMENTED", "à revoir", at(9))},
+			[]forge.Thread{summary("R2", "ana", 9, false)}},
+		"approved by someone else": {[]string{review("R1", "ana", "COMMENTED", "à revoir", at(9)), review("R2", "bob", "APPROVED", "", at(10))},
+			[]forge.Thread{summary("R1", "ana", 9, false)}},
+		// Two deleted accounts are not the same person.
+		"no author": {[]string{review("R1", "", "COMMENTED", "à revoir", at(9)), review("R2", "", "APPROVED", "", at(10))},
+			[]forge.Thread{summary("R1", "ghost", 9, false)}},
+	} {
+		g, rec := gh(t, discussion(nil, c.reviews...))
+		got, err := g.Reviews(bg, t.TempDir(), pr7)
+		if err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s : %+v %v", name, got, err)
+		}
+		if cs := calls(t, rec); len(cs) != 1 || !has(cs[0].Args, "pr", "view", "7", "--json", "reviews,comments") {
+			t.Errorf("%s : %+v", name, cs)
+		}
+	}
+}
+
+func TestReviewsRecognizesTheAnswerOfNewton(t *testing.T) {
+	mark := forge.ReplyMark("R1")
+	g, _ := gh(t, discussion([]string{
+		comment("IC1", "bob", "un commentaire ordinaire", false),
+		comment("IC2", "tiers", "copie\n\n"+mark, false),
+		comment("IC3", "totox", "à la main", true),
+		comment("IC4", "totox", "corrigé\n\n"+forge.ReplyMark("R2"), true),
+	}, review("R1", "ana", "COMMENTED", "un", at(9)), review("R2", "ana", "COMMENTED", "deux", at(10))))
+	got, err := g.Reviews(bg, t.TempDir(), pr7)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if want := []forge.Message{{ID: "R1", Author: "ana", Text: "un"}}; !reflect.DeepEqual(got[0].Messages, want) {
+		t.Fatalf("%+v", got[0].Messages)
+	}
+	want := []forge.Message{{ID: "R2", Author: "ana", Text: "deux"}, {ID: "IC4", Author: "totox", Text: "corrigé", Answers: "R2"}}
+	if !reflect.DeepEqual(got[1].Messages, want) {
+		t.Fatalf("%+v", got[1].Messages)
+	}
+}
+
+func TestReviewsErrors(t *testing.T) {
+	for name, answers := range map[string]map[string]string{
+		"exit code":  {"pr-view.code": "1", "pr-view.err": "boom"},
+		"unreadable": {"pr-view.out": "boom"},
+	} {
+		g, _ := gh(t, answers)
+		if got, err := g.Reviews(bg, t.TempDir(), pr7); err == nil {
+			t.Errorf("%s : %+v", name, got)
+		}
+	}
+}
+
+func TestCommentPostsOnThePullRequest(t *testing.T) {
+	g, rec := gh(t, map[string]string{"pr-comment.out": "https://github.com/a/b/pull/7#issuecomment-1\n"})
+	// A body starting with « @ » must be sent as it is, not read as a file name.
+	if err := g.Comment(bg, t.TempDir(), pr7, "@ana corrigé\nsur deux lignes"); err != nil {
+		t.Fatal(err)
+	}
+	cs := calls(t, rec)
+	if len(cs) != 1 || !has(cs[0].Args, "pr", "comment", "7", "--body-file", "-") || cs[0].Stdin != "@ana corrigé\nsur deux lignes" {
+		t.Fatalf("%+v", cs)
+	}
+	g, _ = gh(t, map[string]string{"pr-comment.code": "1", "pr-comment.err": "locked"})
+	if err := g.Comment(bg, t.TempDir(), pr7, "x"); err == nil || !strings.Contains(err.Error(), "locked") {
+		t.Fatal(err)
+	}
+}
+
+func TestLocalForgeHasNoReview(t *testing.T) {
+	l := forge.Local{}
+	if ts, err := l.Reviews(bg, "", forge.PR{}); err != nil || ts != nil {
+		t.Fatal(ts, err)
+	}
+	if err := l.Comment(bg, "", forge.PR{}, "b"); err != nil {
 		t.Fatal(err)
 	}
 }

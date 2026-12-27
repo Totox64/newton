@@ -49,6 +49,10 @@ func (Local) Threads(context.Context, string, PR) ([]Thread, error) { return nil
 
 func (Local) Reply(context.Context, string, string, string) error { return nil }
 
+func (Local) Reviews(context.Context, string, PR) ([]Thread, error) { return nil, nil }
+
+func (Local) Comment(context.Context, string, PR, string) error { return nil }
+
 func (Local) Close(context.Context, string, PR) error { return nil }
 
 func (Local) PRState(context.Context, string, PR) (string, error) { return "", nil }
