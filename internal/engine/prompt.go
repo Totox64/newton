@@ -32,6 +32,9 @@ type Brief struct {
 	TicketsFile   string
 	NoOtherTicket bool
 
+	// Defects the user chose to have fixed in this ticket. Developer: those this run is given. Reviewer and Tester: all.
+	Findings []store.Finding
+
 	LaunchSheet  string   // Développeur et Testeur : fiche de lancement du projet
 	TouchedTests []string // Relecteur : tests existants modifiés ou supprimés par le ticket
 	FixBase      string   // Relecteur d'un correctif de CI : commit à partir duquel relire
@@ -260,6 +263,24 @@ func writeRecetteAfterFix(s *strings.Builder, b Brief) {
 		"la correction ne le touche pas. Le verdict porte sur tous les critères.\n")
 }
 
+// writeFindings writes the defects the user chose to have fixed in the ticket.
+func writeFindings(s *strings.Builder, b Brief) {
+	if len(b.Findings) == 0 {
+		return
+	}
+	switch b.Agent {
+	case "developpeur":
+		s.WriteString("\n# Défauts à corriger dans ce ticket\n\n" +
+			"L'utilisateur a choisi de faire corriger ces défauts dans ce ticket. Corrige-les tous. Ils s'ajoutent à la " +
+			"spec, aux autres retours de cette consigne et, s'il y en a, aux étapes de cette exécution.\n")
+	default:
+		return
+	}
+	for _, f := range b.Findings {
+		fmt.Fprintf(s, "\n## %s\n\n%s\n", f.Title, quote(f.Description))
+	}
+}
+
 // writeOtherTickets tells where to read the other open tickets of the project, before reporting a defect.
 func writeOtherTickets(s *strings.Builder, b Brief) {
 	if b.TicketsFile == "" && !b.NoOtherTicket {
@@ -348,6 +369,7 @@ func BuildPrompt(b Brief) string {
 	if split = split && b.Agent == "developpeur"; split {
 		writeStepGroup(&s, t, first, last)
 	}
+	writeFindings(&s, b)
 	if b.RecetteBase != "" {
 		writeRecetteAfterFix(&s, b)
 	}

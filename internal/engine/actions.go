@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"newton/internal/store"
@@ -81,9 +82,63 @@ func (e *Engine) Answer(ticketID int64, answer string) error {
 	})
 }
 
-// Validate valide le point d'arrêt où le ticket attend.
+// Validate valide le point d'arrêt où le ticket attend. A ticket with a defect still to be fixed goes to the Developer
+// instead of the integration, even when paused.
 func (e *Engine) Validate(ticketID int64) error {
-	return e.transition(ticketID, workflow.Validate)
+	sent := false
+	err := e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) {
+		next, err := workflow.Validate(t)
+		if err != nil {
+			return t, err
+		}
+		next, sent = workflow.TakeFindings(next)
+		return next, nil
+	})
+	if err == nil && sent {
+		e.returnForFindings(ticketID)
+	}
+	return err
+}
+
+// ErrTreatRefused is returned when a defect can no longer be fixed in its ticket: too late for it.
+var ErrTreatRefused = errors.New("ce défaut ne peut plus être traité dans ce ticket : il est en intégration, terminé ou annulé")
+
+// TreatFinding has a defect reported by a ticket fixed in that ticket. No run is interrupted: a ticket whose
+// development is over goes back to the Developer at once if nobody works on it, and once its run ends otherwise.
+func (e *Engine) TreatFinding(ticketID, findingID int64) error {
+	sent := false
+	err := e.d.Store.TreatFindingHere(ticketID, findingID, func(t *store.Ticket) error {
+		switch {
+		case t.Archived:
+			return ErrTreatRefused
+		case !slices.Contains([]string{"backlog", "specification", "developpement", "revue", "recette"}, t.Step):
+			return ErrTreatRefused
+		}
+		if t.CIFix {
+			// A CI fix skips the recette, which has to check this defect.
+			t.CIFix, t.FixBase, t.ReviewedSHA, t.TestedSHA = false, "", "", ""
+		}
+		if !t.Paused {
+			var next store.Ticket
+			if next, sent = workflow.TakeFindings(*t); sent {
+				*t = next
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if sent {
+		e.returnForFindings(ticketID)
+	}
+	e.Wake()
+	return nil
+}
+
+// returnForFindings dates a return to the Developer caused by a defect the user chose to have fixed in the ticket.
+func (e *Engine) returnForFindings(ticketID int64) {
+	e.logErr("enregistrement du retour", e.d.Store.AddReturn(ticketID, store.ReturnUtilisateur, 0))
 }
 
 // ValidateProposal fait entrer une proposition au Backlog.

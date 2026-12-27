@@ -157,7 +157,7 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		finish  func(status, msg string)
 	)
 	for fresh := false; ; fresh = true {
-		switched, err := e.fillPrompt(ctx, &spec, p, t, sub, fresh)
+		switched, given, err := e.fillPrompt(ctx, &spec, p, t, sub, fresh)
 		if err != nil {
 			fail(err.Error())
 			return
@@ -183,6 +183,10 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 			return
 		}
 		lastRun = run.ID
+		if len(given) > 0 {
+			// A failure here gives the defects again to a later run: they are never lost.
+			e.logErr("remise des défauts au Développeur", st.MarkFindingsSent(run.ID, given))
+		}
 		if switched {
 			e.event(store.Event{Kind: store.EventBascule, RunID: run.ID, SubscriptionID: sub.ID,
 				Message: fmt.Sprintf("Bascule de l'abonnement « %s » vers « %s » : la session est reprise", e.subName(origin), sub.Name)})
@@ -373,6 +377,7 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	} else {
 		e.logErr("relecture du projet", err)
 	}
+	sentBack := false // for a defect the user chose to have fixed in the ticket, whatever the verdict
 	after := update(func(t store.Ticket) store.Ticket {
 		if agent == "developpeur" {
 			t.Threads = threads
@@ -384,13 +389,20 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 		if tested != "" {
 			t.TestedSHA = tested
 		}
+		// In the same write as the change of step. The CI files are checked again after that Developer run.
+		if next, ok := workflow.TakeFindings(t); ok {
+			sentBack = true
+			return next
+		}
 		if ciFiles != "" && ciHash != t.CIApproved {
 			t = workflow.StopForCIFiles(t, ciHash, ciFiles)
 		}
 		return t
 	})
 	// Un retour vers le Développeur est daté.
-	if (agent == "relecteur" || agent == "testeur") && o.Verdict == "retour" && after.Agent == "developpeur" {
+	if sentBack {
+		e.returnForFindings(ticketID)
+	} else if (agent == "relecteur" || agent == "testeur") && o.Verdict == "retour" && after.Agent == "developpeur" {
 		e.logErr("enregistrement du retour", st.AddReturn(ticketID, agent, runID))
 	}
 }
@@ -461,60 +473,61 @@ func refusedResume(ctx context.Context, res runner.Result, runErr error) bool {
 // Une session coupée par le quota reprend sur l'abonnement choisi : par identifiant si son transcript est dans le
 // dossier de cet abonnement, par le chemin du transcript avec --allow-account-switch s'il est dans celui d'un autre
 // (switched). Sans transcript sous un autre abonnement, ou si fresh est vrai, la consigne est complète.
-func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Project, t store.Ticket, sub store.Subscription, fresh bool) (switched bool, err error) {
+// given are the defects to fix in the ticket which the prompt hands to the Developer.
+func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Project, t store.Ticket, sub store.Subscription, fresh bool) (switched bool, given []int64, err error) {
 	st := e.d.Store
 	// Written before a resumed session too: it reads the tickets as they are now.
 	ticketsFile, err := e.writeTicketsFile(t)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	if last, ok, err := st.LastRun(t.ID); err != nil {
-		return false, err
+		return false, nil, err
 	} else if ok && !fresh && last.Agent == t.Agent && last.SessionID != "" {
 		switch last.Status {
 		case "question":
 			// L'agent attendait une réponse : on la lui donne dans sa session, si l'abonnement est le même.
 			if q, found, _ := st.QuestionByRun(last.ID); found && q.Answer != "" && last.SubscriptionID == sub.ID {
 				spec.Resume, spec.Prompt = last.SessionID, q.Answer
-				return false, nil
+				return false, nil, nil
 			}
 		case "quota":
 			path, owner, found := e.transcript(last.SessionID, sub.ID)
 			switch {
 			case found && owner != sub.ID:
 				spec.Resume, spec.Prompt, spec.AllowAccountSwitch = path, resumePrompt, true
-				return true, nil
+				return true, nil, nil
 			case found || last.SubscriptionID == sub.ID:
 				spec.Resume, spec.Prompt, spec.AllowAccountSwitch = last.SessionID, resumePrompt, false
-				return false, nil
+				return false, nil, nil
 			}
 		}
 	}
 	spec.Resume, spec.AllowAccountSwitch = "", false
 	sections, err := st.Sections(t.ID)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	passes, err := st.Passes(t.ID)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	qa, err := st.AnsweredQuestions(t.ID)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	b := Brief{Project: p, Ticket: t, Agent: t.Agent, Sections: sections, Passes: passes, QA: qa, PiecesDir: e.PiecesDir(t.ID),
 		TicketsFile: ticketsFile, NoOtherTicket: ticketsFile == "",
 		LaunchSheet: p.LaunchSheet, UserPiecesDir: e.UserPiecesDir(t.ID), UserPieces: ListUserPieces(e.UserPiecesDir(t.ID))}
 	if t.Agent == "relecteur" {
 		if b.TouchedTests, err = e.touchedTests(ctx, p, t); err != nil {
-			return false, err
+			return false, nil, err
 		}
 		if t.CIFix {
 			b.FixBase = t.FixBase
 			changes, err := gitops.ChangedFiles(ctx, e.worktreeDir(p, t.ID), "origin/"+p.DefaultBranch)
 			if err != nil {
-				return false, err
+				return false, nil, err
 			}
 			for _, c := range changes {
 				b.FixFiles = append(b.FixFiles, c.Path)
@@ -524,28 +537,36 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 			}
 		} else if t.ReviewedSHA != "" {
 			if err := e.limitReview(ctx, &b, p, t); err != nil {
-				return false, err
+				return false, nil, err
 			}
 		}
 	}
 	if t.Agent == "testeur" && t.TestedSHA != "" {
 		if err := e.limitRecette(ctx, &b, p, t); err != nil {
-			return false, err
+			return false, nil, err
 		}
 	}
 	if t.CIFix {
 		// A ticket only reaches the integration after an "ok": a "retour" here was given on this fix.
 		verdict, err := st.LastVerdict(t.ID, "relecteur")
 		if err != nil {
-			return false, err
+			return false, nil, err
 		}
 		b.FixReturned = verdict == "retour"
 		if b.SheetFile, err = e.writeSheetFile(t.ID, b); err != nil {
-			return false, err
+			return false, nil, err
+		}
+	}
+	if t.Agent == "developpeur" {
+		if b.Findings, err = st.FindingsToSend(t.ID); err != nil {
+			return false, nil, err
+		}
+		for _, f := range b.Findings {
+			given = append(given, f.ID)
 		}
 	}
 	spec.Prompt = BuildPrompt(b)
-	return false, nil
+	return false, given, nil
 }
 
 // limitReview limits the review to what changed since the previous pass, if the reviewed commit is still in the
