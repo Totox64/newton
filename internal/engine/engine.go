@@ -108,8 +108,10 @@ type Engine struct {
 	trimCtx     context.Context // cancelled when Newton stops
 	stopTrim    context.CancelFunc
 	trimMu      sync.Mutex
-	trimming    bool // a reduction is running, under trimMu
-	trimAgain   bool // another one was asked for meanwhile, under trimMu
+	trimming    bool      // a reduction is running, under trimMu
+	trimAgain   bool      // another one was asked for meanwhile, under trimMu
+	tmpOnce     sync.Once // whether agents can have their own /tmp is found out once
+	tmpPrivate  bool
 
 	journal *journal.Recorder // journal technique (nul sans base)
 
@@ -512,14 +514,19 @@ func (e *Engine) Recover() error {
 	if _, err := runner.KillOrphans(filepath.Join(e.d.DataDir, "subs")); err != nil {
 		return err
 	}
+	e.privateTmp() // tried at startup, so that the warning shows then
+	e.killTmps()
 	// No orphan agent is left: the Go cache can be brought back under its limit.
 	e.requestTrim()
 	// La copie d'une passe ergonomie coupée par un arrêt brutal.
 	e.logErr("suppression du dossier de l'audit", navigateur.Remove(e.auditRoot()))
 	// Le journal technique ne garde que EventRetention : purge une fois, au démarrage.
 	e.logErr("purge du journal technique", e.purgeEvents())
-	_, err := e.d.Store.InterruptRunning()
-	return err
+	if _, err := e.d.Store.InterruptRunning(); err != nil {
+		return err
+	}
+	e.cleanTmps()
+	return nil
 }
 
 func (e *Engine) purgeEvents() error {

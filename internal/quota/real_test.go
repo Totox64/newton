@@ -368,8 +368,21 @@ func TestCapInUserService(t *testing.T) {
 		t.Skip("déjà dans le service")
 	}
 	requireCap(t)
-	exe, err := filepath.Abs(os.Args[0])
+	// The service does not see the /tmp of an agent, where go test builds: it runs a copy of the binary.
+	dir, err := os.MkdirTemp(".", "ram-test-")
 	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	exe, err := filepath.Abs(filepath.Join(dir, "quota.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, binary, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("systemd-run", "--user", "--wait", "--pipe", "--quiet", "--collect",

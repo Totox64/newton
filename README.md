@@ -346,8 +346,34 @@ starting.
 - **Ports** : chaque ticket reçoit 10 ports entre 20000 et 29999, libres sur la machine et propres au ticket,
   donnés aux agents (`NEWTON_PORTS=20000-20009` et dans la consigne). Ils sont gardés jusqu'à la fin du ticket.
 - **Nothing survives a run**: when an agent ends (success, failure or stop), Newton kills its process group, then
-  every process carrying its marker (`NEWTON_RUN`), even detached (`setsid`, `nohup`, a browser), then removes the
-  Docker containers and networks it created.
+  every process carrying its marker (`NEWTON_RUN`), even detached (`setsid`, `nohup`), then every process whose
+  `/tmp` is the agent's (a Chrome erases the marker and leaves the group), then removes the Docker containers and
+  networks it created, and its temporary files.
+
+### Temporary files of the agents
+
+Each agent has **its own `/tmp`**: a directory on disk, `<data>/tmp/t<ticket>` (`<data>/tmp/p<run>` for the Scout and
+the Auditor), mounted over `/tmp` for that agent alone. Everything it writes there goes in it: `mktemp`, Go builds,
+test directories, Chrome profiles, paths written as `/tmp/…`. Its containers mounting a path under `/tmp` get the same
+directory.
+
+- **Deleted** when the agent's work ends: success, failure, cancellation of the ticket.
+- **Kept** when the same agent will resume its session: Newton stopped, quota reached, question asked. Its processes
+  are stopped all the same.
+- **At startup**, Newton stops what still runs on these `/tmp` (after a brutal stop) and deletes the directories that
+  no run will resume. It never touches the `/tmp` of the machine, nor your Chrome.
+- A deletion that fails changes nothing for the ticket: the error is logged, and the deletion is tried again at the
+  next end or start.
+
+**Limits**:
+
+- An agent does not see the `/tmp` of the machine: a file to show it goes in the files of the ticket. A socket under
+  `/tmp`, such as the one of an SSH agent, is out of its reach too.
+- `sudo` and other setuid programs do not work for an agent.
+- These files take disk space while the agents work.
+- **No private `/tmp`** when the system refuses user namespaces, or when the data directory, the Claude CLI or Newton
+  itself is under `/tmp` (this is the case of `make essai`): a warning is logged at startup, agents share the `/tmp` of
+  the machine, and their temporary files are not deleted.
 
 ### Part de machine : le plafond des agents
 
@@ -786,6 +812,7 @@ Tout est dans le dossier de données, lisible par toi seul :
 | `repos/<projet>/` | Clone du dépôt, propre à Newton |
 | `worktrees/<projet>/<ticket>/` | Worktree de chaque ticket (`eclaireur/` et `auditeur/` : temporaires) |
 | `pieces/<ticket>/` | Mockups and screenshots of the ticket; `newton/fiche.md` is the full sheet given to the fixes of a CI failure or a conflict |
+| `tmp/` | The `/tmp` of each agent at work or waiting to resume: see « Temporary files of the agents » |
 | `agent-settings.json` | Règles d'accès passées aux agents |
 | `docker-config/` | Configuration Docker vide donnée aux agents |
 | `go-cache/` | Go build cache of the agents, kept under 20 GB: see « Go build cache of the agents » |
