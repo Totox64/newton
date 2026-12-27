@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -364,5 +365,181 @@ func TestTreatRefused(t *testing.T) {
 			t.Errorf("%s : %+v a été modifié", name, f)
 		}
 		b.s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = false })
+	}
+}
+
+const (
+	defectsToFix = "# Défauts à corriger dans ce ticket"
+	defectsAdded = "# Défauts ajoutés au ticket par l'utilisateur"
+)
+
+// promptsOf lists the prompts given to an agent, in order.
+func (b *bench) promptsOf(agent string) []string {
+	var out []string
+	for _, c := range b.f.callsOf(agent) {
+		out = append(out, c.Prompt)
+	}
+	return out
+}
+
+// sendBack sends the ticket back to the Developer from the validation of the recette and runs what follows.
+func (b *bench) sendBack(t *testing.T, ticketID int64) {
+	t.Helper()
+	if err := b.e.SendBack(ticketID, "encore un point"); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+}
+
+func TestOneRunReceivesEveryWaitingDefectOnce(t *testing.T) {
+	t.Parallel()
+	b, tk, first := atRecette(t)
+	second := b.reportedDefect(t, tk.ID, "Second bogue", "ligne un\n# pas un titre")
+	b.treat(t, tk.ID, first)
+	b.treat(t, tk.ID, second)
+	b.drain()
+	dev := b.promptsOf("developpeur")
+	if len(dev) != 2 {
+		t.Fatalf("Développeur lancé %d fois", len(dev))
+	}
+	if strings.Contains(dev[0], defectsToFix) {
+		t.Error("défauts donnés avant le clic")
+	}
+	for _, want := range []string{defectsToFix, "## " + defectTitle + "\n\n> " + defectText, "## Second bogue\n\n> ligne un\n> # pas un titre",
+		"s'ajoutent à la spec"} {
+		if !strings.Contains(dev[1], want) {
+			t.Errorf("%q absent :\n%s", want, dev[1])
+		}
+	}
+	for _, f := range findingsOf(t, b, tk.ID) {
+		if !f.Here || !f.Sent {
+			t.Errorf("%+v", f)
+		}
+	}
+	// A later run of the Developer is not given them again.
+	b.sendBack(t, tk.ID)
+	dev = b.promptsOf("developpeur")
+	if len(dev) != 3 || strings.Contains(dev[2], defectsToFix) || strings.Contains(dev[2], defectTitle) {
+		t.Fatal(len(dev), dev[len(dev)-1])
+	}
+}
+
+func TestReviewerAndTesterKnowTheAddedDefects(t *testing.T) {
+	t.Parallel()
+	b, tk, id := atRecette(t)
+	b.treat(t, tk.ID, id)
+	b.drain()
+	b.sendBack(t, tk.ID)
+	for _, agent := range []string{"relecteur", "testeur"} {
+		got := b.promptsOf(agent)
+		if len(got) != 3 || strings.Contains(got[0], defectsAdded) {
+			t.Fatalf("%s : %d consignes", agent, len(got))
+		}
+		// The Developer received it long ago: they are still told.
+		for _, p := range got[1:] {
+			for _, want := range []string{defectsAdded, "## " + defectTitle, "> " + defectText, "critère de la spec",
+				"pas hors périmètre", "doit être vérifiée"} {
+				if !strings.Contains(p, want) {
+					t.Errorf("%s : %q absent :\n%s", agent, want, p)
+				}
+			}
+			if strings.Contains(p, defectsToFix) {
+				t.Errorf("%s : consigne du Développeur", agent)
+			}
+		}
+	}
+}
+
+func TestDefectComesWithTheReturnOfTheReviewer(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	b.ff.set(open("pending"))
+	back := out(`,"verdict":"retour"`)
+	back.Structured = json.RawMessage(`{"status":"done","verdict":"retour","section":"REMARQUE BLOQUANTE"}`)
+	b.f.set("relecteur", back, out(`,"verdict":"ok"`))
+	tk := b.ticket(t, "feature", "Filtre")
+	b.treatDuring(t, "relecteur", tk.ID, b.reportedDefect(t, tk.ID, defectTitle, defectText))
+	b.drain()
+	dev := b.promptsOf("developpeur")
+	if len(dev) != 2 || !strings.Contains(dev[1], "REMARQUE BLOQUANTE") || !strings.Contains(dev[1], defectsToFix) {
+		t.Fatal(len(dev), dev[len(dev)-1])
+	}
+}
+
+func TestFailedRunDoesNotReceiveTheDefect(t *testing.T) {
+	t.Parallel()
+	b, tk, id := atRecette(t)
+	b.f.set("developpeur", failedRun, out(""))
+	b.treat(t, tk.ID, id)
+	b.drain()
+	dev := b.promptsOf("developpeur")
+	if len(dev) != 3 || !strings.Contains(dev[1], defectsToFix) || !strings.Contains(dev[2], defectsToFix) {
+		t.Fatal(len(dev))
+	}
+}
+
+func TestResumedDeveloperReceivesTheNewDefectsOnly(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.happy()
+	b.s.SetProjectAutonomous(1, true)
+	b.ff.set(open("pending"))
+	b.f.set("developpeur", question("s1", "Laquelle ?"), out(""))
+	tk := b.ticket(t, "feature", "Filtre")
+	b.treat(t, tk.ID, b.reportedDefect(t, tk.ID, defectTitle, defectText)) // given with the first prompt
+	b.drain()
+	b.treat(t, tk.ID, b.reportedDefect(t, tk.ID, "Second bogue", "autre description"))
+	if err := b.e.Answer(tk.ID, "La première"); err != nil {
+		t.Fatal(err)
+	}
+	b.drain()
+	calls := b.f.callsOf("developpeur")
+	if len(calls) != 2 || calls[1].Resume != "s1" {
+		t.Fatalf("%d exécutions", len(calls))
+	}
+	p := calls[1].Prompt
+	if !strings.HasPrefix(p, "La première\n") || !strings.Contains(p, defectsToFix) || !strings.Contains(p, "Second bogue") ||
+		strings.Contains(p, defectTitle) {
+		t.Fatal(p)
+	}
+	for _, f := range findingsOf(t, b, tk.ID) {
+		if f.Here && !f.Sent {
+			t.Errorf("%+v", f)
+		}
+	}
+}
+
+func TestSplitRealisationReceivesTheDefectInOneGroup(t *testing.T) {
+	t.Parallel()
+	for _, when := range []string{"avant le premier groupe", "pendant le premier groupe", "pendant le dernier groupe"} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			b, tk := splitBench(t, 8)
+			b.ff.set(open("pending"))
+			id := b.reportedDefect(t, tk.ID, defectTitle, defectText)
+			var want []bool // per Developer run, whether it is given the defect
+			switch when {
+			case "avant le premier groupe":
+				b.treat(t, tk.ID, id)
+				want = []bool{true, false}
+			case "pendant le premier groupe":
+				b.treatDuring(t, "developpeur", tk.ID, id)
+				want = []bool{false, true}
+			default:
+				b.devRuns(t, 1)
+				b.treatDuring(t, "developpeur", tk.ID, id)
+				want = []bool{false, false, true}
+			}
+			b.drain()
+			var got []bool
+			for _, p := range b.promptsOf("developpeur") {
+				got = append(got, strings.Contains(p, defectsToFix))
+			}
+			if !slices.Equal(got, want) {
+				t.Fatal(got)
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -489,17 +490,20 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 			// L'agent attendait une réponse : on la lui donne dans sa session, si l'abonnement est le même.
 			if q, found, _ := st.QuestionByRun(last.ID); found && q.Answer != "" && last.SubscriptionID == sub.ID {
 				spec.Resume, spec.Prompt = last.SessionID, q.Answer
-				return false, nil, nil
+				given, err = e.addNewFindings(spec, t)
+				return false, given, err
 			}
 		case "quota":
 			path, owner, found := e.transcript(last.SessionID, sub.ID)
 			switch {
 			case found && owner != sub.ID:
 				spec.Resume, spec.Prompt, spec.AllowAccountSwitch = path, resumePrompt, true
-				return true, nil, nil
+				given, err = e.addNewFindings(spec, t)
+				return true, given, err
 			case found || last.SubscriptionID == sub.ID:
 				spec.Resume, spec.Prompt, spec.AllowAccountSwitch = last.SessionID, resumePrompt, false
-				return false, nil, nil
+				given, err = e.addNewFindings(spec, t)
+				return false, given, err
 			}
 		}
 	}
@@ -557,16 +561,49 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 			return false, nil, err
 		}
 	}
-	if t.Agent == "developpeur" {
+	switch t.Agent {
+	case "developpeur":
 		if b.Findings, err = st.FindingsToSend(t.ID); err != nil {
 			return false, nil, err
 		}
-		for _, f := range b.Findings {
-			given = append(given, f.ID)
+		given = findingIDs(b.Findings)
+	case "relecteur", "testeur":
+		found, err := st.Findings(t.ID)
+		if err != nil {
+			return false, nil, err
 		}
+		b.Findings = slices.DeleteFunc(found, func(f store.Finding) bool { return !f.Here })
 	}
 	spec.Prompt = BuildPrompt(b)
 	return false, given, nil
+}
+
+// addNewFindings adds to the prompt of a resumed Developer session the defects to fix which no run received yet: the
+// session does not know them. It returns them.
+func (e *Engine) addNewFindings(spec *runner.Spec, t store.Ticket) ([]int64, error) {
+	if t.Agent != "developpeur" {
+		return nil, nil
+	}
+	found, err := e.d.Store.FindingsToSend(t.ID)
+	if err != nil {
+		return nil, err
+	}
+	found = slices.DeleteFunc(found, func(f store.Finding) bool { return f.Sent })
+	if len(found) == 0 {
+		return nil, nil
+	}
+	var s strings.Builder
+	writeFindings(&s, Brief{Agent: t.Agent, Findings: found})
+	spec.Prompt += "\n" + s.String()
+	return findingIDs(found), nil
+}
+
+func findingIDs(found []store.Finding) []int64 {
+	var ids []int64
+	for _, f := range found {
+		ids = append(ids, f.ID)
+	}
+	return ids
 }
 
 // limitReview limits the review to what changed since the previous pass, if the reviewed commit is still in the

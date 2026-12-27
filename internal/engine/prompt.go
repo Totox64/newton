@@ -273,6 +273,10 @@ func writeFindings(s *strings.Builder, b Brief) {
 		s.WriteString("\n# Défauts à corriger dans ce ticket\n\n" +
 			"L'utilisateur a choisi de faire corriger ces défauts dans ce ticket. Corrige-les tous. Ils s'ajoutent à la " +
 			"spec, aux autres retours de cette consigne et, s'il y en a, aux étapes de cette exécution.\n")
+	case "relecteur", "testeur":
+		s.WriteString("\n# Défauts ajoutés au ticket par l'utilisateur\n\n" +
+			"L'utilisateur a choisi de faire corriger ces défauts dans ce ticket. La correction de chacun vaut un critère " +
+			"de la spec : elle n'est pas hors périmètre et doit être vérifiée.\n")
 	default:
 		return
 	}
