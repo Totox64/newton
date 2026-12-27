@@ -356,12 +356,14 @@ func TestRootSweepLeavesOthers(t *testing.T) {
 	if err := os.Chtimes(root, old, old); err != nil {
 		t.Fatal(err)
 	}
-	foreign := []string{"nct-notes", "nct-12", "nct-34", "nct-56x", "autre"}
+	foreign := []string{"nct-notes", "nct-12", "nct-34", "nct-56x", "claude-interdit-notes", "claude-interdit-12", "autre"}
 	if err := errors.Join(
 		os.Mkdir(filepath.Join(tmp, "nct-notes"), 0o700),
 		os.WriteFile(filepath.Join(tmp, "nct-12"), nil, 0o600), // a file
 		os.Symlink(elsewhere, filepath.Join(tmp, "nct-34")),    // a link
 		os.Mkdir(filepath.Join(tmp, "nct-56x"), 0o700),
+		os.Mkdir(filepath.Join(tmp, "claude-interdit-notes"), 0o700),
+		os.WriteFile(filepath.Join(tmp, "claude-interdit-12"), nil, 0o600),
 		os.Mkdir(filepath.Join(tmp, "autre"), 0o700),
 		os.WriteFile(filepath.Join(elsewhere, "garde"), nil, 0o600),
 	); err != nil {
@@ -406,5 +408,84 @@ func TestRootVictimWaits(t *testing.T) {
 	}
 	if _, err := exec.LookPath(filepath.Join(os.TempDir(), "bin", "claude")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// oldDir creates a directory as the runs before the roots left them, last modified at mtime.
+func oldDir(t *testing.T, tmp, name string, mtime time.Time) string {
+	t.Helper()
+	dir := filepath.Join(tmp, name)
+	if err := errors.Join(
+		os.Mkdir(dir, 0o700),
+		os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\nexit 1\n"), 0o755),
+		os.Chtimes(dir, mtime, mtime),
+	); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// sleeper starts a process which waits, and stops it at the end of the test.
+func sleeper(t *testing.T, exe, cwd string, env ...string) int {
+	t.Helper()
+	c := exec.Command(exe, "60")
+	c.Dir, c.Env = cwd, append(os.Environ(), env...)
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		c.Process.Kill()
+		c.Wait()
+	})
+	return c.Process.Pid
+}
+
+// The directories left before the roots are removed, unless a run may still use them.
+func TestRootSweepsOldDirs(t *testing.T) {
+	t.Parallel()
+	tmp := shortDir(t)
+	old := time.Now().Add(-48 * time.Hour)
+	oldDir(t, tmp, "claude-interdit-1", old)
+	inUse := oldDir(t, tmp, "claude-interdit-2", old)
+	sleeper(t, "/bin/sleep", "", "PATH="+inUse+string(os.PathListSeparator)+os.Getenv("PATH"))
+	nextRun(t, tmp)
+	if left := entries(t, tmp); !slices.Equal(left, []string{"claude-interdit-2"}) {
+		t.Fatal("restes :", left)
+	}
+}
+
+// An old test process does not show in /proc the PATH it changed: a test binary of cmd/newton started before the
+// last change of a directory keeps it.
+func TestRootOldDirHeldByOldTestBinary(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	sleep, err := os.ReadFile("/bin/sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, other := filepath.Join(base, "cmd", "newton"), filepath.Join(base, "cmd", "autre")
+	if err := errors.Join(os.MkdirAll(pkg, 0o700), os.MkdirAll(other, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	testBin, plain := filepath.Join(base, "newton.test"), filepath.Join(base, "newton")
+	writeExec(t, testBin, string(sleep))
+	writeExec(t, plain, string(sleep))
+	held, elsewhere, notATest := sleeper(t, testBin, pkg), sleeper(t, testBin, other), sleeper(t, plain, pkg)
+	dir := filepath.Join(base, "claude-interdit-3")
+	now := time.Now()
+	for _, c := range []struct {
+		what  string
+		pid   int
+		mtime time.Time
+		want  bool
+	}{
+		{"binaire de test antérieur", held, now, true},
+		{"binaire de test postérieur", held, now.Add(-time.Hour), false},
+		{"autre dossier courant", elsewhere, now, false},
+		{"pas un binaire de test", notATest, now, false},
+	} {
+		if got := oldDirUsed(dir, c.mtime, []int{c.pid}); got != c.want {
+			t.Error(c.what, got)
+		}
 	}
 }

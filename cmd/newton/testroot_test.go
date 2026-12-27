@@ -31,6 +31,9 @@ const rootPrefix = "nct-"
 
 var rootName = regexp.MustCompile(`^nct-[0-9]+$`)
 
+// oldName is the directory of the runs which had no root: it has no lock.
+var oldName = regexp.MustCompile(`^claude-interdit-[0-9]+$`)
+
 // lockDir locks dir without waiting. The lock is held until the file is closed; the processes started do not
 // inherit it.
 func lockDir(dir string) (*os.File, error) {
@@ -123,12 +126,70 @@ func sweepRoots(tmp string) {
 	}
 }
 
+// sweepOldDirs removes the claude-interdit-* of tmp which no run uses. No process is stopped for them: in case of
+// doubt, the directory stays until a later run.
+func sweepOldDirs(tmp string) {
+	for _, dir := range leftovers(tmp, oldName) {
+		fi, err := os.Lstat(dir)
+		if err != nil || oldDirUsed(dir, fi.ModTime(), processes()) {
+			continue
+		}
+		if err := removeAll(dir); err != nil {
+			fmt.Fprintln(os.Stderr, "ancien dossier de test non supprimé :", dir, err)
+		}
+	}
+}
+
+// oldDirUsed says whether one of pids may use dir: it has it in its PATH, or it is a test binary of cmd/newton
+// started before the last change of dir. An old test process does not show in /proc the PATH it changed itself.
+func oldDirUsed(dir string, mtime time.Time, pids []int) bool {
+	for _, pid := range pids {
+		if inPath(pid, dir) {
+			return true
+		}
+		proc := fmt.Sprintf("/proc/%d/", pid)
+		exe, err1 := os.Readlink(proc + "exe")
+		cwd, err2 := os.Readlink(proc + "cwd")
+		// The kernel adds « (deleted) » once go test has removed its build directory.
+		if err1 != nil || err2 != nil || !strings.HasSuffix(strings.TrimSuffix(exe, " (deleted)"), ".test") ||
+			!strings.HasSuffix(strings.TrimSuffix(cwd, " (deleted)"), "/cmd/newton") {
+			continue
+		}
+		if start, ok := startTime(pid); !ok || start.Before(mtime.Add(2*time.Second)) {
+			return true
+		}
+	}
+	return false
+}
+
+// startTime is when pid started: its 22nd field of /proc/<pid>/stat, in hundredths of a second since the boot.
+func startTime(pid int) (time.Time, bool) {
+	stat, err1 := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	system, err2 := os.ReadFile("/proc/stat")
+	if err1 != nil || err2 != nil {
+		return time.Time{}, false
+	}
+	fields := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+	_, after, found := strings.Cut(string(system), "\nbtime ")
+	if len(fields) < 20 || !found {
+		return time.Time{}, false
+	}
+	line, _, _ := strings.Cut(after, "\n")
+	boot, err1 := strconv.ParseInt(line, 10, 64)
+	ticks, err2 := strconv.ParseInt(fields[19], 10, 64)
+	if err1 != nil || err2 != nil {
+		return time.Time{}, false
+	}
+	return time.Unix(boot, 0).Add(time.Duration(ticks) * 10 * time.Millisecond), true
+}
+
 // supervise runs the tests in a child process under a new root and returns the exit code.
 func supervise() int {
 	// Caught before the root exists: an interrupt never leaves it behind.
 	signals := make(chan os.Signal, 8)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
 	sweepRoots(os.TempDir())
+	sweepOldDirs(os.TempDir())
 	root, lock, err := newRoot()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
