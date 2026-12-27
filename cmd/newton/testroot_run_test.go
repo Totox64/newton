@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -281,5 +283,128 @@ func TestRootRemovedAfterInterrupt(t *testing.T) {
 			time.Sleep(10 * time.Second)
 			check("10 s plus tard :")
 		})
+	}
+}
+
+// killed kills the supervisor of v, which cannot clean anything.
+func (v *victim) killed(t *testing.T) {
+	t.Helper()
+	if err := v.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	v.exit(t, 10*time.Second)
+}
+
+// nextRun runs another, short, test binary with the same temporary directory.
+func nextRun(t *testing.T, tmp string) {
+	t.Helper()
+	v := startVictim(t, tmp, "pass", "^TestRootVictim$")
+	if code := v.exit(t, time.Minute); code != 0 {
+		t.Fatalf("code %d\n%s", code, v.out.String())
+	}
+}
+
+// The next run removes what a killed run left, and stops its processes.
+func TestRootSweptByNextRun(t *testing.T) {
+	t.Parallel()
+	tmp := shortDir(t)
+	v, pids := hanging(t, tmp)
+	root := rootOf(t, tmp)
+	v.killed(t)
+	if _, err := os.Stat(root); err != nil || !running(pids["stubborn"]) {
+		t.Fatal("la coupure n'a rien laissé à rattraper", err)
+	}
+	nextRun(t, tmp)
+	if left := entries(t, tmp); len(left) != 0 {
+		t.Error("restes :", left)
+	}
+	for name, pid := range pids {
+		if running(pid) {
+			t.Error(name, "tourne encore")
+		}
+	}
+}
+
+// -test.timeout ends the tests by a panic: nothing is left once the next run is over.
+func TestRootRemovedAfterTestTimeout(t *testing.T) {
+	t.Parallel()
+	tmp := shortDir(t)
+	// Long enough for the launcher to start on a loaded machine.
+	v, pids := hanging(t, tmp, "-test.timeout=20s")
+	if code := v.exit(t, time.Minute); code != 2 {
+		t.Fatalf("code %d\n%s", code, v.out.String())
+	}
+	nextRun(t, tmp)
+	if left := entries(t, tmp); len(left) != 0 {
+		t.Error("restes :", left)
+	}
+	for name, pid := range pids {
+		if running(pid) {
+			t.Error(name, "tourne encore")
+		}
+	}
+}
+
+// A run does not touch what another one uses, however old, nor what does not come from these tests.
+func TestRootSweepLeavesOthers(t *testing.T) {
+	t.Parallel()
+	tmp, elsewhere := shortDir(t), shortDir(t)
+	v := startVictim(t, tmp, "wait", "^TestRootVictimWaits$")
+	v.reported(t, "ready")
+	root := rootOf(t, tmp)
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(root, old, old); err != nil {
+		t.Fatal(err)
+	}
+	foreign := []string{"nct-notes", "nct-12", "nct-34", "nct-56x", "autre"}
+	if err := errors.Join(
+		os.Mkdir(filepath.Join(tmp, "nct-notes"), 0o700),
+		os.WriteFile(filepath.Join(tmp, "nct-12"), nil, 0o600), // a file
+		os.Symlink(elsewhere, filepath.Join(tmp, "nct-34")),    // a link
+		os.Mkdir(filepath.Join(tmp, "nct-56x"), 0o700),
+		os.Mkdir(filepath.Join(tmp, "autre"), 0o700),
+		os.WriteFile(filepath.Join(elsewhere, "garde"), nil, 0o600),
+	); err != nil {
+		t.Fatal(err)
+	}
+	nextRun(t, tmp)
+	if _, err := os.Stat(filepath.Join(root, "bin", "claude")); err != nil {
+		t.Error("la racine de l'exécution en cours a été touchée :", err)
+	}
+	if err := os.WriteFile(filepath.Join(v.report, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := v.exit(t, time.Minute); code != 0 {
+		t.Fatalf("code %d\n%s", code, v.out.String())
+	}
+	left := entries(t, tmp)
+	slices.Sort(left)
+	slices.Sort(foreign)
+	if !slices.Equal(left, foreign) {
+		t.Error("éléments étrangers :", left)
+	}
+	if _, err := os.Stat(filepath.Join(elsewhere, "garde")); err != nil {
+		t.Error("la cible du lien a été touchée :", err)
+	}
+}
+
+// TestRootVictimWaits keeps a run going until it is told to end, then checks that its files are still there.
+func TestRootVictimWaits(t *testing.T) {
+	t.Parallel()
+	victimMode(t)
+	file := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report(t, "ready", "")
+	waitUntil(t, "fin demandée", func() bool {
+		_, err := os.Stat(filepath.Join(os.Getenv(victimReportEnv), "go"))
+		return err == nil
+	})
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := exec.LookPath(filepath.Join(os.TempDir(), "bin", "claude")); err != nil {
+		t.Fatal(err)
 	}
 }

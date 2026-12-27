@@ -3,7 +3,7 @@ package main
 // The tests of this package run under a root of their own, which leaves nothing behind even when they are
 // interrupted. The test binary started by « go test » is the supervisor: it creates the root in the temporary
 // directory, locks it, runs itself again with TMPDIR set to the root, waits, then stops the processes left and
-// removes the root.
+// removes the root. What a killed supervisor left is removed by the next run.
 
 import (
 	"bytes"
@@ -94,11 +94,41 @@ func prepareRoot(root string) ([]string, error) {
 	return env, nil
 }
 
+// leftovers returns the directories of tmp whose name matches, links and directories of other users excepted.
+func leftovers(tmp string, name *regexp.Regexp) (dirs []string) {
+	all, _ := os.ReadDir(tmp)
+	for _, e := range all {
+		if !name.MatchString(e.Name()) {
+			continue
+		}
+		dir := filepath.Join(tmp, e.Name())
+		fi, err := os.Lstat(dir)
+		if err != nil || !fi.IsDir() {
+			continue
+		}
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) == os.Getuid() {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// sweepRoots removes the roots of tmp whose supervisor is gone: nothing holds their lock.
+func sweepRoots(tmp string) {
+	for _, root := range leftovers(tmp, rootName) {
+		if lock, err := lockDir(root); err == nil {
+			removeRoot(root)
+			lock.Close()
+		}
+	}
+}
+
 // supervise runs the tests in a child process under a new root and returns the exit code.
 func supervise() int {
 	// Caught before the root exists: an interrupt never leaves it behind.
 	signals := make(chan os.Signal, 8)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
+	sweepRoots(os.TempDir())
 	root, lock, err := newRoot()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
