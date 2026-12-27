@@ -500,12 +500,17 @@ func (e *Engine) Recover() error {
 	if _, err := runner.KillOrphans(filepath.Join(e.d.DataDir, "subs")); err != nil {
 		return err
 	}
+	e.privateTmp() // tried at startup, so that the warning shows then
+	e.killTmps()
 	// La copie d'une passe ergonomie coupée par un arrêt brutal.
 	e.logErr("suppression du dossier de l'audit", navigateur.Remove(e.auditRoot()))
 	// Le journal technique ne garde que EventRetention : purge une fois, au démarrage.
 	e.logErr("purge du journal technique", e.purgeEvents())
-	_, err := e.d.Store.InterruptRunning()
-	return err
+	if _, err := e.d.Store.InterruptRunning(); err != nil {
+		return err
+	}
+	e.cleanTmps()
+	return nil
 }
 
 func (e *Engine) purgeEvents() error {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 
 	"newton/internal/engine"
 	"newton/internal/runner"
+	"newton/internal/store"
 )
 
 // tmpBench is a bench whose agents get a private /tmp: its data is outside /tmp, and so is all an agent needs. Its
@@ -319,5 +321,53 @@ func TestNoPrivateTmpWithDataUnderTmp(t *testing.T) {
 	b.drain()
 	if c := b.f.callsOf("analyste"); len(c) != 1 || c[0].TmpDir != "" {
 		t.Fatalf("%+v", c)
+	}
+}
+
+// After a brutal stop, Recover stops what still runs on an agent's /tmp and deletes what no run will resume.
+func TestRecoverCleansTmp(t *testing.T) {
+	t.Parallel()
+	b := newTmpBench(t)
+	kept := b.ticket(t, "feature", "A")
+	run, err := b.s.StartRun(kept.ID, 1, "analyste", "fable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The ticket and its run are left "running", as a killed Newton leaves them.
+	if _, err := b.s.UpdateTicket(kept.ID, func(x *store.Ticket) { x.Step, x.Agent, x.State = "spec", "analyste", "running" }); err != nil {
+		t.Fatal(run, err)
+	}
+	for _, name := range []string{"t1", "t999", "p5"} {
+		if err := runner.PrepareTmp(b.tmp(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outside := filepath.Join(b.data, "autre")
+	os.WriteFile(outside, []byte("x"), 0o600)
+	orphan := exec.Command("unshare", "--user", "--map-current-user", "--keep-caps", "--mount",
+		"sh", "-c", `mount --bind "$1" /tmp && echo ok && exec setsid sleep 300`, "sh", b.tmp("t1"))
+	stdout, _ := orphan.StdoutPipe()
+	if err := orphan.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() { orphan.Process.Kill(); <-done })
+	if _, err := stdout.Read(make([]byte, 3)); err != nil {
+		t.Fatal(err)
+	}
+	go func() { orphan.Wait(); close(done) }()
+	if err := b.e.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Error("le processus orphelin tourne encore")
+	}
+	b.wantTmp(t, "t1", true)
+	b.wantTmp(t, "t999", false)
+	b.wantTmp(t, "p5", false)
+	if _, err := os.Stat(outside); err != nil {
+		t.Error(err)
 	}
 }

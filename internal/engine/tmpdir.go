@@ -128,3 +128,41 @@ func (e *Engine) settleTicketTmp(ticketID int64) {
 	}
 	e.logErr("fichiers temporaires du ticket", err)
 }
+
+// tmpDirs lists the temporary directories of the agents.
+func (e *Engine) tmpDirs() []string {
+	entries, err := os.ReadDir(e.tmpRoot())
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			e.logErr("lecture des dossiers temporaires", err)
+		}
+		return nil
+	}
+	var dirs []string
+	for _, en := range entries {
+		dirs = append(dirs, filepath.Join(e.tmpRoot(), en.Name()))
+	}
+	return dirs
+}
+
+// killTmps stops what a previous instance left running on the /tmp of its agents. KillOrphans does not see a
+// Chrome, which erases its environment.
+func (e *Engine) killTmps() {
+	for _, dir := range e.tmpDirs() {
+		_, err := runner.KillTmp(dir)
+		e.logErr("arrêt des processus restés d'un agent", err)
+	}
+}
+
+// cleanTmps deletes the temporary directories that no run will resume on. Call it once the cut runs are recorded.
+func (e *Engine) cleanTmps() {
+	for _, dir := range e.tmpDirs() {
+		if name, ok := strings.CutPrefix(filepath.Base(dir), "t"); ok {
+			if id, err := strconv.ParseInt(name, 10, 64); err == nil {
+				e.settleTicketTmp(id)
+				continue
+			}
+		}
+		e.removeTmp(dir)
+	}
+}
