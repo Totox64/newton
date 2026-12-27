@@ -147,16 +147,31 @@
           <details id="defaut-{{.ID}}-description">
             <summary>Voir la description</summary>
             <div class="prose">{{markdown .Description}}</div>
-            {{if and .Ticket .Ticket.Archived}}{{template "defaut-annule" .Ticket}}{{end}}
+            {{if and .Ticket .Ticket.Archived}}{{template "defaut-annule" .Ticket}}{{else if and .Match .Match.Archived}}{{template "defaut-rapproche-annule" .Match}}{{end}}
           </details>
           {{else}}<div class="prose">{{markdown .Description}}</div>{{end}}
         </div>
-        {{if not .Dismissed}}
+        {{if .Dismissed}}
         <div class="do">
-          {{if .Ticket}}
+          <form method="post" action="{{.DismissPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
+            <input type="hidden" name="on" value="0"><input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet" id="defaut-{{.ID}}-retablir">Rétablir</button>
+          </form>
+        </div>
+        {{else}}
+        <div class="do">
+          {{if .ShowMatch}}
+          <p>Ticket existant : <a href="/tickets/{{.Match.ID}}">#{{.Match.ID}} · {{.Match.Title}}</a></p>
+          <p>{{step .Match.Step}} · <span class="s {{.MatchClass}}">{{.MatchStatus}}</span></p>
+          <div class="acts">
+            <form method="post" action="{{.UnlinkPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
+              <input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet">Pas le même sujet</button>
+            </form>
+          </div>
+          {{else if .Ticket}}
           {{if .Ticket.Archived}}{{template "defaut-annule" .Ticket}}
           {{else}}<p>Ticket créé : <a href="/tickets/{{.Ticket.ID}}">#{{.Ticket.ID}} · {{.Ticket.Title}}</a></p>
           {{step .Ticket.Step}} · <span class="s {{.Class}}">{{.Status}}</span>{{end}}
+          {{else if .Match}}{{template "defaut-rapproche-annule" .Match}}
           {{end}}
           {{if .Open}}<div class="acts">
             <button type="button" id="defaut-{{.ID}}-creer" data-send="{{.Path}}" data-title="{{.Title}}" data-description="{{.Description}}" data-part="{{.PartTitle}}">Créer un ticket</button>
@@ -164,12 +179,6 @@
               <input type="hidden" name="on" value="1"><input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet">Écarter</button>
             </form>
           </div>{{end}}
-        </div>
-        {{else}}
-        <div class="do">
-          <form method="post" action="{{.DismissPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
-            <input type="hidden" name="on" value="0"><input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet" id="defaut-{{.ID}}-retablir">Rétablir</button>
-          </form>
         </div>
         {{end}}
       </li>
@@ -240,4 +249,5 @@
   {{end}}
 </article>
 {{end}}
+{{define "defaut-rapproche-annule"}}<p class="muted">Ticket existant : #{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}
 {{define "defaut-annule"}}<p class="muted">#{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}
