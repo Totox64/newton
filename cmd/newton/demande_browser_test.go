@@ -86,7 +86,7 @@ func TestEditRequestInBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/demande.mjs", chrome, srv.URL, strconv.FormatInt(tk.ID, 10),
+	out, err := browserCommand(t, ctx, node, "testdata/demande.mjs", chrome, srv.URL, strconv.FormatInt(tk.ID, 10),
 		strconv.FormatInt(parent.ID, 10), t.TempDir(), os.Getenv("NEWTON_CAPTURES")).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError

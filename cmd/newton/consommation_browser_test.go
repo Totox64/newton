@@ -47,7 +47,7 @@ func TestUsageBarInBrowser(t *testing.T) {
 	run := func(t *testing.T, args ...string) {
 		t.Helper()
 		args = append([]string{"testdata/consommation.mjs", chrome, os.Getenv("NEWTON_CAPTURES")}, args...)
-		out, err := exec.CommandContext(ctx, node, args...).CombinedOutput()
+		out, err := browserCommand(t, ctx, node, args...).CombinedOutput()
 		t.Logf("\n%s", out)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 77 {

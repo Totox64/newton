@@ -218,7 +218,7 @@ func TestNarrowInBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/etroit.mjs", chrome, string(list)).CombinedOutput()
+	out, err := browserCommand(t, ctx, node, "testdata/etroit.mjs", chrome, string(list)).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 77 {
