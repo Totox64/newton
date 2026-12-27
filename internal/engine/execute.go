@@ -463,6 +463,11 @@ func refusedResume(ctx context.Context, res runner.Result, runErr error) bool {
 // (switched). Sans transcript sous un autre abonnement, ou si fresh est vrai, la consigne est complète.
 func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Project, t store.Ticket, sub store.Subscription, fresh bool) (switched bool, err error) {
 	st := e.d.Store
+	// Written before a resumed session too: it reads the tickets as they are now.
+	ticketsFile, err := e.writeTicketsFile(t)
+	if err != nil {
+		return false, err
+	}
 	if last, ok, err := st.LastRun(t.ID); err != nil {
 		return false, err
 	} else if ok && !fresh && last.Agent == t.Agent && last.SessionID != "" {
@@ -499,6 +504,7 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 		return false, err
 	}
 	b := Brief{Project: p, Ticket: t, Agent: t.Agent, Sections: sections, Passes: passes, QA: qa, PiecesDir: e.PiecesDir(t.ID),
+		TicketsFile: ticketsFile, NoOtherTicket: ticketsFile == "",
 		LaunchSheet: p.LaunchSheet, UserPiecesDir: e.UserPiecesDir(t.ID), UserPieces: ListUserPieces(e.UserPiecesDir(t.ID))}
 	if t.Agent == "relecteur" {
 		if b.TouchedTests, err = e.touchedTests(ctx, p, t); err != nil {
