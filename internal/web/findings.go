@@ -7,7 +7,9 @@ import (
 	"strconv"
 	"strings"
 
+	"newton/internal/engine"
 	"newton/internal/store"
+	"newton/internal/workflow"
 )
 
 // findingView is one defect of the block of the sheet.
@@ -21,10 +23,14 @@ type findingView struct {
 	MatchStatus    string        // where it stands, when it is not cancelled
 	MatchClass     string
 	ShowMatch      bool   // the existing ticket is not cancelled: it takes the place of everything else
-	Open           bool   // without ticket and not dismissed: it may be created
+	Open           bool   // without ticket, not dismissed and not treated here: something is left to decide
+	Treatable      bool   // it may still be fixed in this ticket
+	Waiting        string // when the Developer will get a defect treated here
 	Path, PartPath string // address a new ticket is sent to; address of the part which reported it
 	DismissPath    string // address which sets the defect aside or restores it
+	TreatPath      string // address which has it fixed in this ticket
 	UnlinkPath     string // address which says the existing ticket is about something else
+	DevPath        string // address of the Development part
 }
 
 // findingsView is the block of the defects reported outside the ticket.
@@ -32,6 +38,7 @@ type findingsView struct {
 	Items   []findingView
 	Summary string // counts of the heading
 	AllDone bool   // nothing left to decide
+	Hint    string // what « Traiter ici » does, "" when no defect offers it
 }
 
 // findings builds the block of a sheet, nil when the ticket has reported nothing.
@@ -45,7 +52,7 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBo
 		titles[p.key] = p.title
 	}
 	v := &findingsView{}
-	var open, dismissed int
+	var open, dismissed, here int
 	origin := ""
 	if fromBoard {
 		origin = "&de=" + boardOrigin
@@ -54,8 +61,11 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBo
 		item := findingView{Finding: f, PartTitle: titles[f.Part],
 			Path:        findingPath(t.ID, f.ID) + "/ticket",
 			DismissPath: findingPath(t.ID, f.ID) + "/ecarter",
+			TreatPath:   findingPath(t.ID, f.ID) + "/ici",
 			UnlinkPath:  findingPath(t.ID, f.ID) + "/rapprochement",
-			PartPath:    ticketPath(t.ID) + "?partie=" + f.Part + origin}
+			PartPath:    ticketPath(t.ID) + "?partie=" + f.Part + origin,
+			DevPath:     ticketPath(t.ID) + "?partie=developpement" + origin,
+			Waiting:     waitingSentence(t)}
 		if len(passes[f.Part]) > 1 {
 			item.ShownPass = f.Pass
 		}
@@ -83,14 +93,41 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBo
 		switch {
 		case f.Dismissed:
 			dismissed++
+		case f.Here:
+			here++
 		case !item.ShowMatch && (item.Ticket == nil || item.Ticket.Archived):
 			item.Open = true
+			item.Treatable = workflow.CanTreatFinding(t)
 			open++
+		}
+		if item.Treatable {
+			v.Hint = treatHint(t)
 		}
 		v.Items = append(v.Items, item)
 	}
-	v.Summary, v.AllDone = findingsSummary(len(found), open, dismissed), open == 0
+	v.Summary, v.AllDone = findingsSummary(len(found), open, dismissed, here), open == 0
 	return v, nil
+}
+
+// treatHint says what « Traiter ici » does before the click: it cannot be undone.
+func treatHint(t store.Ticket) string {
+	if t.Step == "recette" && t.State == "validation" && !t.Paused {
+		return "« Traiter ici » renvoie tout de suite ce ticket au Développeur, puis il repasse par la revue et la recette. Ce choix ne s'annule pas."
+	}
+	return "« Traiter ici » ajoute la correction du défaut à ce ticket, sans interrompre l'agent en cours. Ce choix ne s'annule pas."
+}
+
+// waitingSentence says when the Developer will get a defect treated here which no run received yet.
+func waitingSentence(t store.Ticket) string {
+	switch {
+	case t.Step == "backlog", t.Step == "specification":
+		return "Le Développeur le corrigera en plus de la spec."
+	case t.State == "running":
+		return "Le ticket ira au Développeur dès que l'exécution en cours sera finie."
+	case t.Paused, t.State == "failed", t.State == "question", t.State == "cifiles":
+		return "Le Développeur le recevra quand le ticket repartira."
+	}
+	return "Le Développeur le recevra à son prochain passage."
 }
 
 // findingPath is the address the actions on a defect are sent under.
@@ -153,11 +190,64 @@ func (s *server) dismissFinding(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	case errors.Is(err, store.ErrFindingTaken):
 		refuse("Ce défaut a déjà un ticket : il ne peut pas être écarté.")
+	case errors.Is(err, store.ErrFindingHere):
+		refuse("Ce défaut est déjà traité dans ce ticket : il ne peut pas être écarté.")
 	case err != nil:
 		refuse(err.Error())
 	default:
 		http.Redirect(w, r, backToFinding(r, t.ID, id), http.StatusSeeOther)
 	}
+}
+
+// treatFinding has a defect fixed in the ticket which reported it. The ticket is read even cancelled: a late click
+// gets a message.
+func (s *server) treatFinding(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := s.d.Store.Finding(findingID(r))
+	if errors.Is(err, store.ErrNotFound) || (err == nil && f.TicketID != id) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	refusal := s.d.Engine.TreatFinding(id, f.ID)
+	if refusal == nil {
+		http.Redirect(w, r, backToFinding(r, id, f.ID), http.StatusSeeOther)
+		return
+	}
+	// Read again: the ticket may have moved since the page was shown.
+	t, err := s.d.Store.Ticket(id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s.renderTicket(w, http.StatusUnprocessableEntity, t,
+		sheetState{Part: sentPart(r), Error: treatRefusal(t, refusal), FromBoard: fromBoard(r)})
+}
+
+// treatRefusal words why a defect of t cannot be fixed in it.
+func treatRefusal(t store.Ticket, err error) string {
+	switch {
+	case errors.Is(err, store.ErrFindingDismissed):
+		return "Ce défaut a été écarté : rétablis-le pour le traiter ici."
+	case errors.Is(err, store.ErrFindingTaken):
+		return "Ce défaut a déjà un ticket : il ne peut pas être traité ici."
+	case errors.Is(err, store.ErrFindingHere):
+		return "Ce défaut est déjà à traiter dans ce ticket."
+	case !errors.Is(err, engine.ErrTreatRefused):
+		return err.Error()
+	case t.Archived:
+		return "Ce ticket est annulé : le défaut ne peut plus y être traité."
+	case t.Step == "termine":
+		return "Ce ticket est terminé : le défaut ne peut plus y être traité. Crée un ticket."
+	}
+	return "Ce ticket est déjà en intégration : le défaut ne peut plus y être traité. Crée un ticket."
 }
 
 // unlinkFinding removes the existing ticket named for a defect: the user says it is about something else.
@@ -237,6 +327,8 @@ func (s *server) ticketFromFinding(w http.ResponseWriter, r *http.Request) {
 			err = errors.New("Ce défaut a été écarté : rétablissez-le pour créer un ticket.")
 		case errors.Is(err, store.ErrFindingTaken):
 			err = errors.New("Ce défaut a déjà un ticket : aucun autre n'a été créé.")
+		case errors.Is(err, store.ErrFindingHere):
+			err = errors.New("Ce défaut est déjà traité dans ce ticket : aucun ticket n'a été créé.")
 		}
 		return created, err
 	}
@@ -255,18 +347,23 @@ func (s *server) ticketFromFinding(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// findingsSummary words the counts of the heading: every defect, then those without a ticket and those set aside.
-func findingsSummary(total, open, dismissed int) string {
+// findingsSummary words the counts of the heading: every defect, then those without a ticket, those treated here and
+// those set aside. With a defect treated here, nothing says that they all have a ticket.
+func findingsSummary(total, open, dismissed, here int) string {
 	out := plural(total, "signalé", "signalés")
 	switch {
 	case open > 0:
 		out += fmt.Sprintf(" · %d sans ticket", open)
+	case here > 0:
 	case dismissed > 0:
 		out += " · rien à traiter"
 	case total == 1:
 		return out + " · il a un ticket"
 	default:
 		return out + " · tous ont un ticket"
+	}
+	if here > 0 {
+		out += " · " + plural(here, "traité ici", "traités ici")
 	}
 	if dismissed > 0 {
 		out += " · " + plural(dismissed, "écarté", "écartés")

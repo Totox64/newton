@@ -56,6 +56,9 @@ func (f *fakeEngine) got() []string {
 func (f *fakeEngine) Wake()                           { f.log("Wake") }
 func (f *fakeEngine) Answer(id int64, a string) error { return f.log("Answer %d %s", id, a) }
 func (f *fakeEngine) Validate(id int64) error         { return f.log("Validate %d", id) }
+func (f *fakeEngine) TreatFinding(id, finding int64) error {
+	return f.log("TreatFinding %d %d", id, finding)
+}
 func (f *fakeEngine) ValidateProposal(id int64) error { return f.log("ValidateProposal %d", id) }
 func (f *fakeEngine) RejectProposal(id int64, reason string) error {
 	return f.log("RejectProposal %d %s", id, reason)

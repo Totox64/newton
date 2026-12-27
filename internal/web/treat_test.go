@@ -1,0 +1,296 @@
+package web_test
+
+import (
+	"fmt"
+	"html"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"newton/internal/engine"
+	"newton/internal/store"
+	"newton/internal/store/storetest"
+	"newton/internal/web"
+)
+
+// treatApp is app with the real engine, never started: its actions really change the ticket.
+func treatApp(t *testing.T) (http.Handler, *store.Store) {
+	t.Helper()
+	data := t.TempDir()
+	s, err := storetest.Open(filepath.Join(data, "newton.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return web.New(web.Deps{Store: s, Engine: engine.New(engine.Deps{Store: s, DataDir: data}), DataDir: data}), s
+}
+
+func treatPath(f store.Finding) string {
+	return fmt.Sprintf("/tickets/%d/defauts/%d/ici", f.TicketID, f.ID)
+}
+
+// place puts the ticket at a step and a state.
+func place(t *testing.T, s *store.Store, id int64, step, state, agent string) {
+	t.Helper()
+	if _, err := s.UpdateTicket(id, func(x *store.Ticket) { x.Step, x.State, x.Agent = step, state, agent }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const (
+	hintRunning    = "« Traiter ici » ajoute la correction du défaut à ce ticket, sans interrompre l'agent en cours. Ce choix ne s'annule pas."
+	hintValidation = "« Traiter ici » renvoie tout de suite ce ticket au Développeur, puis il repasse par la revue et la recette. Ce choix ne s'annule pas."
+)
+
+// blockText is the block of the defects of the first sheet, with its entities decoded.
+func blockText(t *testing.T, h http.Handler) string {
+	t.Helper()
+	return html.UnescapeString(foundBlock(t, h, "/tickets/1"))
+}
+
+func TestTreatHereButtonFollowsTheStep(t *testing.T) {
+	t.Parallel()
+	h, s := treatApp(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	form := fmt.Sprintf(`<form method="post" action="%s">`, treatPath(f))
+	for _, step := range []string{"backlog", "specification", "developpement", "revue", "recette"} {
+		place(t, s, tk.ID, step, "idle", "")
+		b := blockText(t, h)
+		inOrder(t, item(t, b, f.ID), "Créer un ticket", form, `<button class="quiet">Traiter ici</button>`, "Écarter")
+		expect(t, b, `<p class="hint">`+hintRunning+`</p>`)
+	}
+	place(t, s, tk.ID, "recette", "validation", "testeur")
+	expect(t, blockText(t, h), `<p class="hint">`+hintValidation+`</p>`)
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = true })
+	expect(t, blockText(t, h), `<p class="hint">`+hintRunning+`</p>`)
+
+	for _, step := range []string{"integration", "termine"} {
+		place(t, s, tk.ID, step, "idle", "")
+		b := blockText(t, h)
+		expectNone(t, b, "Traiter ici", `class="hint"`)
+		expect(t, item(t, b, f.ID), "Créer un ticket", ">Écarter<")
+	}
+}
+
+func TestTreatHereButtonAbsentOnASettledDefect(t *testing.T) {
+	t.Parallel()
+	h, s := treatApp(t)
+	tk := sheet(t, s)
+	found := reported(t, s, tk.ID, "revue", "Écarté", "Pris")
+	s.SetFindingDismissed(tk.ID, found[0].ID, true)
+	ticketFrom(t, s, found[1], "pris")
+	other, _ := s.CreateTicket(tk.ProjectID, "bug", "Autre", "d")
+	matched(t, s, tk.ID, other.ID, "Rapproché")
+	expectNone(t, blockText(t, h), "Traiter ici", `class="hint"`)
+}
+
+func TestTreatHereMarksTheDefect(t *testing.T) {
+	t.Parallel()
+	h, s := treatApp(t)
+	tk := sheet(t, s)
+	found := reported(t, s, tk.ID, "revue", "Un", "Deux")
+	place(t, s, tk.ID, "developpement", "running", "developpeur")
+	f := found[0]
+
+	rec := do(h, "POST", treatPath(f), map[string][]string{"partie": {"spec"}, "de": {"kanban"}})
+	if want := fmt.Sprintf("/tickets/1?partie=spec&de=kanban#defaut-%d", f.ID); rec.Code != 303 || rec.Header().Get("Location") != want {
+		t.Fatal(rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	if got, _ := s.Ticket(tk.ID); got.State != "running" || got.Agent != "developpeur" {
+		t.Fatalf("exécution interrompue : %+v", got)
+	}
+	b := blockText(t, h)
+	expect(t, b, "<span>2 signalés · 1 sans ticket · 1 traité ici</span>", `<section class="found">`)
+	e := item(t, b, f.ID)
+	expect(t, e, `<span class="badge here">à traiter dans ce ticket</span>Signalé par`,
+		"Le ticket ira au Développeur dès que l'exécution en cours sera finie.")
+	expectNone(t, e, "Créer un ticket", "Traiter ici", "Écarter", "<button", "<form")
+	expect(t, item(t, b, found[1].ID), "Créer un ticket", ">Traiter ici<", ">Écarter<")
+}
+
+func TestTreatHereSendsBackAtTheAcceptance(t *testing.T) {
+	t.Parallel()
+	h, s := treatApp(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	place(t, s, tk.ID, "recette", "validation", "testeur")
+	if rec := do(h, "POST", treatPath(f), nil); rec.Code != 303 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	if got, _ := s.Ticket(tk.ID); got.Step != "developpement" || got.Agent != "developpeur" {
+		t.Fatalf("%+v", got)
+	}
+	expectNone(t, do(h, "GET", "/tickets/1", nil).Body.String(), "Renvoyer au développement")
+}
+
+func TestTreatedDefectSentences(t *testing.T) {
+	t.Parallel()
+	h, s := treatApp(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	if err := s.TreatFindingHere(tk.ID, f.ID, func(*store.Ticket) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		withSpec = "Le Développeur le corrigera en plus de la spec."
+		afterRun = "Le ticket ira au Développeur dès que l'exécution en cours sera finie."
+		restart  = "Le Développeur le recevra quand le ticket repartira."
+		next     = "Le Développeur le recevra à son prochain passage."
+	)
+	for _, c := range []struct {
+		step, state string
+		paused      bool
+		want        string
+	}{
+		{"backlog", "idle", false, withSpec},
+		{"specification", "running", false, withSpec},
+		{"developpement", "running", false, afterRun},
+		{"recette", "running", true, afterRun},
+		{"revue", "idle", true, restart},
+		{"developpement", "failed", false, restart},
+		{"developpement", "question", false, restart},
+		{"developpement", "cifiles", false, restart},
+		{"developpement", "idle", false, next},
+	} {
+		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State, x.Paused = c.step, c.state, c.paused })
+		e := item(t, blockText(t, h), f.ID)
+		if !strings.Contains(e, "<p>"+c.want+"</p>") {
+			t.Errorf("%+v :\n%s", c, e)
+		}
+	}
+
+	// Once given to the Developer, for good.
+	sub, _ := s.CreateSubscription("a", "tok")
+	run, err := s.StartRun(tk.ID, sub.ID, "developpeur", "opus")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkFindingsSent(run.ID, []int64{f.ID}); err != nil {
+		t.Fatal(err)
+	}
+	place(t, s, tk.ID, "termine", "idle", "")
+	e := item(t, html.UnescapeString(foundBlock(t, h, "/tickets/1?de=kanban")), f.ID)
+	expect(t, e, `<span class="badge here">traité dans ce ticket</span>`,
+		`Transmis au <a href="/tickets/1?partie=developpement&de=kanban">Développeur</a>.`)
+	expectNone(t, e, "à traiter", "<button")
+}
+
+func TestFindingsHeadingWithTreatedDefects(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		here, taken, dismissed, open int
+		want                         string
+		done                         bool
+	}{
+		{1, 1, 1, 2, "5 signalés · 2 sans ticket · 1 traité ici · 1 écarté", false},
+		{1, 1, 1, 0, "3 signalés · 1 traité ici · 1 écarté", true},
+		{2, 0, 0, 0, "2 signalés · 2 traités ici", true},
+		{0, 2, 0, 0, "2 signalés · tous ont un ticket", true},
+		{0, 0, 2, 0, "2 signalés · rien à traiter · 2 écartés", true},
+	} {
+		h, s := treatApp(t)
+		tk := sheet(t, s)
+		n := c.here + c.taken + c.dismissed + c.open
+		found := reported(t, s, tk.ID, "revue", []string{"a", "b", "c", "d", "e"}[:n]...)
+		for i, f := range found {
+			switch {
+			case i < c.here:
+				s.TreatFindingHere(tk.ID, f.ID, func(*store.Ticket) error { return nil })
+			case i < c.here+c.taken:
+				ticketFrom(t, s, f, "pris")
+			case i < c.here+c.taken+c.dismissed:
+				s.SetFindingDismissed(tk.ID, f.ID, true)
+			}
+		}
+		class := `<section class="found">`
+		if c.done {
+			class = `<section class="found all-done">`
+		}
+		expect(t, foundBlock(t, h, "/tickets/1"), "<span>"+c.want+"</span>", class)
+	}
+}
+
+func TestTreatHereRefused(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		do   func(s *store.Store, tk store.Ticket, f store.Finding)
+		want string
+	}{
+		{"intégration", func(s *store.Store, tk store.Ticket, _ store.Finding) { place(t, s, tk.ID, "integration", "ci", "") },
+			"Ce ticket est déjà en intégration : le défaut ne peut plus y être traité. Crée un ticket."},
+		{"terminé", func(s *store.Store, tk store.Ticket, _ store.Finding) { place(t, s, tk.ID, "termine", "idle", "") },
+			"Ce ticket est terminé : le défaut ne peut plus y être traité. Crée un ticket."},
+		{"annulé", func(s *store.Store, tk store.Ticket, _ store.Finding) {
+			s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = true })
+		}, "Ce ticket est annulé : le défaut ne peut plus y être traité."},
+		{"écarté", func(s *store.Store, tk store.Ticket, f store.Finding) { s.SetFindingDismissed(tk.ID, f.ID, true) },
+			"Ce défaut a été écarté : rétablis-le pour le traiter ici."},
+		{"avec ticket", func(s *store.Store, _ store.Ticket, f store.Finding) { ticketFrom(t, s, f, "pris") },
+			"Ce défaut a déjà un ticket : il ne peut pas être traité ici."},
+		{"déjà traité", func(s *store.Store, tk store.Ticket, f store.Finding) {
+			s.TreatFindingHere(tk.ID, f.ID, func(*store.Ticket) error { return nil })
+		}, "Ce défaut est déjà à traiter dans ce ticket."},
+	} {
+		h, s := treatApp(t)
+		tk := sheet(t, s)
+		f := reported(t, s, tk.ID, "revue", "Un")[0]
+		c.do(s, tk, f)
+		before, _ := s.Ticket(tk.ID)
+		found, _ := s.Finding(f.ID)
+		rec := do(h, "POST", treatPath(f), nil)
+		body := html.UnescapeString(rec.Body.String())
+		if rec.Code != 422 || !strings.Contains(body, c.want) {
+			t.Error(c.name, rec.Code, body)
+		}
+		after, _ := s.Ticket(tk.ID)
+		if now, _ := s.Finding(f.ID); now != found || after != before {
+			t.Errorf("%s : modifié : %+v %+v", c.name, now, after)
+		}
+		if c.name == "annulé" {
+			expectNone(t, body, ">Traiter ici<")
+		}
+	}
+}
+
+func TestTreatHereUnknownDefect(t *testing.T) {
+	t.Parallel()
+	h, s := treatApp(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	other, _ := s.CreateTicket(tk.ProjectID, "bug", "autre", "d")
+	for _, path := range []string{
+		fmt.Sprintf("/tickets/%d/defauts/%d/ici", other.ID, f.ID),
+		"/tickets/1/defauts/999/ici",
+		"/tickets/1/defauts/x/ici",
+		fmt.Sprintf("/tickets/999/defauts/%d/ici", f.ID),
+		fmt.Sprintf("/tickets/x/defauts/%d/ici", f.ID),
+	} {
+		if rec := do(h, "POST", path, nil); rec.Code != 404 {
+			t.Error(path, rec.Code)
+		}
+	}
+	if got, _ := s.Finding(f.ID); got.Here {
+		t.Fatal("défaut marqué par un autre ticket")
+	}
+}
+
+func TestRefusalsOfATreatedDefect(t *testing.T) {
+	t.Parallel()
+	h, s := treatApp(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	s.TreatFindingHere(tk.ID, f.ID, func(*store.Ticket) error { return nil })
+	rec := do(h, "POST", dismissPath(f), map[string][]string{"on": {"1"}})
+	if body := html.UnescapeString(rec.Body.String()); rec.Code != 422 ||
+		!strings.Contains(body, "Ce défaut est déjà traité dans ce ticket : il ne peut pas être écarté.") {
+		t.Fatal(rec.Code, body)
+	}
+	rec = do(h, "POST", createPath(f), map[string][]string{"kind": {"bug"}, "title": {"t"}, "description": {"d"}})
+	if body := html.UnescapeString(rec.Body.String()); rec.Code != 422 ||
+		!strings.Contains(body, "Ce défaut est déjà traité dans ce ticket : aucun ticket n'a été créé.") {
+		t.Fatal(rec.Code, body)
+	}
+}

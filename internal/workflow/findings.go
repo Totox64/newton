@@ -1,6 +1,15 @@
 package workflow
 
-import "newton/internal/store"
+import (
+	"slices"
+
+	"newton/internal/store"
+)
+
+// CanTreatFinding reports whether a defect the ticket reported may still be fixed in it: up to the recette.
+func CanTreatFinding(t store.Ticket) bool {
+	return !t.Archived && slices.Contains([]string{"backlog", "specification", "developpement", "revue", "recette"}, t.Step)
+}
 
 // TakeFindings sends to the Developer a ticket holding a defect to be fixed which no Developer run received, and
 // reports whether it did. It only moves a ticket whose development is behind it and on which nobody works or is

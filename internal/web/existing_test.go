@@ -44,7 +44,7 @@ func TestSheetShowsTheExistingTicket(t *testing.T) {
 		`Backlog · <span class="s ">en attente</span>`,
 		fmt.Sprintf(`<form method="post" action="%s">`, unlinkPath(f)), `name="partie" value="spec"`,
 		`name="de" value="kanban"`, `<button class="quiet">Pas le même sujet</button>`)
-	expectNone(t, e, "Créer un ticket", "Écarter", "Ticket créé")
+	expectNone(t, e, "Créer un ticket", "Écarter", "Traiter ici", "Ticket créé")
 
 	// Done since: the defect stays attached to it.
 	s.UpdateTicket(other.ID, func(x *store.Ticket) { x.Step = "termine" })
@@ -60,7 +60,7 @@ func TestSheetShowsTheExistingTicket(t *testing.T) {
 	expect(t, b, `<section class="found">`, "<span>1 signalé · 1 sans ticket</span>")
 	e = item(t, b, f.ID)
 	expect(t, e, fmt.Sprintf(`<p class="muted">Ticket existant : #%d · Menu coupé · <span class="s failed">annulé</span></p>`, other.ID),
-		"Créer un ticket", ">Écarter<")
+		"Créer un ticket", ">Traiter ici<", ">Écarter<")
 	expectNone(t, e, fmt.Sprintf(`href="/tickets/%d"`, other.ID), "Pas le même sujet")
 
 	// Set aside then, the mention stays with the folded description.
@@ -96,7 +96,7 @@ func TestUnlinkTheExistingTicket(t *testing.T) {
 		t.Fatal(rec.Code, rec.Header().Get("Location"))
 	}
 	e := item(t, foundBlock(t, h, "/tickets/1"), f.ID)
-	expect(t, e, "Créer un ticket", ">Écarter<")
+	expect(t, e, "Créer un ticket", ">Traiter ici<", ">Écarter<")
 	expectNone(t, e, "Ticket existant", "Menu coupé")
 	if len(fe.got()) != 0 {
 		t.Fatal(fe.got())

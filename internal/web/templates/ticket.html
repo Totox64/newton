@@ -137,12 +137,13 @@
   {{with .Findings}}
   <section class="found{{if .AllDone}} all-done{{end}}">
     <h2>Défauts hors de ce ticket <span>{{.Summary}}</span></h2>
+    {{if .Hint}}<p class="hint">{{.Hint}}</p>{{end}}
     <ul>
       {{range .Items}}
       <li id="defaut-{{.ID}}"{{if .Dismissed}} class="dismissed"{{end}}>
         <div>
           <h3>{{.Title}}</h3>
-          <p class="from">{{if .Dismissed}}<span class="badge">écarté</span>{{end}}Signalé par : <a href="{{.PartPath}}">{{.PartTitle}}</a>{{if .ShownPass}}, passe {{.ShownPass}}{{end}}</p>
+          <p class="from">{{if .Dismissed}}<span class="badge">écarté</span>{{end}}{{if .Here}}<span class="badge here">{{if .Sent}}traité dans ce ticket{{else}}à traiter dans ce ticket{{end}}</span>{{end}}Signalé par : <a href="{{.PartPath}}">{{.PartTitle}}</a>{{if .ShownPass}}, passe {{.ShownPass}}{{end}}</p>
           {{if .Dismissed}}
           <details id="defaut-{{.ID}}-description">
             <summary>Voir la description</summary>
@@ -156,6 +157,10 @@
           <form method="post" action="{{.DismissPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
             <input type="hidden" name="on" value="0"><input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet" id="defaut-{{.ID}}-retablir">Rétablir</button>
           </form>
+        </div>
+        {{else if .Here}}
+        <div class="do">
+          {{if .Sent}}<p>Transmis au <a href="{{.DevPath}}">Développeur</a>.</p>{{else}}<p>{{.Waiting}}</p>{{end}}
         </div>
         {{else}}
         <div class="do">
@@ -175,6 +180,9 @@
           {{end}}
           {{if .Open}}<div class="acts">
             <button type="button" id="defaut-{{.ID}}-creer" data-send="{{.Path}}" data-title="{{.Title}}" data-description="{{.Description}}" data-part="{{.PartTitle}}">Créer un ticket</button>
+            {{if .Treatable}}<form method="post" action="{{.TreatPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
+              <input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet">Traiter ici</button>
+            </form>{{end}}
             <form method="post" action="{{.DismissPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
               <input type="hidden" name="on" value="1"><input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet">Écarter</button>
             </form>

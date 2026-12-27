@@ -28,6 +28,8 @@ type Engine interface {
 	Wake()
 	Answer(ticketID int64, answer string) error
 	Validate(ticketID int64) error
+	// TreatFinding has a defect reported by a ticket fixed in that ticket.
+	TreatFinding(ticketID, findingID int64) error
 	ValidateProposal(ticketID int64) error
 	RejectProposal(ticketID int64, reason string) error
 	RequestChange(ticketID int64, part, comment string) error
@@ -208,6 +210,7 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("POST /tickets/{id}/annuler", s.track(fixedAction(store.ActAnnuler), store.ScreenFiche, s.cancel))
 	mux.HandleFunc("POST /tickets/{id}/defauts/{defaut}/ticket", s.track(fixedAction(store.ActCreerTicket), store.ScreenFiche, s.ticketFromFinding))
 	mux.HandleFunc("POST /tickets/{id}/defauts/{defaut}/ecarter", s.track(fixedAction(store.ActEcarterDefaut), store.ScreenFiche, s.dismissFinding))
+	mux.HandleFunc("POST /tickets/{id}/defauts/{defaut}/ici", s.track(fixedAction(store.ActTraiterDefautIci), store.ScreenFiche, s.treatFinding))
 	mux.HandleFunc("POST /tickets/{id}/defauts/{defaut}/rapprochement", s.track(fixedAction(store.ActRetirerRapprochement), store.ScreenFiche, s.unlinkFinding))
 	mux.HandleFunc("GET /mesures", s.measuresRuns)
 	mux.HandleFunc("GET /mesures/technique", s.measuresTech)

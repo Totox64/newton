@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"newton/internal/store"
@@ -108,10 +107,7 @@ var ErrTreatRefused = errors.New("ce défaut ne peut plus être traité dans ce 
 func (e *Engine) TreatFinding(ticketID, findingID int64) error {
 	sent := false
 	err := e.d.Store.TreatFindingHere(ticketID, findingID, func(t *store.Ticket) error {
-		switch {
-		case t.Archived:
-			return ErrTreatRefused
-		case !slices.Contains([]string{"backlog", "specification", "developpement", "revue", "recette"}, t.Step):
+		if !workflow.CanTreatFinding(*t) {
 			return ErrTreatRefused
 		}
 		if t.CIFix {

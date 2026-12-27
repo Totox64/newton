@@ -108,6 +108,8 @@ func TestEveryActionIsRecordedOnce(t *testing.T) {
 		{store.ActReglerAutonomeTicket, "fiche", "/tickets/" + tid + "/autonome", url.Values{"mode": {"oui"}}, 0, tk.ID},
 		{store.ActPasserPremier, "fiche", "/tickets/" + tid + "/premier", nil, 0, tk.ID},
 		{store.ActReglerPrioTicket, "fiche", "/tickets/" + tid + "/prio", url.Values{"on": {"1"}}, 0, tk.ID},
+		// Treated before being set aside: a defect set aside is refused. The fake engine writes nothing.
+		{store.ActTraiterDefautIci, "fiche", "/tickets/" + tid + "/defauts/1/ici", nil, 0, tk.ID},
 		{store.ActRetirerRapprochement, "fiche", "/tickets/" + tid + "/defauts/1/rapprochement", nil, 0, tk.ID},
 		{store.ActEcarterDefaut, "fiche", "/tickets/" + tid + "/defauts/1/ecarter", url.Values{"on": {"1"}}, 0, tk.ID},
 		{store.ActAnnuler, "fiche", "/tickets/" + tid + "/annuler", nil, 0, tk.ID},

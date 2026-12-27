@@ -332,7 +332,7 @@ var allActions = []string{store.ActOuvrirEcran, store.ActOuvrirPiece, store.ActO
 	store.ActLancerAudit, store.ActRelancerAudit, store.ActAbandonnerAudit, store.ActReordonner,
 	store.ActReprendreLancements, store.ActReglerPrioTicket, store.ActLancerSelection,
 	store.ActModifierDemande, store.ActEcarterDefaut,
-	store.ActRetirerRapprochement}
+	store.ActTraiterDefautIci, store.ActRetirerRapprochement}
 
 var allScreens = []string{store.ScreenATraiter, store.ScreenProjets, store.ScreenKanban, store.ScreenFiche, store.ScreenJournal, store.ScreenReglages, store.ScreenMesures}
 
