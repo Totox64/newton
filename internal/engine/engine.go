@@ -103,6 +103,13 @@ type Engine struct {
 	measure *measurer // mesure des commandes des agents
 
 	goCache *gocache.Cache // Go build cache reserved for the agents
+	// trimGoCache reduces goCache (replaced in tests). It runs in the background, one at a time.
+	trimGoCache func(context.Context) (int64, error)
+	trimCtx     context.Context // cancelled when Newton stops
+	stopTrim    context.CancelFunc
+	trimMu      sync.Mutex
+	trimming    bool // a reduction is running, under trimMu
+	trimAgain   bool // another one was asked for meanwhile, under trimMu
 
 	journal *journal.Recorder // journal technique (nul sans base)
 
@@ -162,6 +169,8 @@ func New(d Deps) *Engine {
 		repoLocks:    map[string]*sync.Mutex{}, scouting: map[int64]bool{}, scoutTries: map[int64]int{}}
 	e.measure = newMeasurer(e)
 	e.goCache = newGoCache(d.DataDir, goCacheLimit)
+	e.trimGoCache = func(ctx context.Context) (int64, error) { return e.goCache.Trim(ctx) }
+	e.trimCtx, e.stopTrim = context.WithCancel(context.Background())
 	return e
 }
 
@@ -241,6 +250,8 @@ func (e *Engine) Run(ctx context.Context) {
 		case <-time.After(tickInterval):
 		}
 	}
+	// A reduction does not delay a restart: Recover asks for it again.
+	e.stopTrim()
 	e.Wait()
 	e.measure.close()
 	e.d.Quota.Stop()
@@ -501,6 +512,8 @@ func (e *Engine) Recover() error {
 	if _, err := runner.KillOrphans(filepath.Join(e.d.DataDir, "subs")); err != nil {
 		return err
 	}
+	// No orphan agent is left: the Go cache can be brought back under its limit.
+	e.requestTrim()
 	// La copie d'une passe ergonomie coupée par un arrêt brutal.
 	e.logErr("suppression du dossier de l'audit", navigateur.Remove(e.auditRoot()))
 	// Le journal technique ne garde que EventRetention : purge une fois, au démarrage.

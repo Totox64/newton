@@ -146,3 +146,11 @@ func (e *Engine) SetRestPollForTest(d time.Duration) {
 	defer e.measure.mu.Unlock()
 	e.measure.restPoll = d
 }
+
+// SetGoCacheLimitForTest shrinks the maximum size of the Go cache of the agents.
+func (e *Engine) SetGoCacheLimitForTest(limit int64) {
+	e.goCache = newGoCache(e.d.DataDir, limit)
+}
+
+// SetGoCacheTrimForTest replaces the reduction of the Go cache.
+func (e *Engine) SetGoCacheTrimForTest(f func(context.Context) (int64, error)) { e.trimGoCache = f }
