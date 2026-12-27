@@ -16,8 +16,17 @@ func TestSettingsShowsExpiry(t *testing.T) {
 	s.AddSubscription("stable", "t1", on(300).Format("2006-01-02"))
 	s.AddSubscription("perso", "t2", on(5).Format("2006-01-02"))
 	s.AddSubscription("ancien", "t3", on(-2).Format("2006-01-02"))
-	body := main(t, do(h, "GET", "/reglages", nil).Body.String())
-	for _, want := range []string{on(300).Format("02/01/2006"), on(5).Format("02/01/2006"), on(-2).Format("02/01/2006"), "expire bientôt", "expiré", `value="` + time.Now().AddDate(1, 0, 0).Format("2006-01-02") + `"`, `type="date"`} {
+	// The default date depends on the day the page is rendered: ask again if midnight passed meanwhile.
+	var body, defaultDate string
+	for {
+		before := time.Now()
+		body = main(t, do(h, "GET", "/reglages", nil).Body.String())
+		if before.Format("2006-01-02") == time.Now().Format("2006-01-02") {
+			defaultDate = before.AddDate(1, 0, 0).Format("2006-01-02")
+			break
+		}
+	}
+	for _, want := range []string{on(300).Format("02/01/2006"), on(5).Format("02/01/2006"), on(-2).Format("02/01/2006"), "expire bientôt", "expiré", `value="` + defaultDate + `"`, `type="date"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("manque %q", want)
 		}
