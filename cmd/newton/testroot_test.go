@@ -2,16 +2,24 @@ package main
 
 // The tests of this package run under a root of their own, which leaves nothing behind even when they are
 // interrupted. The test binary started by « go test » is the supervisor: it creates the root in the temporary
-// directory, locks it, runs itself again with TMPDIR set to the root, waits, then removes the root.
+// directory, locks it, runs itself again with TMPDIR set to the root, waits, then stops the processes left and
+// removes the root.
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
 	"syscall"
+	"time"
 )
 
 // rootEnv marks the child of the supervisor and gives it its root.
@@ -88,13 +96,16 @@ func prepareRoot(root string) ([]string, error) {
 
 // supervise runs the tests in a child process under a new root and returns the exit code.
 func supervise() int {
+	// Caught before the root exists: an interrupt never leaves it behind.
+	signals := make(chan os.Signal, 8)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGQUIT)
 	root, lock, err := newRoot()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	defer lock.Close()
-	defer os.RemoveAll(root)
+	defer removeRoot(root)
 	env, err := prepareRoot(root)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -107,11 +118,43 @@ func supervise() int {
 	}
 	cmd := exec.Command(exe, os.Args[1:]...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.Env = os.Stdin, os.Stdout, os.Stderr, env
+	// The child does not outlive a killed supervisor. Pdeathsig follows the thread which starts the child.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	cmd.Wait()
+	done := make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(done)
+	}()
+	var interrupted syscall.Signal
+	received := func(s os.Signal) {
+		if s == syscall.SIGQUIT {
+			cmd.Process.Signal(s) // the child prints its stacks
+			return
+		}
+		interrupted = s.(syscall.Signal)
+		cmd.Process.Kill() // nothing must create files or processes during the removal
+	}
+	for running := true; running; {
+		select {
+		case s := <-signals:
+			received(s)
+		case <-done:
+			running = false
+		}
+	}
+	// Ctrl-C reaches the child too, which can end before the signal is read here.
+	for len(signals) > 0 {
+		received(<-signals)
+	}
+	if interrupted != 0 {
+		return 128 + int(interrupted)
+	}
 	return exitCode(cmd.ProcessState)
 }
 
@@ -121,4 +164,105 @@ func exitCode(state *os.ProcessState) int {
 		return 128 + int(ws.Signal())
 	}
 	return state.ExitCode()
+}
+
+// removeRoot stops the processes of the root and removes it. A process being stopped can recreate files: it takes
+// two passes in a row which find nothing, within 5 seconds. A failure is reported and does not change the exit code.
+func removeRoot(root string) {
+	var err error
+	clean := 0
+	for deadline := time.Now().Add(5 * time.Second); clean < 2 && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		found := killRootProcesses(root)
+		if _, statErr := os.Lstat(root); !os.IsNotExist(statErr) {
+			found = true
+			err = removeAll(root)
+		}
+		removeShortcuts(root)
+		if found {
+			clean = 0
+		} else {
+			clean++
+		}
+	}
+	if clean < 2 {
+		fmt.Fprintln(os.Stderr, "racine de test incomplètement supprimée :", root, err)
+	}
+}
+
+// removeAll removes dir, even if an interrupted test left a directory without write permission.
+func removeAll(dir string) error {
+	if os.RemoveAll(dir) == nil {
+		return nil
+	}
+	filepath.WalkDir(dir, func(path string, d fs.DirEntry, _ error) error {
+		if d != nil && d.IsDir() {
+			os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(dir)
+}
+
+// processes returns the pids of the other processes of the machine.
+func processes() (pids []int) {
+	dirs, _ := filepath.Glob("/proc/[0-9]*")
+	for _, dir := range dirs {
+		if pid, err := strconv.Atoi(filepath.Base(dir)); err == nil && pid != os.Getpid() {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+// procStrings reads a file of /proc made of strings ended by a zero byte. Nothing is read from a process of
+// another user.
+func procStrings(pid int, file string) []string {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/%s", pid, file))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, s := range bytes.Split(b, []byte{0}) {
+		out = append(out, string(s))
+	}
+	return out
+}
+
+// inPath says whether the PATH of pid contains dir followed by another entry.
+func inPath(pid int, dir string) bool {
+	for _, kv := range procStrings(pid, "environ") {
+		if path, ok := strings.CutPrefix(kv, "PATH="); ok {
+			return strings.Contains(path, dir+string(os.PathListSeparator))
+		}
+	}
+	return false
+}
+
+// killRootProcesses kills the processes of the root and says whether there was one. They are recognised by their
+// PATH, or, for Chrome which erases its environment, by its profile. Other variables are not looked at: PWD would
+// designate the shell of a user.
+func killRootProcesses(root string) (found bool) {
+	bin := filepath.Join(root, "bin")
+	profile := "--user-data-dir=" + root + "/"
+	for _, pid := range processes() {
+		mine := inPath(pid, bin)
+		for _, arg := range procStrings(pid, "cmdline") {
+			mine = mine || strings.HasPrefix(arg, profile)
+		}
+		if mine && syscall.Kill(pid, syscall.SIGKILL) == nil {
+			found = true
+		}
+	}
+	return found
+}
+
+// removeShortcuts removes the /tmp/newton-nav-* of « newton navigateur » which point into the root: their path is
+// fixed, outside the temporary directory.
+func removeShortcuts(root string) {
+	links, _ := filepath.Glob("/tmp/newton-nav-*/t")
+	for _, link := range links {
+		if target, err := os.Readlink(link); err == nil && strings.HasPrefix(target, root+"/") && os.Remove(link) == nil {
+			os.Remove(filepath.Dir(link))
+		}
+	}
 }

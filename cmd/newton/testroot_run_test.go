@@ -4,9 +4,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"newton/internal/update"
 )
 
 // The tests of this file run the test binary again, with a temporary directory of their own, on a « victim » test.
@@ -125,5 +129,157 @@ func TestRootRemovedAfterRun(t *testing.T) {
 		if left := entries(t, tmp); len(left) != 0 {
 			t.Fatal(mode, "restes :", left)
 		}
+	}
+}
+
+// report writes a value of the victim for the test which runs it; the file appears complete.
+func report(t *testing.T, name, value string) {
+	t.Helper()
+	path := filepath.Join(os.Getenv(victimReportEnv), name)
+	if err := os.WriteFile(path+".tmp", []byte(value), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// reported waits for a value written by the victim.
+func (v *victim) reported(t *testing.T, name string) (value string) {
+	t.Helper()
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(20 * time.Millisecond) {
+		if b, err := os.ReadFile(filepath.Join(v.report, name)); err == nil {
+			return string(b)
+		}
+		select {
+		case <-v.done:
+			t.Fatalf("la victime s'est arrêtée avant d'écrire %s :\n%s", name, v.out.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s jamais écrit :\n%s", name, v.out.String())
+		}
+	}
+}
+
+// TestRootVictimLauncher starts a real launcher with its Newton, then waits to be interrupted.
+func TestRootVictimLauncher(t *testing.T) {
+	t.Parallel()
+	victimMode(t)
+	data := installed(t)
+	l := startLauncher(t, update.DirOf(data).Link(), data, freeAddr(t),
+		"NEWTON_CLAUDE_BIN="+buildFake(t), "NEWTON_DOCKER_SOCK="+filepath.Join(t.TempDir(), "absent.sock"))
+	newton := children(l.cmd.Process.Pid)
+	if len(newton) != 1 {
+		t.Fatal(newton)
+	}
+	report(t, "launcher", strconv.Itoa(l.cmd.Process.Pid))
+	report(t, "newton", strconv.Itoa(newton[0]))
+	time.Sleep(time.Hour)
+}
+
+// TestRootVictimStubborn starts a detached process which ignores SIGTERM and keeps creating files, then waits to be
+// interrupted.
+func TestRootVictimStubborn(t *testing.T) {
+	t.Parallel()
+	victimMode(t)
+	dir := filepath.Join(t.TempDir(), "revient")
+	c := exec.Command("sh", "-c", `trap "" TERM INT HUP; while :; do mkdir -p "$0"; : > "$0/f"; sleep 0.02; done`, dir)
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "fichier créé", func() bool { _, err := os.Stat(filepath.Join(dir, "f")); return err == nil })
+	report(t, "stubborn", strconv.Itoa(c.Process.Pid))
+	time.Sleep(time.Hour)
+}
+
+// running says whether pid is a process which has not ended.
+func running(pid int) bool {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	return err == nil && !strings.Contains(string(b), ") Z ")
+}
+
+// hanging starts a victim with its two waiting tests and returns the processes they started.
+func hanging(t *testing.T, tmp string, args ...string) (*victim, map[string]int) {
+	t.Helper()
+	v := startVictim(t, tmp, "hang", "^TestRootVictim(Launcher|Stubborn)$", args...)
+	pids := map[string]int{}
+	for _, name := range []string{"launcher", "newton", "stubborn"} {
+		pid, err := strconv.Atoi(v.reported(t, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pids[name] = pid
+		t.Cleanup(func() {
+			if running(pid) {
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+		})
+	}
+	return v, pids
+}
+
+// shortcut creates, as « newton navigateur » does, a link in /tmp to a directory.
+func shortcut(t *testing.T, target string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "newton-nav-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	link := filepath.Join(dir, "t")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func rootOf(t *testing.T, tmp string) string {
+	t.Helper()
+	roots, _ := filepath.Glob(filepath.Join(tmp, rootPrefix+"*"))
+	if len(roots) != 1 {
+		t.Fatal("racines :", roots)
+	}
+	return roots[0]
+}
+
+// An interrupted run leaves no directory and no process, even those of a launcher or of a detached process.
+func TestRootRemovedAfterInterrupt(t *testing.T) {
+	t.Parallel()
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			t.Parallel()
+			tmp, elsewhere := shortDir(t), shortDir(t)
+			v, pids := hanging(t, tmp)
+			// The shortcuts point to existing directories: « newton navigateur » removes the dangling ones itself.
+			inside := shortcut(t, filepath.Join(rootOf(t, tmp), "bin"))
+			outside := shortcut(t, elsewhere)
+			if err := v.cmd.Process.Signal(sig); err != nil {
+				t.Fatal(err)
+			}
+			if code := v.exit(t, 10*time.Second); code != 128+int(sig) {
+				t.Fatalf("code %d\n%s", code, v.out.String())
+			}
+			check := func(when string) {
+				if left := entries(t, tmp); len(left) != 0 {
+					t.Error(when, "restes :", left)
+				}
+				for name, pid := range pids {
+					if running(pid) {
+						t.Error(when, name, "tourne encore")
+					}
+				}
+			}
+			check("à la fin :")
+			if _, err := os.Lstat(inside); !os.IsNotExist(err) {
+				t.Error("le raccourci vers la racine reste")
+			}
+			if _, err := os.Lstat(outside); err != nil {
+				t.Error("un raccourci étranger a été supprimé")
+			}
+			time.Sleep(10 * time.Second)
+			check("10 s plus tard :")
+		})
 	}
 }
