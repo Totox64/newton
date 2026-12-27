@@ -168,13 +168,18 @@ func (b *bench) advance(d time.Duration) {
 // newBench prépare un projet « boutique » cloné, un abonnement « perso » et une horloge fixe.
 func newBench(t *testing.T) *bench {
 	t.Helper()
-	data := t.TempDir()
+	return newBenchIn(t, t.TempDir(), shortTemp(t))
+}
+
+// newBenchIn is newBench with its data directory and the directory of its sockets.
+func newBenchIn(t *testing.T, data, runDir string) *bench {
+	t.Helper()
 	s, err := storetest.Open(filepath.Join(data, "newton.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
-	b := &bench{s: s, data: data, runDir: shortTemp(t), f: &fake{queue: map[string][]runner.Result{}}, ff: &fakeForge{}, now: time.Unix(1797800000, 0)}
+	b := &bench{s: s, data: data, runDir: runDir, f: &fake{queue: map[string][]runner.Result{}}, ff: &fakeForge{}, now: time.Unix(1797800000, 0)}
 	b.e = engine.New(b.deps())
 	if _, err := gitops.Clone(context.Background(), remote(t), filepath.Join(data, "repos", "boutique")); err != nil {
 		t.Fatal(err)

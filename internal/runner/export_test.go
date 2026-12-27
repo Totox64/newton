@@ -13,3 +13,6 @@ func SetReadEnviron(f func(pid int, real func(int) ([]byte, error)) ([]byte, err
 	readEnviron = func(pid int) ([]byte, error) { return f(pid, orig) }
 	return func() { readEnviron = orig }
 }
+
+// TmpPrefix exposes the command prefix of a private /tmp.
+var TmpPrefix = tmpPrefix

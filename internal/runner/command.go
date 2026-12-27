@@ -36,6 +36,9 @@ type Spec struct {
 	// Wrap : préfixe de commande placé devant le binaire (lancement dans le groupe plafonné), vide pour aucun.
 	// Le préfixe doit exécuter la suite sans changer de pid, comme systemd-run --scope.
 	Wrap []string
+	// TmpDir is the directory the run sees as /tmp, in its own mount namespace; empty: the /tmp of the machine.
+	// It must be absolute, and nothing the run needs may be under /tmp. See ProbeTmp.
+	TmpDir string
 }
 
 // removedPrefixes liste les variables héritées qui changeraient le compte ou la configuration utilisés,
@@ -73,7 +76,11 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 			args = append(args, "--allow-account-switch")
 		}
 	}
-	argv := append(append([]string(nil), s.Wrap...), s.Binary)
+	argv := append([]string(nil), s.Wrap...)
+	if s.TmpDir != "" {
+		argv = append(argv, tmpPrefix(s.TmpDir)...)
+	}
+	argv = append(argv, s.Binary)
 	argv = append(argv, args...)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = s.WorkDir
@@ -89,6 +96,9 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 	// The ticket sheet is an agent's only memory: no auto memory carried from one run or ticket to another.
 	cmd.Env = append(cmd.Env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
 	cmd.Env = append(cmd.Env, s.Env...)
+	if s.TmpDir != "" {
+		cmd.Env = append(cmd.Env, "TMPDIR=/tmp")
+	}
 	// Le marqueur de l'exécution englobante (instance de test lancée par un agent) reste transmis :
 	// NEWTON_RUN est une liste séparée par des virgules.
 	switch {
