@@ -295,10 +295,16 @@ func TestTmpRemovalFailureIsLogged(t *testing.T) {
 	t.Parallel()
 	b := newTmpBench(t)
 	b.happy()
-	b.during = func(runner.Spec) { os.Chmod(b.tmp(""), 0o500) } // t1 can no longer be unlinked
+	// A file in place of the directory of the /tmp makes the removal fail, whatever the rights of the tests.
+	var once sync.Once
+	b.during = func(runner.Spec) {
+		once.Do(func() {
+			os.Rename(b.tmp(""), b.tmp("")+".ailleurs")
+			os.WriteFile(b.tmp(""), nil, 0o600)
+		})
+	}
 	tk := b.ticket(t, "feature", "A")
 	b.drain()
-	os.Chmod(b.tmp(""), 0o700)
 	if got, _ := b.s.Ticket(tk.ID); got.State != "validation" || got.Error != "" {
 		t.Fatalf("%+v", got)
 	}
