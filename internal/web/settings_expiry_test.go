@@ -10,11 +10,23 @@ import (
 func TestSettingsShowsExpiry(t *testing.T) {
 	t.Parallel()
 	h, s, _, _ := app(t)
-	s.AddSubscription("stable", "t1", day(300))
-	s.AddSubscription("perso", "t2", day(5))
-	s.AddSubscription("ancien", "t3", day(-2))
-	body := main(t, do(h, "GET", "/reglages", nil).Body.String())
-	for _, want := range []string{frDay(300), frDay(5), frDay(-2), "expire bientôt", "expiré", `value="` + time.Now().AddDate(1, 0, 0).Format("2006-01-02") + `"`, `type="date"`} {
+	// The clock is read once: stored and expected dates stay equal even if midnight passes during the test.
+	now := time.Now()
+	on := func(n int) time.Time { return now.AddDate(0, 0, n) }
+	s.AddSubscription("stable", "t1", on(300).Format("2006-01-02"))
+	s.AddSubscription("perso", "t2", on(5).Format("2006-01-02"))
+	s.AddSubscription("ancien", "t3", on(-2).Format("2006-01-02"))
+	// The default date depends on the day the page is rendered: ask again if midnight passed meanwhile.
+	var body, defaultDate string
+	for {
+		before := time.Now()
+		body = main(t, do(h, "GET", "/reglages", nil).Body.String())
+		if before.Format("2006-01-02") == time.Now().Format("2006-01-02") {
+			defaultDate = before.AddDate(1, 0, 0).Format("2006-01-02")
+			break
+		}
+	}
+	for _, want := range []string{on(300).Format("02/01/2006"), on(5).Format("02/01/2006"), on(-2).Format("02/01/2006"), "expire bientôt", "expiré", `value="` + defaultDate + `"`, `type="date"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("manque %q", want)
 		}
