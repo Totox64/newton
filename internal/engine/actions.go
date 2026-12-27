@@ -344,6 +344,8 @@ func (e *Engine) Cancel(ctx context.Context, ticketID int64) error {
 			return fmt.Errorf("l'agent ne s'est pas arrêté à temps : %w", ctx.Err())
 		}
 	}
+	// A ticket waiting for an answer or for the quota has no run to delete its temporary files.
+	e.removeTmp(e.ticketTmp(ticketID))
 	if _, err := e.d.Store.UpdateTicket(ticketID, func(x *store.Ticket) { x.State = "idle" }); err != nil {
 		return err
 	}

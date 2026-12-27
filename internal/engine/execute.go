@@ -190,14 +190,17 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		spec.Mark = e.mark(run.ID)
 		if spec.Settings, err = e.settingsFile(); err != nil {
 			e.logErr("clôture de l'exécution", e.closeRun(ctx, run, "failed", store.RunOutcome{Error: err.Error()}))
+			e.settleTicketTmp(t.ID)
 			fail(err.Error())
 			return
 		}
 		slice := e.startQuota(run.ID)
-		dockerEnv, stopDocker, err := e.dockerFor(run.ID, slice)
+		spec.TmpDir = e.prepareTmp(e.ticketTmp(t.ID))
+		dockerEnv, stopDocker, err := e.dockerFor(run.ID, slice, spec.TmpDir)
 		if err != nil {
 			e.finishQuota(slice)
 			e.logErr("clôture de l'exécution", e.closeRun(ctx, run, "failed", store.RunOutcome{Error: err.Error()}))
+			e.settleTicketTmp(t.ID)
 			fail(err.Error())
 			return
 		}
@@ -225,6 +228,8 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		finish = func(status, msg string) {
 			outcome.Error = msg
 			e.logErr("clôture de l'exécution", e.closeRun(ctx, run, status, outcome))
+			// Before the ticket is "idle" again: its next run must not lose its files.
+			e.settleTicketTmp(ticketID)
 		}
 		if switched && !fresh && refusedResume(ctx, res, runErr) {
 			if cur, err := st.Ticket(ticketID); err == nil && !cur.Archived {

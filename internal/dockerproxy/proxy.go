@@ -15,6 +15,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -52,6 +53,7 @@ type Proxy struct {
 
 	labels  map[string]string // étiquettes ajoutées aux créations
 	cgroup  string            // groupe parent imposé aux conteneurs et aux constructions d'image, vide pour aucun
+	tmpDir  string            // what the agent sees as /tmp, empty when it is the one of the machine
 	pending sync.WaitGroup    // créations en cours dans le démon
 
 	mu         sync.Mutex
@@ -86,6 +88,9 @@ type Options struct {
 	// CgroupParent : groupe de processus (slice systemd) imposé à tout conteneur créé et à toute construction
 	// d'image, quoi que demande l'agent. Vide : rien n'est imposé.
 	CgroupParent string
+	// TmpDir is the directory the agent sees as /tmp: the sources of bind mounts under /tmp are moved into it, as
+	// the daemon only knows the /tmp of the machine. Empty: nothing is moved.
+	TmpDir string
 }
 
 // StartWith est StartLabeled avec toutes les options.
@@ -100,7 +105,7 @@ func StartWith(socketPath, daemonSock string, o Options) (*Proxy, error) {
 		ln.Close()
 		return nil, fmt.Errorf("proxy Docker : %w", err)
 	}
-	p := &Proxy{path: socketPath, daemon: daemonSock, ln: ln, labels: labels, cgroup: o.CgroupParent}
+	p := &Proxy{path: socketPath, daemon: daemonSock, ln: ln, labels: labels, cgroup: o.CgroupParent, tmpDir: o.TmpDir}
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL.Scheme, r.Out.URL.Host, r.Out.Host = "http", "docker", "docker"
@@ -169,12 +174,12 @@ func (p *Proxy) handler(next http.Handler) http.Handler {
 		p.pending.Add(1)
 		p.mu.Unlock()
 		defer p.pending.Done()
-		cgroup := ""
-		if p.cgroup != "" && strings.HasSuffix(r.URL.Path, "/containers/create") {
-			cgroup = p.cgroup
+		cgroup, tmpDir := "", ""
+		if strings.HasSuffix(r.URL.Path, "/containers/create") {
+			cgroup, tmpDir = p.cgroup, p.tmpDir
 		}
-		if len(p.labels) > 0 || cgroup != "" {
-			rewriteCreate(r, p.labels, cgroup)
+		if len(p.labels) > 0 || cgroup != "" || tmpDir != "" {
+			rewriteCreate(r, p.labels, cgroup, tmpDir)
 		}
 		// Le démon finit sa création même si l'agent coupe sa requête : Close l'attend, puis la supprime.
 		next.ServeHTTP(noNotify{w}, r.WithContext(context.WithoutCancel(r.Context())))
@@ -187,9 +192,10 @@ type noNotify struct{ http.ResponseWriter }
 func (n noNotify) Unwrap() http.ResponseWriter { return n.ResponseWriter }
 
 // rewriteCreate ajoute labels au champ Labels du corps JSON de la requête, en gardant ceux de l'agent, et impose
-// cgroup (s'il n'est pas vide) comme HostConfig.CgroupParent, écrasant la valeur de l'agent.
+// cgroup (s'il n'est pas vide) comme HostConfig.CgroupParent, écrasant la valeur de l'agent. With a tmpDir, the bind
+// mounts from /tmp are moved into it.
 // Un corps illisible ou trop gros est relayé tel quel.
-func rewriteCreate(r *http.Request, labels map[string]string, cgroup string) {
+func rewriteCreate(r *http.Request, labels map[string]string, cgroup, tmpDir string) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, maxCreateBody+1))
 	r.Body.Close()
 	set := func(b []byte) {
@@ -220,15 +226,20 @@ func rewriteCreate(r *http.Request, labels map[string]string, cgroup string) {
 	if len(labels) > 0 {
 		body["Labels"], _ = json.Marshal(own)
 	}
-	if cgroup != "" {
+	h, hasHost := body["HostConfig"]
+	hasHost = hasHost && string(h) != "null"
+	if cgroup != "" || (tmpDir != "" && hasHost) {
 		host := map[string]json.RawMessage{}
-		if h, ok := body["HostConfig"]; ok && string(h) != "null" {
-			if json.Unmarshal(h, &host) != nil {
-				set(raw)
-				return
-			}
+		if hasHost && json.Unmarshal(h, &host) != nil {
+			set(raw)
+			return
 		}
-		host["CgroupParent"], _ = json.Marshal(cgroup)
+		if cgroup != "" {
+			host["CgroupParent"], _ = json.Marshal(cgroup)
+		}
+		if tmpDir != "" {
+			moveMounts(host, tmpDir)
+		}
 		body["HostConfig"], _ = json.Marshal(host)
 	}
 	out, err := json.Marshal(body)
@@ -237,6 +248,43 @@ func rewriteCreate(r *http.Request, labels map[string]string, cgroup string) {
 		return
 	}
 	set(out)
+}
+
+// moveMounts replaces /tmp with tmpDir in the sources of the bind mounts of a HostConfig, in both of the forms of
+// the API (Binds and Mounts). A field of an unexpected shape is left as it is, for the daemon to refuse.
+func moveMounts(host map[string]json.RawMessage, tmpDir string) {
+	var binds []string
+	if json.Unmarshal(host["Binds"], &binds) == nil && len(binds) > 0 {
+		for i, b := range binds {
+			source, rest, _ := strings.Cut(b, ":")
+			if moved, ok := moveSource(source, tmpDir); ok {
+				binds[i] = moved + ":" + rest
+			}
+		}
+		host["Binds"], _ = json.Marshal(binds)
+	}
+	var mounts []map[string]json.RawMessage
+	if json.Unmarshal(host["Mounts"], &mounts) == nil && len(mounts) > 0 {
+		for _, m := range mounts {
+			var kind, source string
+			if json.Unmarshal(m["Type"], &kind) != nil || kind != "bind" || json.Unmarshal(m["Source"], &source) != nil {
+				continue
+			}
+			if moved, ok := moveSource(source, tmpDir); ok {
+				m["Source"], _ = json.Marshal(moved)
+			}
+		}
+		host["Mounts"], _ = json.Marshal(mounts)
+	}
+}
+
+// moveSource moves a path under /tmp into tmpDir. A name without a leading slash is a volume, not a path.
+func moveSource(source, tmpDir string) (string, bool) {
+	rest, ok := strings.CutPrefix(path.Clean(source), "/tmp")
+	if !ok || (rest != "" && rest[0] != '/') {
+		return "", false
+	}
+	return tmpDir + rest, true
 }
 
 // record note l'identifiant de ce que l'agent vient de créer.

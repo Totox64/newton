@@ -55,9 +55,13 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 		res.CostKind = "" // the CLI never ran: it cost nothing
 	}
 	res.DurationMS = time.Since(begin).Milliseconds()
-	// Rien de ce que l'agent a lancé ne lui survit : son groupe de processus, puis tout ce qui porte son marqueur.
+	// Rien de ce que l'agent a lancé ne lui survit : son groupe de processus, puis tout ce qui porte son marqueur,
+	// puis tout ce qui a son /tmp privé.
 	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	KillMarked(s.Mark)
+	if s.TmpDir != "" {
+		KillTmp(s.TmpDir) // a survivor is reported when the directory is removed
+	}
 
 	if errors.Is(context.Cause(ctx), errDeadline) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return res, fmt.Errorf("%w (%s)", ErrTimeout, s.Timeout)
