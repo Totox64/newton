@@ -425,7 +425,8 @@ func oldDir(t *testing.T, tmp, name string, mtime time.Time) string {
 	return dir
 }
 
-// sleeper starts a process which waits, and stops it at the end of the test.
+// sleeper starts a process which waits, and stops it at the end of the test. It returns once /proc shows the new
+// program: just after Start, exe can still be the one of the parent, and environ can still be empty.
 func sleeper(t *testing.T, exe, cwd string, env ...string) int {
 	t.Helper()
 	c := exec.Command(exe, "60")
@@ -436,6 +437,15 @@ func sleeper(t *testing.T, exe, cwd string, env ...string) int {
 	t.Cleanup(func() {
 		c.Process.Kill()
 		c.Wait()
+	})
+	want, err := os.Stat(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proc := "/proc/" + strconv.Itoa(c.Process.Pid) + "/exe"
+	waitUntil(t, "programme lancé", func() bool {
+		got, err := os.Stat(proc)
+		return err == nil && os.SameFile(got, want) && len(procStrings(c.Process.Pid, "environ")) > 1
 	})
 	return c.Process.Pid
 }
