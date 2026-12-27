@@ -132,7 +132,7 @@ func TestRunsFoldedInBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/replis.mjs", chrome, srv.URL, strconv.FormatInt(p.ID, 10)).CombinedOutput()
+	out, err := browserCommand(t, ctx, node, "testdata/replis.mjs", chrome, srv.URL, strconv.FormatInt(p.ID, 10)).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 77 {

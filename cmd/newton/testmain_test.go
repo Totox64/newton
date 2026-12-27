@@ -48,6 +48,10 @@ var startMu sync.Mutex
 // TestMain runs either the supervisor, which owns the root of the run, or its child, which runs the tests under
 // that root (testroot_test.go).
 func TestMain(m *testing.M) {
+	// Relaunched by browserCommand: this process is a browser guard, not a test run.
+	if os.Getenv(guardEnv) != "" {
+		os.Exit(runGuard(os.Args[1:]))
+	}
 	root := os.Getenv(rootEnv)
 	if root == "" {
 		os.Exit(supervise())

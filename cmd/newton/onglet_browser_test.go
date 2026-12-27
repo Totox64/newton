@@ -152,7 +152,7 @@ func TestStaleTabInBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/onglet.mjs", "http://"+addr, drive.URL, chrome).CombinedOutput()
+	out, err := browserCommand(t, ctx, node, "testdata/onglet.mjs", "http://"+addr, drive.URL, chrome).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 77 {

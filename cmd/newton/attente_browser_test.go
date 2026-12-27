@@ -70,7 +70,7 @@ func TestIdleWaitCapture(t *testing.T) {
 		shot := filepath.Join(dir, c.file)
 		os.Remove(shot)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		out, err := exec.CommandContext(ctx, chrome, "--headless=new", "--user-data-dir="+t.TempDir(), "--screenshot="+shot,
+		out, err := browserCommand(t, ctx, chrome, "--headless=new", "--user-data-dir="+t.TempDir(), "--screenshot="+shot,
 			"--window-size=1280,900", fmt.Sprintf("%s/tickets/%d", srv.URL, tk.ID)).CombinedOutput()
 		cancel()
 		if info, statErr := os.Stat(shot); statErr != nil || info.Size() == 0 {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -17,13 +18,13 @@ import (
 
 // The tests of this file run the test binary again, with a temporary directory of their own, on a « victim » test.
 const (
-	victimEnv       = "NEWTON_TESTS_VICTIM"        // what the victim does
+	rootVictimEnv   = "NEWTON_TESTS_VICTIM"        // what the victim does
 	victimReportEnv = "NEWTON_TESTS_VICTIM_REPORT" // where the victim writes, outside its temporary directory
 )
 
 func victimMode(t *testing.T) string {
 	t.Helper()
-	mode := os.Getenv(victimEnv)
+	mode := os.Getenv(rootVictimEnv)
 	if mode == "" {
 		t.Skip("test victime : lancé seulement par les tests de la racine temporaire")
 	}
@@ -55,7 +56,7 @@ func startVictim(t *testing.T, tmp, mode, run string, args ...string) *victim {
 			v.cmd.Env = append(v.cmd.Env, kv)
 		}
 	}
-	v.cmd.Env = append(v.cmd.Env, "TMPDIR="+tmp, victimEnv+"="+mode, victimReportEnv+"="+v.report)
+	v.cmd.Env = append(v.cmd.Env, "TMPDIR="+tmp, rootVictimEnv+"="+mode, victimReportEnv+"="+v.report)
 	if err := v.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -497,5 +498,53 @@ func TestRootOldDirHeldByOldTestBinary(t *testing.T) {
 		if got := oldDirUsed(dir, c.mtime, []int{c.pid}); got != c.want {
 			t.Error(c.what, got)
 		}
+	}
+}
+
+// TestRootVictimGuarded runs under the browser guard a command which leaves a detached process without environment,
+// then waits to be interrupted: only the guard knows that this process comes from the tests.
+func TestRootVictimGuarded(t *testing.T) {
+	t.Parallel()
+	victimMode(t)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	c := browserCommand(t, context.Background(), "sh", "-c",
+		`setsid env -i sleep 60 & echo $! > "$0.tmp" && mv "$0.tmp" "$0"; wait`, pidFile)
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "processus lancé", func() bool { _, err := os.Stat(pidFile); return err == nil })
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report(t, "guarded", strings.TrimSpace(string(b)))
+	time.Sleep(time.Hour)
+}
+
+// After an interrupt, the browser guards of the run end their own cleanup before anything kills them.
+func TestRootLetsBrowserGuardsFinish(t *testing.T) {
+	t.Parallel()
+	tmp := shortDir(t)
+	v := startVictim(t, tmp, "hang", "^TestRootVictimGuarded$")
+	pid, err := strconv.Atoi(v.reported(t, "guarded"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if running(pid) {
+			syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	if err := v.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if code := v.exit(t, 10*time.Second); code != 128+int(syscall.SIGTERM) {
+		t.Fatalf("code %d\n%s", code, v.out.String())
+	}
+	if running(pid) {
+		t.Error("un processus lancé sous le gardien tourne encore")
+	}
+	if left := entries(t, tmp); len(left) != 0 {
+		t.Error("restes :", left)
 	}
 }

@@ -140,7 +140,7 @@ func TestDecisionInBrowser(t *testing.T) {
 	must(err)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/decision.mjs", srv.URL, chrome, string(list), os.Getenv("NEWTON_CAPTURES"),
+	out, err := browserCommand(t, ctx, node, "testdata/decision.mjs", srv.URL, chrome, string(list), os.Getenv("NEWTON_CAPTURES"),
 		drive.URL, strconv.FormatInt(live.ID, 10)).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError

@@ -16,9 +16,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
+	"testing"
 	"time"
 )
 
@@ -71,6 +73,14 @@ func newRoot() (string, *os.File, error) {
 		last = errors.Join(err1, err2)
 	}
 	return "", nil, fmt.Errorf("aucune racine de test n'a pu être verrouillée : %w", last)
+}
+
+// unsupervised is the environment entry which makes a test binary started by a test run its tests directly, in the
+// temporary directory it is given: the tests of the browser guard look at what is left there, which a supervisor
+// would remove.
+func unsupervised(t *testing.T) string {
+	t.Helper()
+	return rootEnv + "=" + t.TempDir()
 }
 
 // prepareRoot fills the root and returns the environment of the child.
@@ -260,6 +270,7 @@ func exitCode(state *os.ProcessState) int {
 // removeRoot stops the processes of the root and removes it. A process being stopped can recreate files: it takes
 // two passes in a row which find nothing, within 5 seconds. A failure is reported and does not change the exit code.
 func removeRoot(root string) {
+	waitGuards(root, 10*time.Second)
 	var err error
 	clean := 0
 	for deadline := time.Now().Add(5 * time.Second); clean < 2 && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
@@ -281,6 +292,19 @@ func removeRoot(root string) {
 		fmt.Fprintln(os.Stderr, "racine de test incomplètement supprimée :", root, err)
 	default:
 		fmt.Fprintln(os.Stderr, "racine de test : des processus ou des dossiers revenaient encore après 5 s :", root)
+	}
+}
+
+// waitGuards waits for the browser guards of the root, which end by themselves once their test is dead. A guard finds
+// all the processes of its command, even those which nothing else attaches to the root: killed first, it would leave
+// them behind.
+func waitGuards(root string, limit time.Duration) {
+	bin := filepath.Join(root, "bin")
+	guarding := func(pid int) bool {
+		return inPath(pid, bin) && slices.Contains(procStrings(pid, "environ"), guardEnv+"=1")
+	}
+	for deadline := time.Now().Add(limit); time.Now().Before(deadline) && slices.ContainsFunc(processes(), guarding); {
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 

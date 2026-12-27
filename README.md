@@ -706,6 +706,23 @@ supprimer à la fin. Sans Docker réservé, l'agent reçoit une erreur, jamais t
 When the daemon cannot be reached, the end of a run that created nothing reports nothing; if the run had created
 something, the cleanup failure goes into the technical journal.
 
+### Go build cache of the agents
+
+The agents have their own Go build cache, `<data>/go-cache` (`~/.local/share/newton/go-cache` by default), readable by
+you only. Each agent receives it in `GOCACHE`, even when Newton's environment already sets one, and Newton never touches
+your personal cache (`~/.cache/go-build`). A test instance, which has its own data directory, has its own cache.
+
+- **Limit**: 20 GB (20 × 1024³ bytes) for all the agents together. It is not a setting.
+- **When it is reduced**: at the end of every agent run (success, failure or stop) and when Newton starts, in the
+  background. The least recently used files go first. At 20 GB or less, nothing is removed.
+- **The limit can be exceeded** during a run. While an agent is running, files used in the last 2 hours or so are kept,
+  so that no build breaks: the cache may then stay above 20 GB until a later run ends, at the latest the last one.
+- A reduction that fails is written in Newton's log and tried again at the end of the next run.
+
+What the agents had put in your personal cache before this stays there: run `go clean -cache` yourself, once,
+preferably while no agent is working. An agent that sets another `GOCACHE` in a command is not prevented from doing so,
+and the build Newton runs to update itself still uses your cache.
+
 ### Ce qui protège Newton des agents, et ce qui ne le protège pas
 
 - Les outils de fichiers des agents (Read, Edit, Write, Glob, Grep) n'ont accès ni à `newton.db` (qui contient les
@@ -798,6 +815,7 @@ Tout est dans le dossier de données, lisible par toi seul :
 | `tmp/` | The `/tmp` of each agent at work or waiting to resume: see « Temporary files of the agents » |
 | `agent-settings.json` | Règles d'accès passées aux agents |
 | `docker-config/` | Configuration Docker vide donnée aux agents |
+| `go-cache/` | Go build cache of the agents, kept under 20 GB: see « Go build cache of the agents » |
 | `maj/` | Mise à jour de Newton : voir plus bas |
 
 Newton écrit son journal (erreurs du moteur, échecs de `gh` ou de git) sur la sortie d'erreur.
@@ -966,7 +984,8 @@ Les tests n'appellent jamais le vrai CLI : ils utilisent `cmd/fakeclaude`.
 
 **Temporary files of the `cmd/newton` tests.** Each run works under one directory of the temporary directory, `nct-*`,
 which holds everything its tests create. It is removed, and the processes started by the tests are stopped, when the
-run ends, including on Ctrl-C, SIGTERM or `-test.timeout`. A run killed with SIGKILL leaves it: the next run of these
+run ends, including on Ctrl-C, SIGTERM or `-test.timeout`; the guards of the browser tests get up to 10 s to stop
+their Chrome first. A run killed with SIGKILL leaves it: the next run of these
 tests removes it, without touching the directory of a run still going. The `claude-interdit-*` directories left by
 older versions of the tests are removed the same way. `Test…` directories left before are not.
 
