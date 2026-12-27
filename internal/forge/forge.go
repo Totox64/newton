@@ -51,6 +51,10 @@ type Forge interface {
 	Threads(ctx context.Context, repoDir string, pr PR) ([]Thread, error)
 	// Reply posts body in a discussion thread, without resolving it.
 	Reply(ctx context.Context, repoDir, threadID, body string) error
+	// Reviews returns the summaries of the reviews of the pull request, each as a thread whose ReviewedAt is set.
+	Reviews(ctx context.Context, repoDir string, pr PR) ([]Thread, error)
+	// Comment posts body as a general comment of the pull request.
+	Comment(ctx context.Context, repoDir string, pr PR, body string) error
 	Close(ctx context.Context, repoDir string, pr PR) error
 	// PRState rend l'état de la PR (OPEN, MERGED ou CLOSED) sans lire ses contrôles ; "" s'il n'y a pas de PR.
 	PRState(ctx context.Context, repoDir string, pr PR) (string, error)

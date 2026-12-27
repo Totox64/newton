@@ -36,10 +36,14 @@ type fakeForge struct {
 	threadsErr    error
 	replyErr      map[string]error // by thread
 	replies       []string         // bodies posted
-	logsBlock     chan struct{}    // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
-	rerunOK       bool             // Rerun is accepted; refused by default
-	rerunErr      error            // error of a refused Rerun
-	reruns        [][]forge.Check  // checks received by each Rerun
+	reviews       []forge.Thread   // summaries of the reviews
+	reviewsErr    error
+	commentErr    error
+	comments      []string        // general comments posted
+	logsBlock     chan struct{}   // non nil : FailedLogs attend sa fermeture ou l'annulation du contexte
+	rerunOK       bool            // Rerun is accepted; refused by default
+	rerunErr      error           // error of a refused Rerun
+	reruns        [][]forge.Check // checks received by each Rerun
 	calls         []string
 	bodies        []string
 }
@@ -210,6 +214,45 @@ func (f *fakeForge) Reply(_ context.Context, _, threadID, body string) error {
 		text, _, _ := strings.Cut(body, "\n\n<!-- newton:")
 		f.threads[i].Messages = append(slices.Clone(f.threads[i].Messages),
 			forge.Message{ID: threadID + "-reply-" + strconv.Itoa(len(f.replies)), Author: "newton", Text: text, Answers: last})
+	}
+	return nil
+}
+
+func (f *fakeForge) Reviews(context.Context, string, forge.PR) ([]forge.Thread, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("Reviews")
+	if f.reviewsErr != nil {
+		return nil, f.reviewsErr
+	}
+	out := slices.Clone(f.reviews)
+	for i := range out {
+		out[i].Messages = slices.Clone(out[i].Messages)
+	}
+	return out, nil
+}
+
+func (f *fakeForge) setReviews(t ...forge.Thread) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reviews = t
+}
+
+// Comment posts on the fake: a reply mark ends the thread of its review at the next read, as GitHub does.
+func (f *fakeForge) Comment(_ context.Context, _ string, pr forge.PR, body string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.record("Comment %d", pr.Number)
+	if f.commentErr != nil {
+		return f.commentErr
+	}
+	f.comments = append(f.comments, body)
+	for i := range f.reviews {
+		id := f.reviews[i].ID
+		if text, ok := strings.CutSuffix(body, "\n\n"+forge.ReplyMark(id)); ok {
+			f.reviews[i].Messages = append(slices.Clone(f.reviews[i].Messages),
+				forge.Message{ID: id + "-reply", Author: "newton", Text: text, Answers: id})
+		}
 	}
 	return nil
 }

@@ -335,15 +335,30 @@ func (e *Engine) integrate(ctx context.Context, id int64) {
 	}
 }
 
+// discussions reads everything of a pull request that can send its ticket back: the threads on the code, then the
+// summaries of the reviews.
+func discussions(ctx context.Context, f forge.Forge, repo string, pr forge.PR) ([]forge.Thread, error) {
+	threads, err := f.Threads(ctx, repo, pr)
+	if err != nil {
+		return nil, err
+	}
+	reviews, err := f.Reviews(ctx, repo, pr)
+	if err != nil {
+		return nil, err
+	}
+	return append(threads, reviews...), nil
+}
+
 // postReplies posts the reply of the Developer in each thread given to them, without resolving any, and returns the
-// threads of the ticket marked as answered. A failure leaves them unmarked: the reply mark keeps the next try from
-// posting twice. A thread deleted since cannot be answered: it is skipped.
+// threads of the ticket marked as answered. The summary of a review has no thread on GitHub: its reply is a general
+// comment naming the review. A failure leaves them unmarked: the reply mark keeps the next try from posting twice.
+// A thread deleted since cannot be answered: it is skipped.
 func (e *Engine) postReplies(ctx context.Context, p store.Project, t store.Ticket, pr forge.PR) (store.ReviewThreads, error) {
 	if !workflow.Unanswered(t) {
 		return t.Threads, nil
 	}
 	f, repo := e.forgeOf(p), e.repoDir(p)
-	current, err := f.Threads(ctx, repo, pr)
+	current, err := discussions(ctx, f, repo, pr)
 	if err != nil {
 		return "", err
 	}
@@ -355,7 +370,15 @@ func (e *Engine) postReplies(ctx context.Context, p store.Project, t store.Ticke
 		j := slices.IndexFunc(current, func(c forge.Thread) bool { return c.ID == th.ID })
 		posted := j >= 0 && slices.ContainsFunc(current[j].Messages, func(m forge.Message) bool { return m.Answers == th.LastID })
 		if j >= 0 && !posted {
-			if err := f.Reply(ctx, repo, th.ID, th.Reply+"\n\n"+forge.ReplyMark(th.LastID)); err != nil {
+			mark := "\n\n" + forge.ReplyMark(th.LastID)
+			var err error
+			if th.Review {
+				// The name is between backticks so that its owner is not notified.
+				err = f.Comment(ctx, repo, pr, fmt.Sprintf("Réponse à la %s par `%s` :\n\n%s", th.Where, th.Messages[0].Author, th.Reply)+mark)
+			} else {
+				err = f.Reply(ctx, repo, th.ID, th.Reply+mark)
+			}
+			if err != nil {
 				return "", err
 			}
 		}
@@ -408,7 +431,7 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 		}
 		return logs, true
 	}
-	var threads []forge.Thread // discussion threads to answer, read below
+	var threads []forge.Thread // discussion threads and review summaries to answer, read below
 	// discuss sends the ticket back with the threads; logs are those of a CI that is red at the same time.
 	discuss := func(logs string) (store.Ticket, bool) {
 		nt, ok := inCI(func(t store.Ticket) store.Ticket {
@@ -453,10 +476,10 @@ func (e *Engine) poll(ctx context.Context, id int64) {
 	}
 	since := e.d.Now().Sub(time.Unix(t.CISince, 0))
 	d := workflow.DecideRerun(t, s, workflow.Decide(s, since), since)
-	// Threads are only read once the checks are over, on a pull request that GitHub could merge or that is red.
+	// Threads and summaries are only read once the checks are over, on a pull request that GitHub could merge or that is red.
 	if _, local := f.(forge.Merger); !local &&
 		(d == workflow.Merge || d == workflow.MergeNoCI || d == workflow.Red || d == workflow.Rerun) {
-		all, err := f.Threads(ctx, repo, prOf(t))
+		all, err := discussions(ctx, f, repo, prOf(t))
 		if err != nil {
 			e.pollFailed(ctx, id, err)
 			return
@@ -553,17 +576,39 @@ func (e *Engine) pollFailed(ctx context.Context, id int64, err error) {
 	e.noteRetry(id, retry, applied)
 }
 
-// discussionMessage lists the threads just given to the Developer, each with the author who opened it.
+// discussionMessage lists the threads and review summaries just given to the Developer, each with its author.
 func discussionMessage(t store.Ticket) string {
 	var where []string
+	summaries := 0
 	for _, th := range t.Threads.List() {
 		where = append(where, fmt.Sprintf("%s (%s)", th.Where, th.Messages[0].Author))
+		if th.Review {
+			summaries++
+		}
 	}
-	noun := "fil"
-	if len(where) > 1 {
-		noun = "fils"
+	count := func(n int, one, many string) string {
+		if n > 1 {
+			one = many
+		}
+		return fmt.Sprintf("%d %s", n, one)
 	}
-	return fmt.Sprintf("%d %s de la PR #%d transmis au Développeur : %s.", len(where), noun, t.PRNumber, strings.Join(where, ", "))
+	var what []string
+	if n := len(where) - summaries; n > 0 {
+		what = append(what, count(n, "fil", "fils"))
+	}
+	if summaries > 0 {
+		what = append(what, count(summaries, "synthèse de revue", "synthèses de revue"))
+	}
+	// « transmis » agrees with the threads; summaries alone are feminine.
+	given := "transmis"
+	if summaries == len(where) {
+		given = "transmise"
+		if summaries > 1 {
+			given = "transmises"
+		}
+	}
+	return fmt.Sprintf("%s de la PR #%d %s au Développeur : %s.", strings.Join(what, " et "), t.PRNumber, given,
+		strings.Join(where, ", "))
 }
 
 // rerunTimeout bounds a rerun request, which a normal stop of Newton does not cut.

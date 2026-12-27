@@ -143,7 +143,7 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   Éclaireurs and Auditeur, all projects together); apart from it, a capacity of 10 points reserved for commands (0 to 5
   points per command, see « Poids des commandes et rejeu », none for an agent).
 - **No limit on returns**: nothing stops a ticket because it comes back to the Développeur again and again (Relecteur,
-  Testeur, red CI, conflict, discussion thread). Such a ticket can loop without end and use up tokens, for instance
+  Testeur, red CI, conflict, discussion thread, review summary). Such a ticket can loop without end and use up tokens, for instance
   facing a bot which answers every reply of Newton: only « Mettre en pause » and « Annuler le ticket » stop it.
   Une commande qui ne tient pas dans les points libres attend son tour dans le hook, sans que l'agent le
   voie. The queue follows a priority order (PRIO tickets, Scouts, ticket closest to the end, projects in turn, then the order of the
@@ -274,14 +274,25 @@ Makefile, dossier absent ou sans `origin`), aucun projet n'est reconnu.
 - **Discussion threads**: once the checks are over, an unresolved thread of the pull request, whoever wrote it, person
   or bot, sends the ticket back to the Developer with the whole thread (file, line, authors, the last 100 messages). The
   Reviewer then reviews the fix only, and the ticket goes back to integration without redoing the acceptance test. A
-  resolved thread never sends it back. General comments of the pull request and the summary of a review, outside any
-  thread on the code, are ignored.
+  resolved thread never sends it back.
+- **Review summaries**: the general text of a review sends the ticket back too, once the checks are over, when the
+  review comments or requests changes (not approved) and its text is not empty, whoever wrote it (person, bot or the
+  account Newton uses). Every summary not handled yet and every thread to handle make a single return, and the Developer
+  and the Reviewer read each summary in full, with its author. A summary is ignored when the review approves, is
+  dismissed or still a draft, or when its author approved the pull request afterwards. General comments of the pull
+  request, outside any review, are ignored too. Newton does not judge whether a summary asks for something: one with
+  nothing to fix still costs a run of the Developer.
 - **Replies**: once the fix is pushed, Newton replies in each thread it gave to the Developer, with the text the
   Developer wrote for it: what was fixed, or why nothing changed (the reply is posted even without a new commit). It
   never resolves a thread. A thread whose last message is a reply of Newton does not send the ticket back; a later
   message does, including one you write with the account Newton uses. A message written after the thread was given to
   the Developer but before the reply does not. A failed reply follows the rule of integration failures (one retry, then
   the ticket stops), and no thread gets the same reply twice.
+  A review summary has no thread: its reply is a general comment of the pull request which names the review by its date
+  and author, posted under the same rules and only once. That comment is how Newton knows the summary has been handled:
+  deleting it on GitHub sends the ticket back again. Newton neither approves the pull request nor asks for a new review:
+  when the Developer changes nothing, no push triggers one, and the pull request may still wait for an approval given by
+  hand.
 - **Public repositories**: the messages of anyone who can comment on the pull request reach agents which can run
   commands. Newton quotes them and presents them as external remarks, which reduces the risk without removing it.
 - **Red CI: one rerun first.** When all checks are finished and at least one failed, for the first time on the head
@@ -294,8 +305,8 @@ Makefile, dossier absent ou sans `origin`), aucun projet n'est reconnu.
 - **Red CI or conflict**: the ticket goes back to the Developer with the logs of the failing checks (or the
   instruction to integrate the main branch), then the Reviewer reviews only the fix, then it goes back to CI, without
   redoing the acceptance test. No number of them stops the ticket. Newton waits for all checks to finish before sending
-  back a red CI, and a red CI with threads to handle makes a single return carrying both. For these fixes and those of
-  discussion threads, the Developer and the Reviewer get a reduced brief: the whole spec, the last pass of the
+  back a red CI, and a red CI with threads or review summaries to handle makes a single return carrying both. For these
+  fixes and those of discussions, the Developer and the Reviewer get a reduced brief: the whole spec, the last pass of the
   development and, for the Reviewer or after it returned the fix, of the review. The other parts and earlier passes are
   left out; the agent can still read the full sheet in `pieces/<ticket>/newton/fiche.md`.
   The Reviewer reviews these fixes with Sonnet, including after a return given during the fix, and does every other
@@ -571,7 +582,7 @@ every line (`cause=…`, `motif=…`; `"cause"` and `"motif"` in JSON).
 | `testeur` | the fix after a return of the Testeur |
 | `ci` | the fix after a CI failure |
 | `conflit` | the fix after a conflict with the main branch, found once the pull request is open |
-| `discussion` | the fix after discussion threads of the pull request, with or without a red CI |
+| `discussion` | the fix after discussion threads or review summaries of the pull request, with or without a red CI |
 | `conflit anticipé` | the integration of the main branch after a conflict found before the review or the acceptance test, and the review of the resolution before the latter |
 | `utilisateur` | the fix after you sent the ticket back to the Développeur |
 | `modification` | a part of the specification redone at your request at the first stop |
