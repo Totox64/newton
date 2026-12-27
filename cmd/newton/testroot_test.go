@@ -79,8 +79,8 @@ func prepareRoot(root string) ([]string, error) {
 	if err := os.Mkdir(bin, 0o700); err != nil {
 		return nil, err
 	}
-	// Le vrai exécutable de Newton, lancé hors --test, met à jour le « claude » qu'il trouve : les tests qui le
-	// démarrent (lanceur compris) ne doivent jamais atteindre celui de la machine.
+	// The real Newton executable, started without --test, updates the « claude » it finds: the tests which start it
+	// (launcher included) must never reach the one of the machine.
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		return nil, err
 	}
@@ -275,8 +275,12 @@ func removeRoot(root string) {
 			clean++
 		}
 	}
-	if clean < 2 {
+	switch {
+	case clean >= 2:
+	case err != nil:
 		fmt.Fprintln(os.Stderr, "racine de test incomplètement supprimée :", root, err)
+	default:
+		fmt.Fprintln(os.Stderr, "racine de test : des processus ou des dossiers revenaient encore après 5 s :", root)
 	}
 }
 
