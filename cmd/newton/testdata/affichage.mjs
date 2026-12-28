@@ -106,6 +106,43 @@ const MISPLACED = `(() => {
   }
   return bad;
 })()`;
+// Inside the board: what sticks out of its card or column, is cut off, or overlaps something else. Overlaps are
+// judged on what is drawn (lines of text, controls, marks), not on boxes: the icon of a card sits in the padding of
+// its title, and the ::after that stretches a title link over its card is not an element.
+const BOARD_MISPLACED = `(() => {
+  const bad = [], drawn = [];
+  const name = e => (e.id || e.className || e.tagName) + ' « ' + e.textContent.trim().slice(0, 30) + ' »';
+  const out = (r, box) => r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1;
+  const cross = (r, s) => Math.min(r.right, s.right) - Math.max(r.left, s.left) > 1 && Math.min(r.bottom, s.bottom) - Math.max(r.top, s.top) > 1;
+  const cols = [...document.querySelectorAll('.board .col')];
+  for (const col of cols) {
+    for (const e of col.querySelectorAll('*')) {
+      if (!e.checkVisibility() || !e.getClientRects().length) continue;
+      const frames = [col, e.parentElement.closest('.card')].filter(Boolean);
+      for (const r of e.getClientRects()) if (frames.some(f => out(r, f.getBoundingClientRect()))) bad.push('dépasse : ' + name(e));
+      if (e.clientWidth && e.scrollWidth > e.clientWidth + 1) bad.push('rogné : ' + name(e));
+      if (e.matches('button, summary, textarea, .badge, .ic')) drawn.push([e, e.getBoundingClientRect()]);
+      for (const n of e.childNodes) {
+        if (n.nodeType !== Node.TEXT_NODE || !n.textContent.trim() || e.matches('textarea')) continue;
+        const range = document.createRange();
+        range.selectNodeContents(n);
+        for (const r of range.getClientRects()) {
+          if (frames.some(f => out(r, f.getBoundingClientRect()))) bad.push('texte qui dépasse : ' + name(e));
+          drawn.push([e, r]);
+        }
+      }
+    }
+  }
+  drawn.forEach(([a, r], i) => drawn.slice(i + 1).forEach(([b, s]) => {
+    if (!a.contains(b) && !b.contains(a) && cross(r, s)) bad.push('chevauchement : ' + name(a) + ' / ' + name(b));
+  }));
+  for (const group of [cols, [...document.querySelectorAll('.board .card')]]) {
+    group.forEach((a, i) => group.slice(i + 1).forEach(b => {
+      if (cross(a.getBoundingClientRect(), b.getBoundingClientRect())) bad.push('chevauchement : ' + name(a) + ' / ' + name(b));
+    }));
+  }
+  return [...new Set(bad)];
+})()`;
 // Commandes de plusieurs lignes dont la première, puis « … », ne tient pas dans la place laissée au texte.
 const CLIPPED = `[...document.querySelectorAll('.points .cmdline code')].filter(c => c.textContent.includes('\\n')).filter(c => {
   const ctx = document.createElement('canvas').getContext('2d'), s = getComputedStyle(c);
@@ -250,6 +287,45 @@ try {
         check(`${width} px : le tableau défile jusqu'à « Terminé », pas la page`,
           end.left > 0 && end.step === "termine" && end.over <= 1 && end.page === 0, JSON.stringify(end));
       }
+    }
+  });
+
+  await scenario("contenu des cartes à 1600 px", async () => {
+    await state("courtes");
+    for (const theme of ["light", "dark"]) {
+      await page.view(1600, theme);
+      await page.goto("/projets/1");
+      await scrollbar(page, 1600);
+      await page.js("document.querySelectorAll('.card-actions details').forEach(d => d.open = true)");
+      const seen = await page.js(`(() => { const col = s => document.querySelector('.col[data-step="' + s + '"]');
+        const long = e => !!e && e.textContent.includes('InternationalisationDuTableau') && !!e.querySelector('.badge.prio') && !!e.querySelector('.kind.bug');
+        const card = s => [...col(s).querySelectorAll('.card')].find(long);
+        const prop = card('propositions'), integ = card('integration');
+        return { longTitles: !!prop && !!integ && !!card('developpement'),
+          proposition: !!prop && [...prop.querySelectorAll('button, summary, textarea')].filter(e => e.checkVisibility()).map(e => e.textContent.trim() || e.tagName).join('|'),
+          pr: !!integ && integ.querySelector('.st').textContent.replace(/\\s+/g, ' ').trim(),
+          count: col('developpement').querySelector('h2 .count')?.textContent,
+          all: col('termine').querySelector('a.all')?.textContent }; })()`);
+      check(`1600 px, ${theme} : tous les cas de cartes sont à l'écran`,
+        seen.longTitles && seen.proposition === "Valider|Rejeter…|TEXTAREA|Confirmer le rejet" &&
+        seen.pr.includes("à fusionner à la main") && seen.pr.includes("PR #1234 ↗") && Number(seen.count) > 0 && /^Voir les \d+ terminés →$/.test(seen.all), JSON.stringify(seen));
+      const bad = await page.js(BOARD_MISPLACED);
+      check(`1600 px, ${theme} : rien ne dépasse, n'est rogné ni ne se chevauche dans le tableau`, bad.length === 0, bad.slice(0, 4).join(" ; "));
+      await page.shot(`tableau-cartes-1600-${theme}`);
+    }
+  });
+
+  await scenario("Kanban à 7 colonnes", async () => {
+    for (const width of [1600, 1920]) {
+      await page.view(width);
+      await page.goto("/projets/2");
+      if (width === 1600) await scrollbar(page, width);
+      const k = await page.js(`(() => { const b = document.querySelector('.board'), m = document.querySelector('main'), s = getComputedStyle(m);
+        return { cols: [...b.children].map(c => c.getBoundingClientRect().width), board: b.getBoundingClientRect().width,
+          room: document.documentElement.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight),
+          scroll: b.scrollWidth, client: b.clientWidth, over: document.documentElement.scrollWidth - document.documentElement.clientWidth }; })()`);
+      check(`${width} px, sans « Propositions » : 7 colonnes égales, pleine largeur, sans défilement`,
+        k.cols.length === 7 && Math.max(...k.cols) - Math.min(...k.cols) < 0.5 && Math.abs(k.board - k.room) <= 1 && k.scroll <= k.client && k.over <= 0, JSON.stringify(k));
     }
   });
 

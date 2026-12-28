@@ -95,6 +95,40 @@ func TestLayoutInBrowser(t *testing.T) {
 		}
 	}
 
+	// Cards at risk of overflowing a narrow column: every mark, a title without any space, and each kind of card.
+	// They come after the tickets above, whose numbers the scenarios rely on.
+	longTitle := "InternationalisationDuTableauDeBordSansLeMoindreEspacePourVerifierLaCesureDesCartes"
+	for _, step := range []string{store.StepPropositions, "developpement", "integration"} {
+		tk, err := st.CreatePrioTicket(p.ID, 0, "bug", longTitle, "d", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.UpdateTicket(tk.ID, func(x *store.Ticket) {
+			x.Step = step
+			if step == "integration" {
+				x.State, x.PRNumber, x.PRURL = "ci", 1234, "https://github.invalid/a/b/pull/1234"
+				x.PRReady, x.AutoMergeRefusal = "verte", "Auto merge is not allowed for this repository"
+			}
+		})
+	}
+	// Enough finished tickets for the « Voir les N terminés » link.
+	for range 11 {
+		tk, err := st.CreateTicket(p.ID, "feature", "Terminé", "d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step = "termine" })
+	}
+	// A second, ordinary project: its board has no « Propositions » column.
+	plain, err := st.CreateProject("atelier", "v", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SetLaunch(plain.ID, "done", "", "")
+	if _, err := st.CreateTicket(plain.ID, "bug", longTitle, "d"); err != nil {
+		t.Fatal(err)
+	}
+
 	stub := &schedStub{Engine: engine.New(engine.Deps{Store: st, DataDir: data})}
 	since := time.Now().Add(-283 * time.Second)
 	cmd := func(ticket int64, command string, weight int) engine.SchedCmd {
