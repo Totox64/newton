@@ -129,7 +129,7 @@ func TestSectionLinksInBrowser(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/ancre.mjs", chrome, string(list), os.Getenv("NEWTON_CAPTURES")).CombinedOutput()
+	out, err := browserCommand(t, ctx, node, "testdata/ancre.mjs", chrome, string(list), os.Getenv("NEWTON_CAPTURES")).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 77 {

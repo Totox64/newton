@@ -143,7 +143,7 @@ func (e *Engine) projectRun(ctx context.Context, p store.Project, sub store.Subs
 	}
 	e.logErr("socket de mesure des commandes", e.ensureMeasure())
 	e.measure.register(spec.Mark, run.ID, slice, runInfo{Agent: ps.agent, ProjectID: p.ID, ProjectName: p.Name, Workdir: ps.dir})
-	res, runErr := e.d.Run(ctx, spec)
+	res, runErr := e.runAgent(ctx, spec)
 	e.measure.unregister(spec.Mark)
 	oomKills := e.finishQuota(slice)
 	if errors.Is(runErr, runner.ErrKilled) && oomKills > 0 {

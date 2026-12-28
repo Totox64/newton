@@ -66,7 +66,7 @@ func TestMachineSummaryInBrowser(t *testing.T) {
 	defer cancel()
 	run := func(t *testing.T, args ...string) {
 		t.Helper()
-		out, err := exec.CommandContext(ctx, node, args...).CombinedOutput()
+		out, err := browserCommand(t, ctx, node, args...).CombinedOutput()
 		t.Logf("\n%s", out)
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 77 {

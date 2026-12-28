@@ -98,7 +98,7 @@ func TestSuspensionInBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/suspension.mjs", app.URL, drive.URL, chrome,
+	out, err := browserCommand(t, ctx, node, "testdata/suspension.mjs", app.URL, drive.URL, chrome,
 		"/projets/"+strconv.FormatInt(p.ID, 10), "/tickets/"+strconv.FormatInt(tk.ID, 10)+"?partie=design").CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError

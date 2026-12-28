@@ -118,7 +118,7 @@ func TestFindingsInBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "testdata/findings.mjs", srv.URL, chrome, os.Getenv("NEWTON_CAPTURES"), drive.URL,
+	out, err := browserCommand(t, ctx, node, "testdata/findings.mjs", srv.URL, chrome, os.Getenv("NEWTON_CAPTURES"), drive.URL,
 		fmt.Sprint(here.ID), fmt.Sprint(treated[0].ID), fmt.Sprint(treated[1].ID)).CombinedOutput()
 	t.Logf("\n%s", strings.TrimSpace(string(out)))
 	var exit *exec.ExitError

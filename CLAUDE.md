@@ -57,6 +57,7 @@ itself under `-race`. `-timeout 0` removes Go's 10-minute limit per package, so 
 - Tests never call the real `claude` or `gh` CLI: they use `cmd/fakeclaude` and `cmd/fakegh`.
 - Tests that depend on the machine (systemd, cgroups, reserved Docker daemon, Chrome) skip themselves and say why.
 - Browser tests are in `cmd/newton/*browser_test.go`. They need Node and Chrome.
+- A test that starts Node or Chrome uses `browserCommand`, never `exec.CommandContext`: it leaves nothing behind.
 
 ## Database
 
