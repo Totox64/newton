@@ -165,6 +165,7 @@ async function run() {
   check("dépôt refusé : rien ne bouge", (await column("backlog")) === "Alpha Delta Bravo Charlie" && (await column("specification")) === "Echo" && (await moves()) === before);
   check("la carte n'est plus estompée", (await js("document.querySelectorAll('.dragging').length")) === 0);
   check("une carte de « Terminé » ne se glisse pas", !(await grab("Fini1")) && (await moves()) === before);
+  await goto("/projets/1");
   check("elle garde le curseur habituel", (await js(`getComputedStyle(${card("Fini1")}).cursor`)) !== "grab");
   await goto("/projets/1");
 
