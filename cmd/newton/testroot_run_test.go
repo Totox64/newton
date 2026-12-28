@@ -181,8 +181,8 @@ func TestRootVictimLauncher(t *testing.T) {
 	time.Sleep(time.Hour)
 }
 
-// TestRootVictimStubborn starts a detached process which ignores SIGTERM and keeps creating files, then waits to be
-// interrupted.
+// TestRootVictimStubborn starts a detached process which ignores SIGTERM and keeps creating files, and one which
+// looks like Chrome in /proc, then waits to be interrupted.
 func TestRootVictimStubborn(t *testing.T) {
 	t.Parallel()
 	victimMode(t)
@@ -194,6 +194,16 @@ func TestRootVictimStubborn(t *testing.T) {
 	}
 	waitUntil(t, "fichier créé", func() bool { _, err := os.Stat(filepath.Join(dir, "f")); return err == nil })
 	report(t, "stubborn", strconv.Itoa(c.Process.Pid))
+	// Chrome erases its environment and rewrites its command line as a single string: only the profile, in the
+	// middle of it, attaches it to the root.
+	chrome := exec.Command("/bin/sleep", "60")
+	chrome.Args[0] = "/opt/google/chrome/chrome --headless=new --user-data-dir=" + t.TempDir() + "/profil about:blank"
+	chrome.Env = []string{}
+	chrome.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := chrome.Start(); err != nil {
+		t.Fatal(err)
+	}
+	report(t, "chrome", strconv.Itoa(chrome.Process.Pid))
 	time.Sleep(time.Hour)
 }
 
@@ -208,7 +218,7 @@ func hanging(t *testing.T, tmp string, args ...string) (*victim, map[string]int)
 	t.Helper()
 	v := startVictim(t, tmp, "hang", "^TestRootVictim(Launcher|Stubborn)$", args...)
 	pids := map[string]int{}
-	for _, name := range []string{"launcher", "newton", "stubborn"} {
+	for _, name := range []string{"launcher", "newton", "stubborn", "chrome"} {
 		pid, err := strconv.Atoi(v.reported(t, name))
 		if err != nil {
 			t.Fatal(err)

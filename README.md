@@ -985,9 +985,9 @@ Les tests n'appellent jamais le vrai CLI : ils utilisent `cmd/fakeclaude`.
 **Temporary files of the `cmd/newton` tests.** Each run works under one directory of the temporary directory, `nct-*`,
 which holds everything its tests create. It is removed, and the processes started by the tests are stopped, when the
 run ends, including on Ctrl-C, SIGTERM or `-test.timeout`; the guards of the browser tests get up to 10 s to stop
-their Chrome first. A run killed with SIGKILL leaves it: the next run of these
-tests removes it, without touching the directory of a run still going. The `claude-interdit-*` directories left by
-older versions of the tests are removed the same way. `Test…` directories left before are not.
+their Chrome first. A run killed with SIGKILL leaves it: the next run of these tests removes it, without touching the
+directory of a run still going. The `claude-interdit-*` directories left by older versions of the tests are removed
+the same way. `Test…` directories left before are not.
 
 Les tests du plafond réel (systemd utilisateur, cgroups, Docker réservé) se sautent d'eux-mêmes, avec la raison, sur une
 machine qui ne les permet pas (CI comprise). Pour les lancer, avec des `--- PASS` et non des `--- SKIP` :

@@ -358,15 +358,16 @@ func inPath(pid int, dir string) bool {
 }
 
 // killRootProcesses kills the processes of the root and says whether there was one. They are recognised by their
-// PATH, or, for Chrome which erases its environment, by its profile. Other variables are not looked at: PWD would
-// designate the shell of a user.
+// PATH, or, for Chrome which erases its environment, by its profile. Chrome also rewrites its command line as a single
+// string: the profile is looked for inside the arguments too. Other variables are not looked at: PWD would designate
+// the shell of a user.
 func killRootProcesses(root string) (found bool) {
 	bin := filepath.Join(root, "bin")
 	profile := "--user-data-dir=" + root + "/"
 	for _, pid := range processes() {
 		mine := inPath(pid, bin)
 		for _, arg := range procStrings(pid, "cmdline") {
-			mine = mine || strings.HasPrefix(arg, profile)
+			mine = mine || strings.HasPrefix(arg, profile) || strings.Contains(arg, " "+profile)
 		}
 		if mine && syscall.Kill(pid, syscall.SIGKILL) == nil {
 			found = true
