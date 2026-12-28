@@ -1071,11 +1071,14 @@ The fake CLI computes the selection from its prompt. Two witness files in `<donn
   only (`fiabilite`, `usage`, `tokens`, `ergonomie` or `selection`). After the second failure, remove the file and click
   « Relancer » in « À traiter ».
 The repository CI (GitHub Actions, `.github/workflows/ci.yml`) runs on each push to `main` and on each pull request:
-`make lint`, `make test-scripts`, `make build` and two test steps:
+`make lint`, `make test-scripts`, `make build` and three test steps:
 
 1. `go test -timeout 0 -race -short ./...`: race detector, long tests (browser tests among them) skipped;
 2. `go test -timeout 0 -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web`: this test checks a response time on a large
-   history, so it skips itself under `-race` and runs here without it.
+   history, so it skips itself under `-race` and runs here without it;
+3. `go test -timeout 0 -count=1 -v -run '^TestWeighLongHistoryUnderOneSecond$' ./internal/engine`: the time taken to weigh a
+   command on a long history, also skipped under `-race`. The step fails if the test did not actually run and pass
+   (renamed, removed or skipped).
 
 Unlike the CI, `make check` runs every test, without the race detector.
 

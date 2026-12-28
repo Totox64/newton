@@ -13,10 +13,12 @@ daemon reserved for agents are all described in `README.md`.
 - `make check`: lint, tests, script tests and build.
 - `make essai`: build, then start a test instance on `127.0.0.1:7778` with a fake CLI and temporary data.
 
-CI runs the same steps as `make check`, but tests in two steps: `go test -timeout 0 -race -short ./...` (`-short`
-skips long tests, browser tests among them), then
-`go test -timeout 0 -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web`, a response time test that skips
-itself under `-race`. `-timeout 0` removes Go's 10-minute limit per package, so a stuck test never stops on its own.
+CI runs the same steps as `make check`, but tests in three steps: `go test -timeout 0 -race -short ./...` (`-short`
+skips long tests, browser tests among them), then two timing tests that skip themselves under `-race`:
+`go test -timeout 0 -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web` and
+`go test -timeout 0 -count=1 -v -run '^TestWeighLongHistoryUnderOneSecond$' ./internal/engine`, whose step fails if
+the test did not run and pass. `-timeout 0` removes Go's 10-minute limit per package, so a stuck test never stops on
+its own.
 
 ## Repository map
 
