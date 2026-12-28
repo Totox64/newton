@@ -80,6 +80,10 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   rewritten. The block has an orange edge while a defect is left to decide, and its heading counts them (« sans
   ticket », « traité ici », « écarté »). A ticket with no reported defect has no block, and nothing is extracted from
   the text of the parts.
+  - **Already reported**: before reporting a defect, the agent also reads the defects the current ticket already
+    reported, whatever their state (set aside, treated here, with a ticket or not), which Newton writes for each run,
+    and does not report one of them again. In doubt that it is the same one, it reports its own. Newton compares
+    nothing itself.
   - **Existing ticket**: before reporting a defect, the agent reads the list of the other tickets of the project from
     Backlog to Intégration (Auditeur proposals, paused tickets and tickets waiting for their parent included; neither
     finished nor cancelled ones), which Newton writes for each run. If one is about the same subject, the defect is still
@@ -836,7 +840,7 @@ Tout est dans le dossier de données, lisible par toi seul :
 | `subs/<id>/` | Dossier de configuration Claude propre à chaque abonnement |
 | `repos/<projet>/` | Clone du dépôt, propre à Newton |
 | `worktrees/<projet>/<ticket>/` | Worktree de chaque ticket (`eclaireur/` et `auditeur/` : temporaires) |
-| `pieces/<ticket>/` | Mockups and screenshots of the ticket; `newton/fiche.md` is the full sheet given to the fixes of a CI failure or a conflict |
+| `pieces/<ticket>/` | Mockups and screenshots of the ticket; `newton/fiche.md` is the full sheet given to the fixes of a CI failure or a conflict, `newton/defauts.md` lists the defects the ticket already reported |
 | `tmp/` | The `/tmp` of each agent at work or waiting to resume: see « Temporary files of the agents » |
 | `agent-settings.json` | Règles d'accès passées aux agents |
 | `docker-config/` | Configuration Docker vide donnée aux agents |
