@@ -77,6 +77,8 @@ type Ticket struct {
 	Parent int64
 	// WaitsParent is computed on each read: in the Backlog, with a parent neither done nor cancelled.
 	WaitsParent bool
+	// FindingsWaiting is computed on each read: a defect to be fixed in this ticket was given to no Developer run yet.
+	FindingsWaiting bool
 }
 
 // CIRerunCheck is a failed check Newton asked to run again: its link tells the old run from the new one.
@@ -221,7 +223,8 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 	COALESCE((SELECT cause FROM ticket_early_conflicts WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT refusal FROM ticket_pulls WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT ready FROM ticket_pulls WHERE ticket_id = tickets.id), ''),
-	COALESCE((SELECT threads FROM ticket_pulls WHERE ticket_id = tickets.id), '')`
+	COALESCE((SELECT threads FROM ticket_pulls WHERE ticket_id = tickets.id), ''),
+	EXISTS (SELECT 1 FROM findings WHERE ticket_id = tickets.id AND here = 1 AND sent_run_id IS NULL)`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -231,7 +234,8 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	err := row.Scan(&t.ID, &t.ProjectID, &t.Kind, &t.Title, &t.Description, &t.Step, &t.State, &t.Branch, &t.Error,
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
 		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio, &t.ReviewedSHA, &t.CIRerunSHA, &t.CIRerunChecks, &t.TestedSHA, &t.StepsTotal, &t.StepsDone,
-		&t.Cause, &t.Motive, &t.HeldAgent, &t.HeldCause, &t.AutoMergeRefusal, &t.PRReady, &t.Threads)
+		&t.Cause, &t.Motive, &t.HeldAgent, &t.HeldCause, &t.AutoMergeRefusal, &t.PRReady, &t.Threads,
+		&t.FindingsWaiting)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -411,15 +415,26 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 		return Ticket{}, err
 	}
 	defer tx.Rollback()
+	t, err := updateTicket(tx, id, func(t *Ticket) error { fn(t); return nil })
+	if err != nil {
+		return Ticket{}, err
+	}
+	return t, tx.Commit()
+}
+
+// updateTicket is UpdateTicket inside the caller's transaction. An error of fn is returned before anything is written.
+func updateTicket(tx *sql.Tx, id int64, fn func(*Ticket) error) (Ticket, error) {
 	t, err := scanTicket(tx.QueryRow(`SELECT `+ticketCols+` FROM tickets WHERE id = ?`, id))
 	if err != nil {
 		return Ticket{}, err
 	}
 	frozen := t
-	fn(&t)
+	if err := fn(&t); err != nil {
+		return Ticket{}, err
+	}
 	t.ID, t.ProjectID, t.Kind, t.Title, t.Description = frozen.ID, frozen.ProjectID, frozen.Kind, frozen.Title, frozen.Description
 	t.Origin, t.Capture, t.Parent = frozen.Origin, frozen.Capture, frozen.Parent
-	t.WaitsParent = frozen.WaitsParent
+	t.WaitsParent, t.FindingsWaiting = frozen.WaitsParent, frozen.FindingsWaiting
 	var auto any
 	if t.Autonomous != nil {
 		auto = *t.Autonomous
@@ -487,7 +502,7 @@ func (s *Store) UpdateTicket(id int64, fn func(*Ticket)) (Ticket, error) {
 			return Ticket{}, err
 		}
 	}
-	return t, tx.Commit()
+	return t, nil
 }
 
 // MoveFirst place le ticket en tête des tickets de son projet.
@@ -577,8 +592,9 @@ func (s *Store) PutSection(ticketID int64, part, content string) error {
 }
 
 // PutPart writes a part of the sheet with the defects its agent reported outside the ticket, in a single
-// transaction: the current pass is archived first, unless replace is set. Only the title and the description of the
-// findings are read; they are recorded with the number of the pass written.
+// transaction: the current pass is archived first, unless replace is set. Only the title, the description and the
+// existing ticket of the findings are read; they are recorded with the number of the pass written. An existing ticket is
+// kept only if it is another ticket of the same project, neither cancelled nor done; the defect is recorded anyway.
 func (s *Store) PutPart(ticketID int64, part, content string, replace bool, findings []Finding) error {
 	err := s.inTx(func(tx *sql.Tx) error {
 		if !replace {
@@ -590,9 +606,11 @@ func (s *Store) PutPart(ticketID int64, part, content string, replace bool, find
 			return err
 		}
 		for _, f := range findings {
-			if _, err := tx.Exec(`INSERT INTO findings (ticket_id, part, pass, title, description, created_at)
-				VALUES (?, ?, 1 + (SELECT COUNT(*) FROM section_passes WHERE ticket_id = ? AND part = ?), ?, ?, ?)`,
-				ticketID, part, ticketID, part, f.Title, f.Description, now()); err != nil {
+			if _, err := tx.Exec(`INSERT INTO findings (ticket_id, part, pass, title, description, created_at, existing_id)
+				VALUES (?, ?, 1 + (SELECT COUNT(*) FROM section_passes WHERE ticket_id = ? AND part = ?), ?, ?, ?,
+				(SELECT e.id FROM tickets e JOIN tickets own ON own.project_id = e.project_id
+				WHERE e.id = ? AND own.id = ? AND e.id != own.id AND e.archived = 0 AND e.step != 'termine'))`,
+				ticketID, part, ticketID, part, f.Title, f.Description, now(), f.Existing, ticketID); err != nil {
 				return err
 			}
 		}

@@ -57,6 +57,8 @@ const (
 	ActReglerPrioTicket      = "regler_prio_ticket"
 	ActEcarterDefaut         = "ecarter_defaut"
 	ActModifierDemande       = "modifier_demande"
+	ActTraiterDefautIci      = "traiter_defaut_ici"
+	ActRetirerRapprochement  = "retirer_rapprochement"
 )
 
 // Résultats d'une action.

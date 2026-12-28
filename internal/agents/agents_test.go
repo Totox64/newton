@@ -505,3 +505,37 @@ func TestDesignerFollowsBrandGuidelines(t *testing.T) {
 		}
 	}
 }
+
+// Before reporting a defect, every agent which writes a part looks for a ticket already about it.
+func TestFindingsRuleLooksForAnExistingTicket(t *testing.T) {
+	for _, name := range append(agents.Names(), "eclaireur", "auditeur") {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, want := range []string{"tickets en cours", "`existing_ticket`", "En cas de doute, ne le remplis pas"} {
+			if got := strings.Contains(d.Prompt, want); got != slices.Contains(agents.Names(), name) {
+				t.Errorf("%s : %q présent = %v", name, want, got)
+			}
+		}
+	}
+	var s struct {
+		Properties struct {
+			Findings struct {
+				Items struct {
+					Properties map[string]struct {
+						Type string `json:"type"`
+					} `json:"properties"`
+					Required []string `json:"required"`
+				} `json:"items"`
+			} `json:"findings"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(agents.Schema), &s); err != nil {
+		t.Fatal(err)
+	}
+	items := s.Properties.Findings.Items
+	if items.Properties["existing_ticket"].Type != "integer" || slices.Contains(items.Required, "existing_ticket") {
+		t.Errorf("%+v", items)
+	}
+}

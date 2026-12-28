@@ -305,17 +305,25 @@ func (e *Engine) Tick(ctx context.Context) int {
 	// Les tickets en attente à un point d'arrêt repartent dès qu'ils sont devenus autonomes.
 	running := 0
 	for i, t := range tickets {
+		// First, so that neither the validation nor the integration below takes a ticket with a defect still to be fixed.
+		// Covers whatever put it back to "idle": answer, retry, end of a pause, CI files allowed, quota, restart.
+		t = e.takeFindings(t)
+		tickets[i] = t
 		if t.State == "validation" && workflow.Autonomous(t, byID[t.ProjectID]) {
 			p := byID[t.ProjectID]
+			sent := false
 			if next, err := st.UpdateTicket(t.ID, func(x *store.Ticket) {
 				if !workflow.Autonomous(*x, p) {
 					return
 				}
 				if v, err := workflow.Validate(*x); err == nil {
-					*x = v
+					*x, sent = workflow.TakeFindings(v)
 				}
 			}); err == nil {
 				tickets[i] = next
+				if sent {
+					e.returnForFindings(t.ID)
+				}
 			} else {
 				e.logErr("reprise d'un ticket devenu autonome", err)
 			}
@@ -456,6 +464,32 @@ func (e *Engine) Tick(ctx context.Context) int {
 	launched += n
 	start(workflow.AgentSlots(running, limit), func(t store.Ticket) bool { return !t.Prio })
 	return launched
+}
+
+// takeFindings sends a ticket which is not paused to the Developer if a defect to be fixed waits for it, and returns
+// the ticket as it now is.
+func (e *Engine) takeFindings(t store.Ticket) store.Ticket {
+	if _, ok := workflow.TakeFindings(t); !ok || t.Paused {
+		return t
+	}
+	sent := false
+	next, err := e.d.Store.UpdateTicket(t.ID, func(x *store.Ticket) {
+		if x.Paused {
+			return
+		}
+		var n store.Ticket
+		if n, sent = workflow.TakeFindings(*x); sent {
+			*x = n
+		}
+	})
+	if err != nil {
+		e.logErr("renvoi au Développeur pour un défaut à traiter", err)
+		return t
+	}
+	if sent {
+		e.returnForFindings(t.ID)
+	}
+	return next
 }
 
 // nextStamp rend un horodatage strictement croissant, pour servir les projets à tour de rôle
