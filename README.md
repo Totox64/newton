@@ -454,17 +454,21 @@ saved with the original command, the run, the ticket and the project. They give 
 summed up in the « Mesures » tab of the interface and by `newton mesures` (see « Lecture des mesures par les agents »).
 Its « Apprentissage des poids » tab shows whether the weights are right (see « Poids des commandes et rejeu »).
 
-**Mécanisme.** Les réglages passés aux agents déclarent un hook `PreToolUse` sur l'outil Bash, délai de 900 s
-(`engine.HookTimeout`). Le hook (`newton hook <socket>`) demande un jeton à Newton par un socket Unix de l'instance
-(`hook.sock`, dans le dossier des sockets) et répond « allow » avec la commande réécrite : **une ligne est ajoutée
-devant la commande d'origine, qui reste intacte sur les lignes suivantes** et s'exécute donc dans le même shell, avec
-le même dossier courant et le même environnement. Cette ligne (`newton start-cmd`) dit à Newton, sans rien écrire, que
-la commande démarre et quel shell l'exécute. Newton place alors ce shell dans un sous-groupe du groupe plafonné
-(les limites s'appliquent toujours) et relève, quand le sous-groupe est vide (arrière-plan compris), `memory.peak`,
-`cpu.stat` et `memory.events`. Newton is outside the group: the measure survives a command killed by a signal, by the stop
-after 60 minutes or by the memory cap. Time spent in the hook is not counted. At the end of the shell, the points of the
-queue come back, or follow what is left in the sub-group (see « Processes left behind »); the measure waits for the
-empty sub-group.
+**Mechanism.** The settings passed to the agents declare a `PreToolUse` hook on the Bash tool, with a 900 s timeout
+(`engine.HookTimeout`). The hook (`newton hook <socket>`) asks Newton for a token through a Unix socket of the instance
+(`hook.sock`, in the sockets directory) and answers « allow » with the rewritten command: **a prefix is added in front of
+the original command, on its first line, and the command itself stays intact**, so it runs in the same
+shell, with the same working directory and environment. The added part (`newton start-cmd`) tells Newton, without
+writing anything, that the command starts and which shell runs it. Newton then places that shell in a sub-group of the
+capped group (the limits still apply) and reads, when the sub-group is empty (background included), `memory.peak`,
+`cpu.stat` and `memory.events`. Newton is outside the group: the measure survives a command killed by a signal, by the
+stop after 60 minutes or by the memory cap. Time spent in the hook is not counted. At the end of the shell, the points
+of the queue come back, or follow what is left in the sub-group (see « Processes left behind »); the measure waits for
+the empty sub-group.
+
+**Standard input.** A command preceded by Newton's prefix gets an empty standard input, unless it provides one itself
+(heredoc, pipe, `< file`): reading it returns end of file at once instead of waiting for ever. This is not the case of
+commands run without that prefix (Newton unreachable when the hook asks for the token, unknown run).
 
 **Refused commands.** Before anything else, the hook may answer « deny » with a message in French instead: a command of
 a known run that asks for `run_in_background`, or that mixes `sleep` and other commands, does not run, does not enter
