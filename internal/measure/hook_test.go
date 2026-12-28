@@ -224,7 +224,7 @@ func TestStartCmdSendsParentPidAndIsSilent(t *testing.T) {
 
 func TestPrefixQuotes(t *testing.T) {
 	p := measure.Prefix("/o'pt/newton", "/tmp/a b/hook.sock", "tok")
-	if p != "'/o'\\''pt/newton' start-cmd '/tmp/a b/hook.sock' tok </dev/null >/dev/null 2>&1; " {
+	if p != "'/o'\\''pt/newton' start-cmd '/tmp/a b/hook.sock' tok </dev/null >/dev/null 2>&1; exec </dev/null; " {
 		t.Fatalf("%q", p)
 	}
 }
