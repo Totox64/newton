@@ -87,7 +87,7 @@ func TestLiveUpdateInBrowserLeavesNoFiles(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run", "^TestLiveUpdateInBrowser$", "-test.v")
-			cmd.Env = append(os.Environ(), "TMPDIR="+tmp, "NODE_OPTIONS="+preload, "NEWTON_CUT="+cut,
+			cmd.Env = append(os.Environ(), unsupervised(t), "TMPDIR="+tmp, "NODE_OPTIONS="+preload, "NEWTON_CUT="+cut,
 				"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 			out, runErr := cmd.CombinedOutput()
 			t.Logf("\n%s", out)

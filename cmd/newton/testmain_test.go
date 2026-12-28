@@ -8,6 +8,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // binDir holds the executables built once for the whole package.
@@ -45,27 +46,27 @@ func writeExec(t *testing.T, path, content string) {
 // socket under $XDG_RUNTIME_DIR/newton, so two simultaneous startups could disturb each other.
 var startMu sync.Mutex
 
-// Le vrai exécutable de Newton, lancé hors --test, met à jour le « claude » qu'il trouve : les tests qui le
-// démarrent (lanceur compris) ne doivent jamais atteindre celui de la machine. Un faux « claude » inerte est donc
-// placé en tête du PATH de tout le paquet.
+// TestMain runs either the supervisor, which owns the root of the run, or its child, which runs the tests under
+// that root (testroot_test.go).
 func TestMain(m *testing.M) {
 	// Relaunched by browserCommand: this process is a browser guard, not a test run.
 	if os.Getenv(guardEnv) != "" {
 		os.Exit(runGuard(os.Args[1:]))
 	}
-	dir, err := os.MkdirTemp("", "claude-interdit-")
-	if err == nil {
-		err = os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\nexit 1\n"), 0o755)
-		binDir = dir
+	// Started by a test which needs a process: this one only waits to be stopped.
+	if os.Getenv(sleeperEnv) != "" {
+		time.Sleep(time.Minute)
+		os.Exit(0)
 	}
-	if err == nil {
-		err = os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	root := os.Getenv(rootEnv)
+	if root == "" {
+		os.Exit(supervise())
 	}
-	if err != nil {
+	// A test binary started by a test gets its own supervisor.
+	if err := os.Unsetenv(rootEnv); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	code := m.Run()
-	os.RemoveAll(dir)
-	os.Exit(code)
+	binDir = filepath.Join(root, "bin")
+	os.Exit(m.Run())
 }

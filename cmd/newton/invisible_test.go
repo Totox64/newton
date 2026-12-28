@@ -31,13 +31,21 @@ func (r *startRecorder) Start(token string, pid int) {
 	r.mu.Unlock()
 }
 
-func recorder(t *testing.T) (*startRecorder, string) {
+// shortDir returns a temporary directory with a short path, for Unix sockets: their path is limited to 107
+// characters, which t.TempDir() can exceed.
+func shortDir(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "nt")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func recorder(t *testing.T) (*startRecorder, string) {
+	t.Helper()
+	dir := shortDir(t)
 	sock := filepath.Join(dir, "hook.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {

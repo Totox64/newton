@@ -367,7 +367,7 @@ func TestChromeGuardOutlivesTest(t *testing.T) {
 				c.timeout = "1m"
 			}
 			victim := exec.Command(os.Args[0], "-test.run=^TestChromeGuardVictim$", "-test.timeout="+c.timeout)
-			victim.Env = append(os.Environ(), victimEnv+"="+tmp)
+			victim.Env = append(os.Environ(), unsupervised(t), victimEnv+"="+tmp)
 			victim.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			// The victim keeps the outer TMPDIR: tmp is given to the command it starts only.
 			r := startTrial(t, victim, os.TempDir())
