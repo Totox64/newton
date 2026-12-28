@@ -20,6 +20,9 @@ import (
 const (
 	rootVictimEnv   = "NEWTON_TESTS_VICTIM"        // what the victim does
 	victimReportEnv = "NEWTON_TESTS_VICTIM_REPORT" // where the victim writes, outside its temporary directory
+	// sleeperEnv makes the test binary only wait. It stands for any program, under any name: /bin/sleep cannot,
+	// when it is a single executable which picks its command from the name it is started with.
+	sleeperEnv = "NEWTON_TESTS_SLEEPER"
 )
 
 func victimMode(t *testing.T) string {
@@ -196,9 +199,13 @@ func TestRootVictimStubborn(t *testing.T) {
 	report(t, "stubborn", strconv.Itoa(c.Process.Pid))
 	// Chrome erases its environment and rewrites its command line as a single string: only the profile, in the
 	// middle of it, attaches it to the root.
-	chrome := exec.Command("/bin/sleep", "60")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	chrome := exec.Command(exe)
 	chrome.Args[0] = "/opt/google/chrome/chrome --headless=new --user-data-dir=" + t.TempDir() + "/profil about:blank"
-	chrome.Env = []string{}
+	chrome.Env = []string{sleeperEnv + "=1"} // no PATH
 	chrome.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := chrome.Start(); err != nil {
 		t.Fatal(err)
@@ -229,6 +236,12 @@ func hanging(t *testing.T, tmp string, args ...string) (*victim, map[string]int)
 				syscall.Kill(pid, syscall.SIGKILL)
 			}
 		})
+	}
+	// A process which ended by itself would make « it no longer runs » true without any cleanup.
+	for name, pid := range pids {
+		if !running(pid) {
+			t.Fatal(name, "ne tourne déjà plus avant la coupure")
+		}
 	}
 	return v, pids
 }
@@ -436,12 +449,12 @@ func oldDir(t *testing.T, tmp, name string, mtime time.Time) string {
 	return dir
 }
 
-// sleeper starts a process which waits, and stops it at the end of the test. It returns once /proc shows the new
+// sleeper starts exe, a copy of the test binary, so that it only waits, and stops it at the end of the test. It returns once /proc shows the new
 // program: just after Start, exe can still be the one of the parent, and environ can still be empty.
 func sleeper(t *testing.T, exe, cwd string, env ...string) int {
 	t.Helper()
-	c := exec.Command(exe, "60")
-	c.Dir, c.Env = cwd, append(os.Environ(), env...)
+	c := exec.Command(exe)
+	c.Dir, c.Env = cwd, append(append(os.Environ(), sleeperEnv+"=1"), env...)
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +481,12 @@ func TestRootSweepsOldDirs(t *testing.T) {
 	old := time.Now().Add(-48 * time.Hour)
 	oldDir(t, tmp, "claude-interdit-1", old)
 	inUse := oldDir(t, tmp, "claude-interdit-2", old)
-	sleeper(t, "/bin/sleep", "", "PATH="+inUse+string(os.PathListSeparator)+os.Getenv("PATH"))
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Outside cmd/newton: only its PATH makes it hold a directory.
+	sleeper(t, exe, t.TempDir(), "PATH="+inUse+string(os.PathListSeparator)+os.Getenv("PATH"))
 	nextRun(t, tmp)
 	if left := entries(t, tmp); !slices.Equal(left, []string{"claude-interdit-2"}) {
 		t.Fatal("restes :", left)
@@ -480,7 +498,11 @@ func TestRootSweepsOldDirs(t *testing.T) {
 func TestRootOldDirHeldByOldTestBinary(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
-	sleep, err := os.ReadFile("/bin/sleep")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := os.ReadFile(exe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -489,8 +511,8 @@ func TestRootOldDirHeldByOldTestBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	testBin, plain := filepath.Join(base, "newton.test"), filepath.Join(base, "newton")
-	writeExec(t, testBin, string(sleep))
-	writeExec(t, plain, string(sleep))
+	writeExec(t, testBin, string(program))
+	writeExec(t, plain, string(program))
 	held, elsewhere, notATest := sleeper(t, testBin, pkg), sleeper(t, testBin, other), sleeper(t, plain, pkg)
 	dir := filepath.Join(base, "claude-interdit-3")
 	now := time.Now()

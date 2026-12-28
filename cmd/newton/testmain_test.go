@@ -8,6 +8,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // binDir holds the executables built once for the whole package.
@@ -51,6 +52,11 @@ func TestMain(m *testing.M) {
 	// Relaunched by browserCommand: this process is a browser guard, not a test run.
 	if os.Getenv(guardEnv) != "" {
 		os.Exit(runGuard(os.Args[1:]))
+	}
+	// Started by a test which needs a process: this one only waits to be stopped.
+	if os.Getenv(sleeperEnv) != "" {
+		time.Sleep(time.Minute)
+		os.Exit(0)
 	}
 	root := os.Getenv(rootEnv)
 	if root == "" {
