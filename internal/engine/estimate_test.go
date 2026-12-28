@@ -82,6 +82,8 @@ func TestCommandEstimatedZeroWeight(t *testing.T) {
 
 // With 10 000 varied measures already in the database, weighing a command takes under a second, reading them
 // included: the history serves the rule as soon as Newton starts.
+//
+// .github/workflows/ci.yml runs this test by name: rename it there too, otherwise that step fails.
 func TestWeighLongHistoryUnderOneSecond(t *testing.T) {
 	t.Parallel()
 	if raceEnabled {
