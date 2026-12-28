@@ -539,3 +539,19 @@ func TestFindingsRuleLooksForAnExistingTicket(t *testing.T) {
 		t.Errorf("%+v", items)
 	}
 }
+
+// A defect the ticket already reported is not reported again; in doubt it is.
+func TestFindingsRuleLooksAtTheCurrentTicket(t *testing.T) {
+	for _, name := range append(agents.Names(), "eclaireur", "auditeur") {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, want := range []string{"déjà signalés par ce ticket", "ne le signale pas de nouveau", "quel que soit son état",
+			"un doublon vaut mieux qu'un défaut perdu"} {
+			if got := strings.Contains(d.Prompt, want); got != slices.Contains(agents.Names(), name) {
+				t.Errorf("%s : %q présent = %v", name, want, got)
+			}
+		}
+	}
+}

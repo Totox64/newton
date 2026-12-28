@@ -63,6 +63,21 @@ func (e *Engine) writeTicketsFile(t store.Ticket) (string, error) {
 	return path, err
 }
 
+// writeReportedFile writes every defect the ticket already reported, whatever its part, pass or state, where a run can
+// read them before it reports one. It returns the path, empty when there is none, and then writes nothing.
+func (e *Engine) writeReportedFile(t store.Ticket) (string, error) {
+	found, err := e.d.Store.Findings(t.ID)
+	if err != nil || len(found) == 0 {
+		return "", err
+	}
+	var s strings.Builder
+	s.WriteString("# Défauts déjà signalés par ce ticket\n")
+	for _, f := range found {
+		fmt.Fprintf(&s, "\n## %s\n\n%s\n", oneLine(f.Title), quote(f.Description))
+	}
+	return e.writeNewtonFile(t.ID, "defauts.md", s.String())
+}
+
 // writeNewtonFile writes a file of the sheetSub folder of a ticket and returns its path. Agents can write in the pieces
 // folder: whatever they left there is removed rather than written through.
 func (e *Engine) writeNewtonFile(ticketID int64, name, content string) (string, error) {
