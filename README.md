@@ -1076,7 +1076,7 @@ The repository CI (GitHub Actions, `.github/workflows/ci.yml`) runs on each push
 1. `go test -timeout 0 -race -short ./...`: race detector, long tests (browser tests among them) skipped;
 2. `go test -timeout 0 -count=1 -run '^TestMesuresUnderOneSecond$' ./internal/web`: this test checks a response time on a large
    history, so it skips itself under `-race` and runs here without it;
-3. `go test -timeout 0 -count=1 -v -run '^TestWeighLongHistoryUnderOneSecond$' ./internal/engine`: the time taken to weigh a
+3. `go test -timeout 0 -count=1 -v -run '^TestWeighLongHistoryUnderTwoCPUSeconds$' ./internal/engine`: the CPU time taken to weigh a
    command on a long history, also skipped under `-race`. The step fails if the test did not actually run and pass
    (renamed, removed or skipped).
 

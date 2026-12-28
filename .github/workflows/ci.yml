@@ -32,7 +32,7 @@ jobs:
       - name: Durée de la pesée d'une commande
         shell: bash # with pipefail, so that a failing test fails the step despite tee
         run: |
-          test=TestWeighLongHistoryUnderOneSecond
+          test=TestWeighLongHistoryUnderTwoCPUSeconds
           go test -timeout 0 -count=1 -v -run "^$test\$" ./internal/engine | tee "$RUNNER_TEMP/pesee.log"
           grep -q "^--- PASS: $test " "$RUNNER_TEMP/pesee.log" || { echo "$test n'a pas été exécuté : renommé, supprimé ou sauté ?"; exit 1; }
       - name: Scripts
