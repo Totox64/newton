@@ -101,6 +101,8 @@ func threadCPU(t *testing.T) time.Duration {
 
 // With 10 000 varied measures already in the database, weighing a command takes under 2 s of CPU time, reading them
 // included: the history serves the rule as soon as Newton starts. Waiting for a free core is not counted.
+//
+// .github/workflows/ci.yml runs this test by name: rename it there too, otherwise that step fails.
 func TestWeighLongHistoryUnderTwoCPUSeconds(t *testing.T) {
 	t.Parallel()
 	if raceEnabled {
