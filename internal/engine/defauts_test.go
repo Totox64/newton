@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -160,10 +161,14 @@ func TestCleanRunDirs(t *testing.T) {
 	base := shortTemp(t)
 	mk := func(name string) string { p := filepath.Join(base, name); os.MkdirAll(p, 0o700); return p }
 	empty, dead, live, own := mk("vide"), mk("mort"), mk("vivant"), mk("propre")
-	if ln, err := net.Listen("unix", filepath.Join(dead, "docker-1.sock")); err == nil {
-		ln.(*net.UnixListener).SetUnlinkOnClose(false)
-		ln.Close() // le fichier reste, plus personne n'écoute
-	} else {
+	// Bound but never listening: the file exists and refuses connections. Closing a listener is not enough, a
+	// process forked meanwhile by a parallel test would keep it listening for a moment.
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(fd)
+	if err := syscall.Bind(fd, &syscall.SockaddrUnix{Name: filepath.Join(dead, "docker-1.sock")}); err != nil {
 		t.Fatal(err)
 	}
 	ln, err := net.Listen("unix", filepath.Join(live, "docker-2.sock"))
