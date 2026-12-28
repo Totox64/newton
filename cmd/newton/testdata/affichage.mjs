@@ -112,6 +112,13 @@ const CLIPPED = `[...document.querySelectorAll('.points .cmdline code')].filter(
   ctx.font = s.fontSize + ' ' + s.fontFamily;
   return c.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) < ctx.measureText(c.textContent.split('\\n')[0] + '…').width - 0.5;
 }).map(c => c.parentElement.id)`;
+// Gives the page a 15 px vertical scrollbar, whatever the default of this machine, and checks the room it leaves.
+async function scrollbar(page, width) {
+  await page.js(`document.head.appendChild(document.createElement('style')).textContent =
+    'html { overflow-y: scroll } html::-webkit-scrollbar { width: 15px }'`);
+  const room = await page.js("document.documentElement.clientWidth");
+  check(`${width} px : la barre de défilement verticale prend 15 px`, room === width - 15, String(room));
+}
 const TABLE_TOP = "document.querySelector('.overview').getBoundingClientRect().top + window.scrollY";
 
 try {
@@ -218,22 +225,29 @@ try {
 
   await scenario("Kanban en pleine largeur", async () => {
     await state("courtes");
-    for (const width of [420, 1280, 1920, 2532]) {
+    for (const width of [420, 1280, 1600, 1860, 1891, 1920, 2532]) {
       await page.view(width);
       await page.goto("/projets/1");
+      if (width === 1600) await scrollbar(page, width);
       const k = await page.js(`(() => { const b = document.querySelector('.board'), m = document.querySelector('main'), s = getComputedStyle(m);
+        const inside = e => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= document.documentElement.clientWidth; };
         return { cols: [...b.children].map(c => c.getBoundingClientRect().width), board: b.getBoundingClientRect().width,
           room: document.documentElement.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight),
-          scroll: b.scrollWidth, client: b.clientWidth }; })()`);
+          scroll: b.scrollWidth, client: b.clientWidth,
+          over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          first: b.firstElementChild.dataset.step, last: b.lastElementChild.dataset.step,
+          inside: inside(b.firstElementChild) && inside(b.lastElementChild) }; })()`);
       const min = Math.min(...k.cols), max = Math.max(...k.cols);
-      check(`${width} px : 8 colonnes égales d'au moins 220 px`, k.cols.length === 8 && min >= 219.9 && max - min < 0.5, `${k.cols.length} colonnes, ${min} à ${max}`);
+      check(`${width} px : 8 colonnes égales d'au moins 180 px`, k.cols.length === 8 && min >= 179.9 && max - min < 0.5, `${k.cols.length} colonnes, ${min} à ${max}`);
       check(`${width} px : le tableau occupe toute la largeur`, Math.abs(k.board - k.room) <= 1, `${k.board} sur ${k.room}`);
+      if (width >= 1600) check(`${width} px : les 8 colonnes sont visibles, sans défilement horizontal`,
+        k.scroll <= k.client && k.over <= 0 && k.first === "propositions" && k.last === "termine" && k.inside, JSON.stringify([k.scroll, k.client, k.over, k.first, k.last, k.inside]));
       if (width === 2532) check("2532 px : au moins 280 px par colonne, sans défilement", min >= 280 && k.scroll <= k.client, `${min} px, ${k.scroll}/${k.client}`);
-      if (width === 1280) {
+      if (width <= 1280) {
         const end = await page.js(`(() => { const b = document.querySelector('.board'); b.scrollLeft = b.scrollWidth; window.scrollTo(9999, 0);
           return { left: b.scrollLeft, over: b.lastElementChild.getBoundingClientRect().right - b.getBoundingClientRect().right,
             step: b.lastElementChild.dataset.step, page: window.scrollX }; })()`);
-        check("1280 px : le tableau défile jusqu'à « Terminé », pas la page",
+        check(`${width} px : le tableau défile jusqu'à « Terminé », pas la page`,
           end.left > 0 && end.step === "termine" && end.over <= 1 && end.page === 0, JSON.stringify(end));
       }
     }
