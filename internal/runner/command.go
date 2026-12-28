@@ -50,8 +50,10 @@ var removedPrefixes = []string{"ANTHROPIC_API_KEY=", "ANTHROPIC_AUTH_TOKEN=", "C
 // La consigne passe par l'entrée standard : ni sa taille ni son premier caractère ne touchent les arguments.
 func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 	// --permission-prompts none leaves nobody to approve a tool: Artifact, which publishes a page, is allowed up front.
+	// In -p mode, the CLI only offers it when CLAUDE_CODE_ARTIFACT is set, below.
+	artifact := slices.Contains(s.Tools, "Artifact")
 	allowed := "Bash"
-	if slices.Contains(s.Tools, "Artifact") {
+	if artifact {
 		allowed += ",Artifact"
 	}
 	args := []string{"-p", "--model", s.Model,
@@ -101,6 +103,9 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 	cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+s.ConfigDir, "CLAUDE_CODE_OAUTH_TOKEN="+s.Token)
 	// The ticket sheet is an agent's only memory: no auto memory carried from one run or ticket to another.
 	cmd.Env = append(cmd.Env, "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1")
+	if artifact {
+		cmd.Env = append(cmd.Env, "CLAUDE_CODE_ARTIFACT=1")
+	}
 	cmd.Env = append(cmd.Env, s.Env...)
 	if s.TmpDir != "" {
 		cmd.Env = append(cmd.Env, "TMPDIR=/tmp")

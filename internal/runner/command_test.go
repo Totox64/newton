@@ -215,3 +215,28 @@ func TestCommandAllowsArtifactOnlyWhenRequested(t *testing.T) {
 		}
 	}
 }
+
+// The CLI only offers Artifact in -p mode when this variable is set: only for the agent given the tool, whatever is inherited.
+func TestCommandEnablesArtifactOnlyWhenRequested(t *testing.T) {
+	for _, c := range []struct {
+		tools []string
+		want  []string
+	}{
+		{[]string{"Read", "Bash"}, nil},
+		{[]string{"Read", "Bash", "Artifact"}, []string{"CLAUDE_CODE_ARTIFACT=1"}},
+	} {
+		for _, inherited := range [][]string{nil, {"CLAUDE_CODE_ARTIFACT=0"}, {"CLAUDE_CODE_ARTIFACT=1"}} {
+			s := spec
+			s.Tools = c.tools
+			var got []string
+			for _, kv := range runner.Command(context.Background(), s, inherited).Env {
+				if strings.HasPrefix(kv, "CLAUDE_CODE_ARTIFACT=") {
+					got = append(got, kv)
+				}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("tools %v, inherited %v: %q", c.tools, inherited, got)
+			}
+		}
+	}
+}
