@@ -60,8 +60,9 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 - **Mockups**: the Designer runs with Opus. Before drawing, it looks for the project's brand guidelines (colors, fonts,
   logos, layout rules) and applies them if there are any, on top of the existing components. It writes `maquette.html`
   in the ticket's pieces, then publishes it on claude.ai with the Artifact tool, which no other agent has. The published
-  page is private by default, but the content of the mockup does leave the machine. Newton shows the local file and
-  keeps no claude.ai address.
+  page is private by default, but the content of the mockup does leave the machine. Publishing depends on what the
+  claude.ai account of the subscription allows: when it fails, the Designer says so in one line and `maquette.html` stays
+  available. Newton shows the local file and keeps no claude.ai address.
 - **Long architecture**: the Architect returns the number of steps of the architecture. Up to 7 steps, one
   Développeur run does them all. From 8 steps, the first realisation takes several runs, one after the other: as few as
   possible, each with a group of 4 consecutive steps at most, the groups being as equal as possible, the largest first
@@ -380,7 +381,7 @@ starting.
 Each agent has **its own `/tmp`**: a directory on disk, `<data>/tmp/t<ticket>` (`<data>/tmp/p<run>` for the Scout and
 the Auditor), mounted over `/tmp` for that agent alone. Everything it writes there goes in it: `mktemp`, Go builds,
 test directories, Chrome profiles, paths written as `/tmp/…`. Its containers mounting a path under `/tmp` get the same
-directory.
+directory. Agents can read back with their file tools what they write in their `/tmp`, screenshots included.
 
 - **Deleted** when the agent's work ends: success, failure, cancellation of the ticket.
 - **Kept** when the same agent will resume its session: Newton stopped, quota reached, question asked. Its processes
@@ -398,7 +399,7 @@ directory.
 - These files take disk space while the agents work.
 - **No private `/tmp`** when the system refuses user namespaces, or when the data directory, the Claude CLI or Newton
   itself is under `/tmp` (this is the case of `make essai`): a warning is logged at startup, agents share the `/tmp` of
-  the machine, and their temporary files are not deleted.
+  the machine, and their temporary files are not deleted. That `/tmp` of the machine is not opened to their file tools.
 
 ### Part de machine : le plafond des agents
 

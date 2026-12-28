@@ -89,6 +89,28 @@ func TestCommandPrivateTmp(t *testing.T) {
 	}
 }
 
+// The file tools only reach the declared directories: the private /tmp is declared under the path the run sees.
+func TestCommandOpensPrivateTmp(t *testing.T) {
+	added := func(s runner.Spec) (dirs []string) {
+		a := runner.Command(context.Background(), s, nil).Args
+		for i, arg := range a[:len(a)-1] {
+			if arg == "--add-dir" {
+				dirs = append(dirs, a[i+1])
+			}
+		}
+		return dirs
+	}
+	s := spec
+	s.AddDirs = []string{"/data/pieces/7"}
+	if got := added(s); !slices.Equal(got, []string{"/data/pieces/7"}) {
+		t.Errorf("without a private /tmp: %q", got)
+	}
+	s.TmpDir = "/data/tmp/t1"
+	if got := added(s); !slices.Equal(got, []string{"/data/pieces/7", "/tmp"}) {
+		t.Errorf("with a private /tmp: %q", got)
+	}
+}
+
 func TestRunPrivateTmp(t *testing.T) {
 	name := "newton-essai-" + mark(t)
 	s := tmpSpec(t, "echo x > /tmp/"+name+` && mktemp > "$FAKE_OUT/mktemp" && ssh -G localhost > "$FAKE_OUT/ssh" && echo $PPID > "$FAKE_OUT/ppid"`)
