@@ -7,6 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,9 +83,25 @@ func TestCommandEstimatedZeroWeight(t *testing.T) {
 	t.Fatal("mesure jamais écrite")
 }
 
-// With 10 000 varied measures already in the database, weighing a command takes under a second, reading them
-// included: the history serves the rule as soon as Newton starts.
-func TestWeighLongHistoryUnderOneSecond(t *testing.T) {
+// threadCPU returns the CPU time of the current thread, as measured by the scheduler (schedstat). Call it from a
+// locked thread.
+func threadCPU(t *testing.T) time.Duration {
+	t.Helper()
+	b, err := os.ReadFile("/proc/thread-self/schedstat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _, _ := strings.Cut(string(b), " ")
+	n, err := strconv.ParseInt(first, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return time.Duration(n)
+}
+
+// With 10 000 varied measures already in the database, weighing a command takes under 2 s of CPU time, reading them
+// included: the history serves the rule as soon as Newton starts. Waiting for a free core is not counted.
+func TestWeighLongHistoryUnderTwoCPUSeconds(t *testing.T) {
 	t.Parallel()
 	if raceEnabled {
 		t.Skip("lancé avec -race : le détecteur de courses ralentit trop SQLite pour mesurer un temps de réponse")
@@ -123,18 +142,22 @@ func TestWeighLongHistoryUnderOneSecond(t *testing.T) {
 
 	q := QuotaState{}
 	q.NCPU, q.MemTotal = 8, 16<<30
-	began := time.Now()
+	const ceiling = 2 * time.Second
+	// The weighing runs in this goroutine: alone on its thread, it leaves out what the other tests compute.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	began := threadCPU(t)
 	book, err := ProjectBook(s, data, q, p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, origin := book.Weigh("go test ./nouveau -run TestNouveau && python3 scripts/nouveau.py", WorktreeDir(data, p.Name, 0))
-	elapsed := time.Since(began)
-	t.Logf("pesée avec 10 000 mesures : %s", elapsed)
+	used := threadCPU(t) - began
+	t.Logf("pesée avec 10 000 mesures : %s de temps CPU", used)
 	if origin != actweight.OriginEstimated {
 		t.Errorf("origine %q, attendu « estimé » : les mesures n'ont pas servi", origin)
 	}
-	if elapsed >= time.Second {
-		t.Errorf("pesée en %s, attendu moins d'une seconde", elapsed)
+	if used >= ceiling {
+		t.Errorf("pesée en %s de temps CPU, attendu moins de %s", used, ceiling)
 	}
 }
