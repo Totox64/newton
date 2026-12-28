@@ -38,6 +38,7 @@ type Spec struct {
 	Wrap []string
 	// TmpDir is the directory the run sees as /tmp, in its own mount namespace; empty: the /tmp of the machine.
 	// It must be absolute, and nothing the run needs may be under /tmp. See ProbeTmp.
+	// When set, the file tools of the run are given access to /tmp.
 	TmpDir string
 }
 
@@ -63,6 +64,11 @@ func Command(ctx context.Context, s Spec, environ []string) *exec.Cmd {
 	}
 	for _, dir := range s.AddDirs {
 		args = append(args, "--add-dir", dir)
+	}
+	// The file tools only reach the declared directories: the run reads there what it wrote in its own /tmp.
+	// The /tmp of the machine stays closed.
+	if s.TmpDir != "" {
+		args = append(args, "--add-dir", "/tmp")
 	}
 	if s.SystemPrompt != "" {
 		args = append(args, "--append-system-prompt", s.SystemPrompt)
