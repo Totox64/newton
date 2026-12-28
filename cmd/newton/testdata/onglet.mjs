@@ -50,7 +50,7 @@ async function open() {
     await send("Page.navigate", { url: base + path });
     await waitFor("chargement de " + path, `document.readyState === 'complete' && location.pathname === '${path}'`);
   };
-  return { js, waitFor, goto };
+  return { send, js, waitFor, goto };
 }
 
 let failed = 0;
@@ -110,16 +110,33 @@ try {
   });
 
   await scenario("retour arrière", async () => {
-    await serve("ancien");
-    await page.goto("/projets/1");
-    await page.goto("/projets");
-    await serve("courant", "aaa");
-    await page.js("history.back(); 1");
-    await page.waitFor("retour à l'ancienne page", former("/projets/1"), 5000);
-    check("« Précédent » : l'ancienne page revient bien", true);
-    await page.waitFor("rechargement après le retour", version("aaa", "/projets/1"), 10000);
-    check("« Précédent » : la page se recharge seule", true);
-    await works(page, "« Précédent »");
+    // The former page reloads itself within milliseconds of coming back: polling can miss it. So each document
+    // logs its own display in sessionStorage, which survives the reload, and the test reads that log afterwards.
+    const key = "essai-affichages";
+    const { result: logger } = await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `addEventListener("pageshow", () => {
+      const seen = JSON.parse(sessionStorage.getItem("${key}") || "[]");
+      seen.push({ path: location.pathname, commit: document.body.getAttribute("data-commit") });
+      sessionStorage.setItem("${key}", JSON.stringify(seen));
+    })` });
+    try {
+      await serve("ancien");
+      await page.goto("/projets/1");
+      await page.goto("/projets");
+      await serve("courant", "aaa");
+      await page.js(`sessionStorage.removeItem("${key}"); history.back(); 1`);
+      let first;
+      await until("retour à l'ancienne page", async () => {
+        first = JSON.parse(await page.js(`sessionStorage.getItem("${key}")`) || "[]").find(d => d.path === "/projets/1");
+        return first;
+      }, 5000);
+      check("« Précédent » : l'ancienne page revient bien", first.commit === null,
+        first.commit === null ? "" : `version ${first.commit} affichée directement, sans l'ancienne page`);
+      await page.waitFor("rechargement après le retour", version("aaa", "/projets/1"), 10000);
+      check("« Précédent » : la page se recharge seule", true);
+      await works(page, "« Précédent »");
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: logger.identifier });
+    }
   });
 
   await scenario("onglet à jour", async () => {
