@@ -780,6 +780,8 @@ Newton contrôle le diff de chaque ticket, en plus des consignes données aux ag
 | Journal d'un ticket | Each run with its duration, tokens and cost, the totals, the technical events of the ticket (refused auto-merge, return for a discussion, CI rerun and so on, kept 90 days, oldest first), and the questions with their answers. A run cut before its result shows its cost as « inconnu » or « au moins … » (see « Incomplete costs »). |
 | Réglages (icône ⚙) | Les abonnements et leur quota, la part de machine (plafond CPU et RAM des agents), le nombre d'agents en même temps, l'état du Docker réservé, la version du CLI Claude et sa dernière vérification, la version de Newton en service et sa mise à jour. |
 
+Every screen shows the same icon in the browser tab, a green apple served by Newton itself, on the test instance too.
+
 **Mockups of a ticket.** Each HTML piece written by the agents is read inside the ticket, on the ticket page (Design
 tab) as in « À traiter » (Design part of a spec), in a frame with its name and a link « Ouvrir dans sa propre page »
 that opens it alone in a new tab. Its scripts do not run and it cannot act on Newton, in the frame as in its own page.
