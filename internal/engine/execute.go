@@ -482,6 +482,10 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 	if err != nil {
 		return false, nil, err
 	}
+	reportedFile, err := e.writeReportedFile(t)
+	if err != nil {
+		return false, nil, err
+	}
 	if last, ok, err := st.LastRun(t.ID); err != nil {
 		return false, nil, err
 	} else if ok && !fresh && last.Agent == t.Agent && last.SessionID != "" {
@@ -522,7 +526,8 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 	}
 	b := Brief{Project: p, Ticket: t, Agent: t.Agent, Sections: sections, Passes: passes, QA: qa, PiecesDir: e.PiecesDir(t.ID),
 		TicketsFile: ticketsFile, NoOtherTicket: ticketsFile == "",
-		LaunchSheet: p.LaunchSheet, UserPiecesDir: e.UserPiecesDir(t.ID), UserPieces: ListUserPieces(e.UserPiecesDir(t.ID))}
+		ReportedFile: reportedFile,
+		LaunchSheet:  p.LaunchSheet, UserPiecesDir: e.UserPiecesDir(t.ID), UserPieces: ListUserPieces(e.UserPiecesDir(t.ID))}
 	if t.Agent == "relecteur" {
 		if b.TouchedTests, err = e.touchedTests(ctx, p, t); err != nil {
 			return false, nil, err
