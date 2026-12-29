@@ -555,3 +555,31 @@ func TestFindingsRuleLooksAtTheCurrentTicket(t *testing.T) {
 		}
 	}
 }
+
+// The Designer reads its mockup again, as Newton shows it, before publishing and handing it over.
+func TestDesignerReviewsMockup(t *testing.T) {
+	d, err := agents.Get("designer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{
+		// How Newton shows the mockup.
+		"exécute ses scripts dans un cadre isolé", "`localStorage`", "ni accès à Newton", "La maquette doit fonctionner dans ces conditions",
+		// When and how it is reviewed.
+		"Après chaque écriture ou réécriture de `maquette.html`", "écrire, relire, corriger, publier, rendre",
+		"sandbox='allow-scripts'", "1000 390", "--virtual-time-budget=", "--disable-features=IsolateSandboxedIframes", "--screenshot=",
+		"ouvre chaque capture avec Read", "chaque écran ou état qui n'apparaît qu'après un clic", "la fin de la page",
+		"cadre de 700 px", "un script qui boucle",
+		// What is looked for.
+		"page ou écran vide", "contenu coupé ou inaccessible", "éléments qui se chevauchent", "texte illisible",
+		"image ou icône manquante", "écran ou état de la spec absent",
+		// What follows.
+		"relis-la de nouveau", "Ne publie et ne rends que la version relue", "uniquement dans `/tmp`",
+		"dans un cadre isolé comme dans Newton", "ce qui a été corrigé", "ce qui reste imparfait",
+		"livre quand même la maquette", "n'a pas été relue, et pourquoi",
+	} {
+		if !strings.Contains(d.Prompt, s) {
+			t.Errorf("consigne absente : %s", s)
+		}
+	}
+}
