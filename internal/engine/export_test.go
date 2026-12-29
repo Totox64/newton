@@ -156,3 +156,6 @@ func (e *Engine) SetGoCacheLimitForTest(limit int64) {
 
 // SetGoCacheTrimForTest replaces the reduction of the Go cache.
 func (e *Engine) SetGoCacheTrimForTest(f func(context.Context) (int64, error)) { e.trimGoCache = f }
+
+// CleanClosedPiecesForTest exposes cleanClosedPieces to external tests.
+var CleanClosedPiecesForTest = cleanClosedPieces
