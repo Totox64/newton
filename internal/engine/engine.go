@@ -110,10 +110,16 @@ type Engine struct {
 	trimMu      sync.Mutex
 	trimming    bool      // a reduction is running, under trimMu
 	trimAgain   bool      // another one was asked for meanwhile, under trimMu
+	expireAt    time.Time // when to look again for an unused cache, zero: not to, under trimMu
 	tmpOnce     sync.Once // whether agents can have their own /tmp is found out once
 	tmpPrivate  bool
 
 	journal *journal.Recorder // journal technique (nul sans base)
+
+	cleanMu   sync.Mutex
+	toClean   map[int64]bool // closed tickets whose files are to be cleaned, under cleanMu
+	cleaning  bool           // a cleaning is running, under cleanMu
+	lastSweep int64          // when all the closed tickets were last noted, in Unix seconds, under cleanMu
 
 	scouting   map[int64]bool // Éclaireurs en cours, par projet
 	scoutTries map[int64]int  // relances de l'Éclaireur, par projet
@@ -167,8 +173,8 @@ func New(d Deps) *Engine {
 	}
 	e := &Engine{d: d, journal: jr, instance: instance, ownRunDir: ownRunDir, runBase: runBase, wake: make(chan struct{}, 1), runs: map[int64]running{},
 		polled: map[int64]time.Time{}, pollErrors: map[int64]int{}, cleaned: map[int64]time.Time{},
-		mergeChecked: map[int64]time.Time{},
-		repoLocks:    map[string]*sync.Mutex{}, scouting: map[int64]bool{}, scoutTries: map[int64]int{}}
+		mergeChecked: map[int64]time.Time{}, toClean: map[int64]bool{},
+		repoLocks: map[string]*sync.Mutex{}, scouting: map[int64]bool{}, scoutTries: map[int64]int{}}
 	e.measure = newMeasurer(e)
 	e.goCache = newGoCache(d.DataDir, goCacheLimit)
 	e.trimGoCache = func(ctx context.Context) (int64, error) { return e.goCache.Trim(ctx) }
@@ -283,6 +289,9 @@ func (e *Engine) Tick(ctx context.Context) int {
 	if e.frozen {
 		return 0
 	}
+	// A cleaning is not a run: it does not count in what Tick returns.
+	e.startCleaning()
+	e.checkGoCacheTerm()
 	st := e.d.Store
 
 	tickets, err := st.ActiveTickets()
@@ -560,6 +569,8 @@ func (e *Engine) Recover() error {
 		return err
 	}
 	e.cleanTmps()
+	// The files of the closed tickets are removed by the first Tick: the pages do not wait for it.
+	e.queueClosedTickets()
 	return nil
 }
 

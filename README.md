@@ -745,16 +745,41 @@ The agents have their own Go build cache, `<data>/go-cache` (`~/.local/share/new
 you only. Each agent receives it in `GOCACHE`, even when Newton's environment already sets one, and Newton never touches
 your personal cache (`~/.cache/go-build`). A test instance, which has its own data directory, has its own cache.
 
-- **Limit**: 20 GB (20 × 1024³ bytes) for all the agents together. It is not a setting.
+- **Limit**: 5 GB (5 × 1024³ bytes) for all the agents together. It is not a setting.
 - **When it is reduced**: at the end of every agent run (success, failure or stop) and when Newton starts, in the
-  background. The least recently used files go first. At 20 GB or less, nothing is removed.
+  background. The least recently used files go first. At 5 GB or less, this removes nothing.
 - **The limit can be exceeded** during a run. While an agent is running, files used in the last 2 hours or so are kept,
-  so that no build breaks: the cache may then stay above 20 GB until a later run ends, at the latest the last one.
-- A reduction that fails is written in Newton's log and tried again at the end of the next run.
+  so that no build breaks: the cache may then stay above 5 GB until a later run ends, at the latest the last one.
+- **An unused cache is removed**: once no file of it has been used for 24 hours and no agent is working, all its content
+  goes, whatever its size. Go dates a file it uses at most once an hour, so this happens 25 hours after the newest date
+  of the cache: while Newton runs, or when it starts if that time has passed. The next build starts from nothing and is
+  slower.
+- A reduction that fails is written in Newton's log and tried again at the end of the next run; a removal of the unused
+  cache that fails is also tried again an hour later.
 
 What the agents had put in your personal cache before this stays there: run `go clean -cache` yourself, once,
 preferably while no agent is working. An agent that sets another `GOCACHE` in a command is not prevented from doing so,
 and the build Newton runs to update itself still uses your cache.
+
+### Files of closed tickets
+
+A ticket is closed when it is done, cancelled, or a rejected proposal. Newton then removes its files in two steps, by
+itself and for good:
+
+| When | Removed | Kept |
+|---|---|---|
+| At once | The worktree of the ticket; the working folders the agents left in `pieces/<ticket>/` (browser profiles, binaries, copies of repositories, even with images in them); `pieces/<ticket>/newton/` | What follows |
+| 7 days after | Everything left in `pieces/<ticket>/` (mockups, screenshots, logs, the files you attached, the capture of the Auditor) and the conversations of all the agents of the ticket, in `subs/` | The text of the sheet, the questions and answers, the journal, durations, tokens and costs, which are in the database |
+
+- A ticket which is not closed (at work, paused, waiting for an answer or for the quota, stopped on an error) keeps
+  everything.
+- The 7 days start at the closing and are not changed by a restart. For a ticket closed before this version whose date
+  is unknown (cancelled tickets, rejected proposals, some done ones), they start at the first start of this version.
+- A removal waits until nothing runs on the ticket. It is made in the background, at the closing, when Newton starts and
+  then every 30 minutes, without delaying the pages. A removal that fails is written in Newton's log and tried again at
+  the next of these passes; the state of the ticket does not change.
+- A link is removed, never what it leads to.
+- The conversations of the audits and of the Scout belong to no ticket and are kept.
 
 ### Ce qui protège Newton des agents, et ce qui ne le protège pas
 
@@ -846,14 +871,14 @@ Tout est dans le dossier de données, lisible par toi seul :
 | Chemin | Contenu |
 |---|---|
 | `newton.db` | Base SQLite : projets, tickets, fiches, exécutions, abonnements et leurs tokens |
-| `subs/<id>/` | Dossier de configuration Claude propre à chaque abonnement |
+| `subs/<id>/` | Claude configuration folder of each subscription, with the conversations of the agents: those of a ticket are removed 7 days after it closes, see « Files of closed tickets » |
 | `repos/<projet>/` | Clone du dépôt, propre à Newton |
 | `worktrees/<projet>/<ticket>/` | Worktree de chaque ticket (`eclaireur/` et `auditeur/` : temporaires) |
-| `pieces/<ticket>/` | Mockups and screenshots of the ticket; `newton/fiche.md` is the full sheet given to the fixes of a CI failure or a conflict, `newton/defauts.md` lists the defects the ticket already reported |
+| `pieces/<ticket>/` | Mockups and screenshots of the ticket; `newton/fiche.md` is the full sheet given to the fixes of a CI failure or a conflict, `newton/defauts.md` lists the defects the ticket already reported. Partly removed when the ticket closes, entirely 7 days after: see « Files of closed tickets » |
 | `tmp/` | The `/tmp` of each agent at work or waiting to resume: see « Temporary files of the agents » |
 | `agent-settings.json` | Règles d'accès passées aux agents |
 | `docker-config/` | Configuration Docker vide donnée aux agents |
-| `go-cache/` | Go build cache of the agents, kept under 20 GB: see « Go build cache of the agents » |
+| `go-cache/` | Go build cache of the agents, kept under 5 GB and removed after 24 hours without use: see « Go build cache of the agents » |
 | `maj/` | Mise à jour de Newton : voir plus bas |
 
 Newton écrit son journal (erreurs du moteur, échecs de `gh` ou de git) sur la sortie d'erreur.

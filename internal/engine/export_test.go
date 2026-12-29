@@ -156,3 +156,19 @@ func (e *Engine) SetGoCacheLimitForTest(limit int64) {
 
 // SetGoCacheTrimForTest replaces the reduction of the Go cache.
 func (e *Engine) SetGoCacheTrimForTest(f func(context.Context) (int64, error)) { e.trimGoCache = f }
+
+// CleanClosedPiecesForTest exposes cleanClosedPieces to external tests.
+var CleanClosedPiecesForTest = cleanClosedPieces
+
+// RemoveConversationsForTest exposes removeConversations to external tests.
+func (e *Engine) RemoveConversationsForTest(ctx context.Context, tickets []store.EndedTicket) error {
+	return e.removeConversations(ctx, tickets)
+}
+
+// RemoveExpiredForTest exposes removeExpired to external tests.
+func (e *Engine) RemoveExpiredForTest(ctx context.Context, tickets []store.EndedTicket) error {
+	return e.removeExpired(ctx, tickets)
+}
+
+// GoCacheLimitForTest is the maximum size of the Go cache of the agents.
+func (e *Engine) GoCacheLimitForTest() int64 { return e.goCache.Limit() }

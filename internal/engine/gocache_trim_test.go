@@ -216,3 +216,54 @@ func TestStoppingTheEngineCancelsATrim(t *testing.T) {
 		t.Fatal("l'arrêt attend la réduction")
 	}
 }
+
+// usedAgo writes a cache file last used age ago.
+func usedAgo(t *testing.T, b *bench, name string, age time.Duration) string {
+	t.Helper()
+	path := oldCacheFile(t, b, name)
+	at := time.Now().Add(-age)
+	if err := os.Chtimes(path, at, at); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestGoCacheLimitIsFiveGigabytes(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	if n := b.e.GoCacheLimitForTest(); n != 5*1024*1024*1024 {
+		t.Fatal(n)
+	}
+}
+
+// Go dates a file it uses at most once an hour: a cache unused for 24 hours is known to be so after 25.
+func TestUnusedGoCacheIsRemovedAtStartup(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	unused := usedAgo(t, b, "00/unused-a", 26*time.Hour)
+	b.restart(t)
+	wantRemoved(t, unused)
+	used := usedAgo(t, b, "00/used-a", 24*time.Hour+30*time.Minute)
+	b.restart(t)
+	if _, err := os.Stat(used); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGoCacheIsRemovedWhenItsTermComes(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	// The term comes in two seconds, with no run to end.
+	path := usedAgo(t, b, "00/soon-a", 25*time.Hour-2*time.Second)
+	if err := b.e.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	b.e.Wait()
+	b.drain()
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("supprimé avant l'échéance :", err)
+	}
+	time.Sleep(2100 * time.Millisecond)
+	b.drain()
+	wantRemoved(t, path)
+}

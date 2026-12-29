@@ -107,25 +107,31 @@ func KillTmp(dir string) (int, error) {
 	}
 }
 
-// RemoveTmp stops the processes whose /tmp is dir, then deletes it. Read-only directories, like those of the Go
-// module cache, are made writable for a second try.
+// RemoveTmp stops the processes whose /tmp is dir, then deletes it with RemoveTree.
 func RemoveTmp(dir string) error {
 	_, killErr := KillTmp(dir)
 	if errors.Is(killErr, errMachineTmp) {
 		return killErr
 	}
-	if err := os.RemoveAll(dir); err != nil {
-		filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-			if d != nil && d.IsDir() {
-				if info, err := d.Info(); err == nil {
-					os.Chmod(path, info.Mode()|0o700)
-				}
-			}
-			return nil // what cannot be fixed makes the second removal fail
-		})
-		if err := os.RemoveAll(dir); err != nil {
-			return errors.Join(killErr, err)
-		}
+	if err := RemoveTree(dir); err != nil {
+		return errors.Join(killErr, err)
 	}
 	return killErr
+}
+
+// RemoveTree deletes dir and all it holds, without following any link. Read-only directories, like those of the Go
+// module cache, are made writable for a second try. A missing dir is not an error.
+func RemoveTree(dir string) error {
+	if os.RemoveAll(dir) == nil {
+		return nil
+	}
+	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if d != nil && d.IsDir() {
+			if info, err := d.Info(); err == nil {
+				os.Chmod(path, info.Mode()|0o700)
+			}
+		}
+		return nil // what cannot be fixed makes the second removal fail
+	})
+	return os.RemoveAll(dir)
 }
