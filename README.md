@@ -59,8 +59,11 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
 - Un agent qui a un doute pose une question : le ticket attend ta réponse, puis l'agent reprend.
 - **Mockups**: the Designer runs with Opus. Before drawing, it looks for the project's brand guidelines (colors, fonts,
   logos, layout rules) and applies them if there are any, on top of the existing components. It writes `maquette.html`
-  in the ticket's pieces, then publishes it on claude.ai with the Artifact tool, which no other agent has. The published
-  page is private by default, but the content of the mockup does leave the machine. Publishing depends on what the
+  in the ticket's pieces, then reads it again in Chrome as Newton will show it: in an isolated frame which runs its
+  scripts, at a desktop width and at a phone width, including the screens which only a click shows. It fixes what is
+  broken and reads it once more; when this review is impossible, it delivers the mockup anyway and says in one line that
+  it was not reviewed, and why. Then it publishes the file on claude.ai with the Artifact tool, which no other agent
+  has. The published page is private by default, but the content of the mockup does leave the machine. Publishing depends on what the
   claude.ai account of the subscription allows: when it fails, the Designer says so in one line and `maquette.html` stays
   available. Newton shows the local file and keeps no claude.ai address.
 - **Long architecture**: the Architect returns the number of steps of the architecture. Up to 7 steps, one
@@ -789,7 +792,10 @@ Every screen shows the same icon in the browser tab, a green apple served by New
 
 **Mockups of a ticket.** Each HTML piece written by the agents is read inside the ticket, on the ticket page (Design
 tab) as in « À traiter » (Design part of a spec), in a frame with its name and a link « Ouvrir dans sa propre page »
-that opens it alone in a new tab. Its scripts do not run and it cannot act on Newton, in the frame as in its own page.
+that opens it alone in a new tab. The scripts of an HTML page written by an agent run, in the frame as in its own page,
+but isolated: they cannot read Newton nor act on it, and have no `localStorage` nor cookies; forms are not sent and
+pop-ups are blocked. Two risks remain: such a script can send the content of its page over the Internet, or slow the tab
+down if it loops. The scripts of every other piece (files you attached, the Auditor's capture, an SVG…) stay blocked.
 The frame has a fixed height, scrolls inside and can be stretched with its corner. The live update leaves an unchanged
 mockup as it is (scroll and height included) and reloads a rewritten one.
 
