@@ -1,13 +1,19 @@
 package engine_test
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 
 	"newton/internal/engine"
+	"newton/internal/store"
 )
 
 // put writes a small file, with its folders.
@@ -111,4 +117,133 @@ func TestCleanClosedPiecesGoesOnAfterAFailure(t *testing.T) {
 	}
 	// Both were emptied: the first failure did not stop the second removal.
 	wantGone(t, filepath.Join(dir, "a", "f"), filepath.Join(dir, "b", "f"))
+}
+
+// cliFolder is the name the CLI gives to the conversations of a run made in dir.
+func cliFolder(t *testing.T, dir string) string {
+	t.Helper()
+	return regexp.MustCompile(`[^A-Za-z0-9]`).ReplaceAllString(dir, "-")
+}
+
+// conversation writes, as the CLI does, the transcript of a session and the subfolder of this session.
+func (b *bench) conversation(t *testing.T, sub int, folder, session string) []string {
+	t.Helper()
+	dir := filepath.Join(b.data, "subs", strconv.Itoa(sub), "projects", folder)
+	return []string{put(t, filepath.Join(dir, session+".jsonl")), put(t, filepath.Join(dir, session, "subagents", "a.jsonl"))}
+}
+
+func (b *bench) ticketFolder(t *testing.T, id int64) string {
+	t.Helper()
+	data, err := filepath.EvalSymlinks(b.data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cliFolder(t, engine.WorktreeDir(data, "boutique", id))
+}
+
+// ran records a finished run of a ticket with this session.
+func (b *bench) ran(t *testing.T, id int64, session string) {
+	t.Helper()
+	r, err := b.s.StartRun(id, 1, "developpeur", "sonnet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.s.FinishRun(r.ID, "done", store.RunOutcome{SessionID: session, DurationMS: 12, InputTokens: 3, OutputTokens: 4, CostUSD: 0.5}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (b *bench) closed(ids ...int64) []store.EndedTicket {
+	var out []store.EndedTicket
+	for _, id := range ids {
+		out = append(out, store.EndedTicket{ID: id, Project: "boutique", ClosedAt: 1})
+	}
+	return out
+}
+
+func TestRemoveConversations(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	for range 11 {
+		b.ticket(t, "feature", "T")
+	}
+	b.ran(t, 1, "s1")
+	b.ran(t, 1, "s-ailleurs")
+	b.ran(t, 1, "*") // not a session identifier: never used as a name
+	b.ran(t, 10, "s10")
+	b.ran(t, 11, "s11")
+	before, err := b.s.RunsByTicket(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := b.ticketFolder(t, 1)
+	var gone, kept []string
+	gone = append(gone, b.conversation(t, 1, own, "s1")...)
+	// A run killed before it could give its session: only the name of the folder tells.
+	gone = append(gone, b.conversation(t, 1, own, "coupee")...)
+	gone = append(gone, b.conversation(t, 2, own, "s1")...)
+	// A folder of another name, as for a very long path: only the session tells.
+	gone = append(gone, b.conversation(t, 2, "nom-tronque-abc123", "s-ailleurs")...)
+	kept = append(kept, b.conversation(t, 2, "nom-tronque-abc123", "autre")...)
+	for _, other := range []string{b.ticketFolder(t, 10), b.ticketFolder(t, 11),
+		cliFolder(t, filepath.Join(b.data, "worktrees", "boutique", "eclaireur")), "-tmp-newton-audit"} {
+		kept = append(kept, b.conversation(t, 1, other, "gardee")...)
+	}
+	kept = append(kept, b.conversation(t, 1, b.ticketFolder(t, 10), "s10")...)
+	// A link in place of the folder of the ticket, and a link inside it: the targets stay.
+	outside := put(t, filepath.Join(t.TempDir(), "f"))
+	kept = append(kept, outside)
+	linked := filepath.Join(b.data, "subs", "3", "projects", own)
+	os.MkdirAll(filepath.Dir(linked), 0o700)
+	symlink(t, filepath.Dir(outside), linked)
+	symlink(t, filepath.Dir(outside), filepath.Join(b.data, "subs", "1", "projects", own, "vers-dehors"))
+	// A link under another name is not entered.
+	symlinked := put(t, filepath.Join(filepath.Dir(outside), "s1.jsonl"))
+	kept = append(kept, symlinked)
+	symlink(t, filepath.Dir(outside), filepath.Join(b.data, "subs", "3", "projects", "lien"))
+
+	for range 2 { // the second time, there is nothing left to do
+		if err := b.e.RemoveConversationsForTest(context.Background(), b.closed(1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantGone(t, gone...)
+	wantGone(t, filepath.Join(b.data, "subs", "1", "projects", own), filepath.Join(b.data, "subs", "2", "projects", own), linked)
+	wantKept(t, kept...)
+	after, err := b.s.RunsByTicket(1)
+	if err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatal(after, err)
+	}
+}
+
+func TestRemoveConversationsGoesOnAfterAFailure(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root supprime tout")
+	}
+	b := newBench(t)
+	b.ticket(t, "feature", "A")
+	b.ticket(t, "feature", "B")
+	stuck := b.conversation(t, 1, b.ticketFolder(t, 1), "s1")
+	other := b.conversation(t, 2, b.ticketFolder(t, 2), "s2")
+	projects := filepath.Join(b.data, "subs", "1", "projects")
+	if err := os.Chmod(projects, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(projects, 0o700) })
+	err := b.e.RemoveConversationsForTest(context.Background(), b.closed(1, 2))
+	if err == nil || !strings.Contains(err.Error(), "ticket 1") {
+		t.Fatal(err)
+	}
+	// The folder of ticket 1 stays, emptied: it could not be removed from its parent. Ticket 2 was still cleaned.
+	wantGone(t, append(stuck, other...)...)
+}
+
+func TestRemoveConversationsWithoutSubscriptionFolder(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.ticket(t, "feature", "A")
+	if err := b.e.RemoveConversationsForTest(context.Background(), b.closed(1)); err != nil {
+		t.Fatal(err)
+	}
 }

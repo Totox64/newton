@@ -159,3 +159,8 @@ func (e *Engine) SetGoCacheTrimForTest(f func(context.Context) (int64, error)) {
 
 // CleanClosedPiecesForTest exposes cleanClosedPieces to external tests.
 var CleanClosedPiecesForTest = cleanClosedPieces
+
+// RemoveConversationsForTest exposes removeConversations to external tests.
+func (e *Engine) RemoveConversationsForTest(ctx context.Context, tickets []store.EndedTicket) error {
+	return e.removeConversations(ctx, tickets)
+}
