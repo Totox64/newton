@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"newton/internal/store"
@@ -68,12 +69,16 @@ func cleanupErrors(t *testing.T, b *bench) []string {
 func TestNoServerErrorWithoutDocker(t *testing.T) {
 	t.Parallel()
 	stale := filepath.Join(shortTemp(t), "stale.sock")
-	ln, err := net.Listen("unix", stale)
+	// Bound but never listening: the file exists and refuses connections. Closing a listener is not enough, a
+	// process forked meanwhile by a parallel test would keep it listening for a moment.
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
-	ln.Close()
+	defer syscall.Close(fd)
+	if err := syscall.Bind(fd, &syscall.SockaddrUnix{Name: stale}); err != nil {
+		t.Fatal(err)
+	}
 	for name, dsock := range map[string]string{
 		"empty path":  "",
 		"no file":     filepath.Join(shortTemp(t), "absent.sock"),

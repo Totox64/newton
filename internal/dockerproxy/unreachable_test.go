@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -30,12 +31,16 @@ func stoppable(t *testing.T, h http.HandlerFunc) (*http.Server, net.Listener, st
 func unreachableSockets(t *testing.T) map[string]string {
 	t.Helper()
 	stale := filepath.Join(shortDir(t), "stale.sock")
-	ln, err := net.Listen("unix", stale)
+	// Bound but never listening: the file exists and refuses connections. Closing a listener is not enough, a
+	// process forked meanwhile would keep it listening for a moment.
+	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ln.(*net.UnixListener).SetUnlinkOnClose(false)
-	ln.Close()
+	t.Cleanup(func() { syscall.Close(fd) })
+	if err := syscall.Bind(fd, &syscall.SockaddrUnix{Name: stale}); err != nil {
+		t.Fatal(err)
+	}
 	return map[string]string{
 		"empty path":  "",
 		"no file":     filepath.Join(shortDir(t), "absent.sock"),
