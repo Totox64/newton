@@ -193,10 +193,23 @@ type mockup struct {
 	Version int64 // modification time: a rewritten file gets another address, so its frame is reloaded
 }
 
+// isHTML tells whether a piece is an HTML page, whatever the case of its extension.
+func isHTML(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return ext == ".html" || ext == ".htm"
+}
+
+// The sandbox of a piece. A page written by an agent may run its scripts, but stays in an opaque origin: never add
+// allow-same-origin, allow-forms nor allow-popups.
+const (
+	sandboxAll     = "sandbox"
+	sandboxScripts = "sandbox allow-scripts"
+)
+
 // splitMockups separates, among the pieces that are not images, the HTML ones from the others.
 func (s *server) splitMockups(ticketID int64, files []string) (mockups []mockup, rest []string) {
 	for _, name := range files {
-		if ext := strings.ToLower(filepath.Ext(name)); ext != ".html" && ext != ".htm" {
+		if !isHTML(name) {
 			rest = append(rest, name)
 			continue
 		}
@@ -455,7 +468,11 @@ func (s *server) piece(w http.ResponseWriter, r *http.Request) {
 	}
 	// The only answers Newton frames: the sheet shows the mockups in an <iframe>. Their own sandbox still applies.
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-	servePiece(w, r, s.d.Engine.PiecesDir(t.ID))
+	policy := sandboxAll
+	if isHTML(r.PathValue("fichier")) {
+		policy = sandboxScripts
+	}
+	servePiece(w, r, s.d.Engine.PiecesDir(t.ID), policy)
 }
 
 // userPiece sert une pièce jointe par l'utilisateur à la création du ticket.
@@ -465,7 +482,7 @@ func (s *server) userPiece(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	servePiece(w, r, s.userPiecesDir(t.ID))
+	servePiece(w, r, s.userPiecesDir(t.ID), sandboxAll)
 }
 
 // capture sert la capture jointe à la proposition d'où vient le ticket. La base fait foi : un fichier laissé par un
@@ -476,11 +493,11 @@ func (s *server) capture(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	servePiece(w, r, filepath.Join(s.d.Engine.PiecesDir(t.ID), store.CaptureSub))
+	servePiece(w, r, filepath.Join(s.d.Engine.PiecesDir(t.ID), store.CaptureSub), sandboxAll)
 }
 
-// servePiece sert un fichier de dir dans un bac à sable, sans pouvoir exécuter de script ni agir sur Newton.
-func servePiece(w http.ResponseWriter, r *http.Request, dir string) {
+// servePiece serves a file of dir under the given sandbox policy, so that it cannot act on Newton.
+func servePiece(w http.ResponseWriter, r *http.Request, dir, policy string) {
 	name := r.PathValue("fichier")
 	if !safePiece(name) {
 		http.NotFound(w, r)
@@ -498,7 +515,7 @@ func servePiece(w http.ResponseWriter, r *http.Request, dir string) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("Content-Security-Policy", policy)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, name, info.ModTime(), f)
 }

@@ -268,7 +268,7 @@ func TestPiecesAreServedSafely(t *testing.T) {
 	os.WriteFile(filepath.Join(data, "secret.txt"), []byte("non"), 0o644)
 	rec := do(h, "GET", "/tickets/1/pieces/maquette.html", nil)
 	// Une maquette écrite par un agent ne doit pas pouvoir agir sur Newton.
-	if rec.Code != 200 || rec.Header().Get("Content-Security-Policy") != "sandbox" || !strings.Contains(rec.Body.String(), "<script>x</script>") {
+	if rec.Code != 200 || rec.Header().Get("Content-Security-Policy") != "sandbox allow-scripts" || !strings.Contains(rec.Body.String(), "<script>x</script>") {
 		t.Fatal(rec.Code, rec.Header())
 	}
 	for _, f := range []string{"..%2F..%2Fsecret.txt", "%2E%2E%2F%2E%2E%2Fsecret.txt", "absent.png", ".cache"} {

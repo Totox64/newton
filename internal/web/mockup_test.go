@@ -34,8 +34,39 @@ func TestPieceFrameHeaders(t *testing.T) {
 		if rec.Code != 200 || rec.Header().Get("X-Frame-Options") != want {
 			t.Errorf("%s: %d %q, want %s", path, rec.Code, rec.Header().Get("X-Frame-Options"), want)
 		}
-		if strings.Contains(path, "/pieces/") && rec.Header().Get("Content-Security-Policy") != "sandbox" {
+		if strings.Contains(path, "/pieces/") && rec.Header().Get("Content-Security-Policy") != "sandbox allow-scripts" {
 			t.Errorf("%s: CSP %q", path, rec.Header().Get("Content-Security-Policy"))
+		}
+	}
+}
+
+// Only the HTML pages written by the agents run their scripts, isolated from Newton: every other piece keeps the full
+// sandbox.
+func TestOnlyAgentPagesRunScripts(t *testing.T) {
+	t.Parallel()
+	h, s, _, data := auditAppData(t)
+	tk, _ := captured(t, s, data)
+	dir := filepath.Join(data, "pieces", itoa(tk.ID))
+	base := "/tickets/" + itoa(tk.ID)
+	want := map[string]string{
+		"/pieces/a.html":                 "sandbox allow-scripts",
+		"/pieces/b.htm":                  "sandbox allow-scripts",
+		"/pieces/c.HTM":                  "sandbox allow-scripts",
+		"/pieces/d.svg":                  "sandbox",
+		"/pieces/e.txt":                  "sandbox",
+		"/pieces/f.png":                  "sandbox",
+		"/jointes/g.html":                "sandbox",
+		"/auditeur/" + store.CaptureName: "sandbox",
+	}
+	for _, path := range []string{"a.html", "b.htm", "c.HTM", "d.svg", "e.txt", "f.png", "utilisateur/g.html"} {
+		full := filepath.Join(dir, path)
+		os.MkdirAll(filepath.Dir(full), 0o755)
+		os.WriteFile(full, []byte("x"), 0o644)
+	}
+	for path, csp := range want {
+		rec := do(h, "GET", base+path, nil)
+		if got := rec.Header().Get("Content-Security-Policy"); rec.Code != 200 || got != csp {
+			t.Errorf("%s: %d %q, want %q", path, rec.Code, got, csp)
 		}
 	}
 }
@@ -61,8 +92,8 @@ func TestMockupsShownInPlace(t *testing.T) {
 			"<h2>Maquettes et fichiers</h2>",
 			`<a href="` + base + `maquette.html" target="_blank" rel="noopener" data-usage="ouvrir_piece">Ouvrir dans sa propre page ↗</a>`,
 			`<a href="` + base + `Etats%20a%23b.HTM" target="_blank" rel="noopener" data-usage="ouvrir_piece">Ouvrir dans sa propre page ↗</a>`,
-			`<iframe sandbox="" title="Maquette maquette.html" src="` + base + `maquette.html?v=1700000000000000005"></iframe>`,
-			`<iframe sandbox="" title="Maquette Etats a#b.HTM" src="` + base + `Etats%20a%23b.HTM?v=`,
+			`<iframe sandbox="allow-scripts" title="Maquette maquette.html" src="` + base + `maquette.html?v=1700000000000000005"></iframe>`,
+			`<iframe sandbox="allow-scripts" title="Maquette Etats a#b.HTM" src="` + base + `Etats%20a%23b.HTM?v=`,
 		} {
 			if !strings.Contains(b, want) {
 				t.Errorf("%s: %q absent\n%s", screen, want, b)

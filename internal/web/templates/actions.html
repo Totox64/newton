@@ -15,7 +15,7 @@
 <h2>Maquettes et fichiers</h2>
 {{range .Mockups}}<figure class="mock">
   <figcaption><b>{{.Name}}</b><a href="/tickets/{{$.Ticket.ID}}/pieces/{{pathSegment .Name}}" target="_blank" rel="noopener" data-usage="ouvrir_piece">Ouvrir dans sa propre page ↗</a></figcaption>
-  <iframe sandbox="" title="Maquette {{.Name}}" src="/tickets/{{$.Ticket.ID}}/pieces/{{pathSegment .Name}}?v={{.Version}}"></iframe>
+  <iframe sandbox="allow-scripts" title="Maquette {{.Name}}" src="/tickets/{{$.Ticket.ID}}/pieces/{{pathSegment .Name}}?v={{.Version}}"></iframe>
 </figure>{{end}}
 {{if .Files}}<ul class="files">
   {{range .Files}}<li><a href="/tickets/{{$.Ticket.ID}}/pieces/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece">{{.}}</a></li>{{end}}

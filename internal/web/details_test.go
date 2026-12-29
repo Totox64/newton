@@ -147,7 +147,7 @@ func TestContentSecurityPolicy(t *testing.T) {
 	// Une pièce garde son bac à sable.
 	os.MkdirAll(fe.PiecesDir(1), 0o755)
 	os.WriteFile(filepath.Join(fe.PiecesDir(1), "m.html"), []byte("x"), 0o644)
-	if csp := do(h, "GET", "/tickets/1/pieces/m.html", nil).Header().Get("Content-Security-Policy"); csp != "sandbox" {
+	if csp := do(h, "GET", "/tickets/1/pieces/m.html", nil).Header().Get("Content-Security-Policy"); csp != "sandbox allow-scripts" {
 		t.Fatal(csp)
 	}
 }
