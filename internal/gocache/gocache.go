@@ -1,4 +1,5 @@
-// Package gocache keeps the Go build cache reserved for the agents under a maximum size.
+// Package gocache keeps the Go build cache reserved for the agents under a maximum size, and empties it when it is
+// no longer used.
 // It knows neither the tickets nor the database.
 package gocache
 
@@ -24,9 +25,10 @@ type Cache struct {
 	// protect is the age under which a file is kept while an agent is running: it may be in use.
 	protect time.Duration
 
-	// mu is held for a short time only: by Enter, and by Trim around each single removal.
-	mu     sync.Mutex
-	active int // agents currently running
+	// mu is held for a short time only: by Enter, and by Trim and Expire around each single removal.
+	mu      sync.Mutex
+	active  int // agents currently running
+	entries int // agents which have entered since the start
 
 	removed func() // called after each removal, lock released (tests)
 }
@@ -58,6 +60,7 @@ func (c *Cache) Enter() (leave func(), err error) {
 		return nil, err
 	}
 	c.active++
+	c.entries++
 	return sync.OnceFunc(func() {
 		c.mu.Lock()
 		c.active--

@@ -169,3 +169,6 @@ func (e *Engine) RemoveConversationsForTest(ctx context.Context, tickets []store
 func (e *Engine) RemoveExpiredForTest(ctx context.Context, tickets []store.EndedTicket) error {
 	return e.removeExpired(ctx, tickets)
 }
+
+// GoCacheLimitForTest is the maximum size of the Go cache of the agents.
+func (e *Engine) GoCacheLimitForTest() int64 { return e.goCache.Limit() }

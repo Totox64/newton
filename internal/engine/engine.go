@@ -110,6 +110,7 @@ type Engine struct {
 	trimMu      sync.Mutex
 	trimming    bool      // a reduction is running, under trimMu
 	trimAgain   bool      // another one was asked for meanwhile, under trimMu
+	expireAt    time.Time // when to look again for an unused cache, zero: not to, under trimMu
 	tmpOnce     sync.Once // whether agents can have their own /tmp is found out once
 	tmpPrivate  bool
 
@@ -290,6 +291,7 @@ func (e *Engine) Tick(ctx context.Context) int {
 	}
 	// A cleaning is not a run: it does not count in what Tick returns.
 	e.startCleaning()
+	e.checkGoCacheTerm()
 	st := e.d.Store
 
 	tickets, err := st.ActiveTickets()
