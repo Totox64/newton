@@ -261,6 +261,14 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// The capture of the Auditor is shown from the database: it is hidden once its file has been removed, a week after
+	// the ticket closed.
+	if t.Capture != "" {
+		info, err := os.Lstat(filepath.Join(s.d.Engine.PiecesDir(t.ID), store.CaptureSub, t.Capture))
+		if err != nil || !info.Mode().IsRegular() {
+			t.Capture = ""
+		}
+	}
 	data := ticketData{chrome: frame, Ticket: t, Mode: "projet", Action: s.actionFor(t, sections, "")}
 	data.Action.FromBoard, data.Action.Typed = state.FromBoard, state.Typed
 	data.Unsent = data.Action.unsent()
