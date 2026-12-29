@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"newton/internal/engine"
 	"newton/internal/store"
@@ -246,4 +247,116 @@ func TestRemoveConversationsWithoutSubscriptionFolder(t *testing.T) {
 	if err := b.e.RemoveConversationsForTest(context.Background(), b.closed(1)); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// ticketFiles writes the pieces and the conversations of a ticket.
+func (b *bench) ticketFiles(t *testing.T, id int64) []string {
+	t.Helper()
+	dir := b.e.PiecesDir(id)
+	session := "s" + strconv.FormatInt(id, 10)
+	b.ran(t, id, session)
+	return append(b.conversation(t, 1, b.ticketFolder(t, id), session),
+		put(t, filepath.Join(dir, "capture.png")),
+		put(t, filepath.Join(dir, "utilisateur", "jointe.png")),
+		put(t, filepath.Join(dir, "auditeur", "capture.png")))
+}
+
+// closedNow closes these tickets and dates them at the time of the bench.
+func (b *bench) closedNow(t *testing.T, ids ...int64) {
+	t.Helper()
+	for _, id := range ids {
+		if _, err := b.s.UpdateTicket(id, func(x *store.Ticket) { x.Archived = true }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.s.DateClosures(b.clock()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (b *bench) removeExpired(t *testing.T) error {
+	t.Helper()
+	tickets, err := b.s.EndedTickets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.e.RemoveExpiredForTest(context.Background(), tickets)
+}
+
+func TestExpiredTicketsAreRemovedAfterSevenDays(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	for range 3 {
+		b.ticket(t, "feature", "T")
+	}
+	old, recent, open := b.ticketFiles(t, 1), b.ticketFiles(t, 2), b.ticketFiles(t, 3)
+	b.closedNow(t, 1)
+	b.advance(24 * time.Hour)
+	b.closedNow(t, 2)
+	runs, err := b.s.RunsByTicket(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b.advance(6*24*time.Hour - time.Second)
+	if err := b.removeExpired(t); err != nil {
+		t.Fatal(err)
+	}
+	wantKept(t, old...)
+
+	b.advance(time.Second)
+	if err := b.removeExpired(t); err != nil {
+		t.Fatal(err)
+	}
+	wantGone(t, old...)
+	wantGone(t, b.e.PiecesDir(1))
+	wantKept(t, recent...)
+	wantKept(t, open...)
+	after, err := b.s.RunsByTicket(1)
+	if err != nil || !reflect.DeepEqual(runs, after) {
+		t.Fatal(after, err)
+	}
+}
+
+func TestExpiryWithUnknownDateOrLinkedPieces(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.ticket(t, "feature", "A")
+	b.ticket(t, "feature", "B")
+	unknown := b.ticketFiles(t, 1)
+	outside := put(t, filepath.Join(t.TempDir(), "f"))
+	os.MkdirAll(filepath.Dir(b.e.PiecesDir(2)), 0o700)
+	symlink(t, filepath.Dir(outside), b.e.PiecesDir(2))
+	b.advance(365 * 24 * time.Hour)
+	tickets := []store.EndedTicket{{ID: 1, Project: "boutique"}, {ID: 2, Project: "boutique", ClosedAt: 1}}
+	if err := b.e.RemoveExpiredForTest(context.Background(), tickets); err != nil {
+		t.Fatal(err)
+	}
+	wantKept(t, unknown...)
+	wantKept(t, outside)
+	wantGone(t, b.e.PiecesDir(2))
+}
+
+func TestExpiryGoesOnAfterAFailure(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root supprime tout")
+	}
+	b := newBench(t)
+	b.ticket(t, "feature", "A")
+	b.ticket(t, "feature", "B")
+	files := append(b.ticketFiles(t, 1), b.ticketFiles(t, 2)...)
+	b.closedNow(t, 1, 2)
+	b.advance(7 * 24 * time.Hour)
+	// The folders of the tickets cannot be removed from their parent: they are only emptied.
+	parent := filepath.Dir(b.e.PiecesDir(1))
+	if err := os.Chmod(parent, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(parent, 0o700) })
+	err := b.removeExpired(t)
+	if err == nil || !strings.Contains(err.Error(), "ticket 1") || !strings.Contains(err.Error(), "ticket 2") {
+		t.Fatal(err)
+	}
+	wantGone(t, files...)
 }

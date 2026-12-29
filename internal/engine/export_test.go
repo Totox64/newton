@@ -164,3 +164,8 @@ var CleanClosedPiecesForTest = cleanClosedPieces
 func (e *Engine) RemoveConversationsForTest(ctx context.Context, tickets []store.EndedTicket) error {
 	return e.removeConversations(ctx, tickets)
 }
+
+// RemoveExpiredForTest exposes removeExpired to external tests.
+func (e *Engine) RemoveExpiredForTest(ctx context.Context, tickets []store.EndedTicket) error {
+	return e.removeExpired(ctx, tickets)
+}

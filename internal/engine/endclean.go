@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 
 	"newton/internal/runner"
 	"newton/internal/store"
@@ -55,6 +56,39 @@ func cleanClosedPieces(dir string) error {
 	var errs []error
 	for _, path := range folders {
 		errs = append(errs, runner.RemoveTree(path))
+	}
+	return errors.Join(errs...)
+}
+
+// closedKept is how long what serves to read a closed ticket is kept: its pieces and its conversations.
+const closedKept = 7 * 24 * time.Hour
+
+// expired tells whether a closed ticket has been closed for closedKept. A ticket of unknown date never has. Unix
+// seconds are compared: the monotonic clock of Go does not count the time the machine sleeps.
+func expired(t store.EndedTicket, now time.Time) bool {
+	return t.ClosedAt != 0 && now.Unix()-t.ClosedAt >= int64(closedKept/time.Second)
+}
+
+// removeExpired deletes all the pieces and the conversations of those of these closed tickets which have expired. A
+// link in place of a pieces folder goes alone. A removal which fails does not stop the others.
+func (e *Engine) removeExpired(ctx context.Context, tickets []store.EndedTicket) error {
+	now := e.d.Now()
+	var old []store.EndedTicket
+	var errs []error
+	for _, t := range tickets {
+		if !expired(t, now) {
+			continue
+		}
+		if ctx.Err() != nil {
+			return errors.Join(append(errs, ctx.Err())...)
+		}
+		old = append(old, t)
+		if err := runner.RemoveTree(e.PiecesDir(t.ID)); err != nil {
+			errs = append(errs, fmt.Errorf("ticket %d : %w", t.ID, err))
+		}
+	}
+	if len(old) > 0 {
+		errs = append(errs, e.removeConversations(ctx, old))
 	}
 	return errors.Join(errs...)
 }
