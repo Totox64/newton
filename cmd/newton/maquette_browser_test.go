@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,8 +22,8 @@ import (
 	"newton/internal/web"
 )
 
-// The mockups read inside a ticket, driven in a real Chrome: displayed in their frame, inert, kept by the live update
-// and not wider than a narrow screen. NEWTON_CAPTURES=<dir> also keeps screenshots.
+// The mockups read inside a ticket, driven in a real Chrome: displayed in their frame, running their scripts but
+// unable to act on Newton, kept by the live update and not wider than a narrow screen. NEWTON_CAPTURES=<dir> also keeps screenshots.
 func TestMockupsInBrowser(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
@@ -60,11 +62,20 @@ func TestMockupsInBrowser(t *testing.T) {
 	st.PutSection(tk.ID, "spec", "Spec.")
 	st.PutSection(tk.ID, "design", "Design initial.")
 
-	// The script of the mockup marks the page: it must never run.
+	// The script of the mockup marks the page, then tries to read the page around it and another page of Newton, and to
+	// change a setting. It writes on the page what each attempt gave.
+	const hostile = `<script>(async () => {
+		document.body.setAttribute("data-ran", "1");
+		const tries = {};
+		try { tries.parent = parent === window ? "aucun" : (parent.document.title, "lu"); } catch (e) { tries.parent = e.name; }
+		try { await (await fetch("/reglages")).text(); tries.page = "lue"; } catch (e) { tries.page = e.name; }
+		await fetch("/reglages/agents", {method: "POST", mode: "no-cors", body: new URLSearchParams({agents: "7"})}).catch(() => {});
+		document.body.setAttribute("data-tries", JSON.stringify(tries));
+	})()</script>`
 	mockup := func(version string) []byte {
 		return []byte(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">` +
 			`<body><p id="v">` + version + `</p><div style="height:3000px">long</div>` +
-			`<script>document.body.setAttribute("data-ran", "1")</script>`)
+			hostile)
 	}
 	dir := filepath.Join(data, "pieces", strconv.FormatInt(tk.ID, 10))
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -79,11 +90,36 @@ func TestMockupsInBrowser(t *testing.T) {
 	}
 
 	app := web.New(web.Deps{Store: st, Engine: engine.New(engine.Deps{Store: st, DataDir: data}), DataDir: data, Version: "aaa"})
-	srv := httptest.NewServer(app)
+	// The status of every attempt to change the setting.
+	var mu sync.Mutex
+	var posts []int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/reglages/agents" {
+			app.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		app.ServeHTTP(rec, r)
+		mu.Lock()
+		posts = append(posts, rec.Code)
+		mu.Unlock()
+		w.WriteHeader(rec.Code)
+	}))
 	defer srv.Close()
 	// The driver asks here for changes of the ticket behind the page's back.
 	changes := 0
 	drive := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/reglage" {
+			n, err := st.MaxAgents()
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			json.NewEncoder(w).Encode(map[string]any{"agents": n, "posts": posts})
+			return
+		}
 		if r.URL.Path == "/rewrite" {
 			os.WriteFile(file, mockup("version 2"), 0o644)
 			later := time.Now().Add(time.Minute)

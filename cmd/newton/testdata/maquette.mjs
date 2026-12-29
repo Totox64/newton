@@ -1,5 +1,5 @@
-// The mockups read inside a ticket, in a real Chrome: displayed in their frame, inert, kept by the live update and not
-// wider than a narrow screen. No dependency (Node 22 or later). Run by TestMockupsInBrowser, which serves Newton.
+// The mockups read inside a ticket, in a real Chrome: displayed in their frame, running their scripts but unable to act on
+// Newton, kept by the live update and not wider than a narrow screen. No dependency (Node 22 or later). Run by TestMockupsInBrowser, which serves Newton.
 //   node maquette.mjs <Newton URL> <driver URL> <Chrome> <ticket> [screenshots dir]
 // Exit code: 0 all good, 1 a check fails, 77 cannot be tried here.
 import { spawn } from "node:child_process";
@@ -55,7 +55,7 @@ async function open() {
     writeFileSync(join(shots, name + ".png"), Buffer.from(r.result.data, "base64"));
   };
   // Evaluates in the document of the frame that shows the named file; null while it is not there. The protocol runs
-  // this even though the sandbox forbids the document its own scripts.
+  // this in a world of its own, apart from the scripts of the document.
   const inFrame = async (file, expr) => {
     const tree = (await send("Page.getFrameTree")).result.frameTree;
     const child = (tree.childFrames || []).find(c => c.frame.url.includes("/pieces/" + file + "?"));
@@ -80,9 +80,28 @@ const FILE = "maquette.html";
 const FRAME = `document.querySelector('iframe[title="Maquette maquette.html"]')`;
 const TEXT = `document.getElementById('v') && document.getElementById('v').textContent`;
 
+// The setting the mockup tries to change, and the status of every attempt received by Newton.
+const setting = async () => (await fetch(control + "/reglage")).json();
+let seen = 0; // attempts already checked
+const TRIES = `document.body && document.body.getAttribute('data-tries')`;
+// Waits for the attempts of the mockup, then checks that it ran and got nothing.
+async function isolated(screen, read, parent, before) {
+  await until(screen + " : tentatives du script", async () => !!(await read(TRIES)), 8000);
+  check(`${screen} : le script de la maquette s'exécute`, (await read(`document.body.getAttribute('data-ran')`)) === "1");
+  const tries = JSON.parse(await read(TRIES));
+  check(`${screen} : la page de Newton qui l'entoure est illisible`, tries.parent === parent, tries.parent);
+  check(`${screen} : une autre page de Newton est illisible`, tries.page === "TypeError", tries.page);
+  const now = await setting();
+  const posts = now.posts || [];
+  check(`${screen} : l'action est reçue et refusée`, posts.length > seen && posts.every(s => s === 403), JSON.stringify(posts));
+  seen = posts.length;
+  check(`${screen} : le réglage est inchangé`, now.agents === before, `${before} puis ${now.agents}`);
+}
+
 let page;
 try {
   page = await open();
+  const before = (await setting()).agents;
   for (const [screen, path] of [["fiche", `/tickets/${ticket}?partie=design`], ["à traiter", `/a-traiter?ticket=${ticket}`]]) {
     await page.view(1200);
     await page.goto(path);
@@ -91,9 +110,7 @@ try {
     await until(screen + " : maquette affichée", async () => (await page.inFrame(FILE, TEXT))?.startsWith("version "));
     const height = await page.js(`${FRAME}.getBoundingClientRect().height`);
     check(`${screen} : la maquette est affichée dans son cadre`, height > 250, `hauteur ${height}, ${first}`);
-    await sleep(300);
-    check(`${screen} : le script de la maquette ne s'exécute pas`,
-      (await page.inFrame(FILE, `document.body.getAttribute('data-ran') === null`)) === true);
+    await isolated(screen, expr => page.inFrame(FILE, expr), "SecurityError", before);
 
     // What the user does: scrolls inside the mockup and resizes the frame (the resize handle sets an inline height).
     await page.js(`(() => { window.__frame = ${FRAME}; window.__frame.style.height = '333px'; })()`);
@@ -123,6 +140,17 @@ try {
   await change("rewrite");
   await until("nouvelle version de la maquette", async () => (await page.inFrame(FILE, TEXT)) === "version 2", 8000);
   check("un fichier réécrit est rechargé dans son cadre", true);
+
+  // Opened alone, as « Ouvrir dans sa propre page » does: there is no page around it.
+  await page.goto(`/tickets/${ticket}/pieces/${FILE}`);
+  await isolated("sa propre page", page.js, "aucun", before);
+
+  // Witness: the same request sent from a page of Newton does change the setting.
+  await page.goto("/reglages");
+  await page.js(`fetch("/reglages/agents", {method: "POST", body: new URLSearchParams({agents: "7"})}).then(r => r.status)`);
+  const witness = await setting();
+  check("témoin : la même action depuis une page de Newton change le réglage",
+    before !== 7 && witness.agents === 7, `${before} puis ${witness.agents}, ${JSON.stringify(witness.posts.slice(-1))}`);
 } catch (e) {
   check("déroulement", false, e.message);
 } finally {
