@@ -93,6 +93,104 @@ func (e *Engine) removeExpired(ctx context.Context, tickets []store.EndedTicket)
 	return errors.Join(errs...)
 }
 
+// cleanPeriod is how often all the closed tickets are taken again: a term is then acted on in less than an hour, and
+// a failed removal tried again.
+const cleanPeriod = 30 * time.Minute
+
+// queueCleaning notes a ticket which has just been closed: its files are cleaned by a coming Tick.
+func (e *Engine) queueCleaning(ids ...int64) {
+	e.cleanMu.Lock()
+	defer e.cleanMu.Unlock()
+	for _, id := range ids {
+		e.toClean[id] = true
+	}
+}
+
+// queueClosedTickets notes all the closed tickets, and the time of this pass.
+func (e *Engine) queueClosedTickets() {
+	tickets, err := e.d.Store.EndedTickets()
+	e.logErr("lecture des tickets fermés", err)
+	ids := make([]int64, len(tickets))
+	for i, t := range tickets {
+		ids[i] = t.ID
+	}
+	e.cleanMu.Lock()
+	// Unix seconds, as for the term of a ticket: see expired.
+	e.lastSweep = e.d.Now().Unix()
+	e.cleanMu.Unlock()
+	e.queueCleaning(ids...)
+}
+
+// startCleaning cleans in the background the noted tickets on which nothing runs, one such work at a time. The others
+// stay noted: an agent is always stopped before its files are removed.
+func (e *Engine) startCleaning() {
+	e.cleanMu.Lock()
+	due := e.d.Now().Unix()-e.lastSweep >= int64(cleanPeriod/time.Second)
+	e.cleanMu.Unlock()
+	if due {
+		e.queueClosedTickets()
+	}
+	e.cleanMu.Lock()
+	defer e.cleanMu.Unlock()
+	if e.cleaning || e.trimCtx.Err() != nil {
+		return
+	}
+	taken := map[int64]bool{}
+	for id := range e.toClean {
+		if !e.busy(id) {
+			taken[id] = true
+			delete(e.toClean, id)
+		}
+	}
+	if len(taken) == 0 {
+		return
+	}
+	e.cleaning = true
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		defer func() {
+			e.cleanMu.Lock()
+			e.cleaning = false
+			e.cleanMu.Unlock()
+		}()
+		e.cleanClosedTickets(e.trimCtx, taken)
+	}()
+}
+
+// cleanClosedTickets removes what is due of the files of those of these tickets which are closed. A failure goes to
+// the log: the next pass tries again. It stops between two removals when Newton stops, so as not to delay a restart.
+func (e *Engine) cleanClosedTickets(ctx context.Context, ids map[int64]bool) {
+	// A cancelled ticket or a rejected proposal gets its date of closure here.
+	e.logErr("datation des tickets fermés", e.d.Store.DateClosures(e.d.Now()))
+	ended, err := e.d.Store.EndedTickets()
+	if err != nil {
+		e.logErr("lecture des tickets fermés", err)
+		return
+	}
+	now := e.d.Now()
+	var taken []store.EndedTicket
+	for _, t := range ended {
+		if !ids[t.ID] {
+			continue
+		}
+		taken = append(taken, t)
+		if ctx.Err() != nil {
+			return
+		}
+		// All the pieces of an expired ticket go below.
+		if expired(t, now) {
+			continue
+		}
+		if err := cleanClosedPieces(e.PiecesDir(t.ID)); err != nil {
+			e.logErr("nettoyage des tickets fermés", fmt.Errorf("ticket %d : %w", t.ID, err))
+		}
+	}
+	if err := e.removeExpired(ctx, taken); ctx.Err() == nil {
+		e.logErr("nettoyage des tickets fermés", err)
+	}
+}
+
 // cliUnsafe matches what the CLI replaces by "-" to name the folder of the conversations held in a directory.
 var cliUnsafe = regexp.MustCompile(`[^A-Za-z0-9]`)
 

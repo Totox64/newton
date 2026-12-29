@@ -148,7 +148,13 @@ func (e *Engine) RejectProposal(ticketID int64, reason string) error {
 	if reason == "" {
 		return errors.New("le motif est obligatoire")
 	}
-	return e.decideProposal(ticketID, func() (bool, error) { return e.d.Store.RejectProposal(ticketID, reason) })
+	return e.decideProposal(ticketID, func() (bool, error) {
+		done, err := e.d.Store.RejectProposal(ticketID, reason)
+		if done {
+			e.queueCleaning(ticketID)
+		}
+		return done, err
+	})
 }
 
 // decideProposal applique une décision atomique à une proposition en attente, puis réveille la boucle.
@@ -384,6 +390,8 @@ func (e *Engine) Cancel(ctx context.Context, ticketID int64) error {
 	if done {
 		return ErrDone
 	}
+	// Noted before the wait for the agent: the cleaning itself waits until nothing runs on the ticket.
+	e.queueCleaning(ticketID)
 	e.mu.Lock()
 	r, running := e.runs[ticketID]
 	e.mu.Unlock()
