@@ -47,6 +47,21 @@ func wantGone(t *testing.T, paths ...string) {
 	}
 }
 
+// readOnly makes dir read-only, so that nothing can be removed from it. It skips the test when this stops nothing:
+// as root, or with the capabilities of "unshare --keep-caps".
+func readOnly(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	probe := filepath.Join(dir, "sonde")
+	if os.WriteFile(probe, nil, 0o600) == nil {
+		os.Remove(probe)
+		t.Skip("les droits n'empêchent rien ici (root, ou capacités héritées)")
+	}
+}
+
 func symlink(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {
@@ -101,17 +116,11 @@ func TestCleanClosedPiecesOfAMissingOrLinkedFolder(t *testing.T) {
 
 func TestCleanClosedPiecesGoesOnAfterAFailure(t *testing.T) {
 	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("root supprime tout")
-	}
 	dir := filepath.Join(t.TempDir(), "7")
 	put(t, filepath.Join(dir, "a", "f"))
 	put(t, filepath.Join(dir, "b", "f"))
 	// A folder of a read-only directory cannot be removed from it, and RemoveTree does not change its parent.
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	readOnly(t, dir)
 	err := engine.CleanClosedPiecesForTest(dir)
 	if err == nil {
 		t.Fatal("aucune erreur")
@@ -219,19 +228,13 @@ func TestRemoveConversations(t *testing.T) {
 
 func TestRemoveConversationsGoesOnAfterAFailure(t *testing.T) {
 	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("root supprime tout")
-	}
 	b := newBench(t)
 	b.ticket(t, "feature", "A")
 	b.ticket(t, "feature", "B")
 	stuck := b.conversation(t, 1, b.ticketFolder(t, 1), "s1")
 	other := b.conversation(t, 2, b.ticketFolder(t, 2), "s2")
 	projects := filepath.Join(b.data, "subs", "1", "projects")
-	if err := os.Chmod(projects, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(projects, 0o700) })
+	readOnly(t, projects)
 	err := b.e.RemoveConversationsForTest(context.Background(), b.closed(1, 2))
 	if err == nil || !strings.Contains(err.Error(), "ticket 1") {
 		t.Fatal(err)
@@ -339,9 +342,6 @@ func TestExpiryWithUnknownDateOrLinkedPieces(t *testing.T) {
 
 func TestExpiryGoesOnAfterAFailure(t *testing.T) {
 	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("root supprime tout")
-	}
 	b := newBench(t)
 	b.ticket(t, "feature", "A")
 	b.ticket(t, "feature", "B")
@@ -350,10 +350,7 @@ func TestExpiryGoesOnAfterAFailure(t *testing.T) {
 	b.advance(7 * 24 * time.Hour)
 	// The folders of the tickets cannot be removed from their parent: they are only emptied.
 	parent := filepath.Dir(b.e.PiecesDir(1))
-	if err := os.Chmod(parent, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.Chmod(parent, 0o700) })
+	readOnly(t, parent)
 	err := b.removeExpired(t)
 	if err == nil || !strings.Contains(err.Error(), "ticket 1") || !strings.Contains(err.Error(), "ticket 2") {
 		t.Fatal(err)
