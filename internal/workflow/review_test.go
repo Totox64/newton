@@ -167,3 +167,34 @@ func TestToAnswerWithSummaries(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func general(id string, messages ...forge.Message) forge.Thread {
+	paris := time.FixedZone("CET", 3600)
+	return forge.Thread{ID: id, CommentedAt: time.Date(2026, 12, 31, 14, 13, 2, 0, paris),
+		Messages: append([]forge.Message{msg(id, "claude", "Minor : test en double", "")}, messages...)}
+}
+
+func TestDiscussCarriesTheGeneralComments(t *testing.T) {
+	x := workflow.Discuss(integ(), []forge.Thread{discussed()[1], summary("R1"), general("IC1")}, "", "sha")
+	want := []store.ReviewThread{wantThreads()[1],
+		{ID: "R1", LastID: "R1", Review: true, Where: "synthèse de la revue du 27/12/2026 à 09:06 UTC",
+			Messages: []store.ReviewMessage{{Author: "claude", Text: "1 point Minor"}}},
+		{ID: "IC1", LastID: "IC1", Comment: true, Where: "commentaire général du 31/12/2026 à 13:13 UTC",
+			Messages: []store.ReviewMessage{{Author: "claude", Text: "Minor : test en double"}}}}
+	if got := x.Threads.List(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	_, err := workflow.TakeReplies(x, []workflow.Reply{{Thread: 1, Text: "un"}, {Thread: 2, Text: "deux"}})
+	if !errors.Is(err, workflow.ErrBadOutcome) {
+		t.Fatal("a comment without any reply is accepted:", err)
+	}
+}
+
+func TestToAnswerWithGeneralComments(t *testing.T) {
+	resolved := general("IC2")
+	resolved.Resolved = true
+	got := workflow.ToAnswer([]forge.Thread{general("IC1"), resolved, general("IC3", msg("IC4", "totox", "corrigé", "IC3"))})
+	if len(got) != 1 || got[0].ID != "IC1" {
+		t.Fatalf("%+v", got)
+	}
+}

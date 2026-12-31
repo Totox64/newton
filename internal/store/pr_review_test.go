@@ -166,3 +166,15 @@ func TestReviewSummaryMarkSurvivesTheDatabase(t *testing.T) {
 		t.Fatalf("%v %+v", err, got.Threads)
 	}
 }
+
+func TestGeneralCommentMarkSurvivesTheDatabase(t *testing.T) {
+	s, tk := seededTicket(t)
+	threads := []ReviewThread{{ID: "IC1", LastID: "IC1", Where: "commentaire", Comment: true,
+		Messages: []ReviewMessage{{Author: "claude", Text: "à revoir"}}}}
+	if _, err := s.UpdateTicket(tk.ID, func(x *Ticket) { x.Threads = NewReviewThreads(threads) }); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Ticket(tk.ID); err != nil || !reflect.DeepEqual(got.Threads.List(), threads) {
+		t.Fatalf("%v %+v", err, got.Threads)
+	}
+}
