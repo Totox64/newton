@@ -616,3 +616,19 @@ func TestDesignerSkillPriority(t *testing.T) {
 		}
 	}
 }
+
+// The Relecteur does not run again what the Développeur has shown and the CI runs.
+func TestTargetedTestsOnly(t *testing.T) {
+	const ban = "Ne lance pas la suite de tests complète, ni le lint, ni la construction du projet entier"
+	d, err := agents.Get("relecteur")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{ban, "le Développeur en a montré la sortie et la CI les rejoue", "Lance seulement les tests ciblés",
+		"trancher une remarque précise", "Si la sortie des tests manque dans la partie du Développeur, signale-le en remarque bloquante",
+		"Ne lance pas la suite à sa place"} {
+		if !strings.Contains(d.Prompt, s) {
+			t.Errorf("relecteur : consigne absente : %s", s)
+		}
+	}
+}
