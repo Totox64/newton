@@ -243,7 +243,7 @@ la fusion. Newton fait un contrôle léger sur le diff du ticket :
 | Agent | Modèle | Rôle | Écrit dans la fiche | Règles propres |
 |---|---|---|---|---|
 | Analyste | Fable pour une feature, Opus pour un bug | Transforme la demande en spec. Pour un bug, le reproduit et en trouve la cause d'abord. | Spec : besoin, critères d'acceptation, hors-périmètre, « touche l'interface : oui/non » | Critères vérifiables un par un. Hors-périmètre écrit noir sur blanc. |
-| Designer | Sonnet | Conçoit les écrans, seulement si le ticket touche l'interface. | Design : une maquette visible | Réutiliser les composants et le style existants. Livrer une maquette, pas une description. |
+| Designer | Opus | Conçoit les écrans, seulement si le ticket touche l'interface. | Design : une maquette visible | Réutiliser les composants et le style existants. Livrer une maquette, pas une description. |
 | Architecte | Opus | Choisit l'approche technique et découpe en étapes. | Architecture : approche, fichiers touchés, étapes | La solution la plus simple qui satisfait la spec. Suivre les habitudes du code. Étapes petites et testables une par une. |
 | Développeur | Sonnet | Code et teste dans le worktree. | Développement : résumé, commits, état des tests | TDD : le test échoue avant le code. Pour un bug, d'abord un test qui le reproduit. Un commit par étape. Rien hors de la spec. Tests et lint verts avant de rendre. |
 | Relecteur | Opus | Relit le diff par rapport à la spec et à l'architecture. | Revue : remarques classées bloquantes ou non | Juger selon la spec, pas selon ses goûts. Seules les remarques bloquantes renvoient au Développeur. Vérifier que les tests testent vraiment quelque chose. |
