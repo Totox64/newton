@@ -237,7 +237,17 @@ func review(id, author, state, body, at string) string {
 }
 
 func comment(id, author, body string, mine bool) string {
-	return fmt.Sprintf(`{"id":%q,"author":{"login":%q},"body":%q,"viewerDidAuthor":%t}`, id, author, body, mine)
+	return commentAt(id, author, body, mine, at(9))
+}
+
+func commentAt(id, author, body string, mine bool, at string) string {
+	return fmt.Sprintf(`{"id":%q,"author":{"login":%q},"body":%q,"viewerDidAuthor":%t,"createdAt":%q}`, id, author, body, mine, at)
+}
+
+// general is a general comment as Reviews returns it.
+func general(id, author, text string, hour int, resolved bool) forge.Thread {
+	return forge.Thread{ID: id, Resolved: resolved, CommentedAt: time.Date(2026, 12, 27, hour, 0, 0, 0, time.UTC),
+		Messages: []forge.Message{{ID: id, Author: author, Text: text}}}
 }
 
 func discussion(comments []string, reviews ...string) map[string]string {
@@ -292,8 +302,14 @@ func TestReviewsRecognizesTheAnswerOfNewton(t *testing.T) {
 		comment("IC4", "totox", "corrigé\n\n"+forge.ReplyMark("R2"), true),
 	}, review("R1", "ana", "COMMENTED", "un", at(9)), review("R2", "ana", "COMMENTED", "deux", at(10))))
 	got, err := g.Reviews(bg, t.TempDir(), pr7)
-	if err != nil || len(got) != 2 {
+	if err != nil || len(got) != 5 {
 		t.Fatalf("%+v %v", got, err)
+	}
+	// The other comments are ordinary ones, the mark copied by someone else included; IC4 is the answer to R2.
+	comments := []forge.Thread{general("IC1", "bob", "un commentaire ordinaire", 9, false),
+		general("IC2", "tiers", "copie\n\n"+mark, 9, false), general("IC3", "totox", "à la main", 9, false)}
+	if !reflect.DeepEqual(got[2:], comments) {
+		t.Fatalf("%+v", got[2:])
 	}
 	if want := []forge.Message{{ID: "R1", Author: "ana", Text: "un"}}; !reflect.DeepEqual(got[0].Messages, want) {
 		t.Fatalf("%+v", got[0].Messages)
@@ -301,6 +317,50 @@ func TestReviewsRecognizesTheAnswerOfNewton(t *testing.T) {
 	want := []forge.Message{{ID: "R2", Author: "ana", Text: "deux"}, {ID: "IC4", Author: "totox", Text: "corrigé", Answers: "R2"}}
 	if !reflect.DeepEqual(got[1].Messages, want) {
 		t.Fatalf("%+v", got[1].Messages)
+	}
+}
+
+// The remark of a robot written outside any review, as on the pull request of the bug.
+func TestReviewsKeepsTheGeneralComments(t *testing.T) {
+	const text = "**Minor** : test en double"
+	one := func(author string, resolved bool) []forge.Thread {
+		return []forge.Thread{general("IC1", author, text, 9, resolved)}
+	}
+	for name, c := range map[string]struct {
+		comments []string
+		reviews  []string
+		want     []forge.Thread
+	}{
+		"robot":                       {[]string{comment("IC1", "claude", text, false)}, nil, one("claude", false)},
+		"person":                      {[]string{comment("IC1", "ana", text, false)}, nil, one("ana", false)},
+		"account of Newton":           {[]string{comment("IC1", "totox", text, true)}, nil, one("totox", false)},
+		"deleted account":             {[]string{comment("IC1", "", text, false)}, nil, one("ghost", false)},
+		"github-actions":              {[]string{comment("IC1", "github-actions", text, false)}, nil, nil},
+		"empty":                       {[]string{comment("IC1", "ana", "", false), comment("IC2", "ana", " \r\n\t ", false)}, nil, nil},
+		"answer of a gone target":     {[]string{comment("IC1", "totox", "fait\n\n"+forge.ReplyMark("IC0"), true)}, nil, nil},
+		"approved afterwards":         {[]string{comment("IC1", "ana", text, false)}, []string{review("R1", "ana", "APPROVED", "", at(10))}, one("ana", true)},
+		"approved before":             {[]string{comment("IC1", "ana", text, false)}, []string{review("R1", "ana", "APPROVED", "", at(8))}, one("ana", false)},
+		"approved by someone else":    {[]string{comment("IC1", "ana", text, false)}, []string{review("R1", "bob", "APPROVED", "", at(10))}, one("ana", false)},
+		"approval of no known author": {[]string{comment("IC1", "", text, false)}, []string{review("R1", "", "APPROVED", "", at(10))}, one("ghost", false)},
+	} {
+		g, _ := gh(t, discussion(c.comments, c.reviews...))
+		got, err := g.Reviews(bg, t.TempDir(), pr7)
+		if err != nil || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s : %+v %v", name, got, err)
+		}
+	}
+}
+
+func TestReviewsEndsAnAnsweredComment(t *testing.T) {
+	g, _ := gh(t, discussion([]string{
+		comment("IC1", "claude", "à revoir", false),
+		comment("IC2", "totox", "corrigé\n\n"+forge.ReplyMark("IC1"), true),
+	}))
+	got, err := g.Reviews(bg, t.TempDir(), pr7)
+	want := general("IC1", "claude", "à revoir", 9, false)
+	want.Messages = append(want.Messages, forge.Message{ID: "IC2", Author: "totox", Text: "corrigé", Answers: "IC1"})
+	if err != nil || !reflect.DeepEqual(got, []forge.Thread{want}) {
+		t.Fatalf("%+v %v", got, err)
 	}
 }
 

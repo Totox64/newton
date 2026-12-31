@@ -16,6 +16,7 @@ type ReviewThread struct {
 	Omitted  int             `json:"omitted,omitempty"` // older messages not read
 	Messages []ReviewMessage `json:"messages"`
 	Review   bool            `json:"review,omitempty"`   // the summary of a review, answered by a general comment
+	Comment  bool            `json:"comment,omitempty"`  // a general comment, answered by a general comment
 	Reply    string          `json:"reply,omitempty"`    // written by the Developer
 	Answered bool            `json:"answered,omitempty"` // the reply has been posted
 }

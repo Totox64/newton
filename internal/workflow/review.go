@@ -39,8 +39,12 @@ func Discuss(t store.Ticket, threads []forge.Thread, logs, head string) store.Ti
 		if th.Line > 0 {
 			g.Where += ":" + strconv.Itoa(th.Line)
 		}
+		const date = "02/01/2006 à 15:04 UTC"
 		if !th.ReviewedAt.IsZero() {
-			g.Review, g.Where = true, "synthèse de la revue du "+th.ReviewedAt.UTC().Format("02/01/2006 à 15:04 UTC")
+			g.Review, g.Where = true, "synthèse de la revue du "+th.ReviewedAt.UTC().Format(date)
+		}
+		if !th.CommentedAt.IsZero() {
+			g.Comment, g.Where = true, "commentaire général du "+th.CommentedAt.UTC().Format(date)
 		}
 		for _, m := range th.Messages {
 			g.LastID = m.ID
