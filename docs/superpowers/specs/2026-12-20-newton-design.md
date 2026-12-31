@@ -76,8 +76,10 @@ Newton est un échec, même s'il fonctionne, si :
 - Le modèle Fable n'est autorisé que pour l'Analyste. C'est une règle dure :
   Newton refuse tout autre réglage. Par défaut, l'Analyste utilise Fable pour
   une feature et Opus pour un bug.
-- Les agents n'utilisent que les skills natifs de Claude Code et ceux du dépôt
-  du projet (`.claude/skills`). Aucun plugin ou skill personnel.
+- Agents only use the native skills of Claude Code and those of the project
+  repository (`.claude/skills`). No personal plugin or skill. The only exception:
+  the Designer receives the text of the `frontend-design` skill in its brief,
+  installed by Newton from Anthropic's official marketplace (see `README.md`).
 - Écoute sur `127.0.0.1` uniquement.
 
 ## 4. Approches envisagées
@@ -213,7 +215,8 @@ Il n'y a pas de priorité entre projets : ils sont servis à tour de rôle.
   travaille dans le worktree. La fiche est la seule mémoire transmise d'un agent
   à l'autre.
 - Les conventions du projet viennent de son `CLAUDE.md`.
-- Skills natifs et skills du dépôt uniquement.
+- Native skills and skills of the repository only, plus the `frontend-design`
+  skill in the Designer's brief.
 
 ### Règles pour tous
 
