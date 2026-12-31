@@ -22,6 +22,7 @@ import (
 	"newton/internal/navigateur"
 	"newton/internal/quota"
 	"newton/internal/runner"
+	"newton/internal/skill"
 	"newton/internal/store"
 	"newton/internal/subpick"
 	"newton/internal/workflow"
@@ -58,6 +59,8 @@ type Deps struct {
 	Merged func()
 	// ChromeBin est l'exécutable de Chrome de la passe ergonomie ; "" : cherché sur le PATH.
 	ChromeBin string
+	// DesignSkill gives the frontend-design skill of the Designer's brief. nil: it is unavailable.
+	DesignSkill func() (string, skill.State)
 }
 
 // tickInterval est le délai entre deux passages quand rien ne réveille la boucle :
