@@ -15,6 +15,7 @@ import (
 	"newton/internal/agents"
 	"newton/internal/gitops"
 	"newton/internal/runner"
+	"newton/internal/skill"
 	"newton/internal/store"
 	"newton/internal/workflow"
 )
@@ -578,6 +579,13 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 			return false, nil, err
 		}
 		b.Findings = slices.DeleteFunc(found, func(f store.Finding) bool { return !f.Here })
+	}
+	// Only on a new brief: a resumed session keeps the skill it received. No state of the skill stops the ticket.
+	if t.Agent == "designer" {
+		b.SkillState = skill.Missing
+		if e.d.DesignSkill != nil {
+			b.Skill, b.SkillState = e.d.DesignSkill()
+		}
 	}
 	spec.Prompt = BuildPrompt(b)
 	return false, given, nil

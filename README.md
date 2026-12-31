@@ -66,6 +66,23 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   has. The published page is private by default, but the content of the mockup does leave the machine. Publishing depends on what the
   claude.ai account of the subscription allows: when it fails, the Designer says so in one line and `maquette.html` stays
   available. Newton shows the local file and keeps no claude.ai address.
+- **Design skill**: the Designer of every project works with the `frontend-design` skill, followed from GitHub; nothing
+  to install, in your Claude configuration or in the project. Newton installs it with `claude plugin` from Anthropic's
+  official marketplace (`frontend-design@claude-plugins-official`, repository `anthropics/claude-plugins-official`), in a
+  configuration folder of its own, and checks it at startup then every 2 hours. `claude plugin update` only follows the
+  version number of the plugin: a new text is taken when that number changes, and serves the briefs written after that
+  check. Newton writes the text into the Designer's brief; no other agent receives it, and agents still load no personal
+  skill or plugin.
+  - *Priority*: when the project has a style or brand guidelines, its colors, fonts and components prevail, and the
+    skill only applies to what they leave free (layout, hierarchy, interface texts, empty and error states,
+    self-critique). It may depart from them only when the spec of the ticket explicitly asks for a visual redesign. With
+    neither style nor guidelines, the skill guides the visual direction. The Designer's own rules (one self-contained
+    `maquette.html`, isolated frame, review at both widths) always prevail.
+  - *When it cannot be fetched* (GitHub unreachable, marketplace or plugin moved): the ticket goes on and no question is
+    asked. The Designer uses the last version fetched and says in one line that the skill was not up to date; with no
+    version at all, it draws without the skill and says it was not available. The next check comes 2 hours later, or at
+    the next start of Newton. A Designer started while the very first installation is running draws without it.
+  - A **resumed session** (after a question or a quota stop) keeps the skill it received when it started.
 - **Long architecture**: the Architect returns the number of steps of the architecture. Up to 7 steps, one
   Développeur run does them all. From 8 steps, the first realisation takes several runs, one after the other: as few as
   possible, each with a group of 4 consecutive steps at most, the groups being as equal as possible, the largest first
@@ -880,6 +897,7 @@ Tout est dans le dossier de données, lisible par toi seul :
 | `docker-config/` | Configuration Docker vide donnée aux agents |
 | `go-cache/` | Go build cache of the agents, kept under 5 GB and removed after 24 hours without use: see « Go build cache of the agents » |
 | `maj/` | Mise à jour de Newton : voir plus bas |
+| `skills/` | The Designer's skill: `claude/` is the Claude configuration folder where it is installed (about 23 MB), `frontend-design.md` the last version fetched |
 
 Newton écrit son journal (erreurs du moteur, échecs de `gh` ou de git) sur la sortie d'erreur.
 
@@ -1064,6 +1082,7 @@ temporaire effacé à l'arrêt, avec le faux CLI (`bin/fakeclaude`) et deux abon
 et le Développeur commite un fichier. Elle refuse les dépôts qui ne sont pas locaux, le dossier de données réel, et tout dossier de données dont un projet
 pointe ailleurs que dans ce dossier. Un dépôt local ajouté est d'abord copié dans ses données : les fusions vont dans
 cette copie, jamais dans le dépôt donné. Elle n'appelle jamais `gh`, ne met pas le CLI Claude à jour et ignore `NEWTON_DATA`.
+It installs no design skill: its Designer gets the one in `<data>/skills/frontend-design.md` if that file is there.
 Ajouter le projet Newton (le dossier source, ou un dépôt local qui a le même `origin`) y crée une proposition
 d'exemple, une seule fois. Elle ne lance **aucun audit automatique** (l'automatique est couvert par les tests du
 moteur). Un bandeau rayé la distingue de l'instance réelle. Pour recetter un ticket de Newton sans toucher à ton instance.

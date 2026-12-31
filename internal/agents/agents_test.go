@@ -583,3 +583,36 @@ func TestDesignerReviewsMockup(t *testing.T) {
 		}
 	}
 }
+
+// The Designer is told when the project's style prevails over the frontend-design skill, and that its own rules always do.
+func TestDesignerSkillPriority(t *testing.T) {
+	d, err := agents.Get("designer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{
+		"Skill frontend-design",
+		"les couleurs, typographies et composants du projet l'emportent",
+		"mise en page, à la hiérarchie, aux textes de l'interface, aux états vides et d'erreur, et à l'autocritique",
+		"la spec du ticket demande explicitement une refonte visuelle", "s'écarte du style existant", "malgré la règle de réutilisation",
+		"ni style existant ni charte graphique", "choisir la direction visuelle",
+		"l'emportent toujours sur le skill", "un seul fichier", "cadre isolé", "aux deux largeurs", "ni fichier ni question",
+		"Si le projet a un style, et pas de charte",
+	} {
+		if !strings.Contains(d.Prompt, s) {
+			t.Errorf("consigne absente : %s", s)
+		}
+	}
+	for _, name := range append(agents.Names(), "eclaireur", "auditeur") {
+		def, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if got := strings.Contains(def.Prompt, "frontend-design"); got != (name == "designer") {
+			t.Errorf("%s : skill cité = %v", name, got)
+		}
+		if slices.Contains(def.Tools, "Skill") {
+			t.Errorf("%s : outil Skill donné", name)
+		}
+	}
+}
