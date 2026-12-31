@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"newton/internal/engine"
+	"newton/internal/skill"
 	"newton/internal/store"
 )
 
@@ -354,5 +355,43 @@ func TestBuildPromptRecetteAfterFix(t *testing.T) {
 	}
 	if p := engine.BuildPrompt(brief("testeur")); strings.Contains(p, title) {
 		t.Fatal(p)
+	}
+}
+
+// The Designer's brief carries the frontend-design skill, or says what to tell when it is old or missing.
+func TestBuildPromptDesignSkill(t *testing.T) {
+	t.Parallel()
+	const stale, missing, noStop = "n'était pas à jour", "n'était pas disponible", "ne pose pas de question pour cette raison"
+	for _, c := range []struct {
+		name         string
+		state        skill.State
+		text         string
+		with, absent []string
+	}{
+		{"à jour", skill.Current, "# Titre\nSKILL-TEXTE", []string{"\n> # Titre\n> SKILL-TEXTE\n"}, []string{stale, missing}},
+		{"ancienne version", skill.Stale, "SKILL-TEXTE", []string{"> SKILL-TEXTE", stale, noStop}, []string{missing}},
+		{"indisponible", skill.Missing, "", []string{missing, noStop, "sans lui"}, []string{stale, "\n> "}},
+	} {
+		b := brief("designer")
+		b.QA = nil
+		b.Skill, b.SkillState = c.text, c.state
+		p := engine.BuildPrompt(b)
+		for _, s := range append(c.with, "\n# Skill frontend-design\n") {
+			if !strings.Contains(p, s) {
+				t.Errorf("%s : %q absent de la consigne", c.name, s)
+			}
+		}
+		for _, s := range c.absent {
+			if strings.Contains(p, s) {
+				t.Errorf("%s : %q présent dans la consigne", c.name, s)
+			}
+		}
+	}
+	for _, agent := range []string{"analyste", "architecte", "developpeur", "relecteur", "testeur", "eclaireur", "auditeur"} {
+		b := brief(agent)
+		b.Skill, b.SkillState = "SKILL-TEXTE", skill.Current
+		if p := engine.BuildPrompt(b); strings.Contains(p, "SKILL-TEXTE") || strings.Contains(p, "frontend-design") {
+			t.Errorf("%s reçoit le skill", agent)
+		}
 	}
 }

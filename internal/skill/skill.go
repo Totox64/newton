@@ -38,7 +38,8 @@ const (
 type State int
 
 const (
-	Missing State = iota // no version was ever fetched
+	Unasked State = iota // zero value: the skill was not looked up
+	Missing              // no version was ever fetched
 	Current
 	Stale // an earlier version: the last check failed
 )
