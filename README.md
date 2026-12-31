@@ -234,6 +234,11 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
   5 minutes: the cache would expire and the whole context would be written again. The duration is fixed, a
   `CLAUDE_CODE_PROMPT_CACHE_TTL` inherited from Newton's environment is ignored, and only the Éclaireur keeps the CLI
   default.
+- **Targeted tests only**: the Relecteur, Architecte and Analyste are told not to run the full test suite, the lint or
+  the build of the whole project: the Développeur runs them and shows their output, and the CI runs them again. They
+  only run the targeted tests they need to settle a precise point; the Analyste may run whatever it takes to reproduce
+  a bug. When the output of the tests is missing from the part of the Développeur, the Relecteur returns a blocking
+  remark instead of running the suite. This is an instruction, not a block: Newton does not filter these commands.
 - **Failure**: a failed run is retried once. On the second failure, the ticket stops and waits for you to retry it.
 - **Quota atteint** : plus rien ne démarre jusqu'à la réinitialisation, puis tout reprend seul.
 - **Arrêt de Newton** (Ctrl+C, fermeture du terminal) : les agents en cours sont arrêtés, et leurs tickets repartent au redémarrage.
