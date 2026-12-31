@@ -29,6 +29,10 @@ type Config struct {
 	// KeepClaude : tenir le CLI Claude à jour. Mis par main() seulement (ni drapeau ni variable) : les tests qui
 	// démarrent Newton ne doivent pas mettre à jour le CLI de la machine.
 	KeepClaude bool
+
+	// KeepDesignSkill: install the Designer's skill and keep it up to date. Set by main() only, like KeepClaude, and
+	// apart from it: the tests which turn KeepClaude on have fake CLIs that would take « plugin » for an agent run.
+	KeepDesignSkill bool
 }
 
 const (

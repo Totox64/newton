@@ -30,6 +30,7 @@ import (
 	"newton/internal/quota"
 	"newton/internal/runner"
 	"newton/internal/self"
+	"newton/internal/skill"
 	"newton/internal/store"
 	"newton/internal/testmode"
 	"newton/internal/update"
@@ -126,6 +127,7 @@ func main() {
 	}()
 	cfg.Commit, cfg.SourceDir = commit, sourceDir
 	cfg.KeepClaude = !cfg.Test
+	cfg.KeepDesignSkill = !cfg.Test
 	sup := supervisionFromEnv()
 	if sup != nil {
 		// Si le lanceur meurt, sa sortie se ferme : sans cet abonnement, le premier message écrit tuerait Newton
@@ -257,6 +259,8 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 	// Le groupe est créé par Recover : toute sortie en erreur d'ici là doit le retirer (Stop est idempotent).
 	q := quota.Detect(cfg.DataDir)
 	defer q.Stop()
+	// The engine always reads the copy of the Designer's skill; only startWork may install and update it.
+	designSkill := &skill.Keeper{Bin: cfg.ClaudeBin, DataDir: cfg.DataDir, Log: slog.New(slog.NewTextHandler(os.Stderr, nil))}
 	eng := engine.New(engine.Deps{Store: st, DataDir: cfg.DataDir, ClaudeBin: cfg.ClaudeBin, Run: runner.Run,
 		Log: slog.New(slog.NewTextHandler(os.Stderr, nil)),
 		Forge: func(remoteURL string) forge.Forge {
@@ -273,6 +277,7 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 		// L'instance de test ne lance un audit qu'à la demande : sinon il partirait dès l'ajout du projet Newton.
 		NoAutoAudit: cfg.Test,
 		ChromeBin:   cfg.ChromeBin,
+		DesignSkill: designSkill.Skill,
 		OpenCopy:    func(dir, addr string) (func(), error) { return copie.Open(st, cfg.DataDir, dir, addr) }})
 	pilot.Engine = eng
 	// La boucle du moteur fait avancer les tickets. À l'arrêt, les agents en cours sont arrêtés
@@ -306,6 +311,12 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 		cancelRun()
 		<-keeperDone
 	}()
+	skillDone := make(chan struct{})
+	close(skillDone)
+	defer func() {
+		cancelRun()
+		<-skillDone
+	}()
 	// startWork lance tout ce qui agit. En contrôle, il attend la confirmation.
 	startWork := func() error {
 		// Les exécutions coupées par un arrêt précédent rendent leurs tickets relançables,
@@ -331,6 +342,13 @@ func runSupervised(ctx context.Context, cfg config.Config, ready chan<- string, 
 				defer close(done)
 				keeper.Run(ctx)
 			}(keeperDone)
+		}
+		if cfg.KeepDesignSkill && !cfg.Test {
+			skillDone = make(chan struct{})
+			go func(done chan struct{}) {
+				defer close(done)
+				designSkill.Run(ctx)
+			}(skillDone)
 		}
 		return nil
 	}
