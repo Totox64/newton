@@ -215,6 +215,10 @@ func writeThreads(s *strings.Builder, b Brief) {
 		s.WriteString("\nUne « synthèse de la revue » est le texte général d'une revue, hors des fils sur le code : traite-la " +
 			"comme un fil, sous son numéro. Sa réponse paraîtra en commentaire général de la PR.\n")
 	}
+	if slices.ContainsFunc(threads, func(th store.ReviewThread) bool { return th.Comment }) {
+		s.WriteString("\nUn « commentaire général » est écrit sur la PR, hors de toute revue et de tout fil sur le code : " +
+			"traite-le comme un fil, sous son numéro. Sa réponse paraîtra en commentaire général de la PR.\n")
+	}
 	for i, th := range threads {
 		fmt.Fprintf(s, "\n## Fil %d — %s\n", i+1, th.Where)
 		if th.Omitted > 0 {
