@@ -13,7 +13,8 @@ import (
 	"time"
 )
 
-// Thread is a discussion thread of a pull request.
+// Thread is a discussion thread of a pull request, or a text answered like one: the summary of a review or a general
+// comment.
 type Thread struct {
 	ID       string
 	Resolved bool
@@ -24,6 +25,9 @@ type Thread struct {
 	// ReviewedAt is set for the summary of a review only: it is the date of that review. Such a thread has no file,
 	// and its first message is the summary, under the identifier of the review.
 	ReviewedAt time.Time
+	// CommentedAt is set for a general comment only: it is the date of that comment. Such a thread has no file either,
+	// and its first message is the comment, under its identifier.
+	CommentedAt time.Time
 }
 
 // Message is one message of a thread.
@@ -235,23 +239,51 @@ func (g GitHub) Reply(ctx context.Context, repoDir, threadID, body string) error
 	return g.graphql(ctx, repoDir, nil, replyMutation, [2]string{"thread", threadID}, [2]string{"body", body})
 }
 
-// Reviews reads the summaries of the reviews that ask for something: commented or requesting changes, with a text.
-// The summary of a dismissed review, or of an author who approved afterwards, is returned as resolved: a reply
-// already written for it can still be posted. A general comment of Newton carrying the reply mark of a review ends
-// the thread of that review; every other general comment is ignored.
+// actionsLogin is the robot of GitHub Actions, whose general comments only announce what a workflow did.
+const actionsLogin = "github-actions"
+
+type viewAuthor struct{ Login string }
+
+type viewComment struct {
+	ID, Body        string
+	Author          viewAuthor
+	ViewerDidAuthor bool
+	CreatedAt       time.Time
+}
+
+// answered gives the identifier a general comment answers when it is a reply of Newton, and its text without the mark.
+// Anyone else copying the mark writes an ordinary comment.
+func (c viewComment) answered() (id, text string) {
+	mark := replyMark.FindStringSubmatchIndex(c.Body)
+	if mark == nil || !c.ViewerDidAuthor {
+		return "", c.Body
+	}
+	return c.Body[mark[2]:mark[3]], c.Body[:mark[0]]
+}
+
+// addAnswers appends to t the replies of Newton to the review or the general comment it stands for.
+func addAnswers(t *Thread, comments []viewComment) {
+	for _, c := range comments {
+		if id, text := c.answered(); id == t.ID {
+			t.Messages = append(t.Messages, Message{ID: c.ID, Author: c.Author.Login, Text: text, Answers: id})
+		}
+	}
+}
+
+// Reviews reads what a pull request says outside the threads on the code: the summaries of the reviews that ask for
+// something (commented or requesting changes, with a text), then the general comments, in the order of GitHub. A
+// general comment is left out when it is empty, comes from GitHub Actions or is a reply of Newton. The summary of a
+// dismissed review, and a summary or comment whose author approved afterwards, are returned as resolved: a reply
+// already written for them can still be posted. A general comment of Newton carrying the reply mark of a review or of
+// a comment ends the thread of that one.
 func (g GitHub) Reviews(ctx context.Context, repoDir string, pr PR) ([]Thread, error) {
-	type author struct{ Login string }
 	var v struct {
 		Reviews []struct {
 			ID, State, Body string
-			Author          author
+			Author          viewAuthor
 			SubmittedAt     time.Time
 		}
-		Comments []struct {
-			ID, Body        string
-			Author          author
-			ViewerDidAuthor bool
-		}
+		Comments []viewComment
 	}
 	if err := g.view(ctx, repoDir, pr, "reviews,comments", &v); err != nil {
 		return nil, err
@@ -261,6 +293,14 @@ func (g GitHub) Reviews(ctx context.Context, repoDir string, pr PR) ([]Thread, e
 		if r.State == "APPROVED" && r.Author.Login != "" && r.SubmittedAt.After(approved[r.Author.Login]) {
 			approved[r.Author.Login] = r.SubmittedAt
 		}
+	}
+	// thread makes the thread of one text written at a date, under its identifier.
+	thread := func(id, author, text string, date time.Time) Thread {
+		resolved := approved[author].After(date)
+		if author == "" {
+			author = "ghost"
+		}
+		return Thread{ID: id, Resolved: resolved, Messages: []Message{{ID: id, Author: author, Text: text}}}
 	}
 	var out []Thread
 	for _, r := range v.Reviews {
@@ -272,18 +312,18 @@ func (g GitHub) Reviews(ctx context.Context, repoDir string, pr PR) ([]Thread, e
 		if strings.TrimSpace(r.Body) == "" {
 			continue
 		}
-		name := r.Author.Login
-		if name == "" {
-			name = "ghost"
+		t := thread(r.ID, r.Author.Login, r.Body, r.SubmittedAt)
+		t.ReviewedAt, t.Resolved = r.SubmittedAt, t.Resolved || r.State == "DISMISSED"
+		addAnswers(&t, v.Comments)
+		out = append(out, t)
+	}
+	for _, c := range v.Comments {
+		if id, _ := c.answered(); id != "" || c.Author.Login == actionsLogin || strings.TrimSpace(c.Body) == "" {
+			continue
 		}
-		t := Thread{ID: r.ID, ReviewedAt: r.SubmittedAt, Messages: []Message{{ID: r.ID, Author: name, Text: r.Body}},
-			Resolved: r.State == "DISMISSED" || approved[r.Author.Login].After(r.SubmittedAt)}
-		for _, c := range v.Comments {
-			mark := replyMark.FindStringSubmatchIndex(c.Body)
-			if mark != nil && c.ViewerDidAuthor && c.Body[mark[2]:mark[3]] == r.ID {
-				t.Messages = append(t.Messages, Message{ID: c.ID, Author: c.Author.Login, Text: c.Body[:mark[0]], Answers: r.ID})
-			}
-		}
+		t := thread(c.ID, c.Author.Login, c.Body, c.CreatedAt)
+		t.CommentedAt = c.CreatedAt
+		addAnswers(&t, v.Comments)
 		out = append(out, t)
 	}
 	return out, nil

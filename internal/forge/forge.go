@@ -51,7 +51,8 @@ type Forge interface {
 	Threads(ctx context.Context, repoDir string, pr PR) ([]Thread, error)
 	// Reply posts body in a discussion thread, without resolving it.
 	Reply(ctx context.Context, repoDir, threadID, body string) error
-	// Reviews returns the summaries of the reviews of the pull request, each as a thread whose ReviewedAt is set.
+	// Reviews returns the summaries of the reviews of the pull request, each as a thread whose ReviewedAt is set, then
+	// its general comments, each as a thread whose CommentedAt is set.
 	Reviews(ctx context.Context, repoDir string, pr PR) ([]Thread, error)
 	// Comment posts body as a general comment of the pull request.
 	Comment(ctx context.Context, repoDir string, pr PR, body string) error
