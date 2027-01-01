@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -182,5 +183,162 @@ func TestInboxListAndCounterIgnoreDefects(t *testing.T) {
 	reported(t, s, tk.ID, "revue", "Un", "Deux")
 	if after := list(); after != before {
 		t.Fatal(before, after)
+	}
+}
+
+func fromInboxPath(path string) string { return path + "?de=a-traiter" }
+
+// accepted sends an action on a defect from the inbox and returns where it leads.
+func accepted(t *testing.T, h http.Handler, path string) string {
+	t.Helper()
+	rec := do(h, "POST", fromInboxPath(path), url.Values{"on": {"1"}, "partie": {""}})
+	if rec.Code != 303 {
+		t.Fatal(path, rec.Code, rec.Body.String())
+	}
+	return rec.Header().Get("Location")
+}
+
+func TestDismissFromTheInboxComesBackToTheItem(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"spec", "recette"} {
+		h, s := treatApp(t)
+		tk := sheet(t, s)
+		found := reported(t, s, tk.ID, "revue", "Un", "Deux")
+		toValidate(t, s, tk.ID, kind)
+		if got := accepted(t, h, dismissPath(found[0])); got != "/a-traiter?ticket=1#decision" {
+			t.Fatal(kind, got)
+		}
+		b := inboxPage(t, h, tk.ID)
+		expect(t, b, "<span>1 à décider</span>", "<h3>Deux</h3>")
+		expectNone(t, b, "<h3>Un</h3>")
+		expect(t, item(t, blockText(t, h), found[0].ID), ">écarté<", ">Rétablir</button>")
+
+		// The last defect decided, the item is that of a ticket without defect.
+		accepted(t, h, dismissPath(found[1]))
+		expectNone(t, inboxPage(t, h, tk.ID), `class="found`, "<dialog")
+	}
+}
+
+func TestTreatHereFromTheInboxWithoutSendingBack(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		kind   string
+		paused bool
+	}{{"spec", false}, {"recette", true}} {
+		h, s := treatApp(t)
+		tk := sheet(t, s)
+		found := reported(t, s, tk.ID, "revue", "Un", "Deux")
+		toValidate(t, s, tk.ID, c.kind)
+		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = c.paused })
+		before, _ := s.Ticket(tk.ID)
+		if got := accepted(t, h, treatPath(found[0])); got != "/a-traiter?ticket=1#decision" {
+			t.Fatal(c.kind, got)
+		}
+		if f, _ := s.Finding(found[0].ID); !f.Here {
+			t.Fatal(c.kind, "défaut non marqué")
+		}
+		if now, _ := s.Ticket(tk.ID); now.Step != before.Step || now.State != before.State || now.Agent != before.Agent {
+			t.Fatalf("%s : ticket déplacé : %+v", c.kind, now)
+		}
+		b := inboxPage(t, h, tk.ID)
+		expect(t, b, "<span>1 à décider</span>", validateButtons[c.kind])
+		expectNone(t, b, "<h3>Un</h3>")
+	}
+}
+
+func TestTreatHereFromTheInboxSendingBack(t *testing.T) {
+	t.Parallel()
+	for _, other := range []bool{true, false} {
+		h, s := treatApp(t)
+		tk := sheet(t, s)
+		f := reported(t, s, tk.ID, "revue", "Un")[0]
+		toValidate(t, s, tk.ID, "recette")
+		if other {
+			next, _ := s.CreateTicket(tk.ProjectID, "bug", "Le suivant", "d")
+			toValidate(t, s, next.ID, "spec")
+		}
+		if got := accepted(t, h, treatPath(f)); got != "/a-traiter" {
+			t.Fatal(got)
+		}
+		if now, _ := s.Ticket(tk.ID); now.Step != "developpement" || now.Agent != "developpeur" {
+			t.Fatalf("%+v", now)
+		}
+		b := main(t, do(h, "GET", "/a-traiter", nil).Body.String())
+		expectNone(t, b, "Filtre par date")
+		if other {
+			expect(t, b, "Le suivant", validateButtons["spec"])
+		} else {
+			expect(t, b, "<h1>Rien ne bloque sur toi</h1>")
+		}
+	}
+}
+
+// refusedInInbox expects the inbox, with the reason why the action was refused, and nothing changed.
+func refusedInInbox(t *testing.T, h http.Handler, s *store.Store, f store.Finding, path, want string) {
+	t.Helper()
+	before, _ := s.Ticket(f.TicketID)
+	found, _ := s.Finding(f.ID)
+	rec := do(h, "POST", fromInboxPath(path), url.Values{"on": {"1"}})
+	body := html.UnescapeString(rec.Body.String())
+	if rec.Code != 422 {
+		t.Fatal(path, want, rec.Code, body)
+	}
+	expect(t, body, `<p class="msg error" role="alert">`+want+`</p>`, `data-ecran="a_traiter"`, "data-keep")
+	expectNone(t, body, `<article id="ticket">`)
+	now, _ := s.Finding(f.ID)
+	if after, _ := s.Ticket(f.TicketID); now != found || after != before {
+		t.Errorf("%s : modifié : %+v %+v", want, now, after)
+	}
+}
+
+func TestActionsRefusedInTheInbox(t *testing.T) {
+	t.Parallel()
+	cancel := func(s *store.Store, tk store.Ticket, _ store.Finding) {
+		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = true })
+	}
+	taken := func(s *store.Store, _ store.Ticket, f store.Finding) { ticketFrom(t, s, f, "pris") }
+	here := func(s *store.Store, tk store.Ticket, f store.Finding) {
+		s.TreatFindingHere(tk.ID, f.ID, func(*store.Ticket) error { return nil })
+	}
+	for _, c := range []struct {
+		path func(store.Finding) string
+		do   func(s *store.Store, tk store.Ticket, f store.Finding)
+		want string
+	}{
+		{treatPath, func(s *store.Store, tk store.Ticket, _ store.Finding) { place(t, s, tk.ID, "integration", "ci", "") },
+			"Ce ticket est déjà en intégration : le défaut ne peut plus y être traité. Crée un ticket."},
+		{treatPath, func(s *store.Store, tk store.Ticket, _ store.Finding) { place(t, s, tk.ID, "termine", "idle", "") },
+			"Ce ticket est terminé : le défaut ne peut plus y être traité. Crée un ticket."},
+		{treatPath, cancel, "Ce ticket est annulé : le défaut ne peut plus y être traité."},
+		{treatPath, func(s *store.Store, tk store.Ticket, f store.Finding) { s.SetFindingDismissed(tk.ID, f.ID, true) },
+			"Ce défaut a été écarté : rétablis-le pour le traiter ici."},
+		{treatPath, taken, "Ce défaut a déjà un ticket : il ne peut pas être traité ici."},
+		{treatPath, here, "Ce défaut est déjà à traiter dans ce ticket."},
+		{dismissPath, taken, "Ce défaut a déjà un ticket : il ne peut pas être écarté."},
+		{dismissPath, here, "Ce défaut est déjà traité dans ce ticket : il ne peut pas être écarté."},
+		{dismissPath, cancel, "Ce ticket est annulé : le défaut ne peut plus être écarté."},
+	} {
+		h, s := treatApp(t)
+		tk := sheet(t, s)
+		f := reported(t, s, tk.ID, "revue", "Un")[0]
+		toValidate(t, s, tk.ID, "recette")
+		c.do(s, tk, f)
+		refusedInInbox(t, h, s, f, c.path(f), c.want)
+	}
+}
+
+// A cancelled ticket stays unknown to the sheet, and to the inbox for a defect which is not its own.
+func TestDismissOfACancelledTicketElsewhere(t *testing.T) {
+	t.Parallel()
+	h, s := treatApp(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = true })
+	for _, path := range []string{
+		dismissPath(f), fromInboxPath("/tickets/999/defauts/1/ecarter"), fromInboxPath("/tickets/1/defauts/999/ecarter"),
+	} {
+		if rec := do(h, "POST", path, url.Values{"on": {"1"}}); rec.Code != 404 {
+			t.Error(path, rec.Code)
+		}
 	}
 }

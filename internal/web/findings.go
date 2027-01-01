@@ -212,17 +212,64 @@ func backToFinding(r *http.Request, ticketID, findingID int64) string {
 	return fmt.Sprintf("%s#defaut-%d", to, findingID)
 }
 
+// fromInbox tells whether an action on a defect was sent from the inbox.
+func fromInbox(r *http.Request) bool { return r.URL.Query().Get("de") == inboxOrigin }
+
+// afterFinding redirects after an accepted action on a defect: to the sheet, or to the inbox item it was sent from. A
+// ticket which waits for nothing any more has left the inbox: the first remaining item is shown, from the top.
+func (s *server) afterFinding(w http.ResponseWriter, r *http.Request, ticketID, findingID int64) {
+	to := backToFinding(r, ticketID, findingID)
+	if fromInbox(r) {
+		t, err := s.d.Store.Ticket(ticketID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		to = "/a-traiter"
+		if pendingKind(t) != "" {
+			to = fmt.Sprintf("/a-traiter?ticket=%d#decision", ticketID)
+		}
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// refuseFinding shows why an action on a defect of t was refused, on the screen it was sent from.
+func (s *server) refuseFinding(w http.ResponseWriter, r *http.Request, t store.Ticket, msg string) {
+	if fromInbox(r) {
+		s.renderInbox(w, http.StatusUnprocessableEntity, inboxState{Ticket: t.ID, Error: msg})
+		return
+	}
+	s.renderTicket(w, http.StatusUnprocessableEntity, t,
+		sheetState{Part: sentPart(r), Error: msg, FromBoard: fromBoard(r)})
+}
+
+// cancelledInInbox is the cancelled ticket of a defect acted on from the inbox: such a late click gets a message there,
+// where the sheet answers that it does not exist.
+func (s *server) cancelledInInbox(r *http.Request) (store.Ticket, bool) {
+	id, ok := pathID(r)
+	if !ok || !fromInbox(r) {
+		return store.Ticket{}, false
+	}
+	t, err := s.d.Store.Ticket(id)
+	if err != nil || !t.Archived {
+		return store.Ticket{}, false
+	}
+	f, err := s.d.Store.Finding(findingID(r))
+	return t, err == nil && f.TicketID == t.ID
+}
+
 // dismissFinding sets a defect aside or restores it. The ticket is left as it is: the engine is not concerned.
 func (s *server) dismissFinding(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.loadTicket(r)
 	if !ok {
+		if t, ok = s.cancelledInInbox(r); ok {
+			s.refuseFinding(w, r, t, "Ce ticket est annulé : le défaut ne peut plus être écarté.")
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
-	refuse := func(msg string) {
-		s.renderTicket(w, http.StatusUnprocessableEntity, t,
-			sheetState{Part: sentPart(r), Error: msg, FromBoard: fromBoard(r)})
-	}
+	refuse := func(msg string) { s.refuseFinding(w, r, t, msg) }
 	on, valid := onOff(r.PostFormValue("on"))
 	if !valid {
 		refuse("Valeur invalide.")
@@ -239,7 +286,7 @@ func (s *server) dismissFinding(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		refuse(err.Error())
 	default:
-		http.Redirect(w, r, backToFinding(r, t.ID, id), http.StatusSeeOther)
+		s.afterFinding(w, r, t.ID, id)
 	}
 }
 
@@ -262,7 +309,7 @@ func (s *server) treatFinding(w http.ResponseWriter, r *http.Request) {
 	}
 	refusal := s.d.Engine.TreatFinding(id, f.ID)
 	if refusal == nil {
-		http.Redirect(w, r, backToFinding(r, id, f.ID), http.StatusSeeOther)
+		s.afterFinding(w, r, id, f.ID)
 		return
 	}
 	// Read again: the ticket may have moved since the page was shown.
@@ -271,8 +318,7 @@ func (s *server) treatFinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.renderTicket(w, http.StatusUnprocessableEntity, t,
-		sheetState{Part: sentPart(r), Error: treatRefusal(t, refusal), FromBoard: fromBoard(r)})
+	s.refuseFinding(w, r, t, treatRefusal(t, refusal))
 }
 
 // treatRefusal words why a defect of t cannot be fixed in it.
