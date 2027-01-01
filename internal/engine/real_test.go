@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -307,4 +308,63 @@ func TestRealCapCommandKilledIsMeasured(t *testing.T) {
 	if r, _ := b.s.Run(1); r.OOMKills < 1 {
 		t.Fatalf("%+v", r)
 	}
+}
+
+// Under the real cap, the command of the agent that loses a process gets the notice of Newton from the hook that
+// follows it; a light command gets nothing.
+func TestRealCapCommandKilledIsTold(t *testing.T) {
+	// Not parallel: it loads the machine.
+	heavy := `head -c 600m /dev/zero | tr '\0' a | tail -n 1 | wc -c >/dev/null`
+	b := realBench(t, "", true)
+	dir := t.TempDir()
+	script := noticeScriptFor(t, b, filepath.Join(dir, "heavy"), "heavy", heavy) +
+		noticeScriptFor(t, b, filepath.Join(dir, "light"), "light", "true")
+	os.WriteFile(filepath.Join(os.Getenv("FAKECLAUDE_SCRIPT_DIR"), "analyste.sh"), []byte(script), 0o644)
+	r := firstRun(t, b)
+	told, err := os.ReadFile(filepath.Join(dir, "heavy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var o struct {
+		H struct {
+			Context string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal(told, &o); err != nil {
+		t.Fatalf("%v %q", err, told)
+	}
+	found := regexp.MustCompile(`tués par le plafond mémoire : (\d+)\. Pic de RAM de la commande : \d`).FindStringSubmatch(o.H.Context)
+	if found == nil || found[1] == "0" {
+		t.Fatalf("notice: %q", o.H.Context)
+	}
+	t.Log(o.H.Context)
+	if light, err := os.ReadFile(filepath.Join(dir, "light")); err != nil || len(light) != 0 {
+		t.Fatalf("light command: %q %v", light, err)
+	}
+	if r.OOMKills < 1 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// noticeScriptFor is agentScriptFor followed by the hook of the CLI after the command, whose answer goes to out.
+func noticeScriptFor(t *testing.T, b *bench, out, use, command string) string {
+	t.Helper()
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq absent : le script du faux CLI en a besoin")
+	}
+	dir := t.TempDir()
+	write := func(name, event string, input map[string]any) string {
+		in, _ := json.Marshal(map[string]any{"hook_event_name": event, "tool_name": "Bash", "tool_use_id": use,
+			"tool_input": input})
+		file := filepath.Join(dir, name)
+		os.WriteFile(file, in, 0o600)
+		return file
+	}
+	before := write("before.json", "PreToolUse", map[string]any{"command": command})
+	after := write("after.json", "PostToolUse", map[string]any{"command": command})
+	sock := b.e.MeasureSockForTest()
+	return "out=$('" + newton(t) + "' hook '" + sock + "' <'" + before + "')\n" +
+		"cmd=$(printf '%s' \"$out\" | jq -r .hookSpecificOutput.updatedInput.command)\n" +
+		"sh -c \"$cmd\"\n" +
+		"'" + newton(t) + "' after-hook '" + sock + "' <'" + after + "' >'" + out + "'\n"
 }

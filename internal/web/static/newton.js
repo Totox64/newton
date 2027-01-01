@@ -382,6 +382,31 @@
     title.setSelectionRange(title.value.length, title.value.length);
   });
 
+  // Batch of tickets from the defects of a sheet: « Tout choisir », the count and the button which sends follow the
+  // boxes. Delegated to the document: the content is replaced by the live update. Tried in Chrome by TestBatchInBrowser.
+  function batchBoxes() { return Array.prototype.slice.call(document.querySelectorAll("input[name=defaut]")); }
+  function countBatch() {
+    var all = document.getElementById("defauts-tout");
+    if (!all) return;
+    var boxes = batchBoxes();
+    var n = boxes.filter(function (b) { return b.checked; }).length;
+    all.checked = n === boxes.length;
+    all.indeterminate = n > 0 && n < boxes.length;
+    document.querySelector("#defauts-lot .count").textContent =
+      n ? n + (n > 1 ? " choisis" : " choisi") + " sur " + boxes.length : "Aucun défaut choisi";
+    var send = document.getElementById("defauts-creer");
+    send.disabled = !n;
+    send.textContent = n ? "Créer " + n + (n > 1 ? " tickets" : " ticket") : "Créer les tickets";
+  }
+  document.addEventListener("change", function (e) {
+    var t = e.target;
+    if (!t || !t.matches || !t.matches("#defauts-tout, input[name=defaut]")) return;
+    if (t.id === "defauts-tout") batchBoxes().forEach(function (b) { b.checked = t.checked; });
+    countBatch();
+  });
+  // Coming back to a page, the browser may give the boxes their state back.
+  window.addEventListener("pageshow", countBatch);
+
   document.addEventListener("click", function (e) {
     var t = e.target && e.target.closest ? e.target.closest("#nouveau-ticket-ouvrir, #modifier-demande-ouvrir, [data-modal-close], [data-retirer]") : null;
     if (!t) return;

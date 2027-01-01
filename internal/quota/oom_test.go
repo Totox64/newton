@@ -169,3 +169,65 @@ func TestStopEndsTracking(t *testing.T) {
 		t.Fatal("le suivi tourne encore")
 	}
 }
+
+// commandGroup creates the group of a command of the run, as Join does.
+func (c *cgroups) commandGroup() *Group {
+	c.t.Helper()
+	g := c.m.CommandGroup(c.start(), "cmd-x")
+	if g == nil {
+		c.t.Fatal("no group")
+	}
+	if err := os.MkdirAll(g.dir, 0o755); err != nil {
+		c.t.Fatal(err)
+	}
+	return g
+}
+
+// groupEvents writes the memory.events of the group of a command.
+func (c *cgroups) groupEvents(g *Group, below, kills int) {
+	c.replace(g.dir, "memory.events", fmt.Sprintf("low 0\noom %d\noom_kill %d\n", below, kills))
+}
+
+func TestTrackKills(t *testing.T) {
+	// A step is one state of the counters, left long enough to be read.
+	type step struct{ own, below, kills int }
+	for _, c := range []struct {
+		name  string
+		base  int // local oom of the instance when the tracking starts
+		steps []step
+		want  int
+	}{
+		{"cap of the instance", 0, []step{{1, 0, 2}}, 2},
+		{"cap set under the command", 0, []step{{0, 3, 1}}, 0},
+		{"both, at different times", 0, []step{{0, 3, 1}, {2, 3, 2}}, 1},
+		{"cap of the instance without a stop in this group", 0, []step{{3, 0, 0}}, 0},
+		{"instance counter already raised at the start", 5, []step{{5, 3, 1}}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := fakeCgroups(t)
+			f.limit(c.base)
+			g := f.commandGroup()
+			tr := g.TrackKills()
+			for _, s := range c.steps {
+				f.limit(s.own)
+				f.groupEvents(g, s.below, s.kills)
+				poll()
+			}
+			if n := tr.Stop(); n != c.want {
+				t.Fatalf("stops = %d, want %d", n, c.want)
+			}
+		})
+	}
+}
+
+func TestTrackKillsCountsAStopJustBeforeTheEnd(t *testing.T) {
+	f := fakeCgroups(t)
+	f.limit(0)
+	g := f.commandGroup()
+	tr := g.TrackKills()
+	f.limit(1)
+	f.groupEvents(g, 0, 1)
+	if n := tr.Stop(); n != 1 {
+		t.Fatalf("stops = %d, want 1", n)
+	}
+}

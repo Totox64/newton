@@ -16,21 +16,30 @@ import (
 // de Newton. Seule une attente de 11 minutes a été éprouvée par essai (design, section 17).
 const HookTimeout = measure.HookTimeout
 
+// afterHookTimeout is the timeout of the hook that follows a Bash command: well above the few seconds it can take.
+const afterHookTimeout = 10 * time.Second
+
 // shellQuote met un mot entre guillemets simples pour le shell.
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// withBashHook ajoute aux réglages le hook PreToolUse limité à l'outil Bash : command est la ligne de commande du hook.
+// withBashHook ajoute aux réglages les hooks limités à l'outil Bash : before est la ligne de commande du hook
+// PreToolUse, after celle du hook appelé après la commande, qu'elle ait réussi (PostToolUse) ou échoué
+// (PostToolUseFailure).
 // It also raises the ceiling of the Bash timeout of the CLI to the value the hook writes into every call.
-func withBashHook(settings []byte, command string) ([]byte, error) {
+func withBashHook(settings []byte, before, after string) ([]byte, error) {
 	var v map[string]any
 	if err := json.Unmarshal(settings, &v); err != nil {
 		return nil, err
 	}
 	v["env"] = map[string]any{"BASH_MAX_TIMEOUT_MS": strconv.FormatInt(measure.CLITimeout.Milliseconds(), 10)}
-	v["hooks"] = map[string]any{"PreToolUse": []any{map[string]any{
-		"matcher": "Bash",
-		"hooks":   []any{map[string]any{"type": "command", "command": command, "timeout": int(HookTimeout / time.Second)}},
-	}}}
+	bash := func(command string, timeout time.Duration) []any {
+		return []any{map[string]any{
+			"matcher": "Bash",
+			"hooks":   []any{map[string]any{"type": "command", "command": command, "timeout": int(timeout / time.Second)}},
+		}}
+	}
+	v["hooks"] = map[string]any{"PreToolUse": bash(before, HookTimeout),
+		"PostToolUse": bash(after, afterHookTimeout), "PostToolUseFailure": bash(after, afterHookTimeout)}
 	return json.MarshalIndent(v, "", "  ")
 }
 
@@ -72,7 +81,8 @@ func (e *Engine) settingsFile() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	b, err = withBashHook(b, shellQuote(e.d.Self)+" hook "+shellQuote(e.measure.sock))
+	self, sock := shellQuote(e.d.Self), shellQuote(e.measure.sock)
+	b, err = withBashHook(b, self+" hook "+sock, self+" after-hook "+sock)
 	if err != nil {
 		return "", err
 	}
