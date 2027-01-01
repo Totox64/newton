@@ -95,6 +95,19 @@ func TestFindingsInBrowser(t *testing.T) {
 	treated, err := st.Findings(here.ID)
 	must(err)
 
+	// A third ticket waiting for the validation of its recette, where « Traiter ici » is to be confirmed.
+	late, err := st.CreateTicket(p.ID, "feature", "Imprimer le récapitulatif", "Demande d'origine.")
+	must(err)
+	_, err = st.UpdateTicket(late.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = "recette", "validation", "testeur" })
+	must(err)
+	must(st.PutSection(late.ID, "spec", "Contenu de la partie."))
+	must(st.PutPart(late.ID, "developpement", "Contenu de la partie.", false, []store.Finding{
+		{Title: "Le total s'arrondit à l'euro sur la page d'impression", Description: "Constaté à l'impression."},
+		{Title: "Le bouton « Vider le panier » reste actif", Description: "Constaté sur le panier vide."},
+	}))
+	sent, err := st.Findings(late.ID)
+	must(err)
+
 	srv := httptest.NewServer(web.New(web.Deps{Store: st, Engine: engine.New(engine.Deps{Store: st, DataDir: data}), DataDir: data, Version: "aaa"}))
 	defer srv.Close()
 	// What happens elsewhere while the browser looks, and the number of tickets.
@@ -104,6 +117,18 @@ func TestFindingsInBrowser(t *testing.T) {
 		switch q.Get("do") {
 		case "rewrite": // the displayed part changes
 			err = st.ReplaceSection(origin.ID, "developpement", q.Get("text"))
+		case "spec": // the displayed part of the third ticket changes
+			err = st.ReplaceSection(late.ID, "spec", q.Get("text"))
+		case "place": // the third ticket moves
+			_, err = st.UpdateTicket(late.ID, func(x *store.Ticket) { x.Step, x.State, x.Agent = q.Get("step"), q.Get("state"), "testeur" })
+		case "late": // where the third ticket and its defects stand
+			var now store.Ticket
+			var found []store.Finding
+			if now, err = st.Ticket(late.ID); err == nil {
+				if found, err = st.Findings(late.ID); err == nil {
+					err = json.NewEncoder(w).Encode(fmt.Sprintf("%s %s %t %t", now.Step, now.State, found[0].Here, found[1].Here))
+				}
+			}
 		case "tickets":
 			var all []store.Ticket
 			if all, err = st.TicketsByProject(p.ID); err == nil {
@@ -119,7 +144,8 @@ func TestFindingsInBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	out, err := browserCommand(t, ctx, node, "testdata/findings.mjs", srv.URL, chrome, os.Getenv("NEWTON_CAPTURES"), drive.URL,
-		fmt.Sprint(here.ID), fmt.Sprint(treated[0].ID), fmt.Sprint(treated[1].ID)).CombinedOutput()
+		fmt.Sprint(here.ID), fmt.Sprint(treated[0].ID), fmt.Sprint(treated[1].ID),
+		fmt.Sprint(late.ID), fmt.Sprint(sent[0].ID), fmt.Sprint(sent[1].ID)).CombinedOutput()
 	t.Logf("\n%s", strings.TrimSpace(string(out)))
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 77 {
