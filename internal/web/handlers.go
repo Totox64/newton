@@ -96,7 +96,12 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request, key func(t store
 
 // text lit un champ de saisie libre et vérifie qu'il n'est ni vide ni trop long.
 func text(r *http.Request, field, what string) (string, error) {
-	v := strings.TrimSpace(r.FormValue(field))
+	return checked(r.FormValue(field), what)
+}
+
+// checked trims a free text and checks that it is neither empty nor too long.
+func checked(typed, what string) (string, error) {
+	v := strings.TrimSpace(typed)
 	switch {
 	case v == "":
 		return "", errors.New(what + " est vide.")
@@ -108,12 +113,48 @@ func text(r *http.Request, field, what string) (string, error) {
 
 func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 	s.decide(w, r, decided("repondre"), func(t store.Ticket) error {
-		v, err := text(r, "answer", "La réponse")
-		if err != nil {
-			return err
+		r.ParseForm()
+		pairs := typedAnswers(r)
+		// A page opened before the questions had numbers sends a lone answer.
+		if len(r.PostForm["question"]) == 0 {
+			v, err := text(r, "answer", "La réponse")
+			if err != nil {
+				return err
+			}
+			return s.d.Engine.Answer(t.ID, v)
 		}
-		return s.d.Engine.Answer(t.ID, v)
+		if pairs == nil {
+			return errors.New("Formulaire incomplet : aucune réponse n'a été enregistrée. Recharge la page.")
+		}
+		answers := make([]store.Answer, len(pairs))
+		for i, p := range pairs {
+			v, err := checked(p.Text, "La réponse")
+			if err != nil {
+				return err
+			}
+			answers[i] = store.Answer{QuestionID: p.QuestionID, Text: v}
+		}
+		return s.d.Engine.AnswerAll(t.ID, answers)
 	})
+}
+
+// typedAnswers reads the questions and the answers of the form, paired by their order, as typed. It returns nil if they
+// do not pair up.
+func typedAnswers(r *http.Request) []store.Answer {
+	texts := r.PostForm["answer"]
+	ids := r.PostForm["question"]
+	if len(ids) != len(texts) {
+		return nil
+	}
+	out := make([]store.Answer, len(ids))
+	for i, id := range ids {
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err != nil {
+			return nil
+		}
+		out[i] = store.Answer{QuestionID: n, Text: texts[i]}
+	}
+	return out
 }
 
 func (s *server) validate(w http.ResponseWriter, r *http.Request) {

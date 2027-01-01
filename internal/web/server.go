@@ -27,6 +27,8 @@ import (
 type Engine interface {
 	Wake()
 	Answer(ticketID int64, answer string) error
+	// AnswerAll records the answers to all the pending questions of a ticket at once.
+	AnswerAll(ticketID int64, answers []store.Answer) error
 	Validate(ticketID int64) error
 	// TreatFinding has a defect reported by a ticket fixed in that ticket.
 	TreatFinding(ticketID, findingID int64) error

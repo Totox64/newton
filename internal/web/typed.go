@@ -61,7 +61,7 @@ func (v actionView) unsent() *unsentText {
 		return nil
 	}
 	// A question block without its question shows no form.
-	if slices.Contains(form.shownFor, v.Kind) && (v.Kind != "question" || v.Question != nil) {
+	if slices.Contains(form.shownFor, v.Kind) && (v.Kind != "question" || len(v.Questions) > 0) {
 		return nil
 	}
 	label := form.label
