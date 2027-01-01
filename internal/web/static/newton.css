@@ -709,6 +709,18 @@ label.check.prio-field .muted { display: block; font-size: .82rem; }
   .found .do { justify-self: start; text-align: left; max-width: none; }
   .found .acts { justify-content: flex-start; }
 }
+/* « Traiter ici » with a confirmation (ticket #184): a <details> whose summary is the same button, and whose text
+   opens under the whole row, so that no button moves when it opens. */
+.found .treat { display: contents; }
+.found .treat > summary { list-style: none; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: .3rem .8rem; white-space: nowrap; }
+.found .treat > summary::-webkit-details-marker { display: none; }
+.found .treat > summary:hover, .found .treat[open] > summary { background: var(--sunk); }
+.found .treat[open] > summary { border-color: var(--muted); }
+.found .treat::details-content { order: 1; flex: 0 0 100%; min-width: 0; }
+.found .treat:not([open])::details-content { display: none; }
+.found .confirm { padding: .7rem .85rem; text-align: left; background: var(--sunk); border-radius: 6px; }
+.found .confirm form { margin-top: .6rem; }
+.found .confirm .msg { margin-bottom: .6rem; }
 
 /* Attachments the ticket already has, in « Modifier la demande »: « Retirer » is a dressed checkbox. */
 .current-files { border: 0; margin: 0; padding: 0; min-width: 0; }

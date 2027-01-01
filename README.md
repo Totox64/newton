@@ -129,13 +129,19 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
     The sheet then shows the created ticket (number, title, link, state) instead of the button; if that ticket is
     cancelled, it is shown as « annulé » and the button comes back. The new ticket names its « Ticket d'origine » under
     its heading, without link once that one is cancelled. This is not a parent: the new ticket does not wait for it.
-  - **« Traiter ici »** has the defect fixed in the ticket which reported it, from Backlog to Recette. The click cannot
+  - **« Traiter ici »** has the defect fixed in the ticket which reported it, from Backlog to Recette. The choice cannot
     be undone and interrupts no running agent. The defect is marked « à traiter dans ce ticket », then « traité dans ce
     ticket » once a Developer run has received it. Spec, design and architecture are not redone.
     - Before the first Developer run (Backlog, Spec), the Developer gets the defect along with the spec, with no extra
       run. All the defects waiting at that moment go to the same run, along with any other return.
     - Later, the ticket goes back to the Developer once the running agent is done, whatever its verdict, then through
-      the review and the acceptance test again. At the validation of the acceptance test, it goes back at once.
+      the review and the acceptance test again. At the validation of the acceptance test, or in Revue or Recette while
+      the agent still waits in the queue, it goes back at once.
+    - When the click would send the ticket back at once (the two cases above, on a ticket which is not paused), it is
+      confirmed on the spot: « Traiter ici » unfolds a reminder of the effect and a « Renvoyer au développement »
+      button, and nothing is sent before it. Each defect has its own confirmation. Everywhere else a single click is
+      enough. If the sheet offered a single click but the ticket has since moved to one of these cases, nothing is
+      changed: the sheet comes back with the confirmation open and says why.
     - On a ticket that is paused, stopped, waiting for an answer or for the CI changes to be allowed, nothing moves
       until it starts again.
     - A ticket never enters « Intégration » while a defect is waiting, autonomous mode included. The Reviewer and the
