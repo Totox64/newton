@@ -33,3 +33,13 @@ func TakeFindings(t store.Ticket) (store.Ticket, bool) {
 	t.ReviewedSHA, t.TestedSHA = "", ""
 	return t, true
 }
+
+// TreatSendsBack reports whether treating a defect in t now would send it to the Developer at once.
+func TreatSendsBack(t store.Ticket) bool {
+	if !CanTreatFinding(t) || t.Paused {
+		return false
+	}
+	t.FindingsWaiting = true
+	_, sent := TakeFindings(t)
+	return sent
+}

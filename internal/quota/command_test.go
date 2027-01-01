@@ -167,3 +167,19 @@ func TestGroupPopulated(t *testing.T) {
 		}
 	}
 }
+
+// Peak is unknown, not zero, when memory.peak cannot be read.
+func TestGroupPeak(t *testing.T) {
+	g, dir := groupOn(t)
+	if p := g.Peak(); p != nil {
+		t.Fatal("memory.peak absent: unknown", *p)
+	}
+	put(dir, "memory.peak", "unreadable\n")
+	if p := g.Peak(); p != nil {
+		t.Fatal("memory.peak unreadable: unknown", *p)
+	}
+	put(dir, "memory.peak", "31457280\n")
+	if p := g.Peak(); p == nil || *p != 31457280 {
+		t.Fatal(p)
+	}
+}

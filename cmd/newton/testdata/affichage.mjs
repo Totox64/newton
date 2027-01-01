@@ -315,6 +315,51 @@ try {
     }
   });
 
+  // The ticket number of each card, at the narrowest column width, with four digits. An hourglass is added to the
+  // PRIO cards that have none, so that the number is also judged next to both marks.
+  await scenario("numéro des cartes", async () => {
+    await state("courtes");
+    for (const width of [1280, 390]) {
+      for (const theme of ["light", "dark"]) {
+        const at = `numéro, ${width} px, ${theme}`;
+        await page.view(width, theme);
+        await page.goto("/projets/1");
+        const seen = await page.js(`(() => { const cards = [...document.querySelectorAll('.board .card')];
+          document.querySelectorAll('.card .num').forEach(n => n.textContent = '#1234');
+          document.querySelectorAll('.card.prio:not(.proposition)').forEach(c => { if (c.querySelector('.ic')) return;
+            const i = document.createElement('span'); i.className = 'ic queue'; i.textContent = '⏳'; c.querySelector('.t').after(i); });
+          return { hourglass: document.querySelectorAll('.card.prio .ic').length, cards: cards.map(c => {
+            const t = c.querySelector('.t'), n = t.querySelector('.num');
+            if (!n) return null;
+            const r = n.getBoundingClientRect(), s = getComputedStyle(n), title = getComputedStyle(t);
+            const height = c.getBoundingClientRect().height;
+            n.style.display = 'none';
+            const without = c.getBoundingClientRect().height;
+            n.style.display = '';
+            return { lines: n.getClientRects().length, left: r.left - c.getBoundingClientRect().left - c.clientLeft,
+              top: r.top - t.getBoundingClientRect().top, size: parseFloat(s.fontSize), titleSize: parseFloat(title.fontSize),
+              line: parseFloat(title.lineHeight), look: [s.fontSize, s.fontWeight, s.color].join(' '), color: s.color,
+              titleColor: title.color, grown: height - without }; }) }; })()`);
+        const cards = seen.cards.filter(Boolean);
+        check(`${at} : chaque carte a un numéro`, cards.length > 0 && cards.length === seen.cards.length, `${cards.length} sur ${seen.cards.length}`);
+        check(`${at} : des cartes portent PRIO et le sablier`, seen.hourglass > 0, String(seen.hourglass));
+        check(`${at} : le numéro tient sur une ligne`, cards.every(c => c.lines === 1), JSON.stringify(cards.map(c => c.lines)));
+        const lefts = cards.map(c => c.left);
+        check(`${at} : le numéro est au même endroit, sur la première ligne`,
+          Math.max(...lefts) - Math.min(...lefts) <= 3 && cards.every(c => c.top > -1 && c.top < c.line / 2),
+          JSON.stringify(cards.map(c => [c.left, c.top])));
+        const looks = [...new Set(cards.map(c => c.look))];
+        check(`${at} : même apparence partout, plus discrète que le titre`,
+          looks.length === 1 && cards.every(c => c.size < c.titleSize && c.color !== c.titleColor), looks.join(" | "));
+        check(`${at} : la carte gagne au plus une ligne de titre`, cards.every(c => c.grown >= -0.5 && c.grown <= c.line + 0.5),
+          JSON.stringify(cards.map(c => c.grown)));
+        const bad = await page.js(BOARD_MISPLACED);
+        check(`${at} : rien ne dépasse, n'est rogné ni ne se chevauche dans le tableau`, bad.length === 0, bad.slice(0, 4).join(" ; "));
+        await page.shot(`numero-${width}-${theme}`);
+      }
+    }
+  });
+
   await scenario("Kanban à 7 colonnes", async () => {
     for (const width of [1600, 1920]) {
       await page.view(width);

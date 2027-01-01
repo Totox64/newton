@@ -24,7 +24,10 @@ type findingView struct {
 	MatchClass     string
 	ShowMatch      bool   // the existing ticket is not cancelled: it takes the place of everything else
 	Open           bool   // without ticket, not dismissed and not treated here: something is left to decide
+	Pick           bool   // it may be chosen for a batch of tickets
 	Treatable      bool   // it may still be fixed in this ticket
+	SendsBack      bool   // fixing it here would send the ticket to the Developer at once: to be confirmed
+	Unconfirmed    bool   // clicked without that confirmation: shown again with it open
 	Waiting        string // when the Developer will get a defect treated here
 	Path, PartPath string // address a new ticket is sent to; address of the part which reported it
 	DismissPath    string // address which sets the defect aside or restores it
@@ -36,13 +39,19 @@ type findingView struct {
 // findingsView is the block of the defects reported outside the ticket.
 type findingsView struct {
 	Items   []findingView
-	Summary string // counts of the heading
-	AllDone bool   // nothing left to decide
-	Hint    string // what « Traiter ici » does, "" when no defect offers it
+	Summary string       // counts of the heading
+	AllDone bool         // nothing left to decide
+	Hint    string       // what « Traiter ici » does, "" when no defect offers it
+	Result  *batchResult // what became of the last batch, nil if the address names none
+	// Batch: at least two defects are left to decide, whose tickets may be created in one go, at BatchPath.
+	Batch     bool
+	BatchPath string
 }
 
-// findings builds the block of a sheet, nil when the ticket has reported nothing.
-func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBoard bool) (*findingsView, error) {
+// findings builds the block of a sheet, nil when the ticket has reported nothing. unconfirmed is the defect whose
+// confirmation is to be shown open, 0 if none; lot is the result of a batch, as the address gives it.
+func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBoard bool, unconfirmed int64,
+	lot string) (*findingsView, error) {
 	found, err := s.d.Store.Findings(t.ID)
 	if err != nil || len(found) == 0 {
 		return nil, err
@@ -98,6 +107,8 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBo
 		case !item.ShowMatch && (item.Ticket == nil || item.Ticket.Archived):
 			item.Open = true
 			item.Treatable = workflow.CanTreatFinding(t)
+			item.SendsBack = item.Treatable && workflow.TreatSendsBack(t)
+			item.Unconfirmed = item.SendsBack && f.ID == unconfirmed
 			open++
 		}
 		if item.Treatable {
@@ -105,13 +116,22 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBo
 		}
 		v.Items = append(v.Items, item)
 	}
+	if open > 1 {
+		v.Batch, v.BatchPath = true, ticketPath(t.ID)+"/defauts/tickets"
+		for i := range v.Items {
+			v.Items[i].Pick = v.Items[i].Open
+		}
+	}
 	v.Summary, v.AllDone = findingsSummary(len(found), open, dismissed, here), open == 0
+	if v.Result, err = s.batchResult(lot, found); err != nil {
+		return nil, err
+	}
 	return v, nil
 }
 
 // treatHint says what « Traiter ici » does before the click: it cannot be undone.
 func treatHint(t store.Ticket) string {
-	if t.Step == "recette" && t.State == "validation" && !t.Paused {
+	if workflow.TreatSendsBack(t) {
 		return "« Traiter ici » renvoie tout de suite ce ticket au Développeur, puis il repasse par la revue et la recette. Ce choix ne s'annule pas."
 	}
 	return "« Traiter ici » ajoute la correction du défaut à ce ticket, sans interrompre l'agent en cours. Ce choix ne s'annule pas."
@@ -152,8 +172,9 @@ func sentPart(r *http.Request) string {
 	return ""
 }
 
-// backToFinding is the address of the sheet, on the tab and with the origin the action was sent from, at the defect.
-func backToFinding(r *http.Request, ticketID, findingID int64) string {
+// sentSheet is the address of the sheet, on the tab and with the origin the action was sent from, with the extra
+// parameters given.
+func sentSheet(r *http.Request, ticketID int64, extra ...string) string {
 	var query []string
 	if part := sentPart(r); part != "" {
 		query = append(query, "partie="+part)
@@ -161,11 +182,17 @@ func backToFinding(r *http.Request, ticketID, findingID int64) string {
 	if fromBoard(r) {
 		query = append(query, "de="+boardOrigin)
 	}
+	query = append(query, extra...)
 	to := ticketPath(ticketID)
 	if len(query) > 0 {
 		to += "?" + strings.Join(query, "&")
 	}
-	return fmt.Sprintf("%s#defaut-%d", to, findingID)
+	return to
+}
+
+// backToFinding is the address of the sheet an action was sent from, at the defect.
+func backToFinding(r *http.Request, ticketID, findingID int64) string {
+	return fmt.Sprintf("%s#defaut-%d", sentSheet(r, ticketID), findingID)
 }
 
 // dismissFinding sets a defect aside or restores it. The ticket is left as it is: the engine is not concerned.
@@ -216,7 +243,7 @@ func (s *server) treatFinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	refusal := s.d.Engine.TreatFinding(id, f.ID)
+	refusal := s.d.Engine.TreatFinding(id, f.ID, r.PostFormValue("confirme") == "1")
 	if refusal == nil {
 		http.Redirect(w, r, backToFinding(r, id, f.ID), http.StatusSeeOther)
 		return
@@ -227,8 +254,16 @@ func (s *server) treatFinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.renderTicket(w, http.StatusUnprocessableEntity, t,
-		sheetState{Part: sentPart(r), Error: treatRefusal(t, refusal), FromBoard: fromBoard(r)})
+	state := sheetState{Part: sentPart(r), FromBoard: fromBoard(r)}
+	switch {
+	case !errors.Is(refusal, engine.ErrTreatUnconfirmed):
+		state.Error = treatRefusal(t, refusal)
+	case workflow.TreatSendsBack(t):
+		state.Unconfirmed = f.ID
+	default: // moved again since the refusal: there is no confirmation to put the message in
+		state.Error = "Le ticket a changé d'état depuis l'affichage de cette fiche. Rien n'a été envoyé : clique de nouveau sur « Traiter ici »."
+	}
+	s.renderTicket(w, http.StatusUnprocessableEntity, t, state)
 }
 
 // treatRefusal words why a defect of t cannot be fixed in it.

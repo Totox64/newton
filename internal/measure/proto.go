@@ -28,13 +28,15 @@ const (
 
 // Request est ce que le hook ou la ligne ajoutée dit à Newton.
 type Request struct {
-	Op      string `json:"op"`                // "hook", "start" ou "mesures"
+	Op      string `json:"op"`                // "hook", "start", "after" ou "mesures"
 	Marker  string `json:"marker,omitempty"`  // hook : NEWTON_RUN de l'environnement du CLI
 	Command string `json:"command,omitempty"` // hook : commande d'origine
 	// Background : hook, la commande est lancée avec run_in_background : l'agent n'attend pas sa fin.
-	Background bool   `json:"background,omitempty"`
-	Token      string `json:"token,omitempty"` // start : jeton rendu au hook
-	PID        int    `json:"pid,omitempty"`   // start : shell qui exécute la commande
+	Background bool `json:"background,omitempty"`
+	// Use: « hook » and « after », tool_use_id of the CLI, the same before and after a command.
+	Use   string `json:"use,omitempty"`
+	Token string `json:"token,omitempty"` // start : jeton rendu au hook
+	PID   int    `json:"pid,omitempty"`   // start : shell qui exécute la commande
 	// Args : mesures, arguments de la commande « newton mesures ». Marker est alors le dernier élément de NEWTON_RUN.
 	Args []string `json:"args,omitempty"`
 }
@@ -44,6 +46,8 @@ type Response struct {
 	Token string `json:"token,omitempty"`
 	// Deny: reply to « hook », the command must not run; the text is given to the agent.
 	Deny string `json:"deny,omitempty"`
+	// Notice: reply to « after », the text to give to the agent with the result of the command, "" if none.
+	Notice string `json:"notice,omitempty"`
 	// Context: reply to « hook », a text the agent reads next to the result of its command, which runs all the same.
 	Context string `json:"context,omitempty"`
 	// Wait : accusé de réception d'un « hook », envoyé tout de suite ; la décision suit, peut-être bien plus tard.
@@ -67,6 +71,14 @@ type Handler interface {
 // agent, and Hook is not called. Optional interface of the handler. Refuse must not wait.
 type Refuser interface {
 	Refuse(req Request) string
+}
+
+// Noticer has something to tell the agent once a command has ended. Bind is called after Hook has given a token, and
+// before the hook is answered: use is the tool_use_id of the command. After gives the text for that command, "" when
+// there is none; it must answer well within ReachTimeout. Optional interface of the handler.
+type Noticer interface {
+	Bind(marker, use, token string)
+	After(marker, use string) string
 }
 
 // Warner has something to tell the agent of a run, along with a command which runs. Optional interface of the
@@ -130,11 +142,18 @@ func Serve(ln net.Listener, h Handler) {
 				if ctx.Err() != nil {
 					return
 				}
+				if n, ok := h.(Noticer); ok && resp.Token != "" && req.Use != "" {
+					n.Bind(req.Marker, req.Use, resp.Token)
+				}
 				if w, ok := h.(Warner); ok && resp.Token != "" {
 					resp.Context = w.Warning(req.Marker)
 				}
 			case "start":
 				h.Start(req.Token, req.PID)
+			case "after":
+				if n, ok := h.(Noticer); ok {
+					resp.Notice = n.After(req.Marker, req.Use)
+				}
 			case "mesures":
 				if mh, ok := h.(MesuresHandler); ok {
 					resp = mh.Mesures(req.Marker, req.Args)

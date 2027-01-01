@@ -172,3 +172,10 @@ func (e *Engine) RemoveExpiredForTest(ctx context.Context, tickets []store.Ended
 
 // GoCacheLimitForTest is the maximum size of the Go cache of the agents.
 func (e *Engine) GoCacheLimitForTest() int64 { return e.goCache.Limit() }
+
+// PendingNoticesForTest counts the notices and tool uses Newton still holds.
+func (e *Engine) PendingNoticesForTest() int {
+	e.measure.mu.Lock()
+	defer e.measure.mu.Unlock()
+	return len(e.measure.notices) + len(e.measure.uses)
+}

@@ -136,13 +136,24 @@
 
   {{with .Findings}}
   <section class="found{{if .AllDone}} all-done{{end}}">
-    <h2>Défauts hors de ce ticket <span>{{.Summary}}</span></h2>
+    <h2 id="defauts">Défauts hors de ce ticket <span>{{.Summary}}</span></h2>
+    {{with .Result}}<div class="result" role="status">
+      {{if .Created}}<div class="msg ok"><b>{{.CreatedHeading}}</b>
+        <ul>{{range .Created}}<li>{{template "lot-ticket" .Ticket}}</li>{{end}}</ul>
+      </div>{{end}}
+      {{if .Missed}}<div class="msg warn"><b>{{.MissedHeading}}</b>
+        <ul>{{range .Missed}}<li>«&nbsp;{{.Title}}&nbsp;» : {{.Reason}}{{with .Ticket}}, {{template "lot-ticket" .}}{{end}}.</li>{{end}}</ul>
+      </div>{{end}}
+    </div>{{end}}
+    {{if .Batch}}<p class="hint">Coche des défauts pour créer leurs tickets en un seul envoi : type Bug, titre et description repris tels quels. Pour les modifier avant, passe par « Créer un ticket ».</p>{{end}}
     {{if .Hint}}<p class="hint">{{.Hint}}</p>{{end}}
+    {{if .Batch}}<div class="batch">{{end}}
     <ul>
       {{range .Items}}
       <li id="defaut-{{.ID}}"{{if .Dismissed}} class="dismissed"{{end}}>
-        <div>
-          <h3>{{.Title}}</h3>
+        {{if .Pick}}<input type="checkbox" id="defaut-{{.ID}}-choisir" name="defaut" value="{{.ID}}" form="defauts-lot">{{end}}
+        <div{{if $.Findings.Batch}} class="what"{{end}}>
+          <h3>{{if .Pick}}<label for="defaut-{{.ID}}-choisir">{{.Title}}</label>{{else}}{{.Title}}{{end}}</h3>
           <p class="from">{{if .Dismissed}}<span class="badge">écarté</span>{{end}}{{if .Here}}<span class="badge here">{{if .Sent}}traité dans ce ticket{{else}}à traiter dans ce ticket{{end}}</span>{{end}}Signalé par : <a href="{{.PartPath}}">{{.PartTitle}}</a>{{if .ShownPass}}, passe {{.ShownPass}}{{end}}</p>
           {{if .Dismissed}}
           <details id="defaut-{{.ID}}-description">
@@ -180,7 +191,16 @@
           {{end}}
           {{if .Open}}<div class="acts">
             <button type="button" id="defaut-{{.ID}}-creer" data-send="{{.Path}}" data-title="{{.Title}}" data-description="{{.Description}}" data-part="{{.PartTitle}}">Créer un ticket</button>
-            {{if .Treatable}}<form method="post" action="{{.TreatPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
+            {{if .SendsBack}}<details class="treat" id="defaut-{{.ID}}-ici"{{if .Unconfirmed}} open data-unconfirmed{{end}}>
+              <summary>Traiter ici</summary>
+              <div class="confirm">
+                {{if .Unconfirmed}}<p class="msg warn" role="alert">Le ticket a changé d'état depuis l'affichage de cette fiche. Rien n'a été envoyé : une confirmation est maintenant nécessaire.</p>{{end}}
+                <p>Le ticket retourne tout de suite au développement, puis il repasse par la revue et la recette. Ce choix ne s'annule pas.</p>
+                <form method="post" action="{{.TreatPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
+                  <input type="hidden" name="partie" value="{{$.Part}}"><input type="hidden" name="confirme" value="1"><button class="danger">Renvoyer au développement</button>
+                </form>
+              </div>
+            </details>{{else if .Treatable}}<form method="post" action="{{.TreatPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
               <input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet">Traiter ici</button>
             </form>{{end}}
             <form method="post" action="{{.DismissPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
@@ -192,6 +212,15 @@
       </li>
       {{end}}
     </ul>
+    {{if .Batch}}
+    <form id="defauts-lot" class="send" method="post" action="{{.BatchPath}}" role="group" aria-label="Créer plusieurs tickets">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
+      <input type="hidden" name="partie" value="{{$.Part}}">
+      <label class="check"><input type="checkbox" id="defauts-tout"> Tout choisir</label>
+      <p class="count" role="status">Aucun défaut choisi</p>
+      <button id="defauts-creer" disabled>Créer les tickets</button>
+    </form>
+    </div>
+    {{end}}
   </section>
   {{end}}
 
@@ -258,4 +287,5 @@
 </article>
 {{end}}
 {{define "defaut-rapproche-annule"}}<p class="muted">Ticket existant : #{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}
+{{define "lot-ticket"}}{{if .Archived}}#{{.ID}} · {{.Title}}{{else}}<a href="/tickets/{{.ID}}">#{{.ID}} · {{.Title}}</a>{{end}}{{end}}
 {{define "defaut-annule"}}<p class="muted">#{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}

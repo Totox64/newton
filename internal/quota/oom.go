@@ -116,3 +116,23 @@ func (t *oomTracker) halt() {
 	close(t.stop)
 	<-t.done
 }
+
+// KillTracker follows the processes of one command stopped by the memory cap of the instance, with the same rule as
+// the count of a run.
+type KillTracker struct{ t *oomTracker }
+
+// TrackKills starts following the group of a command, which has had no stop yet. Stop ends the tracking.
+func (g *Group) TrackKills() *KillTracker {
+	own, _ := ownOOM(g.instance)
+	t := newOOMTracker(g.dir, g.instance, own)
+	go t.follow()
+	return &KillTracker{t}
+}
+
+// Stop ends the tracking with a last reading, while the group still exists, and returns the number of processes
+// stopped by the cap of the instance. It must be called once.
+func (k *KillTracker) Stop() int {
+	k.t.halt()
+	k.t.sample()
+	return k.t.tally.total
+}
