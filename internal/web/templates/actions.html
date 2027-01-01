@@ -169,7 +169,7 @@
 {{if .Goto}}<div id="decision" tabindex="-1">{{end}}
 {{if eq .Kind "question"}}{{if .Question}}{{template "action-question" .}}{{end}}
 {{else if eq .Kind "proposition"}}{{template "action-proposition" .}}
-{{else if eq .Kind "spec"}}{{template "action-gate1" .}}
+{{else if or (eq .Kind "maquette") (eq .Kind "architecture") (eq .Kind "spec")}}{{template "action-gate1" .}}
 {{else if eq .Kind "recette"}}{{template "action-gate2" .}}
 {{else if eq .Kind "cifiles"}}{{template "action-cifiles" .}}
 {{else if eq .Kind "nocommit"}}{{template "action-nocommit" .}}

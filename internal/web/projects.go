@@ -81,6 +81,10 @@ func cardState(t store.Ticket, wait waitView) (label, class string) {
 		return "⏸ fichiers de CI", "wait"
 	case kind == "question":
 		return "? question", "wait"
+	case kind == "maquette":
+		return "⏸ maquette à valider", "wait"
+	case kind == "architecture":
+		return "⏸ architecture à valider", "wait"
 	case kind == "spec":
 		return "⏸ spec à valider", "wait"
 	case kind == "recette":
