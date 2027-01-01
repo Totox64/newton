@@ -1,0 +1,212 @@
+package web_test
+
+import (
+	"database/sql"
+	"fmt"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"newton/internal/store"
+)
+
+const batchPath = "/tickets/1/defauts/tickets"
+
+// picked is the form of a batch: the chosen defects, with the other fields given as name and value pairs.
+func picked(findings []store.Finding, fields ...string) url.Values {
+	form := url.Values{}
+	for _, f := range findings {
+		form.Add("defaut", strconv.FormatInt(f.ID, 10))
+	}
+	for i := 0; i < len(fields); i += 2 {
+		form.Set(fields[i], fields[i+1])
+	}
+	return form
+}
+
+// lotAddress is where a batch on the first ticket redirects to; entries are "<defect>-<code>".
+func lotAddress(query string, entries ...string) string {
+	return "/tickets/1?" + query + "lot=" + strings.Join(entries, ".") + "#defauts"
+}
+
+func entry(f store.Finding, code string) string { return fmt.Sprintf("%d-%s", f.ID, code) }
+
+func projectTickets(t *testing.T, s *store.Store) []store.Ticket {
+	t.Helper()
+	all, err := s.TicketsByProject(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return all
+}
+
+func sent(t *testing.T, rec *httptest.ResponseRecorder, code int, location string) {
+	t.Helper()
+	if rec.Code != code || rec.Header().Get("Location") != location {
+		t.Fatalf("%d %q, attendu %d %q\n%s", rec.Code, rec.Header().Get("Location"), code, location, rec.Body.String())
+	}
+}
+
+func wakes(calls []string) (n int) {
+	for _, c := range calls {
+		if c == "Wake" {
+			n++
+		}
+	}
+	return n
+}
+
+func TestBatchCreatesOneTicketPerDefect(t *testing.T) {
+	t.Parallel()
+	h, s, fe, _ := app(t)
+	tk := sheet(t, s)
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { yes := true; x.Autonomous = &yes })
+	f := reported(t, s, tk.ID, "revue", "Un", "Deux", "Trois", "Quatre")
+	before := wakes(fe.got())
+
+	// Sent out of order: the tickets follow the order of the block.
+	rec := do(h, "POST", batchPath, picked([]store.Finding{f[2], f[0], f[1], f[0]}, "partie", "revue", "de", "kanban"))
+	sent(t, rec, 303, lotAddress("partie=revue&de=kanban&", entry(f[0], "cree"), entry(f[1], "cree"), entry(f[2], "cree")))
+
+	all := projectTickets(t, s)
+	if len(all) != 4 {
+		t.Fatalf("%+v", all)
+	}
+	slices.SortFunc(all, func(a, b store.Ticket) int { return int(a.ID - b.ID) })
+	for i, got := range all[1:] {
+		if got.Kind != "bug" || got.Title != f[i].Title || got.Description != f[i].Description || got.Autonomous != nil ||
+			got.Parent != 0 || got.Prio || got.Step != "backlog" {
+			t.Errorf("%+v", got)
+		}
+		if d, _ := s.Finding(f[i].ID); d.Created != got.ID {
+			t.Errorf("défaut %d : %+v", i, d)
+		}
+		if source, err := s.SourceTicket(got.ID); err != nil || source.ID != tk.ID {
+			t.Error(err, source.ID)
+		}
+		expect(t, head(t, h, got.ID), "Ticket d'origine :")
+	}
+	if d, _ := s.Finding(f[3].ID); d.Created != 0 {
+		t.Error("défaut non choisi créé")
+	}
+	if n := wakes(fe.got()) - before; n != 1 {
+		t.Error("réveils du moteur :", n)
+	}
+}
+
+func TestBatchOfOneDefect(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un", "Deux")
+	sent(t, do(h, "POST", batchPath, picked(f[1:])), 303, lotAddress("", entry(f[1], "cree")))
+	if len(projectTickets(t, s)) != 2 {
+		t.Fatal(projectTickets(t, s))
+	}
+}
+
+func TestBatchSkipsDecidedDefects(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	other, _ := s.CreateTicket(1, "bug", "Existant", "d")
+	f := reported(t, s, tk.ID, "revue", "Écarté", "Ici", "Pris", "Libre")
+	m := matched(t, s, tk.ID, other.ID, "Rapproché")
+	f = append(f, m)
+	s.SetFindingDismissed(tk.ID, f[0].ID, true)
+	if err := s.TreatFindingHere(tk.ID, f[1].ID, func(*store.Ticket) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ticketFrom(t, s, f[2], "Déjà là")
+	before := len(projectTickets(t, s))
+
+	rec := do(h, "POST", batchPath, picked(f))
+	sent(t, rec, 303, lotAddress("", entry(f[0], "ecarte"), entry(f[1], "ici"), entry(f[2], "pris"), entry(f[3], "cree"),
+		entry(f[4], "pris")))
+	if after := len(projectTickets(t, s)); after != before+1 {
+		t.Fatal(before, after)
+	}
+}
+
+func TestSameBatchSentTwice(t *testing.T) {
+	t.Parallel()
+	h, s, fe, _ := app(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un", "Deux")
+	sent(t, do(h, "POST", batchPath, picked(f)), 303, lotAddress("", entry(f[0], "cree"), entry(f[1], "cree")))
+	before, calls := len(projectTickets(t, s)), wakes(fe.got())
+	sent(t, do(h, "POST", batchPath, picked(f)), 303, lotAddress("", entry(f[0], "pris"), entry(f[1], "pris")))
+	if len(projectTickets(t, s)) != before || wakes(fe.got()) != calls {
+		t.Fatal(projectTickets(t, s))
+	}
+}
+
+func TestEmptyBatchIsRefused(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	reported(t, s, tk.ID, "revue", "Un", "Deux")
+	rec := do(h, "POST", batchPath, url.Values{"partie": {"revue"}})
+	if rec.Code != 422 || len(projectTickets(t, s)) != 1 {
+		t.Fatal(rec.Code, projectTickets(t, s))
+	}
+	expect(t, rec.Body.String(), "Choisis au moins un défaut.", `data-path="/tickets/1?partie=revue"`)
+}
+
+func TestBatchRefusesForeignDefects(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")
+	other, _ := s.CreateTicket(1, "bug", "autre", "d")
+	foreign := reported(t, s, other.ID, "revue", "Ailleurs")[0]
+	for _, bad := range []string{strconv.FormatInt(foreign.ID, 10), "999", "x", ""} {
+		form := picked(f)
+		form.Add("defaut", bad)
+		if rec := do(h, "POST", batchPath, form); rec.Code != 404 {
+			t.Error(bad, rec.Code)
+		}
+	}
+	if len(projectTickets(t, s)) != 2 {
+		t.Fatal(projectTickets(t, s))
+	}
+}
+
+func TestBatchOnCancelledAndFinishedTickets(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un", "Deux")
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = true })
+	if rec := do(h, "POST", batchPath, picked(f)); rec.Code != 404 || len(projectTickets(t, s)) != 0 {
+		t.Fatal(rec.Code, projectTickets(t, s))
+	}
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived, x.Step = false, "termine" })
+	sent(t, do(h, "POST", batchPath, picked(f)), 303, lotAddress("", entry(f[0], "cree"), entry(f[1], "cree")))
+}
+
+func TestBatchStopsAtATechnicalError(t *testing.T) {
+	t.Parallel()
+	h, s, fe, data := app(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un", "Panne", "Trois")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(data, "newton.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TRIGGER panne BEFORE INSERT ON tickets WHEN NEW.title = 'Panne'
+		BEGIN SELECT RAISE(ABORT, 'disque plein'); END`); err != nil {
+		t.Fatal(err)
+	}
+	calls := wakes(fe.got())
+	rec := do(h, "POST", batchPath, picked(f))
+	if rec.Code != 500 || len(projectTickets(t, s)) != 2 || wakes(fe.got()) != calls+1 {
+		t.Fatal(rec.Code, projectTickets(t, s))
+	}
+	expect(t, rec.Body.String(), "1 ticket créé avant l&#39;erreur", "disque plein")
+}

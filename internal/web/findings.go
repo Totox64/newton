@@ -152,8 +152,9 @@ func sentPart(r *http.Request) string {
 	return ""
 }
 
-// backToFinding is the address of the sheet, on the tab and with the origin the action was sent from, at the defect.
-func backToFinding(r *http.Request, ticketID, findingID int64) string {
+// sentSheet is the address of the sheet, on the tab and with the origin the action was sent from, with the extra
+// parameters given.
+func sentSheet(r *http.Request, ticketID int64, extra ...string) string {
 	var query []string
 	if part := sentPart(r); part != "" {
 		query = append(query, "partie="+part)
@@ -161,11 +162,17 @@ func backToFinding(r *http.Request, ticketID, findingID int64) string {
 	if fromBoard(r) {
 		query = append(query, "de="+boardOrigin)
 	}
+	query = append(query, extra...)
 	to := ticketPath(ticketID)
 	if len(query) > 0 {
 		to += "?" + strings.Join(query, "&")
 	}
-	return fmt.Sprintf("%s#defaut-%d", to, findingID)
+	return to
+}
+
+// backToFinding is the address of the sheet an action was sent from, at the defect.
+func backToFinding(r *http.Request, ticketID, findingID int64) string {
+	return fmt.Sprintf("%s#defaut-%d", sentSheet(r, ticketID), findingID)
 }
 
 // dismissFinding sets a defect aside or restores it. The ticket is left as it is: the engine is not concerned.
