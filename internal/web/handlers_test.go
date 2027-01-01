@@ -63,7 +63,7 @@ func (f *fakeEngine) AnswerAll(id int64, answers []store.Answer) error {
 	return f.log("AnswerAll %d%s", id, pairs)
 }
 func (f *fakeEngine) Validate(id int64) error { return f.log("Validate %d", id) }
-func (f *fakeEngine) TreatFinding(id, finding int64) error {
+func (f *fakeEngine) TreatFinding(id, finding int64, _ bool) error {
 	return f.log("TreatFinding %d %d", id, finding)
 }
 func (f *fakeEngine) ValidateProposal(id int64) error { return f.log("ValidateProposal %d", id) }

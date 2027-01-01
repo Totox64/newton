@@ -30,8 +30,9 @@ type Engine interface {
 	// AnswerAll records the answers to all the pending questions of a ticket at once.
 	AnswerAll(ticketID int64, answers []store.Answer) error
 	Validate(ticketID int64) error
-	// TreatFinding has a defect reported by a ticket fixed in that ticket.
-	TreatFinding(ticketID, findingID int64) error
+	// TreatFinding has a defect reported by a ticket fixed in that ticket. Without confirmed, it refuses to send the
+	// ticket to the Developer at once.
+	TreatFinding(ticketID, findingID int64, confirmed bool) error
 	ValidateProposal(ticketID int64) error
 	RejectProposal(ticketID int64, reason string) error
 	RequestChange(ticketID int64, part, comment string) error
