@@ -84,6 +84,8 @@ type runInfo struct {
 	Position    int64
 	Prio        bool
 	Workdir     string
+	// ContextWarning is what the agent is told once when its context goes over contextLimit; "" for nothing.
+	ContextWarning string
 }
 
 // runWait cumule le temps pendant lequel au moins une commande de l'exécution attend dans la file.
@@ -108,6 +110,13 @@ type measuredRun struct {
 	info  runInfo
 	wait  *runWait
 	idle  *idleRun
+	ctx   *runContext
+}
+
+// runContext is the context last read by a run, and whether the run has been told it is too large. Under m.mu.
+type runContext struct {
+	tokens int64
+	warned bool
 }
 
 type pendingCmd struct {
@@ -256,7 +265,7 @@ func (m *measurer) close() {
 func (m *measurer) register(mark string, runID int64, slice string, info runInfo) {
 	m.mu.Lock()
 	m.runs[mark] = measuredRun{id: runID, slice: slice, mark: mark, info: info, wait: &runWait{},
-		idle: &idleRun{registered: time.Now()}}
+		idle: &idleRun{registered: time.Now()}, ctx: &runContext{}}
 	m.mu.Unlock()
 }
 
@@ -304,6 +313,27 @@ func (m *measurer) unregister(mark string) {
 	m.mu.Unlock()
 	m.e.Wake()
 	m.admit()
+}
+
+// setContext keeps the context of the last turn of a run.
+func (m *measurer) setContext(mark string, tokens int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r, ok := m.runs[mark]; ok {
+		r.ctx.tokens = tokens
+	}
+}
+
+// Warning gives a run whose context is over contextLimit its warning, once.
+func (m *measurer) Warning(marker string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.runLocked(marker)
+	if !ok || r.ctx.warned || r.ctx.tokens <= contextLimit || r.info.ContextWarning == "" {
+		return ""
+	}
+	r.ctx.warned = true
+	return r.info.ContextWarning
 }
 
 // endWait arrête de compter une commande en attente pour son exécution. Sous m.mu.

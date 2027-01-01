@@ -3,6 +3,8 @@ package runner_test
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -88,5 +90,55 @@ func TestCommandAsksForPartialMessages(t *testing.T) {
 	a := runner.Command(t.Context(), spec, nil).Args
 	if !slices.Contains(a, "--include-partial-messages") {
 		t.Fatalf("%q", a)
+	}
+}
+
+// The context of a turn is what the model read: input, cache read and cache created.
+func TestRunReportsTheContextOfEachTurn(t *testing.T) {
+	script, _ := filepath.Abs("testdata/partial-messages.jsonl")
+	t.Setenv("FAKECLAUDE_SCRIPT", script)
+	s := spec
+	s.Binary, s.WorkDir = buildFake(t), t.TempDir()
+	plain, err := runner.Run(t.Context(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []int64
+	s.OnContext = func(n int64) { seen = append(seen, n) }
+	r, err := runner.Run(t.Context(), s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Compact(seen); !slices.Equal(got, []int64{350, 567}) {
+		t.Fatal(got)
+	}
+	plain.DurationMS, r.DurationMS = 0, 0
+	if !reflect.DeepEqual(plain, r) {
+		t.Fatalf("%+v\n%+v", plain, r)
+	}
+}
+
+// Neither a sub-agent nor a message made up by the CLI (no token at all) gives the context of the run.
+func TestRunIgnoresTheContextOfSubAgentsAndEmptyMessages(t *testing.T) {
+	lines := []string{initLine,
+		`{"type":"assistant","parent_tool_use_id":"t","message":{"id":"b","usage":` + usageJSON(2, 1, 900, 0) + `}}`,
+		`{"type":"stream_event","parent_tool_use_id":"t","event":{"type":"message_start","message":{"id":"c","usage":` + usageJSON(2, 1, 900, 0) + `}}}`,
+		assistant("d", 0, 0, 0, 0),
+		resultLine(0.1, 1, 1, 1, 1),
+	}
+	script := filepath.Join(t.TempDir(), "stream.jsonl")
+	if err := os.WriteFile(script, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKECLAUDE_SCRIPT", script)
+	s := spec
+	s.Binary, s.WorkDir = buildFake(t), t.TempDir()
+	var seen []int64
+	s.OnContext = func(n int64) { seen = append(seen, n) }
+	if _, err := runner.Run(t.Context(), s); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 0 {
+		t.Fatal(seen)
 	}
 }

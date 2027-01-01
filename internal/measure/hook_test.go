@@ -524,3 +524,66 @@ func TestAfterHookIsSilent(t *testing.T) {
 		}
 	}
 }
+
+// warningHandler adds a text to the answer of the hook, and counts how often it is asked.
+type warningHandler struct {
+	refusingHandler
+	text  string
+	asked []string
+}
+
+func (w *warningHandler) Warning(marker string) string {
+	w.asked = append(w.asked, marker)
+	return w.text
+}
+
+// answerOf returns the fields of the answer of the hook.
+func answerOf(t *testing.T, out string) map[string]json.RawMessage {
+	t.Helper()
+	var got struct {
+		H map[string]json.RawMessage `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err, out)
+	}
+	return got.H
+}
+
+func TestHookAddsTheWarning(t *testing.T) {
+	h := &warningHandler{refusingHandler: refusingHandler{fakeHandler: fakeHandler{token: "t"}}, text: "Contexte trop gros."}
+	sock := serve(t, h)
+	_, out := hook(t, sock, input, "NEWTON_RUN=a-1")
+	got := answerOf(t, out)
+	if string(got["additionalContext"]) != `"Contexte trop gros."` || string(got["permissionDecision"]) != `"allow"` {
+		t.Fatal(out)
+	}
+	var upd struct{ Command string }
+	json.Unmarshal(got["updatedInput"], &upd)
+	if upd.Command != measure.Prefix("/opt/newton", sock, "t")+"ls -l" {
+		t.Fatal(upd.Command)
+	}
+	if len(h.asked) != 1 || h.asked[0] != "a-1" {
+		t.Fatal(h.asked)
+	}
+}
+
+func TestHookWithoutWarning(t *testing.T) {
+	sock := serve(t, &warningHandler{refusingHandler: refusingHandler{fakeHandler: fakeHandler{token: "t"}}})
+	_, out := hook(t, sock, input, "NEWTON_RUN=a-1")
+	if _, ok := answerOf(t, out)["additionalContext"]; ok {
+		t.Fatal(out)
+	}
+}
+
+// A refused command and an unknown run do not use up the warning.
+func TestHookKeepsTheWarningForACommandWhichRuns(t *testing.T) {
+	refused := &warningHandler{refusingHandler: refusingHandler{fakeHandler: fakeHandler{token: "t"}, deny: "non"}, text: "x"}
+	_, out := hook(t, serve(t, refused), input, "NEWTON_RUN=a-1")
+	if _, ok := answerOf(t, out)["additionalContext"]; ok || len(refused.asked) != 0 {
+		t.Fatal(out, refused.asked)
+	}
+	unknown := &warningHandler{text: "x"}
+	if _, out := hook(t, serve(t, unknown), input, "NEWTON_RUN=a-1"); out != "" || len(unknown.asked) != 0 {
+		t.Fatal(out, unknown.asked)
+	}
+}

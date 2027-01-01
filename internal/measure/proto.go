@@ -48,6 +48,8 @@ type Response struct {
 	Deny string `json:"deny,omitempty"`
 	// Notice: reply to « after », the text to give to the agent with the result of the command, "" if none.
 	Notice string `json:"notice,omitempty"`
+	// Context: reply to « hook », a text the agent reads next to the result of its command, which runs all the same.
+	Context string `json:"context,omitempty"`
 	// Wait : accusé de réception d'un « hook », envoyé tout de suite ; la décision suit, peut-être bien plus tard.
 	// Un Newton qui n'accuse pas réception dans ReachTimeout est tenu pour injoignable.
 	Wait bool `json:"wait,omitempty"`
@@ -77,6 +79,12 @@ type Refuser interface {
 type Noticer interface {
 	Bind(marker, use, token string)
 	After(marker, use string) string
+}
+
+// Warner has something to tell the agent of a run, along with a command which runs. Optional interface of the
+// handler: it is only asked for a command which got a token, while its hook is still there. Warning must not wait.
+type Warner interface {
+	Warning(marker string) string
 }
 
 // MesuresHandler est la lecture des mesures par un agent. Interface facultative du gestionnaire : un gestionnaire
@@ -136,6 +144,9 @@ func Serve(ln net.Listener, h Handler) {
 				}
 				if n, ok := h.(Noticer); ok && resp.Token != "" && req.Use != "" {
 					n.Bind(req.Marker, req.Use, resp.Token)
+				}
+				if w, ok := h.(Warner); ok && resp.Token != "" {
+					resp.Context = w.Warning(req.Marker)
 				}
 			case "start":
 				h.Start(req.Token, req.PID)

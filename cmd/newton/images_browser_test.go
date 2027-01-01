@@ -126,7 +126,7 @@ func TestImagesInBrowser(t *testing.T) {
 	st.UpdateTicket(full.ID, func(x *store.Ticket) { x.Step, x.State = "recette", "validation" })
 	st.PutSection(full.ID, "spec", "Spec.")
 	// The recette names pieces of the agents in code: two images and a file that is not one.
-	st.PutSection(full.ID, "recette", "Recette.\n\n| Critère | Preuve |\n|---|---|\n| 1 | `04-petite.png` |\n| 2 | `bug #12.png` |\n| 3 | `cahier.txt` |\n")
+	st.PutSection(full.ID, "recette", "Recette.\n\n| Critère | Preuve |\n|---|---|\n| 1 | `04-petite.png` |\n| 2 | `bug #12.png` |\n| 3 | `cahier.txt` |\n| 4 | `0*.png` |\n")
 	root := filepath.Join(data, "pieces", fmt.Sprint(full.ID))
 	long := "une-capture-au-nom-" + strings.Repeat("vraiment-", 14) + "long.png"
 	blue, green := color.RGBA{30, 90, 200, 255}, color.RGBA{30, 140, 70, 255}
@@ -141,6 +141,23 @@ func TestImagesInBrowser(t *testing.T) {
 	writePNG(t, filepath.Join(root, "05-ecran.png"), 1400, 900, green)
 	writePNG(t, filepath.Join(root, "bug #12.png"), 40, 30, green)
 	os.WriteFile(filepath.Join(root, "cahier.txt"), []byte("cahier"), 0o644)
+
+	// A third one cites 3 of its 7 captures, two of them by a name with « * »: the 4 others are folded away.
+	grouped, err := st.CreateTicket(p.ID, "feature", "Captures groupées", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.UpdateTicket(grouped.ID, func(x *store.Ticket) { x.Step, x.State = "recette", "validation" })
+	st.PutSection(grouped.ID, "spec", "Spec.")
+	st.PutSection(grouped.ID, "recette", "Recette.\n\n| Critère | Preuve |\n|---|---|\n| 1 | `01-preuve.png` |\n| 2 | `critere-2-*.png` |\n")
+	for i, name := range []string{"01-preuve.png", "critere-2-a.png", "critere-2-b.png",
+		"etape-1.png", "etape-2.png", "etape-3.png", "etape-4-" + long} {
+		c := blue
+		if i%2 == 1 {
+			c = green
+		}
+		writePNG(t, filepath.Join(data, "pieces", fmt.Sprint(grouped.ID), name), 800, 500, c)
+	}
 
 	// The server counts the openings the page reports.
 	var mu sync.Mutex
@@ -166,6 +183,10 @@ func TestImagesInBrowser(t *testing.T) {
 		if r.URL.Path == "/change" {
 			st.PutSection(full.ID, "recette", "Recette modifiée.")
 		}
+		if r.URL.Path == "/trim" {
+			// A new pass of the third ticket, which leaves a single capture uncited.
+			st.PutSection(grouped.ID, "recette", "Passe suivante : `critere-2-*.png` et `etape-*.png`.")
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		if r.URL.Path == "/screens" {
@@ -179,7 +200,7 @@ func TestImagesInBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	out, err := browserCommand(t, ctx, node, "testdata/images.mjs", srv.URL, drive.URL, chrome,
-		fmt.Sprint(full.ID), fmt.Sprint(proposal.ID), os.Getenv("NEWTON_CAPTURES")).CombinedOutput()
+		fmt.Sprint(full.ID), fmt.Sprint(proposal.ID), fmt.Sprint(grouped.ID), os.Getenv("NEWTON_CAPTURES")).CombinedOutput()
 	t.Logf("\n%s", out)
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 77 {

@@ -13,6 +13,11 @@ Pour un bug
 - Reproduis le bug d'abord, puis trouve sa cause. Ne propose rien avant.
 - Si tu ne peux pas le reproduire, pose une question.
 
+Tests et vérifications
+- Ne lance pas la suite de tests complète, ni le lint, ni la construction du projet entier : le Développeur les lancera et la CI les rejouera.
+- Lance seulement les tests ciblés dont tu as besoin pour trancher un point précis.
+- Exception : pour reproduire un bug, lance ce qu'il faut, y compris plus que des tests ciblés.
+
 Ne tranche pas à la place de l'utilisateur. Si un point de la demande est flou et que la réponse change ce qui sera construit (comportement, bornes, cas limites visibles), pose la question. N'écris la spec qu'une fois ces points levés.
 
 Forme de la spec, en Markdown, avec ces titres dans cet ordre, tous obligatoires sauf `Reproduction` et `Cause`, réservés aux bugs

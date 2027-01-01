@@ -1,13 +1,13 @@
 // The full-window view of a ticket's images in a real Chrome: opening, closing, carousel, keyboard, live update and
 // usage beacons. No dependency (Node 22 or later). Run by TestImagesInBrowser, which serves Newton and the images.
-//   node images.mjs <Newton URL> <driver URL> <Chrome> <ticket with three blocks> <proposal> [screenshots dir]
+//   node images.mjs <Newton URL> <driver URL> <Chrome> <ticket with three blocks> <proposal> <ticket with folded captures> [screenshots dir]
 // Exit code: 0 all good, 1 a check fails, 77 cannot be tried here.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const [base, control, chrome, full, proposal, shots] = process.argv.slice(2);
+const [base, control, chrome, full, proposal, grouped, shots] = process.argv.slice(2);
 if (typeof WebSocket === "undefined") { console.log("Node sans WebSocket intégré"); process.exit(77); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(what, test, ms = 20000) {
@@ -348,6 +348,95 @@ try {
         }
       }
     }
+  });
+
+  await scenario("captures citées et autres captures", async () => {
+    const CITED = i => `document.querySelectorAll('h2 + .shots a')[${i}]`;
+    const OTHER = i => `document.querySelectorAll('.more-shots .shots a')[${i}]`;
+    const SUMMARY = "document.querySelector('.more-shots summary')";
+    const citedNames = ["01-preuve.png", "critere-2-a.png", "critere-2-b.png"];
+    const otherNames = ["etape-1.png", "etape-2.png", "etape-3.png", "etape-4-" + long.slice(3)];
+    const fold = () => page.js(`(() => { const d = document.querySelector('.more-shots'); return { open: d.open, label: d.querySelector('summary').textContent,
+      visible: [...d.querySelectorAll('img')].filter(i => i.checkVisibility()).length }; })()`);
+    const closed = { open: false, label: "4 autres captures", visible: 0 }, opened = { open: true, label: "4 autres captures", visible: 4 };
+    const fiche = `/tickets/${grouped}?partie=recette`;
+    const screens = [["fiche", fiche], ["à traiter", `/a-traiter?ticket=${grouped}`]];
+    const prev = "document.querySelector('.lightbox .lb-prev')", next = "document.querySelector('.lightbox .lb-next')";
+    const ways = {
+      "boutons": [() => page.click(next), () => page.click(prev)],
+      "flèches": [() => page.press("ArrowRight"), () => page.press("ArrowLeft")],
+    };
+    for (const [screen, path] of screens) {
+      await page.view(1200);
+      await page.goto(path);
+      same(`${screen} : le bloc arrive replié`, await fold(), closed);
+      same(`${screen} : les captures citées sont visibles`, await page.js(
+        `[...document.querySelectorAll('h2 + .shots img')].filter(i => i.checkVisibility()).map(i => i.alt)`), citedNames.map(n => "Capture " + n));
+      await page.click(SUMMARY);
+      same(`${screen} : un clic déplie`, await fold(), opened);
+      same(`${screen} : les vignettes dépliées ont leur nom`, await page.js(
+        `[...document.querySelectorAll('.more-shots figcaption')].map(c => c.textContent)`), otherNames);
+      await page.click(SUMMARY);
+      same(`${screen} : un clic replie`, await fold(), closed);
+      await page.js(`${SUMMARY}.focus()`);
+      await page.press("Enter");
+      same(`${screen} : Entrée déplie`, await fold(), opened);
+      await page.press("Enter");
+      same(`${screen} : Entrée replie`, await fold(), closed);
+      await page.click(SUMMARY);
+      await page.js(`Promise.all([...document.images].map(i => { i.loading = 'eager'; return i.decode().catch(() => {}); }))`);
+      for (const [group, thumb, names] of [["citées", CITED, citedNames], ["autres", OTHER, otherNames]]) {
+        for (const [way, [forward, back]] of Object.entries(ways)) {
+          await page.click(thumb(0));
+          const n = names.length;
+          const step = i => ({ name: names[i], pos: `${i + 1} / ${n}`, file: names[i], nav: ["Image précédente", "Image suivante"] });
+          const seen = [await view()], want = [step(0)];
+          for (let k = 1; k <= n; k++) { await forward(); seen.push(await view()); want.push(step(k % n)); }
+          for (let k = 1; k <= n; k++) { await back(); seen.push(await view()); want.push(step((n - k) % n)); }
+          same(`${screen}, ${group}, ${way} : le seul groupe, dans les deux sens, en bouclant`, seen, want);
+          await close();
+        }
+      }
+      await page.click(LINK("01-preuve.png"));
+      same(`${screen} : le nom écrit dans le texte ouvre l'image seule`, await view(),
+        { name: "01-preuve.png", pos: "", file: "01-preuve.png", nav: [] });
+      await close();
+    }
+    for (const width of [1200, 390]) {
+      for (const theme of ["light", "dark"]) {
+        for (const [screen, path, code] of [["fiche", fiche, "fiche"], ["à traiter", screens[1][1], "a-traiter"]]) {
+          await page.view(width, theme, 900);
+          await page.goto(path);
+          await page.js(`${SUMMARY}.scrollIntoView({ block: 'center' })`);
+          await page.shot(`groupes-replie-${code}-${width}-${theme}`);
+          await page.click(SUMMARY);
+          await page.js(`Promise.all([...document.images].map(i => { i.loading = 'eager'; return i.decode().catch(() => {}); }))`);
+          await page.shot(`groupes-deplie-${code}-${width}-${theme}`);
+          if (width === 390) {
+            same(`390 px, ${screen}, ${theme} : ni défilement horizontal ni débordement`, await page.js(
+              `({ scroll: document.documentElement.scrollWidth <= innerWidth, out: [${SUMMARY}, ...document.querySelectorAll('.more-shots figure')]
+                 .filter(e => { const r = e.getBoundingClientRect(); return !r.width || r.left < 0 || r.right > innerWidth; }).length })`), { scroll: true, out: 0 });
+          }
+        }
+      }
+    }
+    // Last: the recette is rewritten.
+    await page.view(1200);
+    await page.goto(fiche);
+    await page.click(SUMMARY);
+    await openings("trim");
+    await until("la page montre la passe suivante", () => page.js(`${SUMMARY}.textContent !== '4 autres captures'`), 12000);
+    await page.js(`Promise.all([...document.images].map(i => { i.loading = 'eager'; return i.decode().catch(() => {}); }))`);
+    same("après la mise à jour en direct, le bloc reste déplié", await fold(), { open: true, label: "1 autre capture", visible: 1 });
+    await page.click(OTHER(0));
+    same("une capture seule dans son groupe : ni Précédente ni Suivante", await view(),
+      { name: "01-preuve.png", pos: "1 / 1", file: "01-preuve.png", nav: [] });
+    await close();
+    await page.click("document.querySelector('.passes-old summary')");
+    await page.click(LINK("01-preuve.png"));
+    same("le nom écrit dans une ancienne passe ouvre l'image seule", await view(),
+      { name: "01-preuve.png", pos: "", file: "01-preuve.png", nav: [] });
+    await close();
   });
 } catch (e) {
   check("déroulement", false, e.message);

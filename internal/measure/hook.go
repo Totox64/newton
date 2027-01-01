@@ -44,6 +44,7 @@ func Rewrite(toolInput json.RawMessage, command string) (json.RawMessage, error)
 
 // Hook est le programme appelé par le CLI avant chaque commande Bash : il lit l'entrée JSON, demande à Newton
 // (socket sock) un jeton, et répond « allow » avec la commande précédée de la ligne qui annonce son début.
+// A text Newton has for the agent goes in « additionalContext », which leaves the command as it is.
 // When Newton refuses the command, it answers « deny » with Newton's message instead, and the command does not run.
 // Dans tous les cas d'échec (entrée illisible, Newton injoignable, exécution inconnue) il ne rend rien et le
 // CLI exécute la commande d'origine. Il rend toujours 0 : le code 2 bloquerait la commande.
@@ -87,7 +88,11 @@ func Hook(stdin io.Reader, stdout io.Writer, sock string, environ []string, self
 	if err != nil {
 		return 0
 	}
-	decide(stdout, map[string]any{"permissionDecision": "allow", "updatedInput": updated})
+	decision := map[string]any{"permissionDecision": "allow", "updatedInput": updated}
+	if resp.Context != "" {
+		decision["additionalContext"] = resp.Context
+	}
+	decide(stdout, decision)
 	return 0
 }
 
