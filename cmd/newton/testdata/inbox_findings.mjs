@@ -98,8 +98,11 @@ async function main(page) {
   for (const width of [1000, 390]) {
     await page.size({ width, height: 800 });
     await page.open(item);
+    // Measured with a confirmation open: nothing of it overflows either.
+    await js(`document.querySelector('#defaut-${one}-ici').open = true; 1`);
     const m = await js(`(() => { const block = document.querySelector('.found').getBoundingClientRect();
-      const out = [...document.querySelectorAll('.found h2, .found .hint, .found li, .found .do, .found .prose, .found button')]
+      const out = [...document.querySelectorAll('.found h2, .found .hint, .found li, .found .do, .found .prose, .found summary, .found .confirm, .found button')]
+        .filter(e => e.checkVisibility())
         .filter(e => { const r = e.getBoundingClientRect(); return r.left < block.left - 1 || r.right > block.right + 1; })
         .map(e => e.tagName + ' ' + e.textContent.trim().slice(0, 40));
       const below = [...document.querySelectorAll('.found li')].every(li => li.children[1].getBoundingClientRect().top >= li.children[0].getBoundingClientRect().bottom - 1);
@@ -160,8 +163,31 @@ async function main(page) {
   await atDecision("Créer le ticket");
   check("un ticket de plus", (await tickets()) === before + 1);
 
-  // Sent back to the Developer: the top of the next item.
+  // A page which offered a single click, the ticket being paused, sent once it has started again.
+  await drive("pause");
+  await page.open(item);
+  // Held, so that the live update does not refresh the page between the change and the click.
+  await js(`document.querySelector('main').setAttribute('data-keep', ''); 1`);
+  await drive("resume");
   await click(`#defaut-${three} form[action*="/ici"] button`);
+  await loaded("la page périmée", `document.querySelector('details[data-unconfirmed]')`);
+  await sleep(200);
+  const stale = await js(`(() => { const d = document.querySelector('#defaut-${three}-ici'), r = d.closest('li').getBoundingClientRect(),
+    msg = d.querySelector('.msg.warn');
+    return { inbox: document.body.dataset.ecran === 'a_traiter', open: d.open, message: !!msg && msg.checkVisibility(),
+      focus: document.activeElement === d.querySelector('summary'), top: r.top,
+      bar: document.querySelector('header.bar').getBoundingClientRect().bottom, height: innerHeight }; })()`);
+  check("page périmée : « À traiter », confirmation ouverte à hauteur du défaut",
+    stale.inbox && stale.open && stale.message && stale.focus && stale.top >= stale.bar - 1 && stale.top < stale.height, JSON.stringify(stale));
+  await page.shot("a-traiter-page-perimee");
+
+  // Sent back to the Developer, once confirmed: the top of the next item.
+  await page.open(item);
+  await click(`#defaut-${three}-ici > summary`);
+  check("Traiter ici : la confirmation s'ouvre sans rien envoyer",
+    await js(`document.querySelector('#defaut-${three}-ici button').checkVisibility() && location.pathname === '/a-traiter'`));
+  await page.shot("a-traiter-confirmation");
+  await click(`#defaut-${three}-ici button`);
   await loaded("l'élément suivant", `location.search === '' && document.querySelector('.inbox-detail h1')`);
   await sleep(200);
   const p = await where();

@@ -62,3 +62,38 @@ func TestTakeFindingsLeavesTicket(t *testing.T) {
 		}
 	}
 }
+
+func TestTreatSendsBack(t *testing.T) {
+	for _, c := range []struct {
+		step, agent, state string
+		paused, archived   bool
+		want               bool
+	}{
+		{"recette", "testeur", "validation", false, false, true},
+		{"revue", "relecteur", "idle", false, false, true},
+		{"recette", "testeur", "idle", false, false, true},
+		{"recette", "testeur", "validation", true, false, false},
+		{"revue", "relecteur", "idle", true, false, false},
+		{"recette", "testeur", "idle", true, false, false},
+		{"recette", "testeur", "validation", false, true, false},
+		{"backlog", "", "idle", false, false, false},
+		{"specification", "analyste", "idle", false, false, false},
+		{"specification", "", "validation", false, false, false},
+		{"developpement", "developpeur", "idle", false, false, false},
+		{"revue", "relecteur", "running", false, false, false},
+		{"recette", "testeur", "failed", false, false, false},
+		{"recette", "testeur", "question", false, false, false},
+		{"recette", "testeur", "cifiles", false, false, false},
+		{"integration", "", "idle", false, false, false},
+		{"termine", "", "idle", false, false, false},
+	} {
+		tk := store.Ticket{Step: c.step, Agent: c.agent, State: c.state, Paused: c.paused, Archived: c.archived}
+		in := tk
+		if got := workflow.TreatSendsBack(tk); got != c.want {
+			t.Errorf("%+v : %v", c, got)
+		}
+		if tk != in {
+			t.Errorf("%+v : ticket modifié", c)
+		}
+	}
+}

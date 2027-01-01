@@ -25,6 +25,8 @@ type findingView struct {
 	ShowMatch      bool   // the existing ticket is not cancelled: it takes the place of everything else
 	Open           bool   // without ticket, not dismissed and not treated here: something is left to decide
 	Treatable      bool   // it may still be fixed in this ticket
+	SendsBack      bool   // fixing it here would send the ticket to the Developer at once: to be confirmed
+	Unconfirmed    bool   // clicked without that confirmation: shown again with it open
 	Waiting        string // when the Developer will get a defect treated here
 	Path, PartPath string // address a new ticket is sent to; address of the part which reported it
 	DismissPath    string // address which sets the defect aside or restores it
@@ -49,9 +51,10 @@ type findingsView struct {
 // address and not in a field: nothing of an oversized request can be read.
 const inboxOrigin = "a-traiter"
 
-// findings builds the block of a sheet, nil when the ticket has reported nothing.
-func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, tab string,
-	fromBoard bool) (*findingsView, error) {
+// findings builds the block of a sheet, nil when the ticket has reported nothing. unconfirmed is the defect whose
+// confirmation is to be shown open, 0 if none.
+func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, tab string, fromBoard bool,
+	unconfirmed int64) (*findingsView, error) {
 	found, err := s.d.Store.Findings(t.ID)
 	if err != nil || len(found) == 0 {
 		return nil, err
@@ -108,6 +111,8 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, tab st
 		case !item.ShowMatch && (item.Ticket == nil || item.Ticket.Archived):
 			item.Open = true
 			item.Treatable = workflow.CanTreatFinding(t)
+			item.SendsBack = item.Treatable && workflow.TreatSendsBack(t)
+			item.Unconfirmed = item.SendsBack && f.ID == unconfirmed
 			open++
 		}
 		if item.Treatable {
@@ -120,8 +125,8 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, tab st
 }
 
 // openFindings is the block of the inbox: the defects of t still to decide, shown before the validation named by kind.
-// It is nil for any other kind of item, and when nothing is left to decide.
-func (s *server) openFindings(t store.Ticket, kind string) (*findingsView, error) {
+// It is nil for any other kind of item, and when nothing is left to decide. unconfirmed is as for findings.
+func (s *server) openFindings(t store.Ticket, kind string, unconfirmed int64) (*findingsView, error) {
 	if kind != "spec" && kind != "recette" {
 		return nil, nil
 	}
@@ -129,7 +134,7 @@ func (s *server) openFindings(t store.Ticket, kind string) (*findingsView, error
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.findings(t, passes, "", false)
+	v, err := s.findings(t, passes, "", false, unconfirmed)
 	if err != nil || v == nil {
 		return nil, err
 	}
@@ -155,7 +160,7 @@ func (s *server) openFindings(t store.Ticket, kind string) (*findingsView, error
 
 // treatHint says what « Traiter ici » does before the click: it cannot be undone.
 func treatHint(t store.Ticket) string {
-	if t.Step == "recette" && t.State == "validation" && !t.Paused {
+	if workflow.TreatSendsBack(t) {
 		return "« Traiter ici » renvoie tout de suite ce ticket au Développeur, puis il repasse par la revue et la recette. Ce choix ne s'annule pas."
 	}
 	return "« Traiter ici » ajoute la correction du défaut à ce ticket, sans interrompre l'agent en cours. Ce choix ne s'annule pas."
@@ -307,7 +312,7 @@ func (s *server) treatFinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	refusal := s.d.Engine.TreatFinding(id, f.ID)
+	refusal := s.d.Engine.TreatFinding(id, f.ID, r.PostFormValue("confirme") == "1")
 	if refusal == nil {
 		s.afterFinding(w, r, id, f.ID)
 		return
@@ -318,7 +323,35 @@ func (s *server) treatFinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.refuseFinding(w, r, t, treatRefusal(t, refusal))
+	if !errors.Is(refusal, engine.ErrTreatUnconfirmed) {
+		s.refuseFinding(w, r, t, treatRefusal(t, refusal))
+		return
+	}
+	s.askConfirmation(w, r, t, f.ID)
+}
+
+// askConfirmation answers a single click which would have sent t to the Developer at once: the screen it was sent from
+// comes back with the confirmation of the defect open.
+func (s *server) askConfirmation(w http.ResponseWriter, r *http.Request, t store.Ticket, findingID int64) {
+	// The inbox offers it only on the item of a validation.
+	if kind := pendingKind(t); fromInbox(r) && (t.Archived || (kind != "spec" && kind != "recette")) {
+		s.refuseFinding(w, r, t, fmt.Sprintf("Le ticket #%d a changé d'état depuis l'affichage. Rien n'a été envoyé : une confirmation est maintenant nécessaire, ouvre sa fiche pour traiter ce défaut ici.", t.ID))
+		return
+	}
+	if !workflow.TreatSendsBack(t) { // moved again since the refusal: there is no confirmation to put the message in
+		where := " de cette fiche"
+		if fromInbox(r) {
+			where = ""
+		}
+		s.refuseFinding(w, r, t, "Le ticket a changé d'état depuis l'affichage"+where+". Rien n'a été envoyé : clique de nouveau sur « Traiter ici ».")
+		return
+	}
+	if fromInbox(r) {
+		s.renderInbox(w, http.StatusUnprocessableEntity, inboxState{Ticket: t.ID, Unconfirmed: findingID})
+		return
+	}
+	s.renderTicket(w, http.StatusUnprocessableEntity, t,
+		sheetState{Part: sentPart(r), FromBoard: fromBoard(r), Unconfirmed: findingID})
 }
 
 // treatRefusal words why a defect of t cannot be fixed in it.

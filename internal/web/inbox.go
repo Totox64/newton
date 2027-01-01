@@ -139,6 +139,8 @@ type inboxState struct {
 	Ticket, Audit int64          // item asked for, 0 for none
 	Error         string         // why an action was refused
 	Refused       *refusedDefect // refused creation of a ticket from a defect
+	// Unconfirmed is the defect whose « Traiter ici » was clicked without the confirmation it needs, 0 if none.
+	Unconfirmed int64
 }
 
 // inbox affiche ce qui bloque sur l'utilisateur : la liste, et le détail d'un élément.
@@ -196,7 +198,7 @@ func (s *server) renderInbox(w http.ResponseWriter, status int, state inboxState
 				return
 			}
 			data.Action = s.actionFor(selected.Ticket, sections, "/a-traiter")
-			if data.Action.Findings, err = s.openFindings(selected.Ticket, selected.Kind); err != nil {
+			if data.Action.Findings, err = s.openFindings(selected.Ticket, selected.Kind, state.Unconfirmed); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -206,7 +208,8 @@ func (s *server) renderInbox(w http.ResponseWriter, status int, state inboxState
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	data.Keep = data.Keep || state.Refused != nil // the refused window keeps what was typed
+	// The live update must take away neither what was typed in a refused window nor the confirmation asked for.
+	data.Keep = data.Keep || state.Refused != nil || state.Unconfirmed != 0
 	s.render(w, status, "a-traiter", data)
 }
 

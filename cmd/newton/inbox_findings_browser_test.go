@@ -102,6 +102,8 @@ func TestInboxFindingsInBrowser(t *testing.T) {
 			err = at(recette.ID, "integration", "ci")
 		case "back":
 			err = at(recette.ID, "recette", "validation")
+		case "pause", "resume":
+			_, err = st.UpdateTicket(recette.ID, func(x *store.Ticket) { x.Paused = r.URL.Query().Get("do") == "pause" })
 		case "tickets":
 			var all []store.Ticket
 			if all, err = st.TicketsByProject(p.ID); err == nil {
@@ -149,6 +151,7 @@ func TestInboxFindingsInBrowser(t *testing.T) {
 		store.ActCreerTicket + " " + store.UsageRefusee,
 		store.ActCreerTicket + " " + store.UsageRefusee,
 		store.ActCreerTicket + " " + store.UsageAcceptee,
+		store.ActTraiterDefautIci + " " + store.UsageRefusee,
 		store.ActTraiterDefautIci + " " + store.UsageAcceptee,
 	}
 	if !slices.Equal(actions, want) {

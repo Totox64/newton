@@ -93,9 +93,16 @@ async function run() {
   check("le reste de la carte mène à la fiche", (await under(state)) === "/tickets/2?de=kanban", await under(state));
   await shot("1-kanban-clair");
 
-  // Drag: Charlie goes above Alpha, grabbed by its body.
-  const r = await rect(card("Charlie"));
-  const from = { x: r.left + 20, y: r.top + 10 };
+  // The number of the ticket is part of the title link, which screen readers announce with it.
+  const numAt = await center(`(${card("Bravo")}).querySelector('.num')`);
+  check("le numéro mène à la fiche", (await under(numAt)) === "/tickets/2?de=kanban", await under(numAt));
+  const links = (await send("Accessibility.getFullAXTree")).result.nodes
+    .filter(n => n.role?.value === "link").map(n => n.name?.value || "");
+  check("le nom lu de la carte contient le numéro et le titre", links.some(n => n.startsWith("#2 ") && n.includes("Bravo")), links.join(" | "));
+  check("le lien de la PR est annoncé sans le numéro du ticket", links.includes("PR #211 sur GitHub"), links.join(" | "));
+
+  // Drag: Charlie goes above Alpha, grabbed by its number.
+  const from = await center(`(${card("Charlie")}).querySelector('.num')`);
   await mouse("mouseMoved", from, { button: "none" });
   await mouse("mousePressed", from, { buttons: 1, clickCount: 1 });
   await mouse("mouseMoved", { x: from.x + 8, y: from.y - 8 }, { buttons: 1 });
@@ -120,6 +127,11 @@ async function run() {
   await shot("2-fiche-fusion-github");
   await goto("/tickets/3");
   await shot("3-fiche-a-la-main");
+
+  await goto("/projets/1");
+  await click(await center(`(${card("Bravo")}).querySelector('.num')`));
+  await until("fiche ouverte", () => loaded("/tickets/2"), 8000).catch(() => {});
+  check("un clic sur le numéro ouvre la fiche", await loaded("/tickets/2"));
 
   await goto("/projets/1");
   asked = [];

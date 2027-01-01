@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"newton/internal/store"
+	"newton/internal/web"
 )
 
 // The non-breaking spaces keep the quotation marks on the line of the words they surround.
@@ -64,8 +65,16 @@ func TestInboxShowsOpenDefectsBeforeTheValidation(t *testing.T) {
 		expect(t, e, "<h3>Test instable</h3>", `Signalé par : <a href="/tickets/1?partie=revue">Revue</a>, passe 2`,
 			"<strong>Test instable</strong>",
 			fmt.Sprintf(`<button type="button" id="defaut-%[1]d-creer" data-send="/tickets/1/defauts/%[1]d/ticket?de=a-traiter" data-title="Test instable"`, f.ID),
-			fmt.Sprintf(`<form method="post" action="/tickets/1/defauts/%d/ici?de=a-traiter">`, f.ID), ">Traiter ici</button>",
+			fmt.Sprintf(`<form method="post" action="/tickets/1/defauts/%d/ici?de=a-traiter">`, f.ID),
 			fmt.Sprintf(`<form method="post" action="/tickets/1/defauts/%d/ecarter?de=a-traiter">`, f.ID), ">Écarter</button>")
+		// Sending the ticket back at once is confirmed, as on the sheet; elsewhere a single click is enough.
+		if c.kind == "recette" && !c.paused {
+			inOrder(t, e, fmt.Sprintf(`<details class="treat" id="defaut-%d-ici">`, f.ID), "<summary>Traiter ici</summary>",
+				"<p>"+confirmText+"</p>", `name="confirme" value="1"`, ">Renvoyer au développement</button>")
+		} else {
+			expect(t, e, `<button class="quiet">Traiter ici</button>`)
+			expectNone(t, e, "<details", "confirme")
+		}
 		if c.last {
 			inOrder(t, b, `<p class="hint last-chance">`+lastChance+`</p>`, `<p class="hint">`)
 		} else {
@@ -258,8 +267,9 @@ func TestTreatHereFromTheInboxSendingBack(t *testing.T) {
 			next, _ := s.CreateTicket(tk.ProjectID, "bug", "Le suivant", "d")
 			toValidate(t, s, next.ID, "spec")
 		}
-		if got := accepted(t, h, treatPath(f)); got != "/a-traiter" {
-			t.Fatal(got)
+		rec := do(h, "POST", fromInboxPath(treatPath(f)), confirmed())
+		if got := rec.Header().Get("Location"); rec.Code != 303 || got != "/a-traiter" {
+			t.Fatal(rec.Code, got, rec.Body.String())
 		}
 		if now, _ := s.Ticket(tk.ID); now.Step != "developpement" || now.Agent != "developpeur" {
 			t.Fatalf("%+v", now)
@@ -272,6 +282,60 @@ func TestTreatHereFromTheInboxSendingBack(t *testing.T) {
 			expect(t, b, "<h1>Rien ne bloque sur toi</h1>")
 		}
 	}
+}
+
+const unconfirmedWarning = "Le ticket a changé d'état depuis l'affichage de cette fiche. Rien n'a été envoyé : une confirmation est maintenant nécessaire."
+
+// A page which offered a single click, the recette being paused, then sent once the ticket has started again.
+func TestTreatHereFromAStaleInboxShowsTheConfirmation(t *testing.T) {
+	t.Parallel()
+	h, s, tk, found := fillable(t, "Un", "Deux")
+	// Another item comes first: the inbox stays on the one of the defect.
+	first, _ := s.CreateTicket(tk.ProjectID, "bug", "Un arrêté", "d")
+	place(t, s, first.ID, "revue", "failed", "relecteur")
+	f := found[1]
+	before, _ := s.Ticket(tk.ID)
+	defect, _ := s.Finding(f.ID)
+
+	rec := do(h, "POST", fromInboxPath(treatPath(f)), url.Values{"partie": {""}})
+	if rec.Code != 422 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	after, _ := s.Ticket(tk.ID)
+	if now, _ := s.Finding(f.ID); now != defect || after != before {
+		t.Errorf("modifié : %+v %+v", now, after)
+	}
+	body := html.UnescapeString(rec.Body.String())
+	page := main(t, body)
+	if n := strings.Count(page, " open data-unconfirmed>"); n != 1 {
+		t.Fatal("confirmations ouvertes :", n, page)
+	}
+	inOrder(t, page, fmt.Sprintf(`<details class="treat" id="defaut-%d-ici" open data-unconfirmed>`, f.ID),
+		`<p class="msg warn" role="alert">`+unconfirmedWarning+`</p>`, "<p>"+confirmText+"</p>",
+		fmt.Sprintf(`action="%s"`, fromInboxPath(treatPath(f))), `name="confirme" value="1"`, validateButtons["recette"])
+	expect(t, body, "data-keep", `data-ecran="a_traiter"`, `data-path="/a-traiter?ticket=1"`)
+	expectNone(t, body, `<article id="ticket">`, `class="msg error"`)
+}
+
+// The ticket has left the inbox since the page was shown: there is no confirmation to show there.
+func TestTreatHereUnconfirmedFromTheInboxOnATicketWhichLeft(t *testing.T) {
+	t.Parallel()
+	h, s, tk, found := fillable(t, "Un")
+	place(t, s, tk.ID, "revue", "idle", "relecteur")
+	refusedInInbox(t, h, s, found[0], treatPath(found[0]),
+		"Le ticket #1 a changé d'état depuis l'affichage. Rien n'a été envoyé : une confirmation est maintenant nécessaire, ouvre sa fiche pour traiter ce défaut ici.")
+}
+
+// The ticket still waits in the inbox, but sending it back is no longer what a click would do.
+func TestTreatHereUnconfirmedFromTheInboxOnATicketWhichMovedAgain(t *testing.T) {
+	t.Parallel()
+	_, s, fe, data := app(t)
+	h := web.New(web.Deps{Store: s, Engine: movedOn{fe}, DataDir: data})
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	toValidate(t, s, tk.ID, "spec")
+	refusedInInbox(t, h, s, f, treatPath(f),
+		"Le ticket a changé d'état depuis l'affichage. Rien n'a été envoyé : clique de nouveau sur « Traiter ici ».")
 }
 
 // refusedInInbox expects the inbox, with the reason why the action was refused, and nothing changed.
@@ -484,7 +548,7 @@ func TestDecisionsFromTheInboxAreCountedThere(t *testing.T) {
 			t.Fatal(path, rec.Code, rec.Body.String())
 		}
 	}
-	send(treatPath(found[0]), nil, 303)
+	send(treatPath(found[0]), confirmed(), 303)
 	send(dismissPath(found[1]), url.Values{"on": {"1"}}, 303)
 	if rec := postMultipart(h, fromInboxPath(createPath(found[2]))+journey, okForm, nil, nav); rec.Code != 303 {
 		t.Fatal(rec.Code, rec.Body.String())

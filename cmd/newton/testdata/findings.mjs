@@ -2,13 +2,14 @@
 // (Node 22 or later). Started by TestFindingsInBrowser, which serves Newton.
 //   node findings.mjs <Newton URL> <Chrome executable> <screenshot directory or ""> <control URL>
 //     <second ticket> <its defect to treat here> <its defect with an existing ticket>
+//     <third ticket> <its two defects, whose « Traiter ici » is to be confirmed>
 // Exit code: 0 all is well, 1 a check fails, 77 cannot be tried here.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const [base, chrome, shots, control, second, treated, matched] = process.argv.slice(2);
+const [base, chrome, shots, control, second, treated, matched, late, confirmed, stale] = process.argv.slice(2);
 if (typeof WebSocket === "undefined") { console.log("Node sans WebSocket intégré"); process.exit(77); }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(what, test, ms = 20000) {
@@ -159,7 +160,7 @@ async function main(page) {
     (await live("Encore un autre texte")) && (await js(`document.querySelector('#defaut-2 details').open`)));
   await click("#defaut-2-retablir");
   await loaded("le défaut rétabli", `document.querySelector('#defaut-2:not(.dismissed) .acts')`);
-  check("Rétablir : les trois boutons", await js(`!!document.getElementById('defaut-2-creer') && document.querySelectorAll('#defaut-2 .acts form button').length === 2`));
+  check("Rétablir : les trois boutons", await js(`!!document.getElementById('defaut-2-creer') && document.querySelectorAll('#defaut-2 .acts > form > button, #defaut-2 .acts summary').length === 2`));
   await click('#defaut-2 form[action$="/ecarter"] button');
   await loaded("écarté de nouveau", `document.querySelector('#defaut-2.dismissed')`);
 
@@ -172,7 +173,8 @@ async function main(page) {
       const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
       const rows = [...document.querySelectorAll('.found li:not(.dismissed)')].map(li => {
         const text = li.children[0].getBoundingClientRect(), act = li.querySelector('.do').getBoundingClientRect();
-        const buttons = [...li.querySelectorAll('.acts button')].map(b => b.getBoundingClientRect());
+        // The summary of « Traiter ici » is a button of the row; the one of its closed confirmation is not shown.
+        const buttons = [...li.querySelectorAll('.acts > button, .acts > form > button, .acts summary')].map(b => b.getBoundingClientRect());
         return { id: li.id, columns: getComputedStyle(li).gridTemplateColumns.split(' ').map(parseFloat),
           beside: act.left >= text.right - 1 && act.top < text.bottom, below: act.top >= text.bottom - 1,
           oneLine: buttons.every(r => r.height < 2.6 * rem && Math.abs(r.top - buttons[0].top) < 4), buttons: buttons.length };
@@ -198,15 +200,17 @@ async function main(page) {
   }
 
   // « Traiter ici » and « Pas le même sujet »: same tab, page at the defect, and nothing overflows in either theme.
-  const layout = async state => {
+  const layout = async (state, ticket = second, prepare = "1") => {
     for (const scheme of ["light", "dark"]) {
       await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
       for (const width of [1300, 900, 375]) {
         await page.size({ width, height: 900 });
-        await page.open(`/tickets/${second}`);
+        await page.open(`/tickets/${ticket}`);
+        await js(prepare);
         const m = await js(`(() => {
           const block = document.querySelector('.found').getBoundingClientRect();
-          const out = [...document.querySelectorAll('.found h2, .found h2 span, .found .hint, .found li, .found .do, .found .do p, .found button, .found .badge')]
+          const out = [...document.querySelectorAll('.found h2, .found h2 span, .found .hint, .found li, .found .do, .found .do p, .found summary, .found .confirm, .found button, .found .badge')]
+            .filter(e => e.getClientRects().length && e.checkVisibility())
             .filter(e => { const r = e.getBoundingClientRect(); return r.left < block.left - 1 || r.right > block.right + 1 || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline'; })
             .map(e => e.tagName + ' ' + e.textContent.trim().slice(0, 40));
           return { out, scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -240,6 +244,67 @@ async function main(page) {
   check("Pas le même sujet : trois boutons et plus de ticket existant", await js(`(() => { const li = document.getElementById('defaut-${matched}');
     return li.querySelectorAll('.acts button').length === 3 && !li.textContent.includes('Ticket existant'); })()`));
   await layout("après");
+
+  // « Traiter ici » to be confirmed, at the validation of the recette.
+  const stands = async () => (await drive("late")).json();
+  const row = id => js(`[...document.querySelectorAll('#defaut-${id} .acts > button, #defaut-${id} .acts > form > button, #defaut-${id} .acts summary')]
+    .map(e => { const r = e.getBoundingClientRect(); return [e.textContent.trim(), r.x, r.y + scrollY, r.width, r.height].join(); }).join(';')`);
+  const details = id => `#defaut-${id}-ici`;
+  const isUnfolded = id => js(`document.querySelector('${details(id)}').open`);
+  await layout("confirmation", late, `document.querySelector('${details(confirmed)}').open = true; 1`);
+  await page.size({ width: 1300, height: 400 });
+  await page.open(`/tickets/${late}?partie=spec`);
+  const closed = await row(confirmed);
+  await click(`${details(confirmed)} > summary`);
+  await sleep(300);
+  check("confirmation ouverte : aucun des trois boutons ne bouge",
+    (await isUnfolded(confirmed)) && (await row(confirmed)) === closed && closed.split(";").length === 3, closed + " / " + (await row(confirmed)));
+  check("confirmation ouverte : rien n'est envoyé, l'autre reste fermée",
+    (await stands()) === "recette validation false false" && !(await isUnfolded(stale)) &&
+    (await js(`location.pathname === '/tickets/${late}' && document.querySelector('${details(confirmed)} button').checkVisibility()`)), await stands());
+  await click(`${details(confirmed)} > summary`);
+  check("second clic : la confirmation se referme",
+    !(await isUnfolded(confirmed)) && !(await js(`document.querySelector('${details(confirmed)} button').checkVisibility()`)));
+  await click(`${details(confirmed)} > summary`);
+  await drive("spec&text=" + encodeURIComponent("Partie mise à jour en direct"));
+  const updated = await until("mise à jour en direct",
+    () => js(`document.querySelector('.part').textContent.includes("Partie mise à jour en direct")`), 8000).then(() => true, () => false);
+  check("la confirmation reste ouverte après une mise à jour en direct", updated && (await isUnfolded(confirmed)));
+  await click(`${details(confirmed)} button`);
+  await loaded("la fiche après confirmation", `location.hash === '#defaut-${confirmed}' && document.querySelector('#defaut-${confirmed} .badge.here')`);
+  check("confirmer : le ticket retourne au développement, l'autre défaut en un clic",
+    (await stands()) === "developpement idle true false" &&
+    (await js(`location.search === '?partie=spec' && !!document.querySelector('#defaut-${stale} .acts form[action$="/ici"] > button') && !document.querySelector('.treat')`)), await stands());
+
+  // Stale sheet: it offers a single click while the recette has just come to be validated.
+  await drive("place&step=recette&state=running");
+  await page.open(`/tickets/${late}?partie=spec`);
+  // Held, so that the live update does not refresh the page between the change and the click.
+  await js(`document.querySelector('main').setAttribute('data-keep', ''); 1`);
+  await drive("place&step=recette&state=validation");
+  await click(`#defaut-${stale} form[action$="/ici"] button`);
+  await loaded("la fiche périmée", `document.querySelector('details[data-unconfirmed]')`);
+  await sleep(200);
+  const back = () => js(`(() => { const li = document.getElementById('defaut-${stale}'), d = document.querySelector('${details(stale)}'), r = li.getBoundingClientRect(),
+    msg = d.querySelector('.msg.warn');
+    return { open: d.open, message: !!msg && msg.checkVisibility() && msg.textContent.includes('une confirmation est maintenant nécessaire'),
+      focus: document.activeElement === d.querySelector('summary'), top: r.top,
+      bar: document.querySelector('header.bar').getBoundingClientRect().bottom, height: innerHeight }; })()`);
+  let b = await back();
+  check("fiche périmée : confirmation ouverte avec le message, rien n'est envoyé",
+    b.open && b.message && (await stands()) === "recette validation true false", JSON.stringify(b));
+  check("fiche périmée : page au niveau du défaut, focus sur « Traiter ici »",
+    b.focus && b.top >= b.bar - 1 && b.top < b.height, JSON.stringify(b));
+  await page.shot("ici-fiche-perimee");
+  await drive("spec&text=" + encodeURIComponent("Encore une mise à jour"));
+  await sleep(4000);
+  b = await back();
+  check("fiche périmée : le message reste malgré la mise à jour en direct", b.open && b.message, JSON.stringify(b));
+  for (const type of ["keyDown", "keyUp"])
+    await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" && { text: "\r" }) });
+  await sleep(300);
+  check("fiche périmée : Entrée referme la confirmation sans rien envoyer",
+    !(await isUnfolded(stale)) && (await stands()) === "recette validation true false", await stands());
 }
 
 try {
