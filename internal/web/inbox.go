@@ -64,12 +64,12 @@ type inboxData struct {
 	Audit    *inboxAudit // détail d'un audit arrêté
 }
 
-// inboxRead est ce qu'on lit avant de décider. Ticket, Mockups, Files, Shots, OtherShots, Verdict et VerdictOK portent
-// les mêmes noms que dans ticketData : les blocs partagés avec la fiche acceptent les deux.
+// inboxRead is what is read before deciding. Ticket, Mockups, Files, Shots, OtherShots, Verdict and VerdictOK have
+// the same names as in ticketData: the blocks shared with the ticket page accept both.
 type inboxRead struct {
 	Ticket  store.Ticket
-	Parts   []inboxPart // les replis d'une spec à valider
-	Content string      // le texte d'une recette à valider, en Markdown
+	Parts   []inboxPart // the folds of a spec to approve
+	Content string      // the text of an acceptance report to approve, in Markdown
 	Mockups []mockup
 	Files   []string
 	Shots   []string

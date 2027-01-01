@@ -7,7 +7,7 @@
 {{define "prio"}}<span class="badge prio" title="Passe devant tous les autres tickets">PRIO</span>{{end}}
 {{define "origine"}}{{if or .Audit .Pass}}<p class="origin">Origine : <b>audit {{.Audit}}</b> · passe <b>{{.Pass}}</b></p>{{end}}{{end}}
 
-{{/* Ce qu'on lit avant de décider, partagé par « À traiter » et la fiche. Donnée : Ticket, Mockups, Files, Shots, OtherShots, Verdict, VerdictOK. */}}
+{{/* What is read before deciding, shared by « À traiter » and the ticket page. Data: Ticket, Mockups, Files, Shots, OtherShots, Verdict, VerdictOK. */}}
 {{define "verdict"}}{{if .Verdict}}<p class="verdict{{if .VerdictOK}} ok{{else}} back{{end}}">{{.Verdict}}</p>{{end}}{{end}}
 
 {{define "fichiers"}}

@@ -73,6 +73,15 @@ func isAlnum(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 // nameRun is a run of the characters of a name with « * », as written outside a code span.
 var nameRun = regexp.MustCompile(`[\p{L}\p{N}._*-]+`)
 
+// bareExtension matches a pattern that names nothing but an extension.
+var bareExtension = regexp.MustCompile(`^\*+\.[\p{L}\p{N}]+$`)
+
+// boundsPattern reports whether a name with « * » may begin after this character: a space, a path separator, a
+// table bar or a punctuation that opens or separates.
+func boundsPattern(r rune) bool {
+	return unicode.IsSpace(r) || strings.ContainsRune("/([\"'`|:,;=>«“‘’~", r)
+}
+
 // citedPatterns reads the names with « * » of the report: the whole content of an inline code, and every image name
 // written anywhere in the text. The latter is read from the raw text, since Markdown takes two « * » for italics.
 func citedPatterns(report string) []*regexp.Regexp {
@@ -102,12 +111,17 @@ func citedPatterns(report string) []*regexp.Regexp {
 		return ast.WalkContinue, nil
 	})
 	for _, at := range nameRun.FindAllStringIndex(report, -1) {
+		// A run glued to what precedes it, as in « zzz-{1,2}*.png », is only the end of another name: alone, it
+		// would cite captures that the whole name does not match.
+		before, _ := utf8.DecodeLastRuneInString(report[:at[0]])
+		if at[0] > 0 && !boundsPattern(before) {
+			continue
+		}
 		glob := imagePattern(report[at[0]:at[1]])
-		// In an inline code, « *.png » after a space or a « # » is the end of a name such as « bug #*.png », which
-		// is read whole above: alone, it would cite every capture.
-		tail := strings.HasPrefix(glob, "*") && slices.ContainsFunc(codes, func(c gmtext.Segment) bool {
-			return c.Start < at[0] && at[0] < c.Stop && (report[at[0]-1] == ' ' || report[at[0]-1] == '#')
-		})
+		// Inside an inline code, a bare « *.png » after a space is the end of a name such as « bug *.png », which is
+		// read whole above: alone, it would cite every capture.
+		tail := bareExtension.MatchString(glob) && unicode.IsSpace(before) &&
+			slices.ContainsFunc(codes, func(c gmtext.Segment) bool { return c.Start < at[0] && at[0] < c.Stop })
 		if glob != "" && !tail {
 			add(glob)
 		}
@@ -117,6 +131,10 @@ func citedPatterns(report string) []*regexp.Regexp {
 
 // imagePattern strips the punctuation and the formatting around a run, and returns it if it is an image name.
 func imagePattern(run string) string {
+	// A run between « ** » is bold.
+	if len(run) > 4 && strings.HasPrefix(run, "**") && strings.HasSuffix(run, "**") {
+		run = run[2 : len(run)-2]
+	}
 	// The end of a sentence and the closing marks of the formatting.
 	name := strings.TrimRight(run, ".-_*")
 	if !isImage(name) {

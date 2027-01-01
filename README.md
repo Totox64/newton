@@ -858,7 +858,9 @@ report cites, then a folded block with the others, named after their number (« 
 capture »). It stays unfolded through the live updates, but not from one visit to the next. A screenshot is cited when
 the text of the latest pass holds its exact name, case included and not as a piece of a longer name, or a name with
 `*` that matches it (`critere-11-*.png`; `*` stands for any run of characters). A name with `*` is read when it is
-written as inline code or ends with the extension of an image. Other ways to name a group are not recognised, and
+the whole content of an inline code, or when it ends with the extension of an image and follows a space, a `/`, a
+table bar or an opening or separating punctuation: the `*.png` ending `shot-{1,2}*.png` is not read on its own. Nor is
+a bare `*.png` after a space inside a longer inline code. Other ways to name a group are not recognised, and
 older passes do not count. When nothing is cited, every screenshot stays visible, without a folded block. The two
 groups are two blocks for the full-window view: each is browsed and counted on its own.
 
