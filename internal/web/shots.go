@@ -11,6 +11,12 @@ import (
 	gmtext "github.com/yuin/goldmark/text"
 )
 
+// shotList is one grid of captures of a ticket.
+type shotList struct {
+	TicketID int64
+	Names    []string
+}
+
 // splitShots separates the captures the report of the recette cites, by their exact name or by a name with « * »,
 // from the others. Each list keeps the order received. When none is cited, all are shown and there are no others.
 func splitShots(report string, shots []string) (shown, others []string) {

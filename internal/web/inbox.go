@@ -64,18 +64,20 @@ type inboxData struct {
 	Audit    *inboxAudit // détail d'un audit arrêté
 }
 
-// inboxRead est ce qu'on lit avant de décider. Ticket, Mockups, Files, Shots, Verdict et VerdictOK portent les mêmes
-// noms que dans ticketData : les blocs partagés avec la fiche acceptent les deux.
+// inboxRead est ce qu'on lit avant de décider. Ticket, Mockups, Files, Shots, OtherShots, Verdict et VerdictOK portent
+// les mêmes noms que dans ticketData : les blocs partagés avec la fiche acceptent les deux.
 type inboxRead struct {
-	Ticket    store.Ticket
-	Parts     []inboxPart // les replis d'une spec à valider
-	Content   string      // le texte d'une recette à valider, en Markdown
-	Mockups   []mockup
-	Files     []string
-	Shots     []string
-	Pieces    pieceSet // pieces the names written in those texts link to
-	Verdict   string
-	VerdictOK bool
+	Ticket  store.Ticket
+	Parts   []inboxPart // les replis d'une spec à valider
+	Content string      // le texte d'une recette à valider, en Markdown
+	Mockups []mockup
+	Files   []string
+	Shots   []string
+	// OtherShots are the captures the recette does not cite, folded below Shots.
+	OtherShots []string
+	Pieces     pieceSet // pieces the names written in those texts link to
+	Verdict    string
+	VerdictOK  bool
 }
 
 // PieceCount is the number of mockups and files shown with the design.
@@ -105,7 +107,8 @@ func (s *server) read(t store.Ticket, kind string, sections map[string]string) (
 	case "recette":
 		v.Content = sections["recette"]
 		files, shots := s.pieces(t.ID)
-		v.Pieces, v.Shots = newPieceSet(t.ID, files, shots), shots
+		v.Pieces = newPieceSet(t.ID, files, shots)
+		v.Shots, v.OtherShots = splitShots(v.Content, shots)
 		if v.Content != "" {
 			last, err := s.d.Store.LastVerdict(t.ID, "testeur")
 			if err != nil {

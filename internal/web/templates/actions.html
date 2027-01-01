@@ -7,7 +7,7 @@
 {{define "prio"}}<span class="badge prio" title="Passe devant tous les autres tickets">PRIO</span>{{end}}
 {{define "origine"}}{{if or .Audit .Pass}}<p class="origin">Origine : <b>audit {{.Audit}}</b> · passe <b>{{.Pass}}</b></p>{{end}}{{end}}
 
-{{/* Ce qu'on lit avant de décider, partagé par « À traiter » et la fiche. Donnée : Ticket, Mockups, Files, Shots, Verdict, VerdictOK. */}}
+{{/* Ce qu'on lit avant de décider, partagé par « À traiter » et la fiche. Donnée : Ticket, Mockups, Files, Shots, OtherShots, Verdict, VerdictOK. */}}
 {{define "verdict"}}{{if .Verdict}}<p class="verdict{{if .VerdictOK}} ok{{else}} back{{end}}">{{.Verdict}}</p>{{end}}{{end}}
 
 {{define "fichiers"}}
@@ -26,11 +26,18 @@
 {{define "captures"}}
 {{if .Shots}}
 <h2>Captures d'écran</h2>
-<div class="shots">
-  {{range .Shots}}<figure><a href="/tickets/{{$.Ticket.ID}}/pieces/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece"><img src="/tickets/{{$.Ticket.ID}}/pieces/{{pathSegment .}}" alt="Capture {{.}}" loading="lazy"></a><figcaption>{{.}}</figcaption></figure>{{end}}
-</div>
+{{template "shots" (shotGrid .Ticket.ID .Shots)}}
+{{if .OtherShots}}<details class="more-shots" id="autres-captures-{{.Ticket.ID}}">
+  <summary>{{otherShots (len .OtherShots)}}</summary>
+  {{template "shots" (shotGrid .Ticket.ID .OtherShots)}}
+</details>{{end}}
 {{end}}
 {{end}}
+
+{{/* One grid of captures: the full-window view goes through the grid of the clicked one. Data: shotList. */}}
+{{define "shots"}}<div class="shots">
+  {{range .Names}}<figure><a href="/tickets/{{$.TicketID}}/pieces/{{pathSegment .}}" target="_blank" rel="noopener" data-usage="ouvrir_piece"><img src="/tickets/{{$.TicketID}}/pieces/{{pathSegment .}}" alt="Capture {{.}}" loading="lazy"></a><figcaption>{{.}}</figcaption></figure>{{end}}
+</div>{{end}}
 
 {{/* Les deux décisions d'une proposition : « Valider » et « Rejeter » ont la même forme, seule la couleur change. */}}
 {{define "action-proposition"}}
