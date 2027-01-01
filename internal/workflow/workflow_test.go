@@ -27,7 +27,8 @@ func TestDoneTransitions(t *testing.T) {
 	}{
 		{"analyste sans interface", tk("specification", "running", "analyste"), done(""), false, "specification", "idle", "architecte"},
 		{"analyste avec interface", tk("specification", "running", "analyste"), workflow.Outcome{Status: "done", Section: "x", TouchesUI: true}, false, "specification", "idle", "designer"},
-		{"designer", tk("specification", "running", "designer"), done(""), false, "specification", "idle", "architecte"},
+		{"designer, point d'arrêt", tk("specification", "running", "designer"), done(""), false, "specification", "validation", "designer"},
+		{"designer, autonome", tk("specification", "running", "designer"), done(""), true, "specification", "idle", "architecte"},
 		{"architecte, point d'arrêt", tk("specification", "running", "architecte"), done(""), false, "specification", "validation", ""},
 		{"architecte, autonome", tk("specification", "running", "architecte"), done(""), true, "developpement", "idle", "developpeur"},
 		{"développeur", tk("developpement", "running", "developpeur"), done(""), false, "revue", "idle", "relecteur"},
