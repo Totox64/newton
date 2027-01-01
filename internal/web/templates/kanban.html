@@ -25,7 +25,7 @@
   <form class="switch" method="post" action="/projets/{{.Project.ID}}/autonome">
     <input type="hidden" name="on" value="{{if .Project.Autonomous}}0{{else}}1{{end}}">
     <button class="toggle{{if .Project.Autonomous}} on{{end}}" role="switch" aria-checked="{{if .Project.Autonomous}}true{{else}}false{{end}}"
-      title="Un ticket autonome ne s'arrête pas aux deux validations. Il s'arrête toujours pour une question."><i aria-hidden="true"></i>Autonome par défaut</button>
+      title="Un ticket autonome saute toutes tes validations, de la spec à la recette. Il s'arrête toujours pour une question."><i aria-hidden="true"></i>Autonome par défaut</button>
   </form>
 </div>
 <details id="fiche-lancement"{{if eq .Project.LaunchState "failed"}} open{{end}}>

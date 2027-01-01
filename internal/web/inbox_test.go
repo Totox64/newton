@@ -343,13 +343,14 @@ func TestInboxSpecShowsEverythingValidated(t *testing.T) {
 	t.Parallel()
 	h, s, fe, _ := app(t)
 	tk := specToValidate(t, s, fe, []string{"spec", "design", "architecture", "developpement"}, "maquette.html", "etats.html", "capture.png")
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.TouchesUI = true }) // a ticket with a design: architecture stop
 	d := detailOf(t, h, tk.ID)
 	n := itoa(tk.ID)
 	last := -1
 	for _, want := range []string{
-		`<details class="lire" id="lire-spec-` + n + `" open>`, "<b>Spec</b>", "Texte de la partie spec.",
+		`<details class="lire" id="lire-spec-` + n + `">`, "<b>Spec</b>", "Texte de la partie spec.",
 		`<details class="lire" id="lire-design-` + n + `">`, "<b>Design</b>", "2 maquettes et fichiers", "Texte de la partie design.", "<h2>Maquettes et fichiers</h2>",
-		`<details class="lire" id="lire-architecture-` + n + `">`, "<b>Architecture</b>", "Texte de la partie architecture.",
+		`<details class="lire" id="lire-architecture-` + n + `" open>`, "<b>Architecture</b>", "Texte de la partie architecture.",
 		"Valider et lancer le développement",
 	} {
 		i := strings.Index(d, want)

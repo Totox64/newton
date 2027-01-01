@@ -98,6 +98,49 @@ func TestValidationOfEachStopIsConfirmed(t *testing.T) {
 	}
 }
 
+// What a stop engages is shown open, and the parts validated before stay folded.
+func TestStopOpensWhatItValidates(t *testing.T) {
+	t.Parallel()
+	open := func(part, id string) string { return `<details class="lire" id="lire-` + part + `-` + id + `" open>` }
+	folded := func(part, id string) string { return `<details class="lire" id="lire-` + part + `-` + id + `">` }
+	for kind, c := range map[string]struct {
+		open, folded []string
+		absent, tab  string
+	}{
+		"maquette":     {[]string{"spec", "design"}, nil, "architecture", "Design"},
+		"architecture": {[]string{"architecture"}, []string{"spec", "design"}, "", "Architecture"},
+	} {
+		h, s, fe, _ := app(t)
+		tk := designStop(t, s, kind)
+		id := itoa(tk.ID)
+		writePieces(t, fe, tk.ID, "maquette.html")
+		d := detailOf(t, h, tk.ID)
+		for _, part := range c.open {
+			if !strings.Contains(d, open(part, id)) {
+				t.Errorf("%s : %s pas déplié", kind, part)
+			}
+		}
+		for _, part := range c.folded {
+			if !strings.Contains(d, folded(part, id)) {
+				t.Errorf("%s : %s pas replié", kind, part)
+			}
+		}
+		if c.absent != "" && strings.Contains(d, "lire-"+c.absent) {
+			t.Errorf("%s : %s affiché", kind, c.absent)
+		}
+		if !strings.Contains(d, `title="Maquette maquette.html"`) {
+			t.Errorf("%s : maquette absente", kind)
+		}
+		// No agent works at a stop: the line under the title names none.
+		if strings.Contains(d, "· Designer") {
+			t.Errorf("%s : agent affiché", kind)
+		}
+		if got := shown(main(t, do(h, "GET", "/tickets/"+id, nil).Body.String())); got != c.tab {
+			t.Errorf("%s : onglet %q", kind, got)
+		}
+	}
+}
+
 func TestRefusedRequestAtTheMockupStop(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ part, comment, error, chosen string }{
@@ -123,6 +166,19 @@ func TestRefusedRequestAtTheMockupStop(t *testing.T) {
 			if !strings.Contains(b, w) {
 				t.Errorf("%s : %q absent\n%s", name, w, b)
 			}
+		}
+	}
+}
+
+func TestAutonomousTooltip(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := designStop(t, s, "maquette")
+	const want = `title="Un ticket autonome saute toutes tes validations, de la spec à la recette. Il s&#39;arrête toujours pour une question."`
+	for _, path := range []string{"/tickets/" + itoa(tk.ID), "/projets/1"} {
+		b := do(h, "GET", path, nil).Body.String()
+		if !strings.Contains(b, want) && !strings.Contains(b, strings.ReplaceAll(want, "&#39;", "'")) || strings.Contains(b, "deux validations") {
+			t.Error(path)
 		}
 	}
 }

@@ -13,7 +13,7 @@ import (
 // actionView est ce dont un bloc d'action a besoin.
 type actionView struct {
 	Ticket    store.Ticket
-	Kind      string // ce que le ticket attend : "question", "spec", "recette", "arrete" ou rien
+	Kind      string // ce que le ticket attend : "question", "maquette", "architecture", "spec", "recette", "arrete" ou rien
 	Question  *store.Question
 	HasDesign bool
 	Retour    string // page où revenir après l'action ; vide = la fiche du ticket
@@ -68,7 +68,7 @@ type inboxData struct {
 // noms que dans ticketData : les blocs partagés avec la fiche acceptent les deux.
 type inboxRead struct {
 	Ticket    store.Ticket
-	Parts     []inboxPart // les replis d'une spec à valider
+	Parts     []inboxPart // les replis d'un arrêt de la spécification
 	Content   string      // le texte d'une recette à valider, en Markdown
 	Mockups   []mockup
 	Files     []string
@@ -81,20 +81,20 @@ type inboxRead struct {
 // PieceCount is the number of mockups and files shown with the design.
 func (v inboxRead) PieceCount() int { return len(v.Mockups) + len(v.Files) }
 
-// inboxPart est une partie de la fiche validée avec la spec.
-type inboxPart struct{ Key, Title, Content string }
-
-// gate1Parts sont les parties que la validation d'une spec engage.
-var gate1Parts = map[string]bool{"spec": true, "design": true, "architecture": true}
+// inboxPart est une partie de la fiche lue à un arrêt de la spécification.
+type inboxPart struct {
+	Key, Title, Content string
+	Open                bool // what the stop validates is shown unfolded
+}
 
 // read rassemble ce que le bouton de décision du ticket engage.
 func (s *server) read(t store.Ticket, kind string, sections map[string]string) (inboxRead, error) {
 	v := inboxRead{Ticket: t}
 	switch kind {
-	case "spec":
+	case "maquette", "architecture", "spec":
 		for _, p := range sheetParts {
-			if gate1Parts[p.key] && sections[p.key] != "" {
-				v.Parts = append(v.Parts, inboxPart{Key: p.key, Title: p.title, Content: sections[p.key]})
+			if gates[kind].Reads[p.key] && sections[p.key] != "" {
+				v.Parts = append(v.Parts, inboxPart{Key: p.key, Title: p.title, Content: sections[p.key], Open: gates[kind].Open[p.key]})
 			}
 		}
 		files, shots := s.pieces(t.ID)

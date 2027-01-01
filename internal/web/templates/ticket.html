@@ -46,7 +46,7 @@
       <form class="switch" method="post" action="/tickets/{{.Ticket.ID}}/autonome">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
         <input type="hidden" name="mode" value="{{if .Autonomous}}non{{else}}oui{{end}}">
         <button class="toggle{{if .Autonomous}} on{{end}}" role="switch" aria-checked="{{if .Autonomous}}true{{else}}false{{end}}"
-          title="{{if eq .Ticket.Step "propositions"}}Ne prend effet qu'après validation.{{else}}Un ticket autonome ne s'arrête pas aux deux validations. Il s'arrête toujours pour une question.{{end}}"><i aria-hidden="true"></i>Autonome</button>
+          title="{{if eq .Ticket.Step "propositions"}}Ne prend effet qu'après validation.{{else}}Un ticket autonome saute toutes tes validations, de la spec à la recette. Il s'arrête toujours pour une question.{{end}}"><i aria-hidden="true"></i>Autonome</button>
       </form>
       {{end}}
       {{if .Edit}}<button class="quiet" type="button" id="modifier-demande-ouvrir" aria-haspopup="dialog">Modifier la demande</button>{{end}}
