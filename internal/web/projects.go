@@ -348,6 +348,7 @@ type defectWindow struct {
 	Tab       string // tab of the sheet, to come back to it
 	FromBoard bool
 	Opener    string // button the focus returns to when a refused window is closed
+	Reread    bool   // its ticket is not the one shown: closing the window reads the page again
 }
 
 // newWindow is the window of a project. An untouched form takes the project's autonomous mode.

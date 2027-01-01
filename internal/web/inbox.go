@@ -19,6 +19,7 @@ type actionView struct {
 	Retour    string // page où revenir après l'action ; vide = la fiche du ticket
 	FromBoard bool   // the sheet was opened from the board: its forms say so
 	Typed     typedText
+	Findings  *findingsView // defects to decide before a validation of the inbox, always nil on the sheet
 }
 
 // actionFor prépare le bloc d'action d'un ticket.
@@ -62,7 +63,8 @@ type inboxData struct {
 	Selected *pendingItem
 	Read     inboxRead
 	Action   actionView
-	Audit    *inboxAudit // détail d'un audit arrêté
+	Audit    *inboxAudit      // détail d'un audit arrêté
+	Window   *newTicketWindow // creation of a ticket from a defect, nil when no defect is shown
 }
 
 // inboxRead is what is read before deciding. Ticket, Mockups, Files, Shots, OtherShots, Verdict and VerdictOK have
@@ -133,9 +135,26 @@ type inboxAudit struct {
 	Found         int // candidates found by this audit
 }
 
+// inboxState is what the request says about the inbox to render.
+type inboxState struct {
+	Ticket, Audit int64          // item asked for, 0 for none
+	Error         string         // why an action was refused
+	Refused       *refusedDefect // refused creation of a ticket from a defect
+	// Unconfirmed is the defect whose « Traiter ici » was clicked without the confirmation it needs, 0 if none.
+	Unconfirmed int64
+}
+
 // inbox affiche ce qui bloque sur l'utilisateur : la liste, et le détail d'un élément.
 func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
-	frame, items, err := s.frame("À traiter", "a-traiter", "")
+	q := r.URL.Query()
+	// A name which is not a number names no item.
+	ticket, _ := strconv.ParseInt(q.Get("ticket"), 10, 64)
+	audit, _ := strconv.ParseInt(q.Get("audit"), 10, 64)
+	s.renderInbox(w, http.StatusOK, inboxState{Ticket: ticket, Audit: audit})
+}
+
+func (s *server) renderInbox(w http.ResponseWriter, status int, state inboxState) {
+	frame, items, err := s.frame("À traiter", "a-traiter", state.Error)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -146,10 +165,8 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 	if len(items) > 0 {
 		// L'élément demandé peut ne plus rien attendre : on montre alors le premier.
 		selected := items[0]
-		q := r.URL.Query()
 		for _, it := range items {
-			if (it.Audit != nil && q.Get("audit") == strconv.FormatInt(it.Audit.ID, 10)) ||
-				(it.Audit == nil && q.Get("ticket") == strconv.FormatInt(it.Ticket.ID, 10)) {
+			if (it.Audit != nil && state.Audit == it.Audit.ID) || (it.Audit == nil && state.Ticket == it.Ticket.ID) {
 				selected = it
 			}
 		}
@@ -182,7 +199,46 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			data.Action = s.actionFor(selected.Ticket, sections, "/a-traiter")
+			if data.Action.Findings, err = s.openFindings(selected.Ticket, selected.Kind, state.Unconfirmed); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
 		}
 	}
-	s.render(w, http.StatusOK, "a-traiter", data)
+	if data.Window, err = s.inboxWindow(data, state.Refused); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// The live update must take away neither what was typed in a refused window nor the confirmation asked for.
+	data.Keep = data.Keep || state.Refused != nil || state.Unconfirmed != 0
+	s.render(w, status, "a-traiter", data)
+}
+
+// inboxWindow is the « Nouveau ticket » window of the inbox: that of the item shown when it has defects to decide or,
+// after a refusal, that of the ticket of the defect, which may not be shown any more. nil when the page needs none.
+func (s *server) inboxWindow(data inboxData, refused *refusedDefect) (*newTicketWindow, error) {
+	var t store.Ticket
+	switch {
+	case refused != nil:
+		var err error
+		if t, err = s.d.Store.Ticket(refused.TicketID); err != nil {
+			return nil, err
+		}
+	case data.Action.Findings != nil:
+		t = data.Action.Ticket
+	default:
+		return nil, nil
+	}
+	p, err := s.d.Store.Project(t.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	win, err := s.defectTicketWindow(p, t, "", false, refused)
+	if err != nil || refused == nil {
+		return win, err
+	}
+	win.Action += "?de=" + inboxOrigin
+	// Emptied on closing, the window would serve another item with the number and the parents of this one.
+	win.Defect.Reread = data.Action.Ticket.ID != t.ID
+	return win, nil
 }

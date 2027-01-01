@@ -394,7 +394,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		}
 		data.Tabs = append(data.Tabs, tab)
 	}
-	if data.Findings, err = s.findings(t, passes, state.FromBoard, state.Unconfirmed, state.Lot); err != nil {
+	if data.Findings, err = s.findings(t, passes, part, state.FromBoard, state.Unconfirmed, state.Lot); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}

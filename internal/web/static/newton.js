@@ -466,7 +466,8 @@
     var d = e.target;
     // L'événement arrive en différé : une modale déjà rouverte garde ce qu'on y saisit.
     if (!d || MODALS.indexOf(d.id) < 0 || d.open) return;
-    if (d.id === "nouveau-ticket") emptyModal(d);
+    // « data-relire »: the refused window is about a ticket the page does not show. Emptied, it would serve the one shown.
+    if (d.id === "nouveau-ticket" && !d.hasAttribute("data-relire")) emptyModal(d);
     else resetModal(d);
     if (opener(d)) opener(d).focus();
   }, true);

@@ -194,24 +194,7 @@
           {{step .Ticket.Step}} · <span class="s {{.Class}}">{{.Status}}</span>{{end}}
           {{else if .Match}}{{template "defaut-rapproche-annule" .Match}}
           {{end}}
-          {{if .Open}}<div class="acts">
-            <button type="button" id="defaut-{{.ID}}-creer" data-send="{{.Path}}" data-title="{{.Title}}" data-description="{{.Description}}" data-part="{{.PartTitle}}">Créer un ticket</button>
-            {{if .SendsBack}}<details class="treat" id="defaut-{{.ID}}-ici"{{if .Unconfirmed}} open data-unconfirmed{{end}}>
-              <summary>Traiter ici</summary>
-              <div class="confirm">
-                {{if .Unconfirmed}}<p class="msg warn" role="alert">Le ticket a changé d'état depuis l'affichage de cette fiche. Rien n'a été envoyé : une confirmation est maintenant nécessaire.</p>{{end}}
-                <p>Le ticket retourne tout de suite au développement, puis il repasse par la revue et la recette. Ce choix ne s'annule pas.</p>
-                <form method="post" action="{{.TreatPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
-                  <input type="hidden" name="partie" value="{{$.Part}}"><input type="hidden" name="confirme" value="1"><button class="danger">Renvoyer au développement</button>
-                </form>
-              </div>
-            </details>{{else if .Treatable}}<form method="post" action="{{.TreatPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
-              <input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet">Traiter ici</button>
-            </form>{{end}}
-            <form method="post" action="{{.DismissPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
-              <input type="hidden" name="on" value="1"><input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet">Écarter</button>
-            </form>
-          </div>{{end}}
+          {{if .Open}}{{template "defaut-actes" .}}{{end}}
         </div>
         {{end}}
       </li>
@@ -291,6 +274,4 @@
   {{end}}
 </article>
 {{end}}
-{{define "defaut-rapproche-annule"}}<p class="muted">Ticket existant : #{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}
 {{define "lot-ticket"}}{{if .Archived}}#{{.ID}} · {{.Title}}{{else}}<a href="/tickets/{{.ID}}">#{{.ID}} · {{.Title}}</a>{{end}}{{end}}
-{{define "defaut-annule"}}<p class="muted">#{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}

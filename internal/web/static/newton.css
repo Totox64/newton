@@ -704,6 +704,11 @@ label.check.prio-field .muted { display: block; font-size: .82rem; }
 .found li.dismissed .badge { margin-right: .5rem; color: var(--muted); }
 .found li.dismissed details { margin: .25rem 0 0; font-size: .85rem; }
 .found li.dismissed details .prose { margin-top: .25rem; }
+/* Inbox: the detail column is narrow, the actions go under the description. */
+.inbox-detail .found li { grid-template-columns: minmax(0, 1fr); }
+.inbox-detail .found .do { justify-self: start; text-align: left; max-width: none; }
+.inbox-detail .found .acts { justify-content: flex-start; }
+.found .hint.last-chance { color: var(--fg); font-weight: 600; padding-bottom: .5rem; }
 /* Result of the last batch, at the top of the block. */
 .found .result { display: grid; gap: .5rem; padding: 0 1.1rem .9rem; }
 .found .result .msg { margin: 0; color: var(--fg); font-size: .92rem; }

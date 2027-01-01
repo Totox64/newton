@@ -195,7 +195,7 @@
 {{define "goto"}}{{with .Goto}}<a class="goto{{with .Class}} {{.}}{{end}}" href="#decision"><span>{{.Label}}<span class="goto-id"> · #{{.TicketID}}</span></span><span aria-hidden="true">↓</span></a>{{end}}{{end}}
 
 {{define "action"}}
-{{if .Goto}}<div id="decision" tabindex="-1">{{end}}
+{{if .Goto}}<div id="decision" tabindex="-1">{{end}}{{with .Findings}}{{template "defauts-a-decider" .}}{{end}}
 {{if eq .Kind "question"}}{{if .Questions}}{{template "action-question" .}}{{end}}
 {{else if eq .Kind "proposition"}}{{template "action-proposition" .}}
 {{else if or (eq .Kind "maquette") (eq .Kind "architecture") (eq .Kind "spec")}}{{template "action-gate1" .}}
@@ -205,6 +205,53 @@
 {{else if eq .Kind "arrete"}}{{template "action-retry" .}}
 {{end}}
 {{if .Goto}}</div>{{end}}
+{{end}}
+
+{{/* The defects reported outside a ticket, shared by the sheet and the inbox. The first two show a cancelled ticket,
+     the last one the three actions on a defect. Data: store.Ticket, then findingView. */}}
+{{define "defaut-rapproche-annule"}}<p class="muted">Ticket existant : #{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}
+{{define "defaut-annule"}}<p class="muted">#{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}
+{{define "defaut-actes"}}<div class="acts">
+            <button type="button" id="defaut-{{.ID}}-creer" data-send="{{.Path}}" data-title="{{.Title}}" data-description="{{.Description}}" data-part="{{.PartTitle}}">Créer un ticket</button>
+            {{if .SendsBack}}<details class="treat" id="defaut-{{.ID}}-ici"{{if .Unconfirmed}} open data-unconfirmed{{end}}>
+              <summary>Traiter ici</summary>
+              <div class="confirm">
+                {{if .Unconfirmed}}<p class="msg warn" role="alert">Le ticket a changé d'état depuis l'affichage de cette fiche. Rien n'a été envoyé : une confirmation est maintenant nécessaire.</p>{{end}}
+                <p>Le ticket retourne tout de suite au développement, puis il repasse par la revue et la recette. Ce choix ne s'annule pas.</p>
+                <form method="post" action="{{.TreatPath}}">{{if .FromBoard}}{{template "de-kanban"}}{{end}}
+                  <input type="hidden" name="partie" value="{{.Tab}}"><input type="hidden" name="confirme" value="1"><button class="danger">Renvoyer au développement</button>
+                </form>
+              </div>
+            </details>{{else if .Treatable}}<form method="post" action="{{.TreatPath}}">{{if .FromBoard}}{{template "de-kanban"}}{{end}}
+              <input type="hidden" name="partie" value="{{.Tab}}"><button class="quiet">Traiter ici</button>
+            </form>{{end}}
+            <form method="post" action="{{.DismissPath}}">{{if .FromBoard}}{{template "de-kanban"}}{{end}}
+              <input type="hidden" name="on" value="1"><input type="hidden" name="partie" value="{{.Tab}}"><button class="quiet">Écarter</button>
+            </form>
+          </div>{{end}}
+
+{{/* The defects still to decide, shown by the inbox above a validation. Data: findingsView. */}}
+{{define "defauts-a-decider"}}
+<section class="found">
+  <h2>Défauts hors de ce ticket <span>{{.Summary}}</span></h2>
+  {{with .LastChance}}<p class="hint last-chance">{{.}}</p>{{end}}
+  {{with .Hint}}<p class="hint">{{.}}</p>{{end}}
+  <ul>
+    {{range .Items}}
+    <li id="defaut-{{.ID}}">
+      <div>
+        <h3>{{.Title}}</h3>
+        <p class="from">Signalé par : <a href="{{.PartPath}}">{{.PartTitle}}</a>{{if .ShownPass}}, passe {{.ShownPass}}{{end}}</p>
+        <div class="prose">{{markdown .Description}}</div>
+      </div>
+      <div class="do">
+        {{if .Ticket}}{{template "defaut-annule" .Ticket}}{{else if .Match}}{{template "defaut-rapproche-annule" .Match}}{{end}}
+        {{template "defaut-actes" .}}
+      </div>
+    </li>
+    {{end}}
+  </ul>
+</section>
 {{end}}
 
 {{define "passes"}}
@@ -238,7 +285,7 @@
 
 {{/* The « Nouveau ticket » window, shared by the board and the sheet. Data: newTicketWindow. */}}
 {{define "nouveau-ticket"}}
-<dialog id="nouveau-ticket" aria-labelledby="nouveau-ticket-titre"{{if .Form.Error}} data-open{{end}}>
+<dialog id="nouveau-ticket" aria-labelledby="nouveau-ticket-titre"{{if .Form.Error}} data-open{{end}}{{with .Defect}}{{if .Reread}} data-relire{{end}}{{end}}>
   <div class="modal-h"><h2 id="nouveau-ticket-titre">Nouveau ticket</h2><button class="quiet" type="button" data-modal-close>✕ Fermer</button></div>
   <form method="post"{{with .Action}} action="{{.}}"{{end}} enctype="multipart/form-data"{{with .Defect}}{{with .Opener}} data-ouvreur="{{.}}"{{end}}{{end}}>
     {{with .Defect}}<p class="from-defect">Depuis un défaut signalé dans <b>#{{.TicketID}}</b> (<span data-defect-part>{{.PartTitle}}</span>). Le ticket créé l'indiquera.</p>

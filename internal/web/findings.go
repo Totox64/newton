@@ -34,6 +34,8 @@ type findingView struct {
 	TreatPath      string // address which has it fixed in this ticket
 	UnlinkPath     string // address which says the existing ticket is about something else
 	DevPath        string // address of the Development part
+	Tab            string // tab the forms of the actions come back to
+	FromBoard      bool   // the sheet was opened from the board: its forms say so
 }
 
 // findingsView is the block of the defects reported outside the ticket.
@@ -46,12 +48,18 @@ type findingsView struct {
 	// Batch: at least two defects are left to decide, whose tickets may be created in one go, at BatchPath.
 	Batch     bool
 	BatchPath string
+	// LastChance warns, before a recette is validated, that « Traiter ici » will be gone afterwards.
+	LastChance string
 }
+
+// inboxOrigin is the value of the "de" parameter of the addresses of the actions sent from the inbox. It is in the
+// address and not in a field: nothing of an oversized request can be read.
+const inboxOrigin = "a-traiter"
 
 // findings builds the block of a sheet, nil when the ticket has reported nothing. unconfirmed is the defect whose
 // confirmation is to be shown open, 0 if none; lot is the result of a batch, as the address gives it.
-func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBoard bool, unconfirmed int64,
-	lot string) (*findingsView, error) {
+func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, tab string, fromBoard bool,
+	unconfirmed int64, lot string) (*findingsView, error) {
 	found, err := s.d.Store.Findings(t.ID)
 	if err != nil || len(found) == 0 {
 		return nil, err
@@ -74,7 +82,8 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBo
 			UnlinkPath:  findingPath(t.ID, f.ID) + "/rapprochement",
 			PartPath:    ticketPath(t.ID) + "?partie=" + f.Part + origin,
 			DevPath:     ticketPath(t.ID) + "?partie=developpement" + origin,
-			Waiting:     waitingSentence(t)}
+			Waiting:     waitingSentence(t),
+			Tab:         tab, FromBoard: fromBoard}
 		if len(passes[f.Part]) > 1 {
 			item.ShownPass = f.Pass
 		}
@@ -127,6 +136,48 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBo
 		return nil, err
 	}
 	return v, nil
+}
+
+// openFindings is the block of the inbox: the defects of t still to decide, shown before the validation named by kind.
+// It is nil for any other kind of item, and when nothing is left to decide. unconfirmed is as for findings.
+//
+// A validation is one of the stops of the specification, or the recette.
+func (s *server) openFindings(t store.Ticket, kind string, unconfirmed int64) (*findingsView, error) {
+	if !isValidation(kind) {
+		return nil, nil
+	}
+	passes, err := s.d.Store.Passes(t.ID)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.findings(t, passes, "", false, unconfirmed, "")
+	if err != nil || v == nil {
+		return nil, err
+	}
+	var open []findingView
+	for _, item := range v.Items {
+		if !item.Open {
+			continue
+		}
+		for _, path := range []*string{&item.Path, &item.DismissPath, &item.TreatPath} {
+			*path += "?de=" + inboxOrigin
+		}
+		open = append(open, item)
+	}
+	if len(open) == 0 {
+		return nil, nil
+	}
+	v.Items, v.Summary = open, fmt.Sprintf("%d à décider", len(open))
+	if kind == "recette" {
+		v.LastChance = "Après la validation de la recette, «\u00a0Traiter ici\u00a0» ne sera plus possible."
+	}
+	return v, nil
+}
+
+// isValidation tells whether an item of this kind is validated: a stop of the specification or the recette.
+func isValidation(kind string) bool {
+	_, stop := gates[kind]
+	return stop || kind == "recette"
 }
 
 // treatHint says what « Traiter ici » does before the click: it cannot be undone.
@@ -195,17 +246,64 @@ func backToFinding(r *http.Request, ticketID, findingID int64) string {
 	return fmt.Sprintf("%s#defaut-%d", sentSheet(r, ticketID), findingID)
 }
 
+// fromInbox tells whether an action on a defect was sent from the inbox.
+func fromInbox(r *http.Request) bool { return r.URL.Query().Get("de") == inboxOrigin }
+
+// afterFinding redirects after an accepted action on a defect: to the sheet, or to the inbox item it was sent from. A
+// ticket which waits for nothing any more has left the inbox: the first remaining item is shown, from the top.
+func (s *server) afterFinding(w http.ResponseWriter, r *http.Request, ticketID, findingID int64) {
+	to := backToFinding(r, ticketID, findingID)
+	if fromInbox(r) {
+		t, err := s.d.Store.Ticket(ticketID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		to = "/a-traiter"
+		if pendingKind(t) != "" {
+			to = fmt.Sprintf("/a-traiter?ticket=%d#decision", ticketID)
+		}
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// refuseFinding shows why an action on a defect of t was refused, on the screen it was sent from.
+func (s *server) refuseFinding(w http.ResponseWriter, r *http.Request, t store.Ticket, msg string) {
+	if fromInbox(r) {
+		s.renderInbox(w, http.StatusUnprocessableEntity, inboxState{Ticket: t.ID, Error: msg})
+		return
+	}
+	s.renderTicket(w, http.StatusUnprocessableEntity, t,
+		sheetState{Part: sentPart(r), Error: msg, FromBoard: fromBoard(r)})
+}
+
+// cancelledInInbox is the cancelled ticket of a defect acted on from the inbox: such a late click gets a message there,
+// where the sheet answers that it does not exist.
+func (s *server) cancelledInInbox(r *http.Request) (store.Ticket, bool) {
+	id, ok := pathID(r)
+	if !ok || !fromInbox(r) {
+		return store.Ticket{}, false
+	}
+	t, err := s.d.Store.Ticket(id)
+	if err != nil || !t.Archived {
+		return store.Ticket{}, false
+	}
+	f, err := s.d.Store.Finding(findingID(r))
+	return t, err == nil && f.TicketID == t.ID
+}
+
 // dismissFinding sets a defect aside or restores it. The ticket is left as it is: the engine is not concerned.
 func (s *server) dismissFinding(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.loadTicket(r)
 	if !ok {
+		if t, ok = s.cancelledInInbox(r); ok {
+			s.refuseFinding(w, r, t, "Ce ticket est annulé : le défaut ne peut plus être écarté.")
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
-	refuse := func(msg string) {
-		s.renderTicket(w, http.StatusUnprocessableEntity, t,
-			sheetState{Part: sentPart(r), Error: msg, FromBoard: fromBoard(r)})
-	}
+	refuse := func(msg string) { s.refuseFinding(w, r, t, msg) }
 	on, valid := onOff(r.PostFormValue("on"))
 	if !valid {
 		refuse("Valeur invalide.")
@@ -222,7 +320,7 @@ func (s *server) dismissFinding(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		refuse(err.Error())
 	default:
-		http.Redirect(w, r, backToFinding(r, t.ID, id), http.StatusSeeOther)
+		s.afterFinding(w, r, t.ID, id)
 	}
 }
 
@@ -245,7 +343,7 @@ func (s *server) treatFinding(w http.ResponseWriter, r *http.Request) {
 	}
 	refusal := s.d.Engine.TreatFinding(id, f.ID, r.PostFormValue("confirme") == "1")
 	if refusal == nil {
-		http.Redirect(w, r, backToFinding(r, id, f.ID), http.StatusSeeOther)
+		s.afterFinding(w, r, id, f.ID)
 		return
 	}
 	// Read again: the ticket may have moved since the page was shown.
@@ -254,16 +352,35 @@ func (s *server) treatFinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	state := sheetState{Part: sentPart(r), FromBoard: fromBoard(r)}
-	switch {
-	case !errors.Is(refusal, engine.ErrTreatUnconfirmed):
-		state.Error = treatRefusal(t, refusal)
-	case workflow.TreatSendsBack(t):
-		state.Unconfirmed = f.ID
-	default: // moved again since the refusal: there is no confirmation to put the message in
-		state.Error = "Le ticket a changé d'état depuis l'affichage de cette fiche. Rien n'a été envoyé : clique de nouveau sur « Traiter ici »."
+	if !errors.Is(refusal, engine.ErrTreatUnconfirmed) {
+		s.refuseFinding(w, r, t, treatRefusal(t, refusal))
+		return
 	}
-	s.renderTicket(w, http.StatusUnprocessableEntity, t, state)
+	s.askConfirmation(w, r, t, f.ID)
+}
+
+// askConfirmation answers a single click which would have sent t to the Developer at once: the screen it was sent from
+// comes back with the confirmation of the defect open.
+func (s *server) askConfirmation(w http.ResponseWriter, r *http.Request, t store.Ticket, findingID int64) {
+	// The inbox offers it only on the item of a validation.
+	if kind := pendingKind(t); fromInbox(r) && (t.Archived || !isValidation(kind)) {
+		s.refuseFinding(w, r, t, fmt.Sprintf("Le ticket #%d a changé d'état depuis l'affichage. Rien n'a été envoyé : une confirmation est maintenant nécessaire, ouvre sa fiche pour traiter ce défaut ici.", t.ID))
+		return
+	}
+	if !workflow.TreatSendsBack(t) { // moved again since the refusal: there is no confirmation to put the message in
+		where := " de cette fiche"
+		if fromInbox(r) {
+			where = ""
+		}
+		s.refuseFinding(w, r, t, "Le ticket a changé d'état depuis l'affichage"+where+". Rien n'a été envoyé : clique de nouveau sur « Traiter ici ».")
+		return
+	}
+	if fromInbox(r) {
+		s.renderInbox(w, http.StatusUnprocessableEntity, inboxState{Ticket: t.ID, Unconfirmed: findingID})
+		return
+	}
+	s.renderTicket(w, http.StatusUnprocessableEntity, t,
+		sheetState{Part: sentPart(r), FromBoard: fromBoard(r), Unconfirmed: findingID})
 }
 
 // treatRefusal words why a defect of t cannot be fixed in it.
@@ -343,6 +460,10 @@ func (s *server) defectTicketWindow(p store.Project, t store.Ticket, tab string,
 func (s *server) ticketFromFinding(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.loadTicket(r)
 	if !ok {
+		if t, ok = s.cancelledInInbox(r); ok {
+			s.refuseFinding(w, r, t, "Ce ticket est annulé : aucun ticket n'a été créé.")
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -374,11 +495,16 @@ func (s *server) ticketFromFinding(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		s.renderTicket(w, http.StatusUnprocessableEntity, t, sheetState{Part: sentPart(r), FromBoard: fromBoard(r),
-			Refused: &refusedDefect{Finding: now, Form: form}})
+		refused := &refusedDefect{Finding: now, Form: form}
+		if fromInbox(r) {
+			s.renderInbox(w, http.StatusUnprocessableEntity, inboxState{Ticket: t.ID, Refused: refused})
+			return
+		}
+		s.renderTicket(w, http.StatusUnprocessableEntity, t,
+			sheetState{Part: sentPart(r), FromBoard: fromBoard(r), Refused: refused})
 	}
 	if _, ok := s.newTicket(w, r, create, refused); ok {
-		http.Redirect(w, r, backToFinding(r, t.ID, f.ID), http.StatusSeeOther)
+		s.afterFinding(w, r, t.ID, f.ID)
 	}
 }
 
