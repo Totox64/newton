@@ -91,8 +91,13 @@ func (e *Engine) finishQuota(slice string) int { return e.d.Quota.FinishRun(slic
 
 // memoryKillMessage est l'erreur d'une exécution dont le CLI a été tué par le plafond mémoire.
 func (e *Engine) memoryKillMessage() string {
+	return fmt.Sprintf("CLI tué : plafond mémoire atteint (%s)", e.memoryShare())
+}
+
+// memoryShare writes the share of memory of the agents: « RAM 50 % = 8 Go ».
+func (e *Engine) memoryShare() string {
 	_, pct, err := e.d.Store.MachineShare()
 	e.logErr("lecture de la part de machine", err)
 	total := e.d.Quota.Status().MemTotal
-	return fmt.Sprintf("CLI tué : plafond mémoire atteint (RAM %d %% = %s)", pct, quota.GB(total/100*uint64(pct)))
+	return fmt.Sprintf("RAM %d %% = %s", pct, quota.GB(total/100*uint64(pct)))
 }

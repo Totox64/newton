@@ -39,6 +39,8 @@ type measurer struct {
 	serving chan struct{}
 	runs    map[string]measuredRun // par marqueur d'exécution
 	pending map[string]pendingCmd  // jetons rendus par le hook, pas encore démarrés
+	uses    map[useKey]string      // token of each Bash call whose result has not been followed yet
+	notices map[string]*notice     // by token, what to tell the agent once the command has ended
 	ctx     context.Context
 	cancel  context.CancelFunc
 	watches sync.WaitGroup // surveillances de commandes en cours
@@ -145,6 +147,7 @@ type cmdState struct {
 
 func newMeasurer(e *Engine) *measurer {
 	return &measurer{e: e, sock: filepath.Join(e.d.RunDir, "hook.sock"), runs: map[string]measuredRun{}, pending: map[string]pendingCmd{},
+		uses: map[useKey]string{}, notices: map[string]*notice{},
 		counted: map[string]*cmdState{}, served: map[int64]int64{}, forceAfter: measure.HookTimeout - forceMargin, startGrace: startGrace, maxCommand: maxCommand, restPoll: restPoll, stallAfter: StallAfter,
 		protectAfter: ProtectAfter, idleAfter: IdleAfter, idleMin: idleMin, idlePoll: idlePoll}
 }
@@ -243,6 +246,8 @@ func (m *measurer) close() {
 	os.Remove(m.sock)
 	m.mu.Lock()
 	m.queue, m.counted = nil, map[string]*cmdState{}
+	clear(m.uses)
+	clear(m.notices)
 	m.version++
 	m.mu.Unlock()
 }
@@ -268,6 +273,16 @@ func (m *measurer) unregister(mark string) {
 	for tok, p := range m.pending {
 		if p.run.id == r.id && p.run.slice == r.slice {
 			delete(m.pending, tok)
+		}
+	}
+	for key := range m.uses {
+		if key.mark == mark {
+			delete(m.uses, key)
+		}
+	}
+	for tok, n := range m.notices {
+		if n.mark == mark {
+			delete(m.notices, tok)
 		}
 	}
 	kept := m.queue[:0]
@@ -663,8 +678,17 @@ func (m *measurer) Start(token string, pid int) {
 	}
 	// The idle wait follows the commands the agent waits for and whose CPU can be read.
 	var idle *idleCmd
+	// The stops of the memory cap are followed from now to the end of the shell, for the notice given to the agent.
+	var kills *quota.KillTracker
+	var note *notice
 	if g != nil {
 		idle = m.idleStart(p.run, g)
+		kills, note = g.TrackKills(), &notice{mark: p.run.mark, done: make(chan struct{})}
+		m.mu.Lock()
+		if _, ok := m.runs[p.run.mark]; ok {
+			m.notices[token] = note
+		}
+		m.mu.Unlock()
 	}
 	// read is closed once the CPU has been read at the end of the shell: the group is not removed before.
 	read := make(chan struct{})
@@ -675,7 +699,14 @@ func (m *measurer) Start(token string, pid int) {
 		go func() {
 			defer m.watches.Done()
 			defer close(read)
-			if err := m.waitShell(ctx, p.run.id, pid, g, began.Add(limit)); err != nil {
+			err := m.waitShell(ctx, p.run.id, pid, g, began.Add(limit))
+			// Before leaveBehind and before read is closed: the group still exists.
+			n := kills.Stop()
+			if err == nil && n > 0 {
+				note.text = m.e.memoryNotice(n, g.Peak())
+			}
+			close(note.done)
+			if err != nil {
 				m.release(token)
 				return
 			}
