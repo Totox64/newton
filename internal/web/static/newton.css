@@ -191,6 +191,8 @@ h1 .total { font-weight: 400; }
 .shots figure { margin: 0; }
 .shots img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top left; background: var(--sunk); border: 1px solid var(--line); border-radius: 6px; }
 .shots figcaption { margin-top: .25rem; font-size: .8rem; color: var(--muted); overflow-wrap: anywhere; }
+.more-shots { margin: 1.1rem 0 0; }
+.more-shots > .shots { margin-top: .75rem; }
 .callout { margin: 1.25rem 0; padding: .9rem 1.1rem; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: var(--radius); }
 .callout.stop { border-left-color: var(--error); }
 .callout.paused { background: var(--warn-bg); border-color: var(--warn); }
