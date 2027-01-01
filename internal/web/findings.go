@@ -26,6 +26,7 @@ type findingView struct {
 	Open           bool   // without ticket, not dismissed and not treated here: something is left to decide
 	Treatable      bool   // it may still be fixed in this ticket
 	SendsBack      bool   // fixing it here would send the ticket to the Developer at once: to be confirmed
+	Unconfirmed    bool   // clicked without that confirmation: shown again with it open
 	Waiting        string // when the Developer will get a defect treated here
 	Path, PartPath string // address a new ticket is sent to; address of the part which reported it
 	DismissPath    string // address which sets the defect aside or restores it
@@ -42,8 +43,10 @@ type findingsView struct {
 	Hint    string // what « Traiter ici » does, "" when no defect offers it
 }
 
-// findings builds the block of a sheet, nil when the ticket has reported nothing.
-func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBoard bool) (*findingsView, error) {
+// findings builds the block of a sheet, nil when the ticket has reported nothing. unconfirmed is the defect whose
+// confirmation is to be shown open, 0 if none.
+func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBoard bool,
+	unconfirmed int64) (*findingsView, error) {
 	found, err := s.d.Store.Findings(t.ID)
 	if err != nil || len(found) == 0 {
 		return nil, err
@@ -100,6 +103,7 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBo
 			item.Open = true
 			item.Treatable = workflow.CanTreatFinding(t)
 			item.SendsBack = item.Treatable && workflow.TreatSendsBack(t)
+			item.Unconfirmed = item.SendsBack && f.ID == unconfirmed
 			open++
 		}
 		if item.Treatable {
@@ -218,7 +222,7 @@ func (s *server) treatFinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	refusal := s.d.Engine.TreatFinding(id, f.ID)
+	refusal := s.d.Engine.TreatFinding(id, f.ID, r.PostFormValue("confirme") == "1")
 	if refusal == nil {
 		http.Redirect(w, r, backToFinding(r, id, f.ID), http.StatusSeeOther)
 		return
@@ -229,8 +233,16 @@ func (s *server) treatFinding(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.renderTicket(w, http.StatusUnprocessableEntity, t,
-		sheetState{Part: sentPart(r), Error: treatRefusal(t, refusal), FromBoard: fromBoard(r)})
+	state := sheetState{Part: sentPart(r), FromBoard: fromBoard(r)}
+	switch {
+	case !errors.Is(refusal, engine.ErrTreatUnconfirmed):
+		state.Error = treatRefusal(t, refusal)
+	case workflow.TreatSendsBack(t):
+		state.Unconfirmed = f.ID
+	default: // moved again since the refusal: there is no confirmation to put the message in
+		state.Error = "Le ticket a changé d'état depuis l'affichage de cette fiche. Rien n'a été envoyé : clique de nouveau sur « Traiter ici »."
+	}
+	s.renderTicket(w, http.StatusUnprocessableEntity, t, state)
 }
 
 // treatRefusal words why a defect of t cannot be fixed in it.

@@ -229,8 +229,10 @@ type sheetState struct {
 	FromBoard bool   // the sheet was opened from the board
 	Typed     typedText
 	Refused   *refusedDefect // refused creation of a ticket from a defect
-	Edit      *refusedEdit   // input of a refused save of the request
-	Gone      *goneEdit      // the ticket left during the input of its request
+	// Unconfirmed is the defect whose « Traiter ici » was clicked without the confirmation it needs, 0 if none.
+	Unconfirmed int64
+	Edit        *refusedEdit // input of a refused save of the request
+	Gone        *goneEdit    // the ticket left during the input of its request
 }
 
 func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket, state sheetState) {
@@ -390,10 +392,12 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		}
 		data.Tabs = append(data.Tabs, tab)
 	}
-	if data.Findings, err = s.findings(t, passes, state.FromBoard); err != nil {
+	if data.Findings, err = s.findings(t, passes, state.FromBoard, state.Unconfirmed); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// The live update must not take away the confirmation asked for, nor its message.
+	data.Keep = data.Keep || state.Unconfirmed != 0
 	if data.Findings != nil {
 		if data.Window, err = s.defectTicketWindow(project, t, part, state.FromBoard, state.Refused); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)

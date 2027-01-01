@@ -169,13 +169,88 @@ func TestTreatHereSendsBackAtTheAcceptance(t *testing.T) {
 	tk := sheet(t, s)
 	f := reported(t, s, tk.ID, "revue", "Un")[0]
 	place(t, s, tk.ID, "recette", "validation", "testeur")
-	if rec := do(h, "POST", treatPath(f), nil); rec.Code != 303 {
+	if rec := do(h, "POST", treatPath(f), confirmed()); rec.Code != 303 {
 		t.Fatal(rec.Code, rec.Body.String())
 	}
 	if got, _ := s.Ticket(tk.ID); got.Step != "developpement" || got.Agent != "developpeur" {
 		t.Fatalf("%+v", got)
 	}
 	expectNone(t, do(h, "GET", "/tickets/1", nil).Body.String(), "Renvoyer au développement")
+}
+
+// confirmed is the form of the confirmation of « Traiter ici ».
+func confirmed() map[string][]string { return map[string][]string{"confirme": {"1"}} }
+
+func TestTreatHereWithoutConfirmationShowsIt(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ step, state, agent string }{
+		{"recette", "validation", "testeur"},
+		{"revue", "idle", "relecteur"},
+	} {
+		h, s := treatApp(t)
+		tk := sheet(t, s)
+		found := reported(t, s, tk.ID, "revue", "Un", "Deux")
+		f := found[1]
+		place(t, s, tk.ID, c.step, c.state, c.agent)
+		before, _ := s.Ticket(tk.ID)
+		defect, _ := s.Finding(f.ID)
+
+		rec := do(h, "POST", treatPath(f), map[string][]string{"partie": {"revue"}, "de": {"kanban"}})
+		if rec.Code != 422 {
+			t.Fatal(c.step, rec.Code, rec.Body.String())
+		}
+		after, _ := s.Ticket(tk.ID)
+		if now, _ := s.Finding(f.ID); now != defect || after != before {
+			t.Errorf("%s : modifié : %+v %+v", c.step, now, after)
+		}
+		body := html.UnescapeString(rec.Body.String())
+		page := main(t, body)
+		if n := strings.Count(page, " open data-unconfirmed>"); n != 1 {
+			t.Fatal(c.step, "confirmations ouvertes :", n, page)
+		}
+		inOrder(t, page, fmt.Sprintf(`<details class="treat" id="defaut-%d-ici" open data-unconfirmed>`, f.ID),
+			`<p class="msg warn" role="alert">Le ticket a changé d'état depuis l'affichage de cette fiche. Rien n'a été envoyé : une confirmation est maintenant nécessaire.</p>`,
+			"<p>"+confirmText+"</p>", `name="partie" value="revue"`, `name="confirme" value="1"`)
+		expect(t, page, `name="de" value="kanban"`)
+		expect(t, body, "data-keep", `href="/tickets/1?partie=revue&de=kanban" aria-current="page"`)
+		expectNone(t, body, `class="msg error"`)
+
+		// The confirmation of that page: only its defect is decided.
+		form := confirmed()
+		form["partie"], form["de"] = []string{"revue"}, []string{"kanban"}
+		rec = do(h, "POST", treatPath(f), form)
+		if want := fmt.Sprintf("/tickets/1?partie=revue&de=kanban#defaut-%d", f.ID); rec.Code != 303 || rec.Header().Get("Location") != want {
+			t.Fatal(c.step, rec.Code, rec.Header().Get("Location"))
+		}
+		if got, _ := s.Ticket(tk.ID); got.Step != "developpement" || got.State != "idle" || got.Agent != "developpeur" {
+			t.Errorf("%s : %+v", c.step, got)
+		}
+		b := blockText(t, h)
+		expect(t, item(t, b, f.ID), `<span class="badge here">à traiter dans ce ticket</span>`)
+		expect(t, item(t, b, found[0].ID), `<button class="quiet">Traiter ici</button>`)
+		expect(t, b, hintRunning)
+	}
+}
+
+// movedOn refuses for lack of a confirmation, as the engine would have just before the ticket moved again.
+type movedOn struct{ *fakeEngine }
+
+func (movedOn) TreatFinding(int64, int64, bool) error { return engine.ErrTreatUnconfirmed }
+
+func TestTreatHereUnconfirmedOnATicketWhichMovedAgain(t *testing.T) {
+	t.Parallel()
+	_, s, fe, data := app(t)
+	h := web.New(web.Deps{Store: s, Engine: movedOn{fe}, DataDir: data})
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un")[0]
+	place(t, s, tk.ID, "revue", "running", "relecteur")
+	rec := do(h, "POST", treatPath(f), nil)
+	body := html.UnescapeString(rec.Body.String())
+	if rec.Code != 422 || !strings.Contains(body,
+		"Le ticket a changé d'état depuis l'affichage de cette fiche. Rien n'a été envoyé : clique de nouveau sur « Traiter ici ».") {
+		t.Fatal(rec.Code, body)
+	}
+	expectNone(t, body, "data-unconfirmed")
 }
 
 func TestTreatedDefectSentences(t *testing.T) {
@@ -293,17 +368,19 @@ func TestTreatHereRefused(t *testing.T) {
 		c.do(s, tk, f)
 		before, _ := s.Ticket(tk.ID)
 		found, _ := s.Finding(f.ID)
-		rec := do(h, "POST", treatPath(f), nil)
-		body := html.UnescapeString(rec.Body.String())
-		if rec.Code != 422 || !strings.Contains(body, c.want) {
-			t.Error(c.name, rec.Code, body)
-		}
-		after, _ := s.Ticket(tk.ID)
-		if now, _ := s.Finding(f.ID); now != found || after != before {
-			t.Errorf("%s : modifié : %+v %+v", c.name, now, after)
-		}
-		if c.name == "annulé" {
-			expectNone(t, body, ">Traiter ici<")
+		for _, form := range []map[string][]string{nil, confirmed()} {
+			rec := do(h, "POST", treatPath(f), form)
+			body := html.UnescapeString(rec.Body.String())
+			if rec.Code != 422 || !strings.Contains(body, c.want) {
+				t.Error(c.name, rec.Code, body)
+			}
+			after, _ := s.Ticket(tk.ID)
+			if now, _ := s.Finding(f.ID); now != found || after != before {
+				t.Errorf("%s : modifié : %+v %+v", c.name, now, after)
+			}
+			if c.name == "annulé" {
+				expectNone(t, body, ">Traiter ici<")
+			}
 		}
 	}
 }
