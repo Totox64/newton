@@ -316,3 +316,39 @@ func TestNoticeAndLongestDuration(t *testing.T) {
 	q.e.SetMaxCommandForTest(maxTest)
 	q.drain()
 }
+
+// The settings of the agents call after-hook after each Bash command, whether it succeeded or failed.
+func TestSettingsFileDeclaresAfterHooks(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	path, err := b.e.SettingsFileForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	var v struct {
+		Hooks map[string][]struct {
+			Matcher string
+			Hooks   []struct {
+				Type, Command string
+				Timeout       int
+			}
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.Hooks) != 3 {
+		t.Fatalf("%+v", v.Hooks)
+	}
+	for _, event := range []string{"PostToolUse", "PostToolUseFailure"} {
+		got := v.Hooks[event]
+		if len(got) != 1 || got[0].Matcher != "Bash" || len(got[0].Hooks) != 1 {
+			t.Fatalf("%s: %+v", event, got)
+		}
+		h := got[0].Hooks[0]
+		if h.Type != "command" || h.Timeout != 10 || !strings.HasSuffix(h.Command, " after-hook '"+b.e.MeasureSockForTest()+"'") {
+			t.Fatalf("%s: %+v", event, h)
+		}
+	}
+}
