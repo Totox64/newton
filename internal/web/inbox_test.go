@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -505,5 +506,110 @@ func TestInboxDecisionsReturnToInbox(t *testing.T) {
 		if rec.Code != 303 || rec.Header().Get("Location") != "/a-traiter" {
 			t.Errorf("%s : %d vers %q", action, rec.Code, rec.Header().Get("Location"))
 		}
+	}
+}
+
+// shotsBlock is the « Captures d'écran » block of a page, up to the decision or the end of the page.
+func shotsBlock(page string) string {
+	i := strings.Index(page, "<h2>Captures d'écran</h2>")
+	if i < 0 {
+		return ""
+	}
+	page = page[i:]
+	for _, end := range []string{`<div id="decision"`, "<section", "</section>", "</main>"} {
+		if j := strings.Index(page, end); j >= 0 {
+			page = page[:j]
+		}
+	}
+	return strings.TrimSpace(page)
+}
+
+// sheetShots is the block of captures of the recette tab of a sheet.
+func sheetShots(t *testing.T, h http.Handler, id int64) string {
+	t.Helper()
+	rec := do(h, "GET", "/tickets/"+itoa(id)+"?partie=recette", nil)
+	if rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	return shotsBlock(main(t, rec.Body.String()))
+}
+
+// wantGroups checks the captures shown first and those folded away, in order, and the label of the fold.
+func wantGroups(t *testing.T, block string, id int64, shown []string, label string, folded []string) {
+	t.Helper()
+	first, fold, ok := strings.Cut(block, `<details class="more-shots" id="autres-captures-`+itoa(id)+`">`)
+	if ok != (label != "") || strings.Contains(first, "more-shots") {
+		t.Fatalf("fold: got %v, want %q:\n%s", ok, label, block)
+	}
+	if ok && !strings.Contains(fold, "<summary>"+label+"</summary>") {
+		t.Errorf("label %q missing:\n%s", label, fold)
+	}
+	for _, g := range []struct {
+		html  string
+		names []string
+	}{{first, shown}, {fold, folded}} {
+		var got []string
+		for _, part := range strings.Split(g.html, "<figcaption>")[1:] {
+			name, _, _ := strings.Cut(part, "</figcaption>")
+			got = append(got, name)
+		}
+		if !slices.Equal(got, g.names) {
+			t.Errorf("captures %q, want %q:\n%s", got, g.names, block)
+		}
+	}
+}
+
+func TestRecetteShowsCitedShotsFirst(t *testing.T) {
+	t.Parallel()
+	pieces := []string{"a.png", "b.png", "c.png"}
+	for _, c := range []struct {
+		name, report string
+		shown        []string
+		label        string
+		folded       []string
+	}{
+		{"mixed", "Preuve : `b.png`.", []string{"b.png"}, "2 autres captures", []string{"a.png", "c.png"}},
+		{"one other", "`c.png` et `a.png`", []string{"a.png", "c.png"}, "1 autre capture", []string{"b.png"}},
+		{"none cited", "Aucune preuve.", pieces, "", nil},
+		{"all cited", "Preuves : `*.png`", pieces, "", nil},
+	} {
+		h, s, fe, _ := app(t)
+		tk := recetteToValidate(t, s, fe, "ok", pieces...)
+		s.PutSection(tk.ID, "recette", c.report)
+		d := detailOf(t, h, tk.ID)
+		block := shotsBlock(d)
+		t.Log(c.name)
+		wantGroups(t, block, tk.ID, c.shown, c.label, c.folded)
+		if got := sheetShots(t, h, tk.ID); got != block {
+			t.Errorf("%s: the sheet and the inbox differ:\n%s\n---\n%s", c.name, got, block)
+		}
+		if strings.Index(d, "<h2>Captures d'écran</h2>") > strings.Index(d, "Valider la recette") {
+			t.Errorf("%s: captures after the decision", c.name)
+		}
+	}
+}
+
+func TestRecetteCitationOfAnOldPassIsFolded(t *testing.T) {
+	t.Parallel()
+	h, s, fe, _ := app(t)
+	tk := recetteToValidate(t, s, fe, "ok", "a.png", "b.png")
+	s.PutSection(tk.ID, "recette", "Passe 1 : `a.png`.")
+	s.PutSection(tk.ID, "recette", "Passe 2 : `b.png`.")
+	block := shotsBlock(detailOf(t, h, tk.ID))
+	wantGroups(t, block, tk.ID, []string{"b.png"}, "1 autre capture", []string{"a.png"})
+	if got := sheetShots(t, h, tk.ID); got != block {
+		t.Errorf("the sheet and the inbox differ:\n%s\n---\n%s", got, block)
+	}
+}
+
+func TestSheetFoldsOtherShotsAfterTheRecette(t *testing.T) {
+	t.Parallel()
+	for _, step := range []string{"integration", "termine"} {
+		h, s, fe, _ := app(t)
+		tk := recetteToValidate(t, s, fe, "ok", "a.png", "b.png")
+		s.PutSection(tk.ID, "recette", "`a.png`")
+		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step, x.State = step, "waiting" })
+		t.Log(step)
+		wantGroups(t, sheetShots(t, h, tk.ID), tk.ID, []string{"a.png"}, "1 autre capture", []string{"b.png"})
 	}
 }

@@ -616,3 +616,81 @@ func TestDesignerSkillPriority(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaHasAnOptionalLastStep(t *testing.T) {
+	var s struct {
+		Properties map[string]struct {
+			Type string `json:"type"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal([]byte(agents.Schema), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Properties["last_step"].Type != "integer" || slices.Contains(s.Required, "last_step") {
+		t.Fatalf("%+v %v", s.Properties["last_step"], s.Required)
+	}
+}
+
+// Only the Developer is told to give its last step and to stop when Newton says its context is too large.
+func TestDeveloperStopsWhenItsContextIsTooLarge(t *testing.T) {
+	rules := []string{"`last_step`", "dans la numérotation de l'architecture", "contexte est devenu trop gros",
+		"finis l'étape en cours", "au moins une étape", "ne commence pas l'étape suivante", "défauts à traiter dans ce ticket",
+		"rien ne change"}
+	for _, name := range append(agents.Names(), "eclaireur", "auditeur") {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range rules[:3] {
+			if strings.Contains(d.Prompt, s) != (name == "developpeur") {
+				t.Errorf("%s : présence de %q", name, s)
+			}
+		}
+		if name != "developpeur" {
+			continue
+		}
+		for _, s := range rules {
+			if !strings.Contains(d.Prompt, s) {
+				t.Errorf("consigne absente : %s", s)
+			}
+		}
+	}
+}
+
+// The Relecteur, Architecte and Analyste do not run again what the Développeur runs and the CI runs; no other agent is
+// told so, and the rule names no command of a given project.
+func TestTargetedTestsOnly(t *testing.T) {
+	const ban = "Ne lance pas la suite de tests complète, ni le lint, ni la construction du projet entier"
+	want := map[string][]string{
+		"relecteur": {"le Développeur en a montré la sortie et la CI les rejoue", "trancher une remarque précise",
+			"Si la sortie des tests manque dans la partie du Développeur, signale-le en remarque bloquante",
+			"Ne lance pas la suite à sa place"},
+		"architecte": {"le Développeur les lancera et la CI les rejouera", "trancher un point précis"},
+		"analyste": {"le Développeur les lancera et la CI les rejouera", "trancher un point précis",
+			"pour reproduire un bug, lance ce qu'il faut, y compris plus que des tests ciblés"},
+	}
+	for _, name := range append(agents.Names(), "eclaireur", "auditeur") {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		rules, concerned := want[name]
+		if got := strings.Contains(d.Prompt, ban); got != concerned {
+			t.Errorf("%s : interdiction présente = %v", name, got)
+		}
+		if !concerned {
+			continue
+		}
+		for _, s := range append(rules, "Lance seulement les tests ciblés") {
+			if !strings.Contains(d.Prompt, s) {
+				t.Errorf("%s : consigne absente : %s", name, s)
+			}
+		}
+		for _, command := range []string{"go test", "make check"} {
+			if strings.Contains(d.Prompt, command) {
+				t.Errorf("%s : commande propre à un projet : %s", name, command)
+			}
+		}
+	}
+}
