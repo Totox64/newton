@@ -162,6 +162,7 @@ h1 .total { font-weight: 400; }
 .card { display: grid; gap: .3rem; margin-bottom: .5rem; padding: .55rem .65rem; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
 .card:hover { border-color: var(--accent); text-decoration: none; }
 .card .t { overflow-wrap: anywhere; }
+.card .num { font-size: .82rem; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); }
 .card .s { font-size: .82rem; }
 
 /* Fiche */
