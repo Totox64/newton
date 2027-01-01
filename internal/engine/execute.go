@@ -214,9 +214,10 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 		runSpec.Env = append(append([]string(nil), spec.Env...), dockerEnv...)
 		runSpec.Wrap = e.d.Quota.WrapAgent(slice)
 		runSpec.Waited = func() time.Duration { return e.measure.waited(spec.Mark) }
+		runSpec.OnContext = func(tokens int64) { e.measure.setContext(spec.Mark, tokens) }
 		e.logErr("socket de mesure des commandes", e.ensureMeasure())
 		e.measure.register(spec.Mark, run.ID, slice, runInfo{ProjectID: p.ID, ProjectName: p.Name, TicketID: t.ID,
-			Step: t.Step, Position: t.Position, Prio: t.Prio, Workdir: wt})
+			Step: t.Step, Position: t.Position, Prio: t.Prio, Workdir: wt, ContextWarning: contextWarning(t)})
 		res, runErr = e.runAgent(ctx, runSpec)
 		e.measure.unregister(spec.Mark)
 		stopDocker()
