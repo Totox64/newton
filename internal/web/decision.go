@@ -14,6 +14,8 @@ import (
 
 // decisionLabels is what the board says of each decision, or of a creation; its keys are the only ones it accepts.
 var decisionLabels = map[string]string{
+	"valider-maquette":      "Maquette validée",
+	"valider-architecture":  "Architecture validée",
 	"valider-spec":          "Spécification validée",
 	"valider-recette":       "Recette validée",
 	"repondre":              "Réponse envoyée",
@@ -73,7 +75,7 @@ func validationKey(t store.Ticket) string {
 	if t.Step == "recette" {
 		return "valider-recette"
 	}
-	return "valider-spec"
+	return "valider-" + stopKind(t)
 }
 
 // decided is the key of a decision that does not depend on the ticket.

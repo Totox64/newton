@@ -48,10 +48,8 @@ func TestLaunchWithoutAnyReturn(t *testing.T) {
 	b.f.set("analyste", out(`,"touches_ui":true`))
 	tk := b.ticket(t, "feature", "A")
 	b.drain()
-	if err := b.e.Validate(tk.ID); err != nil {
-		t.Fatal(err)
-	}
-	b.drain()
+	b.validate(t, tk.ID) // mockup stop
+	b.validate(t, tk.ID) // architecture stop
 	expect(t, b.launches(t, tk.ID, 0), "analyste premiere normal", "designer premiere normal", "architecte premiere normal",
 		"developpeur premiere normal", "relecteur premiere normal", "testeur premiere normal")
 }
@@ -189,14 +187,13 @@ func TestLaunchAfterAChangeRequest(t *testing.T) {
 	b.f.set("analyste", out(`,"touches_ui":true`))
 	tk := b.ticket(t, "feature", "A")
 	b.drain()
+	b.validate(t, tk.ID) // mockup stop
 	if err := b.e.RequestChange(tk.ID, "spec", "précise"); err != nil {
 		t.Fatal(err)
 	}
 	b.drain()
-	if err := b.e.Validate(tk.ID); err != nil {
-		t.Fatal(err)
-	}
-	b.drain()
+	b.validate(t, tk.ID)
+	b.validate(t, tk.ID)
 	expect(t, b.launches(t, tk.ID, 3), "analyste modification normal", "designer modification normal",
 		"architecte modification normal", "developpeur premiere normal", "relecteur premiere normal", "testeur premiere normal")
 }

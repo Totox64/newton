@@ -28,6 +28,8 @@ var (
 	ErrProposal = errors.New("une proposition se valide ou se rejette avec un motif")
 	// ErrBadPart : la partie de fiche désignée ne peut pas être modifiée ici.
 	ErrBadPart = errors.New("partie de fiche invalide pour cette action")
+	// ErrNoArchitecture refuses to redo the architecture at the mockup stop: it is not written yet.
+	ErrNoArchitecture = errors.New("L'architecture n'est pas encore écrite : demande une modification de la spec ou du design.")
 	// ErrBadOutcome : le résultat rendu par l'agent n'est pas utilisable.
 	ErrBadOutcome = errors.New("résultat de l'agent invalide")
 )
@@ -88,6 +90,15 @@ func Autonomous(t store.Ticket, p store.Project) bool {
 	return p.Autonomous
 }
 
+// HasDesigner reports whether the ticket goes through the Designer.
+func HasDesigner(t store.Ticket) bool { return t.Kind == "feature" && t.TouchesUI }
+
+// AtMockupStop reports whether the ticket waits for the user to validate its spec and mockup. It keeps the Designer
+// as its agent, which tells this stop from the one after the architecture, where no agent is set.
+func AtMockupStop(t store.Ticket) bool {
+	return t.Step == "specification" && t.State == "validation" && t.Agent == "designer"
+}
+
 // Check dit si le résultat rendu par un agent est utilisable.
 func Check(agent string, o Outcome) error {
 	switch o.Status {
@@ -143,12 +154,16 @@ func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 	switch agent {
 	case "analyste":
 		t.TouchesUI = o.TouchesUI
-		if o.TouchesUI && t.Kind == "feature" {
+		if HasDesigner(t) {
 			return to(t, "designer")
 		}
 		return to(t, "architecte")
 	case "designer":
-		return to(t, "architecte")
+		if autonomous {
+			return to(t, "architecte")
+		}
+		t.State = "validation"
+		return t
 	case "architecte":
 		t.StepsTotal, t.StepsDone = max(0, o.Steps), 0
 		if autonomous {
@@ -246,6 +261,10 @@ func Validate(t store.Ticket) (store.Ticket, error) {
 	}
 	switch t.Step {
 	case "specification":
+		if AtMockupStop(t) {
+			// The cause is kept: the architecture still to be written belongs to the same cycle.
+			return to(t, "architecte"), nil
+		}
 		return develop(t), nil
 	case "recette":
 		t.Agent, t.Step, t.State = "", "integration", "idle"
@@ -254,7 +273,7 @@ func Validate(t store.Ticket) (store.Ticket, error) {
 	return t, ErrNotWaiting
 }
 
-// RequestChange applique une demande de modification au premier point d'arrêt.
+// RequestChange applique une demande de modification à un arrêt de la spécification : maquette ou architecture.
 // hasDesign dit si la fiche a une partie design. stale liste les parties en aval, à effacer puis refaire.
 func RequestChange(t store.Ticket, part, comment string, hasDesign bool) (next store.Ticket, stale []string, err error) {
 	if t.Step != "specification" || t.State != "validation" {
@@ -274,6 +293,9 @@ func RequestChange(t store.Ticket, part, comment string, hasDesign bool) (next s
 		}
 		agent, stale = "designer", []string{"architecture"}
 	case "architecture":
+		if AtMockupStop(t) {
+			return t, nil, ErrNoArchitecture
+		}
 		agent = "architecte"
 	default:
 		return t, nil, fmt.Errorf("%w : %q", ErrBadPart, part)

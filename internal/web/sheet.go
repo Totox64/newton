@@ -131,7 +131,7 @@ func defaultPart(t store.Ticket) string {
 	case t.Step == "backlog", t.Step == store.StepPropositions:
 		return ""
 	case t.State == "validation" && t.Step == "specification":
-		return "spec"
+		return gates[stopKind(t)].Part
 	case t.State == "validation" && t.Step == "recette", stepRank[t.Step] > stepRank["recette"]:
 		return "recette"
 	}
