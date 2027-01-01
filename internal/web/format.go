@@ -126,6 +126,8 @@ func ticketStatus(t store.Ticket) string {
 		return "en cours — " + agentName(t.Agent)
 	case t.Paused && t.Step != "termine":
 		return "en pause"
+	case t.State == "question" && t.OpenQuestions > 1:
+		return severalQuestions(t.OpenQuestions)
 	case t.State == "question":
 		return "question"
 	case t.State == "cifiles":

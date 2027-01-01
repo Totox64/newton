@@ -1,9 +1,6 @@
 package store
 
-import (
-	"database/sql"
-	"errors"
-)
+import "database/sql"
 
 // Question est une demande d'un agent à l'utilisateur.
 type Question struct {
@@ -100,18 +97,6 @@ func (s *Store) AnswerQuestions(ticketID int64, answers []Answer) (bool, error) 
 	return done, nil
 }
 
-// OpenQuestion renvoie la question sans réponse du ticket, s'il y en a une.
-func (s *Store) OpenQuestion(ticketID int64) (Question, bool, error) {
-	var q Question
-	err := s.db.QueryRow(`SELECT id, ticket_id, run_id, text FROM questions
-		WHERE ticket_id = ? AND answered_at = '' ORDER BY id DESC LIMIT 1`, ticketID).
-		Scan(&q.ID, &q.TicketID, &q.RunID, &q.Text)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Question{}, false, nil
-	}
-	return q, err == nil, err
-}
-
 // AnswerQuestion enregistre la réponse de l'utilisateur.
 func (s *Store) AnswerQuestion(id int64, answer string) error {
 	return answerQuestion(s.db, id, answer)
@@ -123,17 +108,6 @@ func answerQuestion(db interface {
 }, id int64, answer string) error {
 	_, err := db.Exec(`UPDATE questions SET answer = ?, answered_at = ? WHERE id = ?`, answer, now(), id)
 	return err
-}
-
-// QuestionByRun renvoie la question posée pendant une exécution, s'il y en a une.
-func (s *Store) QuestionByRun(runID int64) (Question, bool, error) {
-	var q Question
-	err := s.db.QueryRow(`SELECT id, ticket_id, run_id, text, answer FROM questions WHERE run_id = ? ORDER BY id DESC LIMIT 1`, runID).
-		Scan(&q.ID, &q.TicketID, &q.RunID, &q.Text, &q.Answer)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Question{}, false, nil
-	}
-	return q, err == nil, err
 }
 
 // AnsweredQuestions liste les questions d'un ticket auxquelles l'utilisateur a répondu, dans l'ordre.

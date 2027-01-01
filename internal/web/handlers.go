@@ -129,7 +129,7 @@ func textFault(typed string) string {
 }
 
 func (s *server) answer(w http.ResponseWriter, r *http.Request) {
-	s.decide(w, r, decided("repondre"), func(t store.Ticket) error {
+	s.decide(w, r, answerKey, func(t store.Ticket) error {
 		r.ParseForm()
 		pairs := typedAnswers(r)
 		// A page opened before the questions had numbers sends a lone answer.
@@ -205,6 +205,14 @@ func refusedAnswers(answers []store.Answer, questions []store.Question) error {
 		return nil
 	}
 	return errors.New(strings.Join(said, " ") + " Aucune réponse n'a été enregistrée.")
+}
+
+// answerKey names the sending of the answers, from the ticket as it was waiting for them.
+func answerKey(t store.Ticket) string {
+	if t.OpenQuestions > 1 {
+		return "repondre-plusieurs"
+	}
+	return "repondre"
 }
 
 // typedAnswers reads the questions and the answers of the form, paired by their order, as typed. It returns nil if they

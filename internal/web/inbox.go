@@ -37,6 +37,9 @@ func (v actionView) Goto() *gotoLink {
 	if !ok || (v.Kind == "question" && len(v.Questions) == 0) {
 		return nil
 	}
+	if n := v.Ticket.OpenQuestions; v.Kind == "question" && n > 1 {
+		link.Label = "À toi : répondre aux " + severalQuestions(n)
+	}
 	link.TicketID = v.Ticket.ID
 	return &link
 }

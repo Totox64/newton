@@ -281,3 +281,70 @@ func TestStaleAnswersStayReadable(t *testing.T) {
 	inOrder(t, b, `<h2>Ton texte n'a pas été envoyé</h2>`, `<p class="unsent">Seule</p>`, `class="head"`,
 		`maxlength="10000"></textarea>`)
 }
+
+func TestLabelsSayHowManyQuestionsWait(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		texts                                       []string
+		item, link, status, card, key, confirmation string
+	}{
+		{[]string{"Laquelle ?"}, "Question", "À toi : répondre à la question", "question", "? question",
+			"repondre", "Réponse envoyée"},
+		{threeAsks, "3 questions", "À toi : répondre aux 3 questions", "3 questions", "? 3 questions",
+			"repondre-plusieurs", "Réponses envoyées"},
+	} {
+		h, s, _, _ := app(t)
+		_, qs := asking(t, s, c.texts...)
+		page := func(path string) string { return do(h, "GET", path, nil).Body.String() }
+
+		inbox := main(t, page("/a-traiter"))
+		inOrder(t, inbox, `<span>`+c.link+`<span class="goto-id">`, `<span class="k question">`+c.item+` · `)
+		sheet := main(t, page("/tickets/1"))
+		inOrder(t, sheet, `<span class="s wait">`+c.status+`</span>`, `<span>`+c.link+`<span class="goto-id">`)
+		if board := main(t, page("/projets/1")); !strings.Contains(board, ">"+c.card+"<") {
+			t.Error(c.card, "absent de la carte", board)
+		}
+
+		form := answers(qs, c.texts...)
+		form.Set("de", "kanban")
+		rec := do(h, "POST", "/tickets/1/repondre", form)
+		to := "/projets/1?fait=" + c.key + "&ticket=1"
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != to {
+			t.Fatal(rec.Code, rec.Header().Get("Location"))
+		}
+		if b := page(to); !strings.Contains(b, `</span> `+c.confirmation+`</b>`) {
+			t.Error(c.confirmation, "absente", b)
+		}
+	}
+}
+
+func TestJournalListsEveryQuestion(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk, qs := asking(t, s, threeAsks...)
+	journal := func() string { return main(t, do(h, "GET", "/tickets/1/journal", nil).Body.String()) }
+	entry := func(question string, rest ...string) []string {
+		return append([]string{`<p class="muted">Question de l&#39;Analyste</p>`, question}, rest...)
+	}
+	const waiting = "En attente de ta réponse."
+	b := journal()
+	inOrder(t, b, slices.Concat(entry("<strong>commandes</strong>", waiting), entry("Quel séparateur ?", waiting),
+		entry("Qui exporte ?", waiting))...)
+	if n := strings.Count(b, `<div class="qa">`); n != 3 {
+		t.Error(n, "entrées")
+	}
+
+	var all []store.Answer
+	for i, text := range []string{"Alpha", "Bêta", "Gamma"} {
+		all = append(all, store.Answer{QuestionID: qs[i].ID, Text: text})
+	}
+	if done, err := s.AnswerQuestions(tk.ID, all); err != nil || !done {
+		t.Fatal(done, err)
+	}
+	b = journal()
+	inOrder(t, b, slices.Concat(entry("<strong>commandes</strong>", "Alpha"), entry("Quel séparateur ?", "Bêta"),
+		entry("Qui exporte ?", "Gamma"))...)
+	if n := strings.Count(b, `<div class="qa">`); n != 3 || strings.Contains(b, waiting) {
+		t.Error(n, "entrées après l'envoi", b)
+	}
+}
