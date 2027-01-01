@@ -49,28 +49,81 @@ func blockText(t *testing.T, h http.Handler) string {
 	return html.UnescapeString(foundBlock(t, h, "/tickets/1"))
 }
 
+const confirmText = "Le ticket retourne tout de suite au développement, puis il repasse par la revue et la recette. Ce choix ne s'annule pas."
+
+// confirmation is the closed confirmation of « Traiter ici » of a defect, up to its form.
+func confirmation(f store.Finding) []string {
+	return []string{fmt.Sprintf(`<details class="treat" id="defaut-%d-ici">`, f.ID), `<summary>Traiter ici</summary>`,
+		`<div class="confirm">`, "<p>" + confirmText + "</p>", fmt.Sprintf(`<form method="post" action="%s">`, treatPath(f)),
+		`name="partie"`, `<input type="hidden" name="confirme" value="1">`,
+		`<button class="danger">Renvoyer au développement</button>`, "</details>"}
+}
+
 func TestTreatHereButtonFollowsTheStep(t *testing.T) {
 	t.Parallel()
 	h, s := treatApp(t)
 	tk := sheet(t, s)
 	f := reported(t, s, tk.ID, "revue", "Un")[0]
 	form := fmt.Sprintf(`<form method="post" action="%s">`, treatPath(f))
-	for _, step := range []string{"backlog", "specification", "developpement", "revue", "recette"} {
-		place(t, s, tk.ID, step, "idle", "")
+	for _, c := range []struct {
+		step, state, agent string
+		paused             bool
+		hint               string
+	}{
+		{"backlog", "idle", "", false, hintRunning},
+		{"specification", "idle", "analyste", false, hintRunning},
+		{"specification", "validation", "", false, hintRunning},
+		{"developpement", "idle", "developpeur", false, hintRunning},
+		{"revue", "running", "relecteur", false, hintRunning},
+		{"recette", "running", "testeur", false, hintRunning},
+		{"recette", "failed", "testeur", false, hintRunning},
+		{"recette", "question", "testeur", false, hintRunning},
+		{"recette", "cifiles", "testeur", false, hintRunning},
+		{"recette", "validation", "testeur", true, hintRunning},
+		{"revue", "idle", "relecteur", true, hintRunning},
+		{"revue", "idle", "relecteur", false, hintValidation},
+		{"recette", "idle", "testeur", false, hintValidation},
+		{"recette", "validation", "testeur", false, hintValidation},
+	} {
+		place(t, s, tk.ID, c.step, c.state, c.agent)
+		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = c.paused })
 		b := blockText(t, h)
-		inOrder(t, item(t, b, f.ID), "Créer un ticket", form, `<button class="quiet">Traiter ici</button>`, "Écarter")
-		expect(t, b, `<p class="hint">`+hintRunning+`</p>`)
+		expect(t, b, `<p class="hint">`+c.hint+`</p>`)
+		e := item(t, b, f.ID)
+		if c.hint == hintValidation {
+			inOrder(t, e, append([]string{"Créer un ticket"}, append(confirmation(f), "Écarter")...)...)
+			expectNone(t, e, `<button class="quiet">Traiter ici</button>`, " open")
+		} else {
+			inOrder(t, e, "Créer un ticket", form, `<button class="quiet">Traiter ici</button>`, "Écarter")
+			expectNone(t, e, "<details", "confirme")
+		}
 	}
-	place(t, s, tk.ID, "recette", "validation", "testeur")
-	expect(t, blockText(t, h), `<p class="hint">`+hintValidation+`</p>`)
-	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = true })
-	expect(t, blockText(t, h), `<p class="hint">`+hintRunning+`</p>`)
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = false })
 
 	for _, step := range []string{"integration", "termine"} {
 		place(t, s, tk.ID, step, "idle", "")
 		b := blockText(t, h)
 		expectNone(t, b, "Traiter ici", `class="hint"`)
 		expect(t, item(t, b, f.ID), "Créer un ticket", ">Écarter<")
+	}
+}
+
+func TestEachDefectHasItsConfirmation(t *testing.T) {
+	t.Parallel()
+	h, s := treatApp(t)
+	tk := sheet(t, s)
+	found := reported(t, s, tk.ID, "revue", "Un", "Deux")
+	place(t, s, tk.ID, "recette", "validation", "testeur")
+	for _, path := range []string{"/tickets/1", "/tickets/1?de=kanban"} {
+		b := html.UnescapeString(foundBlock(t, h, path))
+		for _, f := range found {
+			e := item(t, b, f.ID)
+			inOrder(t, e, confirmation(f)...)
+			form := e[strings.Index(e, `<div class="confirm">`):strings.Index(e, "</details>")]
+			if got := strings.Contains(form, `name="de" value="kanban"`); got != strings.Contains(path, "kanban") {
+				t.Errorf("%s : %s", path, form)
+			}
+		}
 	}
 }
 

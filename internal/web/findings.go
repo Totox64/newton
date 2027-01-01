@@ -25,6 +25,7 @@ type findingView struct {
 	ShowMatch      bool   // the existing ticket is not cancelled: it takes the place of everything else
 	Open           bool   // without ticket, not dismissed and not treated here: something is left to decide
 	Treatable      bool   // it may still be fixed in this ticket
+	SendsBack      bool   // fixing it here would send the ticket to the Developer at once: to be confirmed
 	Waiting        string // when the Developer will get a defect treated here
 	Path, PartPath string // address a new ticket is sent to; address of the part which reported it
 	DismissPath    string // address which sets the defect aside or restores it
@@ -98,6 +99,7 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBo
 		case !item.ShowMatch && (item.Ticket == nil || item.Ticket.Archived):
 			item.Open = true
 			item.Treatable = workflow.CanTreatFinding(t)
+			item.SendsBack = item.Treatable && workflow.TreatSendsBack(t)
 			open++
 		}
 		if item.Treatable {
@@ -111,7 +113,7 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBo
 
 // treatHint says what « Traiter ici » does before the click: it cannot be undone.
 func treatHint(t store.Ticket) string {
-	if t.Step == "recette" && t.State == "validation" && !t.Paused {
+	if workflow.TreatSendsBack(t) {
 		return "« Traiter ici » renvoie tout de suite ce ticket au Développeur, puis il repasse par la revue et la recette. Ce choix ne s'annule pas."
 	}
 	return "« Traiter ici » ajoute la correction du défaut à ce ticket, sans interrompre l'agent en cours. Ce choix ne s'annule pas."
