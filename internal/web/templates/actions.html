@@ -63,7 +63,7 @@
   <form method="post" action="/tickets/{{$.Ticket.ID}}/repondre">
     {{template "retour" $}}
     <input type="hidden" name="question" value="{{.ID}}">
-    <label>Ta réponse <textarea name="answer" rows="3" required maxlength="10000">{{$.Field "repondre"}}</textarea></label>
+    <label>Ta réponse <textarea name="answer" rows="3" required maxlength="10000">{{$.Answer .ID}}</textarea></label>
     <button>Répondre et relancer</button>
   </form>
   {{end}}
@@ -77,7 +77,9 @@
       <h3 id="titre-{{.ID}}">Question {{number $i}}</h3>
       <div class="prose" id="question-{{.ID}}">{{markdown .Text}}</div>
       <input type="hidden" name="question" value="{{.ID}}">
-      <label>Ta réponse à la question {{number $i}} <textarea name="answer" rows="3" required maxlength="10000" aria-describedby="question-{{.ID}}"></textarea></label>
+      {{$fault := $.Fault .ID}}
+      <label>Ta réponse à la question {{number $i}} <textarea name="answer" rows="3" required maxlength="10000" aria-describedby="question-{{.ID}}{{if $fault}} erreur-{{.ID}}" aria-invalid="true{{end}}">{{$.Answer .ID}}</textarea></label>
+      {{with $fault}}<p class="err" id="erreur-{{$q.ID}}">{{.}}</p>{{end}}
     </div>
     {{end}}
     <button>Répondre et relancer</button>

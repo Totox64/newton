@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"html"
 	"net/http"
 	"net/url"
 	"slices"
@@ -138,4 +139,145 @@ func TestUnpairedAnswersAreRefused(t *testing.T) {
 	if got := fe.got(); len(got) != 0 {
 		t.Fatal(got)
 	}
+}
+
+// A refused sending records nothing, names every question at fault and gives back each text in its field.
+func TestRefusedAnswersAreNamedAndKept(t *testing.T) {
+	t.Parallel()
+	const typed = "Ligne une <script>\nLigne deux & \"trois\""
+	const escaped = "Ligne une &lt;script&gt;\nLigne deux &amp; &#34;trois&#34;"
+	long := strings.Repeat("é", 10_214)
+	cases := []struct {
+		name    string
+		texts   []string
+		message string
+		under   map[int]string // error shown under the field of the question at that index
+	}{
+		{name: "vide", texts: []string{typed, "  ", "Gamma"},
+			message: "La réponse à la question 2 est vide.",
+			under:   map[int]string{1: "Cette réponse est vide."}},
+		{name: "trop longue", texts: []string{typed, "Bêta", long},
+			message: "La réponse à la question 3 dépasse 10 000 caractères.",
+			under:   map[int]string{2: "Cette réponse fait 10 214 caractères. Le maximum est 10 000."}},
+		{name: "deux vides", texts: []string{"", typed, ""},
+			message: "Les réponses aux questions 1 et 3 sont vides.",
+			under:   map[int]string{0: "Cette réponse est vide.", 2: "Cette réponse est vide."}},
+		{name: "vides et longue", texts: []string{"", long, ""},
+			message: "Les réponses aux questions 1 et 3 sont vides. La réponse à la question 2 dépasse 10 000 caractères.",
+			under: map[int]string{0: "Cette réponse est vide.", 1: "Cette réponse fait 10 214 caractères. Le maximum est 10 000.",
+				2: "Cette réponse est vide."}},
+	}
+	for _, c := range cases {
+		h, s, fe, _ := app(t)
+		_, qs := asking(t, s, threeAsks...)
+		rec := do(h, "POST", "/tickets/1/repondre", answers(qs, c.texts...))
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatal(c.name, rec.Code)
+		}
+		b := main(t, rec.Body.String())
+		if got := fe.got(); len(got) != 0 {
+			t.Error(c.name, "moteur appelé", got)
+		}
+		message := html.EscapeString(c.message + " Aucune réponse n'a été enregistrée.")
+		if !strings.Contains(rec.Body.String(), message+"</p>") {
+			t.Error(c.name, "message absent", message, b)
+		}
+		if strings.Contains(b, "pas été envoyé") {
+			t.Error(c.name, "texte répété hors du formulaire")
+		}
+		for i, q := range qs {
+			id := strconv.FormatInt(q.ID, 10)
+			content := ""
+			if c.texts[i] != "" {
+				content = "\n" + strings.ReplaceAll(c.texts[i], typed, escaped)
+			}
+			field := `aria-describedby="question-` + id + `">` + content + `</textarea></label>`
+			under := `<p class="err" id="erreur-` + id + `">`
+			if want, fault := c.under[i]; fault {
+				field = `aria-describedby="question-` + id + ` erreur-` + id + `" aria-invalid="true">` + content + `</textarea></label>`
+				if !strings.Contains(b, under+want+"</p>") {
+					t.Error(c.name, "erreur sous le champ", i+1, b)
+				}
+			} else if strings.Contains(b, under) {
+				t.Error(c.name, "champ sans faute signalé", i+1)
+			}
+			if !strings.Contains(b, field) {
+				t.Error(c.name, "champ", i+1, b)
+			}
+		}
+		if n := strings.Count(b, `aria-invalid="true"`); n != len(c.under) {
+			t.Error(c.name, n, "champs fautifs")
+		}
+	}
+}
+
+// With one question, the message stays as before.
+func TestRefusedLoneAnswerKeepsItsMessage(t *testing.T) {
+	t.Parallel()
+	h, s, fe, _ := app(t)
+	_, qs := asking(t, s, "Laquelle ?")
+	rec := do(h, "POST", "/tickets/1/repondre", answers(qs, "  "))
+	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "La réponse est vide.</p>") {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	if b := rec.Body.String(); strings.Contains(b, "à la question 1") || strings.Contains(b, "Aucune réponse") || len(fe.got()) != 0 {
+		t.Fatal(b, fe.got())
+	}
+}
+
+// Texts typed for questions which no longer wait stay readable at the top, never in the fields of newer questions.
+func TestStaleAnswersStayReadable(t *testing.T) {
+	t.Parallel()
+	const notWaiting = "Ce ticket n&#39;est pas en attente de cette action."
+	h, s, fe, _ := app(t)
+	tk, qs := asking(t, s, threeAsks...)
+	send := func(texts ...string) string {
+		t.Helper()
+		rec := do(h, "POST", "/tickets/1/repondre", answers(qs[:len(texts)], texts...))
+		if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), notWaiting) {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		if got := fe.got(); len(got) != 0 {
+			t.Fatal("moteur appelé", got)
+		}
+		return main(t, rec.Body.String())
+	}
+	top := []string{`<h2>Tes réponses n'ont pas été envoyées</h2>`, `Copie-les si tu veux les réutiliser.`,
+		`Réponse à la question 1</p>`, `<p class="unsent">Alpha &lt;b&gt;</p>`,
+		`Réponse à la question 3</p>`, `<p class="unsent">Gamma</p>`, `class="head"`}
+	check := func(b string) {
+		t.Helper()
+		inOrder(t, b, top...)
+		if strings.Contains(b, "Réponse à la question 2") {
+			t.Error("un texte vide n'est pas repris", b)
+		}
+	}
+
+	// The ticket has gone on.
+	var ids []store.Answer
+	for _, q := range qs {
+		ids = append(ids, store.Answer{QuestionID: q.ID, Text: "déjà"})
+	}
+	if done, err := s.AnswerQuestions(tk.ID, ids); err != nil || !done {
+		t.Fatal(done, err)
+	}
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.State = "running" })
+	check(send("Alpha <b>", " ", "Gamma"))
+
+	// The agent has asked new questions since: even a blank text is not what is reported, and their fields stay empty.
+	ask(t, s, tk.ID, 1, "Nouvelle une ?", "Nouvelle deux ?", "Nouvelle trois ?")
+	b := send("Alpha <b>", " ", "Gamma")
+	check(b)
+	if n := strings.Count(b, `"></textarea></label>`); n != 3 {
+		t.Error(n, "champs neufs vides", b)
+	}
+	if strings.Contains(b, "aria-invalid") {
+		t.Error("les nouveaux champs ne sont pas en faute", b)
+	}
+
+	// A single text, for the one new question of a later run.
+	ask(t, s, tk.ID, 1, "Dernière ?")
+	b = send("Seule")
+	inOrder(t, b, `<h2>Ton texte n'a pas été envoyé</h2>`, `<p class="unsent">Seule</p>`, `class="head"`,
+		`maxlength="10000"></textarea>`)
 }
