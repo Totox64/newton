@@ -536,14 +536,16 @@ type Usage struct {
 }
 
 // Group est le groupe de processus d'une commande, dans le scope de son agent.
-type Group struct{ dir string }
+// instance is the directory of the slice of the instance, whose cap tells which stops are ours (TrackKills).
+type Group struct{ dir, instance string }
 
 // CommandGroup rend le groupe nommé name dans le scope de l'agent de la slice. Nil sans plafond.
 func (m *Manager) CommandGroup(slice, name string) *Group {
 	if slice == "" || !m.enabled() {
 		return nil
 	}
-	return &Group{dir: filepath.Join(m.root, SlicePath(slice), agentScope(slice), name)}
+	return &Group{dir: filepath.Join(m.root, SlicePath(slice), agentScope(slice), name),
+		instance: filepath.Join(m.root, SlicePath(m.instance))}
 }
 
 // Join crée le groupe et y place le processus : ses futurs enfants y restent.
@@ -599,12 +601,7 @@ func (g *Group) Wait(ctx context.Context) (Usage, error) {
 		case <-time.After(groupPoll):
 		}
 	}
-	var u Usage
-	if b, err := os.ReadFile(filepath.Join(g.dir, "memory.peak")); err == nil {
-		if n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64); err == nil {
-			u.PeakBytes = &n
-		}
-	}
+	u := Usage{PeakBytes: g.Peak()}
 	b, err := os.ReadFile(filepath.Join(g.dir, "cpu.stat"))
 	if err != nil {
 		return Usage{}, err
@@ -622,6 +619,19 @@ func (g *Group) Wait(ctx context.Context) (Usage, error) {
 		return Usage{}, err
 	}
 	return u, nil
+}
+
+// Peak reads the highest memory the processes of the group have held together, nil when it cannot be read.
+func (g *Group) Peak() *int64 {
+	b, err := os.ReadFile(filepath.Join(g.dir, "memory.peak"))
+	if err != nil {
+		return nil
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil {
+		return nil
+	}
+	return &n
 }
 
 // CPU reads the CPU time used so far by the processes of the group, false when it cannot be read.

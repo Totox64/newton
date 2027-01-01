@@ -470,6 +470,17 @@ est borné. Le serveur Newton reste hors du groupe : l'interface répond toujour
   Un processus tué par le plafond propre d'une instance imbriquée (les tests de Newton en posent) n'est compté ni sur
   l'exécution ni au journal. Si les deux plafonds sont atteints dans le même instant (50 ms), un arrêt imbriqué peut
   être compté en trop.
+- **The agent is told**: when the cap of this instance stops at least one process of a Bash command while the agent is
+  waiting for it, the agent receives a notice in French next to the result of that command, whether the command failed,
+  went on or ended with exit code 0, and even if its own shell was killed. It says that memory ran out, how many
+  processes of the command the cap stopped, the peak RAM of the command (« inconnu » if it cannot be read) and the
+  share of memory, as in « RAM 50 % = 8 Go », common to all agents, so the command did not necessarily exceed it by
+  itself. It warns that the failure may come from the lack of memory rather than from the code, and advises to reduce
+  the load instead of running the same command again. The output and the exit code of the command are not changed.
+  There is no notice for a stop due to the cap of a nested instance, for a process left in the background (`&`) and
+  stopped after its command has returned, for a Docker container, or without a cap. The agents of a nested instance run
+  in their own groups: a stop of one of them is not told to the command that started that instance, even when the cap
+  of this instance caused it.
 - **Machine qui ne le permet pas** : sans systemd utilisateur, ou sans les contrôleurs `cpu` et `memory` délégués à ton
   utilisateur (cas d'une CI), Newton démarre quand même et lance les agents **sans plafond** ; les réglages le disent,
   avec la raison. Le réglage reste modifiable et enregistré. Une erreur de systemd sur une exécution est journalisée et
@@ -520,6 +531,14 @@ of the queue come back, or follow what is left in the sub-group (see « Processe
 the empty sub-group.
 When Newton has something to tell the agent (the context limit of « Long architecture »), the same answer also carries
 it in `additionalContext`: the agent reads it next to the result of the command, which runs unchanged.
+
+**After the command.** The settings also declare a hook on the `PostToolUse` and `PostToolUseFailure` events of the
+Bash tool, with a 10 s timeout (`newton after-hook <socket>`). The CLI gives the same `tool_use_id` before and after a
+command, which links the result to its token. The hook asks Newton whether it has something to tell about this
+command, today only the memory notice (see « Part de machine »), and hands it to the CLI as `additionalContext`, which
+the agent reads next to the result. Otherwise it writes nothing, also when Newton is unreachable; it never changes the
+output of the command and always exits with code 0. An agent launched before an update of Newton keeps its settings, so
+it gets no notice until its next run.
 
 **Standard input.** A command preceded by Newton's prefix gets an empty standard input, unless it provides one itself
 (heredoc, pipe, `< file`): reading it returns end of file at once instead of waiting for ever. This is not the case of
