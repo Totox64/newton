@@ -30,7 +30,7 @@ p { margin: .5rem 0; }
 /* Barre du haut */
 /* The sticky top bar must not cover a section reached through a link. newton.js measures the bar; the fallback serves
    until it has run. */
-#agents, #version, #machine, #poids, #decision, .found li { scroll-margin-top: calc(var(--bar-height, 7rem) + .5rem); }
+#agents, #version, #machine, #poids, #decision, #defauts, .found li { scroll-margin-top: calc(var(--bar-height, 7rem) + .5rem); }
 .bar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; flex-wrap: wrap; gap: .25rem 1.25rem;
   padding: .55rem 1.5rem; background: var(--card); border-bottom: 1px solid var(--line); }
 .brand { font-weight: 650; color: var(--fg); letter-spacing: .01em; }
@@ -701,6 +701,14 @@ label.check.prio-field .muted { display: block; font-size: .82rem; }
 .found li.dismissed .badge { margin-right: .5rem; color: var(--muted); }
 .found li.dismissed details { margin: .25rem 0 0; font-size: .85rem; }
 .found li.dismissed details .prose { margin-top: .25rem; }
+/* Result of the last batch, at the top of the block. */
+.found .result { display: grid; gap: .5rem; padding: 0 1.1rem .9rem; }
+.found .result .msg { margin: 0; color: var(--fg); font-size: .92rem; }
+.found .result .msg b { display: block; }
+.found .result .ok b { color: var(--ok); }
+.found .result .warn b { color: var(--warn); }
+.found .result ul { display: grid; gap: .3rem; margin-top: .3rem; }
+.found .result li { display: block; padding: 0; border: 0; }
 .from-defect { margin: 0; font-size: .85rem; color: var(--muted); }
 @media (max-width: 760px) {
   .found li { grid-template-columns: minmax(0, 1fr); }

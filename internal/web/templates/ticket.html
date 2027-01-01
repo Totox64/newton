@@ -136,7 +136,15 @@
 
   {{with .Findings}}
   <section class="found{{if .AllDone}} all-done{{end}}">
-    <h2>Défauts hors de ce ticket <span>{{.Summary}}</span></h2>
+    <h2 id="defauts">Défauts hors de ce ticket <span>{{.Summary}}</span></h2>
+    {{with .Result}}<div class="result" role="status">
+      {{if .Created}}<div class="msg ok"><b>{{.CreatedHeading}}</b>
+        <ul>{{range .Created}}<li>{{template "lot-ticket" .Ticket}}</li>{{end}}</ul>
+      </div>{{end}}
+      {{if .Missed}}<div class="msg warn"><b>{{.MissedHeading}}</b>
+        <ul>{{range .Missed}}<li>«&nbsp;{{.Title}}&nbsp;» : {{.Reason}}{{with .Ticket}}, {{template "lot-ticket" .}}{{end}}.</li>{{end}}</ul>
+      </div>{{end}}
+    </div>{{end}}
     {{if .Hint}}<p class="hint">{{.Hint}}</p>{{end}}
     <ul>
       {{range .Items}}
@@ -258,4 +266,5 @@
 </article>
 {{end}}
 {{define "defaut-rapproche-annule"}}<p class="muted">Ticket existant : #{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}
+{{define "lot-ticket"}}{{if .Archived}}#{{.ID}} · {{.Title}}{{else}}<a href="/tickets/{{.ID}}">#{{.ID}} · {{.Title}}</a>{{end}}{{end}}
 {{define "defaut-annule"}}<p class="muted">#{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}

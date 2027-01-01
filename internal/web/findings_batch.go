@@ -90,3 +90,101 @@ func (s *server) ticketsFromFindings(w http.ResponseWriter, r *http.Request) {
 	wake()
 	http.Redirect(w, r, sentSheet(r, t.ID, "lot="+strings.Join(outcome, "."))+"#defauts", http.StatusSeeOther)
 }
+
+// batchResult is what became of the defects of a batch, shown at the top of the block.
+type batchResult struct {
+	Created        []batchEntry
+	Missed         []batchEntry
+	CreatedHeading string
+	MissedHeading  string
+	Lot            string // the « lot » parameter, holding only what was kept of the one asked for
+}
+
+// batchEntry is one defect of a batch.
+type batchEntry struct {
+	Title  string        // of the defect
+	Reason string        // why it gave no ticket, "" when it did
+	Ticket *store.Ticket // the ticket it has, cancelled or not; nil if none is named
+}
+
+// batchResult reads the « lot » parameter of a sheet. An entry which is malformed, of an unknown code or about a defect
+// of another ticket is ignored; nil when none is left.
+func (s *server) batchResult(lot string, found []store.Finding) (*batchResult, error) {
+	codes := map[int64]string{}
+	for _, part := range strings.Split(lot, ".") {
+		name, code, _ := strings.Cut(part, "-")
+		if id, err := strconv.ParseInt(name, 10, 64); err == nil && codes[id] == "" {
+			codes[id] = code
+		}
+	}
+	res := &batchResult{}
+	var kept []string
+	for _, f := range found {
+		entry := batchEntry{Title: f.Title}
+		var id int64 // the ticket to name
+		var err error
+		code := codes[f.ID]
+		switch code {
+		case lotCreated:
+			if f.Created == 0 {
+				continue
+			}
+			id = f.Created
+		case lotDismissed:
+			entry.Reason = "écarté entre-temps"
+		case lotHere:
+			entry.Reason = "déjà traité dans ce ticket"
+		case lotTaken:
+			entry.Reason = "a déjà un ticket"
+			if id, err = s.takenBy(f); err != nil {
+				return nil, err
+			}
+		default:
+			continue
+		}
+		if id != 0 {
+			t, err := s.d.Store.Ticket(id)
+			if err != nil {
+				return nil, err
+			}
+			entry.Ticket = &t
+		}
+		kept = append(kept, fmt.Sprintf("%d-%s", f.ID, code))
+		if code == lotCreated {
+			res.Created = append(res.Created, entry)
+		} else {
+			res.Missed = append(res.Missed, entry)
+		}
+	}
+	if len(kept) == 0 {
+		return nil, nil
+	}
+	res.Lot = strings.Join(kept, ".")
+	res.CreatedHeading = plural(len(res.Created), "ticket créé", "tickets créés")
+	res.MissedHeading = "Aucun ticket créé"
+	if len(res.Created) > 0 {
+		res.MissedHeading = plural(len(res.Missed), "défaut n'a pas donné de ticket", "défauts n'ont pas donné de ticket")
+	}
+	return res, nil
+}
+
+// takenBy is the ticket which makes a defect taken: the existing one the agent named or the one created from it,
+// preferably one which is not cancelled; 0 if the defect names none.
+func (s *server) takenBy(f store.Finding) (int64, error) {
+	for _, id := range []int64{f.Existing, f.Created} {
+		if id == 0 {
+			continue
+		}
+		t, err := s.d.Store.Ticket(id)
+		if err != nil {
+			return 0, err
+		}
+		if !t.Archived {
+			return id, nil
+		}
+	}
+	if f.Created != 0 {
+		return f.Created, nil
+	}
+	return f.Existing, nil
+}

@@ -3,6 +3,7 @@ package web_test
 import (
 	"database/sql"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -209,4 +210,115 @@ func TestBatchStopsAtATechnicalError(t *testing.T) {
 		t.Fatal(rec.Code, projectTickets(t, s))
 	}
 	expect(t, rec.Body.String(), "1 ticket créé avant l&#39;erreur", "disque plein")
+}
+
+// result is the result of a batch shown at the top of the block, "" when there is none.
+func result(t *testing.T, h http.Handler, path string) string {
+	t.Helper()
+	block := foundBlock(t, h, path)
+	i := strings.Index(block, `<div class="result"`)
+	if i < 0 {
+		return ""
+	}
+	return block[i:strings.Index(block, `<li id="defaut-`)]
+}
+
+func link(tk store.Ticket) string {
+	return fmt.Sprintf(`<a href="/tickets/%d">#%d · %s</a>`, tk.ID, tk.ID, tk.Title)
+}
+
+func created(t *testing.T, s *store.Store, f store.Finding) store.Ticket {
+	t.Helper()
+	d, err := s.Finding(f.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, err := s.Ticket(d.Created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tk
+}
+
+func TestBatchResultWhenAllCreated(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un <b>gras</b>", "Deux")
+	rec := do(h, "POST", batchPath, picked(f, "partie", "revue", "de", "kanban"))
+	address := strings.TrimSuffix(rec.Header().Get("Location"), "#defauts")
+	r := result(t, h, address)
+	expect(t, r, `role="status"`, `<div class="msg ok"><b>2 tickets créés</b>`, "Un &lt;b&gt;gras&lt;/b&gt;</a>", link(created(t, s, f[1])))
+	expectNone(t, r, "msg warn", "<b>gras</b></a>")
+
+	page := do(h, "GET", address, nil).Body.String()
+	lot := "lot=" + entry(f[0], "cree") + "." + entry(f[1], "cree")
+	expect(t, page, `data-path="/tickets/1?partie=revue&amp;de=kanban&amp;`+lot+`"`, `<h2 id="defauts">`)
+	// Neither the tabs nor the actions take the result along.
+	expect(t, page, `href="/tickets/1?partie=revue&amp;de=kanban"`)
+	if n := strings.Count(page, "lot="); n != 1 {
+		t.Error("lot repris :", n)
+	}
+}
+
+func TestBatchResultWhenSomeAreMissing(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	other, _ := s.CreateTicket(1, "bug", "Existant", "d")
+	f := reported(t, s, tk.ID, "revue", "Écarté", "Ici", "Pris", "Libre")
+	f = append(f, matched(t, s, tk.ID, other.ID, "Rapproché"))
+	s.SetFindingDismissed(tk.ID, f[0].ID, true)
+	s.TreatFindingHere(tk.ID, f[1].ID, func(*store.Ticket) error { return nil })
+	before := ticketFrom(t, s, f[2], "Déjà là")
+	rec := do(h, "POST", batchPath, picked(f))
+	address := strings.TrimSuffix(rec.Header().Get("Location"), "#defauts")
+	r := result(t, h, address)
+	expect(t, r, "<b>1 ticket créé</b>", link(created(t, s, f[3])),
+		`<div class="msg warn"><b>4 défauts n&#39;ont pas donné de ticket</b>`,
+		"«&nbsp;Écarté&nbsp;» : écarté entre-temps.", "«&nbsp;Ici&nbsp;» : déjà traité dans ce ticket.",
+		"«&nbsp;Pris&nbsp;» : a déjà un ticket, "+link(before)+".",
+		"«&nbsp;Rapproché&nbsp;» : a déjà un ticket, "+link(other)+".")
+
+	// A ticket cancelled since keeps its name, without link.
+	s.UpdateTicket(before.ID, func(x *store.Ticket) { x.Archived = true })
+	r = result(t, h, address)
+	expect(t, r, fmt.Sprintf("a déjà un ticket, #%d · Déjà là.", before.ID))
+	expectNone(t, r, link(before))
+}
+
+func TestBatchResultWhenNothingIsCreated(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un", "Deux")
+	s.SetFindingDismissed(tk.ID, f[0].ID, true)
+	rec := do(h, "POST", batchPath, picked(f[:1]))
+	r := result(t, h, strings.TrimSuffix(rec.Header().Get("Location"), "#defauts"))
+	expect(t, r, `<div class="msg warn"><b>Aucun ticket créé</b>`, "écarté entre-temps")
+	expectNone(t, r, "msg ok")
+}
+
+func TestBatchResultIgnoresForgedValues(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un", "Deux")
+	other, _ := s.CreateTicket(1, "bug", "autre", "d")
+	foreign := reported(t, s, other.ID, "revue", "Ailleurs")[0]
+	for _, lot := range []string{"", "x", "-", "999-ecarte", entry(f[0], "autre"), entry(foreign, "ecarte"),
+		entry(f[0], "cree"), // it has no ticket
+		"<script>"} {
+		path := "/tickets/1?lot=" + url.QueryEscape(lot)
+		if r := result(t, h, path); r != "" {
+			t.Error(lot, r)
+		}
+		expectNone(t, do(h, "GET", path, nil).Body.String(), "lot=", "<script>alert")
+	}
+	path := "/tickets/1?lot=x." + entry(f[1], "ecarte") + "." + entry(f[1], "ici")
+	r := result(t, h, path)
+	if strings.Count(r, "«&nbsp;Deux&nbsp;»") != 1 {
+		t.Error(r)
+	}
+	expect(t, do(h, "GET", path, nil).Body.String(), `data-path="/tickets/1?lot=`+entry(f[1], "ecarte")+`"`)
 }

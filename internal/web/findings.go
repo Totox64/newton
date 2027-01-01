@@ -36,13 +36,15 @@ type findingView struct {
 // findingsView is the block of the defects reported outside the ticket.
 type findingsView struct {
 	Items   []findingView
-	Summary string // counts of the heading
-	AllDone bool   // nothing left to decide
-	Hint    string // what « Traiter ici » does, "" when no defect offers it
+	Summary string       // counts of the heading
+	AllDone bool         // nothing left to decide
+	Hint    string       // what « Traiter ici » does, "" when no defect offers it
+	Result  *batchResult // what became of the last batch, nil if the address names none
 }
 
 // findings builds the block of a sheet, nil when the ticket has reported nothing.
-func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBoard bool) (*findingsView, error) {
+func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBoard bool,
+	lot string) (*findingsView, error) {
 	found, err := s.d.Store.Findings(t.ID)
 	if err != nil || len(found) == 0 {
 		return nil, err
@@ -106,6 +108,9 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBo
 		v.Items = append(v.Items, item)
 	}
 	v.Summary, v.AllDone = findingsSummary(len(found), open, dismissed, here), open == 0
+	if v.Result, err = s.batchResult(lot, found); err != nil {
+		return nil, err
+	}
 	return v, nil
 }
 

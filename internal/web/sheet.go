@@ -231,6 +231,7 @@ type sheetState struct {
 	Refused   *refusedDefect // refused creation of a ticket from a defect
 	Edit      *refusedEdit   // input of a refused save of the request
 	Gone      *goneEdit      // the ticket left during the input of its request
+	Lot       string         // result of a batch of defects, as the address gives it
 }
 
 func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket, state sheetState) {
@@ -390,11 +391,19 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		}
 		data.Tabs = append(data.Tabs, tab)
 	}
-	if data.Findings, err = s.findings(t, passes, state.FromBoard); err != nil {
+	if data.Findings, err = s.findings(t, passes, state.FromBoard, state.Lot); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	if data.Findings != nil {
+		// The live update reads this address again: the result of a batch stays, with its tickets up to date.
+		if res := data.Findings.Result; res != nil {
+			separator := "?"
+			if strings.Contains(data.Path, "?") {
+				separator = "&"
+			}
+			data.Path += separator + "lot=" + res.Lot
+		}
 		if data.Window, err = s.defectTicketWindow(project, t, part, state.FromBoard, state.Refused); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -440,7 +449,8 @@ func (s *server) ticket(w http.ResponseWriter, r *http.Request) {
 	}
 	s.consult(r, t.ProjectID)
 	q := r.URL.Query()
-	s.renderTicket(w, http.StatusOK, t, sheetState{Part: q.Get("partie"), FromBoard: q.Get("de") == boardOrigin})
+	s.renderTicket(w, http.StatusOK, t, sheetState{Part: q.Get("partie"), FromBoard: q.Get("de") == boardOrigin,
+		Lot: q.Get("lot")})
 }
 
 func (s *server) ticketState(w http.ResponseWriter, r *http.Request) {
