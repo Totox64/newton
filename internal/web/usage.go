@@ -103,8 +103,8 @@ func (s *server) track(name func(*http.Request) string, screen string, h http.Ha
 			u.ProjectID = id
 		}
 		// A creation names what it created in the address it redirects to: a new project by its path, a new ticket
-		// by the board that confirms it. A ticket created from a defect goes back to the sheet it was asked on, which
-		// names none: the line keeps that sheet's ticket.
+		// by the board that confirms it. A ticket created from a defect goes back to the sheet or the inbox it was asked
+		// on, which name none or the ticket of the defect: the line keeps that ticket.
 		if to := rec.Header().Get("Location"); u.Result == store.UsageAcceptee {
 			switch u.Action {
 			case store.ActCreerProjet:

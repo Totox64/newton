@@ -468,3 +468,61 @@ func TestCreationFromTheInboxForACancelledTicket(t *testing.T) {
 		t.Fatal(rec.Code)
 	}
 }
+
+// The origin in the address leaves the usage parameter alone: a decision taken in the inbox is counted there.
+func TestDecisionsFromTheInboxAreCountedThere(t *testing.T) {
+	t.Parallel()
+	sink := &memSink{}
+	h, s, _ := usageApp(t, sink)
+	tk := sheet(t, s)
+	found := reported(t, s, tk.ID, "revue", "Un", "Deux", "Trois")
+	toValidate(t, s, tk.ID, "recette")
+	const journey = "&_u=0123456789abcdef.4.2.a_traiter"
+	send := func(path string, form url.Values, want int) {
+		t.Helper()
+		if rec := doAs(h, "POST", fromInboxPath(path)+journey, form, nav); rec.Code != want {
+			t.Fatal(path, rec.Code, rec.Body.String())
+		}
+	}
+	send(treatPath(found[0]), nil, 303)
+	send(dismissPath(found[1]), url.Values{"on": {"1"}}, 303)
+	if rec := postMultipart(h, fromInboxPath(createPath(found[2]))+journey, okForm, nil, nav); rec.Code != 303 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	// Refused: the defect has its ticket.
+	send(dismissPath(found[2]), url.Values{"on": {"1"}}, 422)
+	rows := sink.all()
+	want := []struct{ action, result string }{
+		{store.ActTraiterDefautIci, store.UsageAcceptee}, {store.ActEcarterDefaut, store.UsageAcceptee},
+		{store.ActCreerTicket, store.UsageAcceptee}, {store.ActEcarterDefaut, store.UsageRefusee},
+	}
+	if len(rows) != len(want) {
+		t.Fatalf("%+v", rows)
+	}
+	for i, w := range want {
+		if r := rows[i]; r.Action != w.action || r.Result != w.result || r.Screen != "a_traiter" || r.TicketID != tk.ID {
+			t.Errorf("%+v, attendu %+v", r, w)
+		}
+	}
+}
+
+func TestValidationDoesNotWaitForTheDefects(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"spec", "recette"} {
+		h, s := treatApp(t)
+		tk := sheet(t, s)
+		found := reported(t, s, tk.ID, "revue", "Un")
+		toValidate(t, s, tk.ID, kind)
+		rec := do(h, "POST", "/tickets/1/valider", url.Values{"retour": {"/a-traiter"}})
+		if rec.Code != 303 || rec.Header().Get("Location") != "/a-traiter" {
+			t.Fatal(kind, rec.Code, rec.Header().Get("Location"), rec.Body.String())
+		}
+		if now, _ := s.Ticket(tk.ID); now.State == "validation" {
+			t.Fatalf("%s : non validé : %+v", kind, now)
+		}
+		if f, _ := s.Finding(found[0].ID); f.Dismissed || f.Here || f.Created != 0 {
+			t.Fatalf("%s : %+v", kind, f)
+		}
+		expect(t, item(t, blockText(t, h), found[0].ID), "Créer un ticket", ">Écarter<")
+	}
+}
