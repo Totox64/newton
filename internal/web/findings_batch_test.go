@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"newton/internal/store"
 )
@@ -321,4 +322,64 @@ func TestBatchResultIgnoresForgedValues(t *testing.T) {
 		t.Error(r)
 	}
 	expect(t, do(h, "GET", path, nil).Body.String(), `data-path="/tickets/1?lot=`+entry(f[1], "ecarte")+`"`)
+}
+
+func TestBatchIsMeasuredAsOneCreationPerTicket(t *testing.T) {
+	t.Parallel()
+	sink := &memSink{}
+	h, s, _ := usageApp(t, sink)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un", "Deux", "Trois")
+	path := batchPath + "?_u=0123456789abcdef.4.2.fiche"
+	if rec := doAs(h, "POST", path, picked(f), nav); rec.Code != 303 {
+		t.Fatal(rec.Code)
+	}
+	rows := sink.all()
+	if len(rows) != 3 {
+		t.Fatalf("%+v", rows)
+	}
+	for i, u := range rows {
+		if u.Action != store.ActCreerTicket || u.Screen != store.ScreenFiche || u.Result != store.UsageAcceptee ||
+			u.TicketID != tk.ID {
+			t.Errorf("%+v", u)
+		}
+		// Only one line holds the gesture: repeating its clicks would distort the averages.
+		want := store.Usage{Journey: "", Rank: store.UsageUnknown, Clicks: store.UsageUnknown}
+		if i == 0 {
+			want = store.Usage{Journey: "0123456789abcdef", Rank: 4, Clicks: 2}
+		}
+		if u.Journey != want.Journey || u.Rank != want.Rank || u.Clicks != want.Clicks {
+			t.Errorf("ligne %d : %+v", i, u)
+		}
+		if err := s.AddUsage(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, stats, _, err := s.MesuresUsage(store.MesuresFilter{From: time.Now().Add(-time.Hour), To: time.Now().Add(time.Hour), Limit: 10})
+	if err != nil || len(stats) != 1 || stats[0].N != 3 || stats[0].Refused != 0 || stats[0].ClicksAvg == nil ||
+		*stats[0].ClicksAvg != 2 || stats[0].ClicksUnknown != 2 {
+		t.Fatalf("%v %+v", err, stats)
+	}
+}
+
+func TestMixedAndEmptyBatchesInTheMeasures(t *testing.T) {
+	t.Parallel()
+	sink := &memSink{}
+	h, s, _ := usageApp(t, sink)
+	tk := sheet(t, s)
+	f := reported(t, s, tk.ID, "revue", "Un", "Deux")
+	s.SetFindingDismissed(tk.ID, f[0].ID, true)
+
+	doAs(h, "POST", batchPath, picked(f), nav) // one created, one left out
+	if rows := sink.all(); len(rows) != 1 || rows[0].Result != store.UsageAcceptee {
+		t.Fatalf("%+v", rows)
+	}
+	doAs(h, "POST", batchPath, picked(f), nav) // nothing left to create
+	if rows := sink.all(); len(rows) != 2 || rows[1].Result != store.UsageRefusee || rows[1].Action != store.ActCreerTicket {
+		t.Fatalf("%+v", rows)
+	}
+	do(h, "POST", batchPath, picked(f)) // without a browser
+	if rows := sink.all(); len(rows) != 2 {
+		t.Fatalf("%+v", rows)
+	}
 }
