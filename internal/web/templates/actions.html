@@ -63,13 +63,35 @@
 
 {{define "action-question"}}
 <section class="callout">
-  <h2>Question {{agentDe .Ticket.Agent}}</h2>
-  <div class="prose">{{markdown .Question.Text}}</div>
-  <form method="post" action="/tickets/{{.Ticket.ID}}/repondre">
-    {{template "retour" .}}
-    <label>Ta réponse <textarea name="answer" rows="3" required maxlength="10000">{{.Field "repondre"}}</textarea></label>
+{{if eq (len .Questions) 1}}
+  {{with index .Questions 0}}
+  <h2>Question {{agentDe $.Ticket.Agent}}</h2>
+  <div class="prose">{{markdown .Text}}</div>
+  <form method="post" action="/tickets/{{$.Ticket.ID}}/repondre">
+    {{template "retour" $}}
+    <input type="hidden" name="question" value="{{.ID}}">
+    <label>Ta réponse <textarea name="answer" rows="3" required maxlength="10000">{{$.Answer .ID}}</textarea></label>
     <button>Répondre et relancer</button>
   </form>
+  {{end}}
+{{else}}
+  <h2>{{len .Questions}} questions {{agentDe .Ticket.Agent}}</h2>
+  <p class="muted">Réponds à toutes : l'agent reprendra une seule fois, avec toutes tes réponses.</p>
+  <form class="asks" method="post" action="/tickets/{{.Ticket.ID}}/repondre">
+    {{template "retour" .}}
+    {{range $i, $q := .Questions}}
+    <div class="ask" role="group" aria-labelledby="titre-{{.ID}}">
+      <h3 id="titre-{{.ID}}">Question {{number $i}}</h3>
+      <div class="prose" id="question-{{.ID}}">{{markdown .Text}}</div>
+      <input type="hidden" name="question" value="{{.ID}}">
+      {{$fault := $.Fault .ID}}
+      <label>Ta réponse à la question {{number $i}} <textarea name="answer" rows="3" required maxlength="10000" aria-describedby="question-{{.ID}}{{if $fault}} erreur-{{.ID}}" aria-invalid="true{{end}}">{{$.Answer .ID}}</textarea></label>
+      {{with $fault}}<p class="err" id="erreur-{{$q.ID}}">{{.}}</p>{{end}}
+    </div>
+    {{end}}
+    <button>Répondre et relancer</button>
+  </form>
+{{end}}
 </section>
 {{end}}
 
@@ -174,7 +196,7 @@
 
 {{define "action"}}
 {{if .Goto}}<div id="decision" tabindex="-1">{{end}}
-{{if eq .Kind "question"}}{{if .Question}}{{template "action-question" .}}{{end}}
+{{if eq .Kind "question"}}{{if .Questions}}{{template "action-question" .}}{{end}}
 {{else if eq .Kind "proposition"}}{{template "action-proposition" .}}
 {{else if or (eq .Kind "maquette") (eq .Kind "architecture") (eq .Kind "spec")}}{{template "action-gate1" .}}
 {{else if eq .Kind "recette"}}{{template "action-gate2" .}}

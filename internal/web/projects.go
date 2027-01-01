@@ -79,6 +79,8 @@ func cardState(t store.Ticket, wait waitView) (label, class string) {
 		return "● " + agentName(t.Agent), "run"
 	case kind == "cifiles":
 		return "⏸ fichiers de CI", "wait"
+	case kind == "question" && t.OpenQuestions > 1:
+		return "? " + severalQuestions(t.OpenQuestions), "wait"
 	case kind == "question":
 		return "? question", "wait"
 	case kind == "maquette":

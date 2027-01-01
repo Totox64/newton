@@ -21,7 +21,12 @@ Attentes
 
 Résultat à rendre, toujours sous cette forme
 - `status: "done"` avec `section` = ta partie de la fiche, en Markdown.
-- ou `status: "question"` avec `question` = une seule question précise pour l'utilisateur.
+- ou `status: "question"` avec `questions` = la liste de toutes les questions indépendantes pour l'utilisateur, une par entrée, chacune précise.
+
+Questions
+- Rends ensemble toutes tes questions indépendantes : chaque envoi arrête le ticket jusqu'à la réponse de l'utilisateur.
+- Une question qui dépend de la réponse à une autre se pose ensuite, une fois cette réponse reçue.
+- Ne pose pas une question dont la réponse ne changerait pas ton travail.
 
 Passes de la fiche
 - Une partie réécrite garde ses anciennes passes. La consigne les donne toutes, numérotées, dans l'ordre : lis-les à la suite pour connaître l'état complet, la plus récente l'emporte.

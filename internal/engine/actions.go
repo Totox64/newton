@@ -47,9 +47,27 @@ func (e *Engine) transition(id int64, rule func(store.Ticket) (store.Ticket, err
 	return nil
 }
 
-// Answer enregistre la réponse de l'utilisateur à la question d'un agent.
-// L'agent reprendra sa session avec cette réponse au prochain passage d'ordonnancement.
+// Answer enregistre la réponse de l'utilisateur à la question d'un agent, sans son numéro : elle n'est acceptée que si
+// une seule question attend.
 func (e *Engine) Answer(ticketID int64, answer string) error {
+	open, err := e.d.Store.OpenQuestions(ticketID)
+	if err != nil {
+		return err
+	}
+	if len(open) != 1 {
+		// A ticket which does not exist or was cancelled says so first.
+		if _, err := e.activeTicket(ticketID); err != nil {
+			return err
+		}
+		return workflow.ErrNotWaiting
+	}
+	return e.AnswerAll(ticketID, []store.Answer{{QuestionID: open[0].ID, Text: answer}})
+}
+
+// AnswerAll records the answers of the user to all the pending questions of a ticket, then frees it once: the agent
+// resumes its session with them at the next scheduling pass. Nothing is written unless answers names exactly the pending
+// questions, none of them with an empty text.
+func (e *Engine) AnswerAll(ticketID int64, answers []store.Answer) error {
 	t, err := e.activeTicket(ticketID)
 	if err != nil {
 		return err
@@ -57,20 +75,20 @@ func (e *Engine) Answer(ticketID int64, answer string) error {
 	if t.State != "question" {
 		return workflow.ErrNotWaiting
 	}
-	answer = strings.TrimSpace(answer)
-	if answer == "" {
-		return errors.New("la réponse est vide")
+	trimmed := make([]store.Answer, len(answers))
+	for i, a := range answers {
+		if a.Text = strings.TrimSpace(a.Text); a.Text == "" {
+			return errors.New("la réponse est vide")
+		}
+		trimmed[i] = a
 	}
-	q, open, err := e.d.Store.OpenQuestion(ticketID)
+	// Les réponses sont enregistrées avant de libérer le ticket : l'agent ne peut pas repartir sans elles.
+	recorded, err := e.d.Store.AnswerQuestions(ticketID, trimmed)
 	if err != nil {
 		return err
 	}
-	if !open {
+	if !recorded {
 		return workflow.ErrNotWaiting
-	}
-	// La réponse est enregistrée avant de libérer le ticket : l'agent ne peut pas repartir sans elle.
-	if err := e.d.Store.AnswerQuestion(q.ID, answer); err != nil {
-		return err
 	}
 	return e.transition(ticketID, func(t store.Ticket) (store.Ticket, error) {
 		if t.State != "question" {

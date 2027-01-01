@@ -372,7 +372,7 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 		return
 	}
 	if o.Status == "question" {
-		if _, err := st.AskQuestion(ticketID, runID, o.Question); err != nil {
+		if _, err := st.AskQuestions(ticketID, runID, o.Questions); err != nil {
 			finish("failed", err.Error())
 			fail(err.Error())
 			return
@@ -513,9 +513,13 @@ func (e *Engine) fillPrompt(ctx context.Context, spec *runner.Spec, p store.Proj
 	} else if ok && !fresh && last.Agent == t.Agent && last.SessionID != "" {
 		switch last.Status {
 		case "question":
-			// L'agent attendait une réponse : on la lui donne dans sa session, si l'abonnement est le même.
-			if q, found, _ := st.QuestionByRun(last.ID); found && q.Answer != "" && last.SubscriptionID == sub.ID {
-				spec.Resume, spec.Prompt = last.SessionID, q.Answer
+			// L'agent attendait des réponses : on les lui donne dans sa session, si l'abonnement est le même.
+			asked, err := st.QuestionsByRun(last.ID)
+			if err != nil {
+				return false, nil, err
+			}
+			if answers, ok := answerPrompt(asked); ok && last.SubscriptionID == sub.ID {
+				spec.Resume, spec.Prompt = last.SessionID, answers
 				given, err = e.addNewFindings(spec, t)
 				return false, given, err
 			}

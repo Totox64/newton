@@ -55,7 +55,14 @@ func (f *fakeEngine) got() []string {
 
 func (f *fakeEngine) Wake()                           { f.log("Wake") }
 func (f *fakeEngine) Answer(id int64, a string) error { return f.log("Answer %d %s", id, a) }
-func (f *fakeEngine) Validate(id int64) error         { return f.log("Validate %d", id) }
+func (f *fakeEngine) AnswerAll(id int64, answers []store.Answer) error {
+	pairs := ""
+	for _, a := range answers {
+		pairs += fmt.Sprintf(" %d=%s", a.QuestionID, a.Text)
+	}
+	return f.log("AnswerAll %d%s", id, pairs)
+}
+func (f *fakeEngine) Validate(id int64) error { return f.log("Validate %d", id) }
 func (f *fakeEngine) TreatFinding(id, finding int64, _ bool) error {
 	return f.log("TreatFinding %d %d", id, finding)
 }

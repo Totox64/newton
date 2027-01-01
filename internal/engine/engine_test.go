@@ -277,7 +277,7 @@ func TestQuestionStopsTicket(t *testing.T) {
 	if got, _ := b.s.Ticket(tk.ID); got.State != "question" || got.Agent != "analyste" {
 		t.Fatalf("%+v", got)
 	}
-	if q, ok, _ := b.s.OpenQuestion(tk.ID); !ok || q.Text != "15 minutes ?" {
+	if q, _ := b.s.OpenQuestions(tk.ID); len(q) != 1 || q[0].Text != "15 minutes ?" {
 		t.Fatalf("%+v", q)
 	}
 	if runs, _ := b.s.RunsByTicket(tk.ID); len(runs) != 1 || runs[0].Status != "question" {

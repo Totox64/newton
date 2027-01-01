@@ -81,8 +81,14 @@ func (i pendingItem) Label() string {
 	if i.Audit != nil && i.Audit.SelectionOnly {
 		return "Sélection arrêtée"
 	}
+	if i.Kind == "question" && i.Ticket.OpenQuestions > 1 {
+		return severalQuestions(i.Ticket.OpenQuestions)
+	}
 	return label(pendingLabels, i.Kind)
 }
+
+// severalQuestions names what a ticket waiting for more than one answer waits for.
+func severalQuestions(n int) string { return strconv.Itoa(n) + " questions" }
 
 // URL est l'adresse qui affiche l'élément dans « À traiter ».
 func (i pendingItem) URL() string {

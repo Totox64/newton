@@ -50,7 +50,7 @@ func TestAnswerResumesSameSession(t *testing.T) {
 	if got, _ := b.s.Ticket(tk.ID); got.State != "validation" {
 		t.Fatalf("%+v", got)
 	}
-	if _, open, _ := b.s.OpenQuestion(tk.ID); open {
+	if q, _ := b.s.OpenQuestions(tk.ID); len(q) != 0 {
 		t.Fatal("question encore ouverte")
 	}
 }

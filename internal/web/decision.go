@@ -19,6 +19,7 @@ var decisionLabels = map[string]string{
 	"valider-spec":          "Spécification validée",
 	"valider-recette":       "Recette validée",
 	"repondre":              "Réponse envoyée",
+	"repondre-plusieurs":    "Réponses envoyées",
 	"relancer":              "Ticket relancé",
 	"modifier-spec":         "Modification demandée : Spec",
 	"modifier-design":       "Modification demandée : Design",
