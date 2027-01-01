@@ -20,6 +20,7 @@ var funcs = template.FuncMap{
 	"step":     func(s string) string { return label(stepLabels, s) },
 	// pathSegment encode un nom de fichier pour un lien : « # », « ? » et « % » restent dans le nom.
 	"pathSegment":  url.PathEscape,
+	"shotGrid":     func(ticket int64, names []string) shotList { return shotList{ticket, names} },
 	"mergeMethods": func() []string { return store.MergeMethods },
 	"launchStatus": launchStatus,
 	"short": func(sha string) string {
@@ -49,6 +50,7 @@ var funcs = template.FuncMap{
 		return strconv.Itoa(n)
 	},
 	"pastAudits":     func(n int) string { return plural(n, "audit précédent", "audits précédents") },
+	"otherShots":     func(n int) string { return plural(n, "autre capture", "autres captures") },
 	"runCount":       func(n int) string { return plural(n, "exécution", "exécutions") },
 	"alreadyCreated": func(n int) string { return plural(n, "proposition déjà créée", "propositions déjà créées") },
 	"sum":            func(a, b int) int { return a + b },

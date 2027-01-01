@@ -49,7 +49,7 @@ func Run(ctx context.Context, s Spec) (Result, error) {
 		return Result{}, fmt.Errorf("lancement du CLI %q : %w", s.Binary, err)
 	}
 	out := &counter{r: stdout}
-	res, parseErr := ParseStream(out)
+	res, parseErr := parseStream(out, s.OnContext)
 	waitErr := cmd.Wait()
 	if out.n == 0 && notExecuted(waitErr) {
 		res.CostKind = "" // the CLI never ran: it cost nothing

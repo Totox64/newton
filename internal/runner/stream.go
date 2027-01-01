@@ -121,12 +121,21 @@ func (c *currentTurn) see(id string, u tokenCounts) {
 		max(old.CacheRead, u.CacheRead), max(old.CacheCreation, u.CacheCreation)}
 }
 
+// tellContext tells onContext the tokens read for a message of the main thread. A message without any was made up by the
+// CLI.
+func tellContext(onContext func(int64), parent string, u tokenCounts) {
+	if n := u.Input + u.CacheRead + u.CacheCreation; onContext != nil && parent == "" && n > 0 {
+		onContext(n)
+	}
+}
+
 // read takes in an "assistant" or "stream_event" event.
-func (c *currentTurn) read(ev event) {
+func (c *currentTurn) read(ev event, onContext func(int64)) {
 	var m message
 	if ev.Type == "assistant" {
 		if json.Unmarshal(ev.Message, &m) == nil {
 			c.see(m.ID, m.Usage)
+			tellContext(onContext, ev.Parent, m.Usage)
 		}
 		return
 	}
@@ -142,6 +151,7 @@ func (c *currentTurn) read(ev event) {
 	case "message_start":
 		c.last[ev.Parent] = s.Message.ID
 		c.see(s.Message.ID, s.Message.Usage)
+		tellContext(onContext, ev.Parent, s.Message.Usage)
 	case "message_delta":
 		c.see(c.last[ev.Parent], s.Usage)
 	}
@@ -177,7 +187,10 @@ func (c *currentTurn) settle(res *Result, found bool) {
 // et le dernier événement de quota font foi. Seuls les tokens s'additionnent d'un événement de résultat à l'autre :
 // chacun ne compte que son tour. After the last result, the tokens of the messages received are added too, so that
 // a cut stream keeps them. Les lignes illisibles ou inconnues sont ignorées.
-func ParseStream(r io.Reader) (Result, error) {
+func ParseStream(r io.Reader) (Result, error) { return parseStream(r, nil) }
+
+// parseStream is ParseStream, telling onContext the context of each turn as it is read.
+func parseStream(r io.Reader, onContext func(int64)) (Result, error) {
 	var (
 		res   Result
 		found bool
@@ -194,7 +207,7 @@ func ParseStream(r io.Reader) (Result, error) {
 				case "system":
 					turn.open = turn.open || ev.Subtype == "init"
 				case "assistant", "stream_event":
-					turn.read(ev)
+					turn.read(ev, onContext)
 				case "rate_limit_event":
 					res.Quota = &Quota{
 						Status:   ev.RateLimit.Status,

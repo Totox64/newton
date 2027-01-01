@@ -46,6 +46,8 @@ type Outcome struct {
 	PRTitle string
 	// Steps is the total number of steps of the architecture in force, from the Architect; 0 or less when unknown.
 	Steps int
+	// LastStep is the last step of the architecture done by the Developer; nil when it gives none.
+	LastStep *int
 	// Replies are the answers of the Developer to the discussion threads of the pull request.
 	Replies []Reply
 	// Findings are the defects reported outside the ticket; only their title and description are set.
@@ -155,10 +157,10 @@ func done(t store.Ticket, o Outcome, autonomous bool) store.Ticket {
 		t.Agent, t.State = "", "validation"
 		return t
 	case "developpeur":
-		// A group that is not the last one puts the ticket back in front of the Développeur: neither a return nor a
-		// restart.
-		if _, last, ok := StepGroup(t); ok && last < t.StepsTotal {
-			t.StepsDone = last
+		// A run of a first realisation which stops before the last step puts the ticket back in front of the
+		// Développeur: neither a return nor a restart.
+		if n, err := LastStep(t, o); err == nil && n > 0 && n < t.StepsTotal {
+			t.StepsDone = n
 			return to(t, "developpeur")
 		}
 		t.StepsTotal, t.StepsDone = 0, 0

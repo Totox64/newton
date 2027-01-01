@@ -242,7 +242,7 @@ func writeThreads(s *strings.Builder, b Brief) {
 		"branche poussée.\n")
 }
 
-// writeStepGroup writes the section that limits a Développeur run to a group of steps of the architecture.
+// writeStepGroup writes the section that limits a Développeur run to some steps of the architecture.
 func writeStepGroup(s *strings.Builder, t store.Ticket, first, last int) {
 	s.WriteString("\n# Étapes de cette exécution\n\n")
 	fmt.Fprintf(s, "Cette réalisation est répartie en plusieurs exécutions. Réalise seulement les étapes %d à %d sur %d "+
@@ -257,6 +257,7 @@ func writeStepGroup(s *strings.Builder, t store.Ticket, first, last int) {
 	}
 	fmt.Fprintf(s, "\nRends la partie « Développement » complète des étapes 1 à %d. Elle remplace le texte précédent : "+
 		"reprends ses étapes et ses commits, et donne les tests de cette exécution.\n", last)
+	fmt.Fprintf(s, "Si tu t'arrêtes avant l'étape %d, la partie va seulement de l'étape 1 à la dernière faite.\n", last)
 }
 
 // writeRecetteAfterFix writes the section that limits a recette to the criteria the fix can have changed.
@@ -465,6 +466,7 @@ func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
 		Launch    string   `json:"launch_sheet"`
 		PRTitle   string   `json:"pr_title"`
 		Steps     int      `json:"steps"`
+		LastStep  *int     `json:"last_step"`
 		Replies   []struct {
 			Thread int    `json:"thread"`
 			Text   string `json:"text"`
@@ -496,5 +498,5 @@ func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
 			questions = append(questions, q)
 		}
 	}
-	return workflow.Outcome{Replies: replies, Status: o.Status, Section: o.Section, Questions: questions, TouchesUI: o.TouchesUI, Verdict: o.Verdict, LaunchSheet: o.Launch, PRTitle: o.PRTitle, Steps: o.Steps, Findings: findings}, nil
+	return workflow.Outcome{Replies: replies, Status: o.Status, Section: o.Section, Questions: questions, TouchesUI: o.TouchesUI, Verdict: o.Verdict, LaunchSheet: o.Launch, PRTitle: o.PRTitle, Steps: o.Steps, LastStep: o.LastStep, Findings: findings}, nil
 }
