@@ -40,11 +40,25 @@ func devGroups(t *testing.T, b *bench, want ...string) {
 		t.Fatalf("%d exécutions du Développeur, %d attendues", len(calls), len(want))
 	}
 	for i, c := range calls {
-		split := strings.Contains(c.Prompt, "Réalise seulement les étapes "+want[i])
-		if want[i] == "" {
-			split = !strings.Contains(c.Prompt, "Étapes de cette exécution")
+		if c.Resume != "" || !strings.Contains(c.Prompt, "Réalise seulement les étapes "+want[i]) {
+			t.Errorf("exécution %d, reprise %q, « %s » attendu :\n%s", i+1, c.Resume, want[i], c.Prompt)
 		}
-		if c.Resume != "" || !split {
+	}
+}
+
+// stepsAsked is devGroups for an architecture under 8 steps, whose first run has no step section: "" in want.
+func stepsAsked(t *testing.T, b *bench, want ...string) {
+	t.Helper()
+	calls := b.f.callsOf("developpeur")
+	if len(calls) != len(want) {
+		t.Fatalf("%d exécutions du Développeur, %d attendues", len(calls), len(want))
+	}
+	for i, c := range calls {
+		ok := strings.Contains(c.Prompt, "Réalise seulement les étapes "+want[i])
+		if want[i] == "" {
+			ok = !strings.Contains(c.Prompt, "Étapes de cette exécution")
+		}
+		if c.Resume != "" || !ok {
 			t.Errorf("exécution %d, reprise %q, « %s » attendu :\n%s", i+1, c.Resume, want[i], c.Prompt)
 		}
 	}
@@ -273,7 +287,7 @@ func TestFailureAfterAnEarlyStopKeepsTheSteps(t *testing.T) {
 	b, _ := splitBench(t, 7)
 	b.f.set("developpeur", out(`,"last_step":2`), failedRun, out(""))
 	b.drain()
-	devGroups(t, b, "", "3 à 7 sur 7", "3 à 7 sur 7")
+	stepsAsked(t, b, "", "3 à 7 sur 7", "3 à 7 sur 7")
 }
 
 func TestCIFilesStopAfterTheLastStepOnly(t *testing.T) {

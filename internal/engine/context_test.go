@@ -149,7 +149,7 @@ func TestContextWarningSharesTheSteps(t *testing.T) {
 	c, _ := newContextAgents(t, 7, always(200_000))
 	c.f.set("developpeur", out(`,"last_step":2`), out(`,"last_step":6`), out(`,"last_step":7`))
 	c.drain()
-	devGroups(t, c.bench, "", "3 à 7 sur 7", "7 à 7 sur 7")
+	stepsAsked(t, c.bench, "", "3 à 7 sur 7", "7 à 7 sur 7")
 	if got := c.warnings("developpeur"); len(got) != 3 || got[0] != 1 || got[1] != 1 || got[2] != 0 {
 		t.Fatal(got)
 	}
