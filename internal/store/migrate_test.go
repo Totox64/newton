@@ -166,8 +166,8 @@ func TestMigration005KeepsRuns(t *testing.T) {
 	if err != nil || r.TicketID != 1 || r.ProjectID != 2 || r.CostUSD != 0.5 || r.Verdict != "ok" || r.Agent != "testeur" {
 		t.Fatalf("%+v %v", r, err)
 	}
-	if q, found, err := s.QuestionByRun(1); err != nil || !found || q.Text != "Q ?" {
-		t.Fatal(q, found, err)
+	if q, err := s.QuestionsByRun(1); err != nil || len(q) != 1 || q[0].Text != "Q ?" {
+		t.Fatal(q, err)
 	}
 	rows, _ := s.db.Query(`PRAGMA foreign_key_check`)
 	if rows.Next() {

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -96,24 +97,141 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request, key func(t store
 
 // text lit un champ de saisie libre et vérifie qu'il n'est ni vide ni trop long.
 func text(r *http.Request, field, what string) (string, error) {
-	v := strings.TrimSpace(r.FormValue(field))
-	switch {
-	case v == "":
+	return checked(r.FormValue(field), what)
+}
+
+// checked trims a free text and checks that it is neither empty nor too long.
+func checked(typed, what string) (string, error) {
+	switch textFault(typed) {
+	case faultEmpty:
 		return "", errors.New(what + " est vide.")
-	case utf8.RuneCountInString(v) > maxComment:
+	case faultLong:
 		return "", errors.New(what + " dépasse 10 000 caractères.")
 	}
-	return v, nil
+	return strings.TrimSpace(typed), nil
+}
+
+// What can be wrong with a free text.
+const (
+	faultEmpty = "empty"
+	faultLong  = "long"
+)
+
+// textFault judges a free text once trimmed: faultEmpty, faultLong or "" if it is fine.
+func textFault(typed string) string {
+	switch v := strings.TrimSpace(typed); {
+	case v == "":
+		return faultEmpty
+	case utf8.RuneCountInString(v) > maxComment:
+		return faultLong
+	}
+	return ""
 }
 
 func (s *server) answer(w http.ResponseWriter, r *http.Request) {
-	s.decide(w, r, decided("repondre"), func(t store.Ticket) error {
-		v, err := text(r, "answer", "La réponse")
+	s.decide(w, r, answerKey, func(t store.Ticket) error {
+		r.ParseForm()
+		pairs := typedAnswers(r)
+		// A page opened before the questions had numbers sends a lone answer.
+		if len(r.PostForm["question"]) == 0 {
+			v, err := text(r, "answer", "La réponse")
+			if err != nil {
+				return err
+			}
+			return s.d.Engine.Answer(t.ID, v)
+		}
+		if pairs == nil {
+			return errors.New("Formulaire incomplet : aucune réponse n'a été enregistrée. Recharge la page.")
+		}
+		// A stale form says so before anything about its texts.
+		open, err := s.d.Store.OpenQuestions(t.ID)
 		if err != nil {
 			return err
 		}
-		return s.d.Engine.Answer(t.ID, v)
+		if t.State != "question" || !sameQuestions(pairs, open) {
+			return workflow.ErrNotWaiting
+		}
+		if err := refusedAnswers(pairs, open); err != nil {
+			return err
+		}
+		for i := range pairs {
+			pairs[i].Text = strings.TrimSpace(pairs[i].Text)
+		}
+		return s.d.Engine.AnswerAll(t.ID, pairs)
 	})
+}
+
+// sameQuestions tells whether answers name exactly the questions, each one once.
+func sameQuestions(answers []store.Answer, questions []store.Question) bool {
+	if len(answers) != len(questions) {
+		return false
+	}
+	named := map[int64]bool{}
+	for _, a := range answers {
+		named[a.QuestionID] = true
+	}
+	return !slices.ContainsFunc(questions, func(q store.Question) bool { return !named[q.ID] })
+}
+
+// refusedAnswers says why the answers to the questions cannot be recorded, nil if they can. With several questions it
+// names every one at fault, by its rank in the block.
+func refusedAnswers(answers []store.Answer, questions []store.Question) error {
+	if len(questions) == 1 {
+		_, err := checked(answers[0].Text, "La réponse")
+		return err
+	}
+	var empty, long []string
+	for i, q := range questions {
+		at := slices.IndexFunc(answers, func(a store.Answer) bool { return a.QuestionID == q.ID })
+		switch textFault(answers[at].Text) {
+		case faultEmpty:
+			empty = append(empty, strconv.Itoa(number(i)))
+		case faultLong:
+			long = append(long, strconv.Itoa(number(i)))
+		}
+	}
+	var said []string
+	say := func(numbers []string, one, many string) {
+		switch n := len(numbers); {
+		case n == 1:
+			said = append(said, "La réponse à la question "+numbers[0]+" "+one+".")
+		case n > 1:
+			said = append(said, "Les réponses aux questions "+strings.Join(numbers[:n-1], ", ")+" et "+numbers[n-1]+" "+many+".")
+		}
+	}
+	say(empty, "est vide", "sont vides")
+	say(long, "dépasse 10 000 caractères", "dépassent 10 000 caractères")
+	if said == nil {
+		return nil
+	}
+	return errors.New(strings.Join(said, " ") + " Aucune réponse n'a été enregistrée.")
+}
+
+// answerKey names the sending of the answers, from the ticket as it was waiting for them.
+func answerKey(t store.Ticket) string {
+	if t.OpenQuestions > 1 {
+		return "repondre-plusieurs"
+	}
+	return "repondre"
+}
+
+// typedAnswers reads the questions and the answers of the form, paired by their order, as typed. It returns nil if they
+// do not pair up.
+func typedAnswers(r *http.Request) []store.Answer {
+	texts := r.PostForm["answer"]
+	ids := r.PostForm["question"]
+	if len(ids) != len(texts) {
+		return nil
+	}
+	out := make([]store.Answer, len(ids))
+	for i, id := range ids {
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err != nil {
+			return nil
+		}
+		out[i] = store.Answer{QuestionID: n, Text: texts[i]}
+	}
+	return out
 }
 
 func (s *server) validate(w http.ResponseWriter, r *http.Request) {

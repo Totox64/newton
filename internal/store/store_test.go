@@ -167,15 +167,15 @@ func TestQuestionRoundTrip(t *testing.T) {
 	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
 	sub, _ := s.CreateSubscription("a", "tok")
 	r, _ := s.StartRun(tk.ID, sub.ID, "analyste", "opus")
-	if _, ok, _ := s.OpenQuestion(tk.ID); ok {
+	if g, _ := s.OpenQuestions(tk.ID); len(g) != 0 {
 		t.Fatal("question fantôme")
 	}
 	q, _ := s.AskQuestion(tk.ID, r.ID, "15 minutes ?")
-	if g, ok, _ := s.OpenQuestion(tk.ID); !ok || g.Text != "15 minutes ?" || g.RunID != r.ID {
+	if g, _ := s.OpenQuestions(tk.ID); len(g) != 1 || g[0].Text != "15 minutes ?" || g[0].RunID != r.ID {
 		t.Fatalf("%+v", g)
 	}
 	s.AnswerQuestion(q.ID, "oui")
-	if _, ok, _ := s.OpenQuestion(tk.ID); ok {
+	if g, _ := s.OpenQuestions(tk.ID); len(g) != 0 {
 		t.Fatal("question encore ouverte")
 	}
 }
@@ -255,7 +255,7 @@ func TestRunsQuestionsAndFlags(t *testing.T) {
 	if last, ok, _ := s.LastRun(tk.ID); !ok || last.ID != r2.ID {
 		t.Fatalf("%+v", last)
 	}
-	if _, ok, _ := s.QuestionByRun(r1.ID); ok {
+	if g, _ := s.QuestionsByRun(r1.ID); len(g) != 0 {
 		t.Fatal("question fantôme")
 	}
 	q, _ := s.AskQuestion(tk.ID, r1.ID, "15 minutes ?")
@@ -263,7 +263,7 @@ func TestRunsQuestionsAndFlags(t *testing.T) {
 		t.Fatal("question sans réponse listée")
 	}
 	s.AnswerQuestion(q.ID, "oui")
-	if g, ok, _ := s.QuestionByRun(r1.ID); !ok || g.Answer != "oui" || g.Text != "15 minutes ?" {
+	if g, _ := s.QuestionsByRun(r1.ID); len(g) != 1 || g[0].Answer != "oui" || g[0].Text != "15 minutes ?" {
 		t.Fatalf("%+v", g)
 	}
 	if list, _ := s.AnsweredQuestions(tk.ID); len(list) != 1 || list[0].Answer != "oui" {

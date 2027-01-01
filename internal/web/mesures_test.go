@@ -896,3 +896,42 @@ func TestMesuresDetailEmptyPeriod(t *testing.T) {
 		}
 	}
 }
+
+// The « Résultat » column counts runs and the « Questions » column counts questions: their words must not suggest that
+// both count the same thing.
+func TestMesuresCountRunsWithQuestionApartFromQuestions(t *testing.T) {
+	t.Parallel()
+	h, s, _ := mesApp(t)
+	p, _ := s.CreateProject("alpha", "u", "main")
+	sub, err := s.CreateSubscription("perso", "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, _ := s.CreateTicket(p.ID, "bug", "Premier", "d")
+	asks := func(texts ...string) {
+		t.Helper()
+		r, err := s.StartRun(tk.ID, sub.ID, "analyste", "opus")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AskQuestions(tk.ID, r.ID, texts); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishRun(r.ID, "question", store.RunOutcome{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	row := func(runs, word, questions string) {
+		t.Helper()
+		body := getPage(h, "/mesures?axe=agent").Body.String()
+		cells := regexp.MustCompile(`<td class="n sep">` + runs + `</td>.*<span class="s question">` + word +
+			`</span>.*<td class="n sep">` + questions + `</td>`)
+		if !cells.MatchString(body) {
+			t.Fatalf("%s runs, %q, %s questions expected: %s", runs, word, questions, body)
+		}
+	}
+	asks("A ?", "B ?", "C ?")
+	row("1", "1 avec question", "3")
+	asks("D ?")
+	row("2", "2 avec question", "4")
+}

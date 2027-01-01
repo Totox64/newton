@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -33,9 +34,10 @@ var (
 
 // Outcome est le résultat structuré rendu par un agent.
 type Outcome struct {
-	Status    string // "done" ou "question"
-	Section   string
-	Question  string
+	Status  string // "done" ou "question"
+	Section string
+	// Questions are the independent questions of a "question" status, in the order the agent gave them.
+	Questions []string
 	TouchesUI bool   // Analyste : le ticket change quelque chose de visible
 	Verdict   string // Relecteur et Testeur : "ok" ou "retour"
 	// LaunchSheet : Testeur, fiche de lancement corrigée du projet (vide si elle n'a pas changé).
@@ -90,7 +92,7 @@ func Autonomous(t store.Ticket, p store.Project) bool {
 func Check(agent string, o Outcome) error {
 	switch o.Status {
 	case "question":
-		if strings.TrimSpace(o.Question) == "" {
+		if !slices.ContainsFunc(o.Questions, func(q string) bool { return strings.TrimSpace(q) != "" }) {
 			return fmt.Errorf("%w : statut question sans question", ErrBadOutcome)
 		}
 		return nil

@@ -78,8 +78,8 @@ func (e *Engine) scout(ctx context.Context, p store.Project, sub store.Subscript
 			}
 			sheet = strings.TrimSpace(o.Section)
 			if o.Status == "question" {
-				// L'Éclaireur n'a pas de ticket où attendre une réponse : la question va dans la fiche.
-				sheet = "## À demander\n\n" + strings.TrimSpace(o.Question)
+				// L'Éclaireur n'a pas de ticket où attendre une réponse : ses questions vont dans la fiche.
+				sheet = "## À demander\n\n" + questionList(o.Questions)
 			}
 			return nil
 		},
@@ -109,4 +109,16 @@ func (e *Engine) scout(ctx context.Context, p store.Project, sub store.Subscript
 		e.mu.Unlock()
 		e.logErr("fiche de lancement", st.SetLaunch(p.ID, "done", sheet, ""))
 	}
+}
+
+// questionList writes one question as it is, and several as a Markdown list, their following lines kept in their item.
+func questionList(questions []string) string {
+	if len(questions) == 1 {
+		return questions[0]
+	}
+	items := make([]string, len(questions))
+	for i, q := range questions {
+		items[i] = "- " + strings.ReplaceAll(q, "\n", "\n  ")
+	}
+	return strings.Join(items, "\n")
 }

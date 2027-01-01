@@ -196,8 +196,8 @@ func TestCheck(t *testing.T) {
 		o     workflow.Outcome
 	}{
 		{"analyste", done("")}, {"relecteur", done("ok")}, {"testeur", done("retour")},
-		{"developpeur", workflow.Outcome{Status: "question", Question: "?"}},
-		{"relecteur", workflow.Outcome{Status: "question", Question: "?"}},
+		{"developpeur", workflow.Outcome{Status: "question", Questions: []string{"?"}}},
+		{"relecteur", workflow.Outcome{Status: "question", Questions: []string{"?"}}},
 	} {
 		if err := workflow.Check(c.agent, c.o); err != nil {
 			t.Errorf("%s: %v", c.agent, err)

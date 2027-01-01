@@ -312,7 +312,7 @@ var statusOrder = []string{"done", "failed", "quota", "running", "interrupted", 
 
 var statusWords = map[string][2]string{
 	"done": {"terminée", "terminées"}, "failed": {"échec", "échecs"}, "quota": {"quota", "quota"}, "running": {"en cours", "en cours"},
-	"interrupted": {"interrompue", "interrompues"}, "question": {"question", "questions"}, "refused": {"refusée", "refusées"},
+	"interrupted": {"interrompue", "interrompues"}, "question": {"avec question", "avec question"}, "refused": {"refusée", "refusées"},
 }
 
 func statusViews(m map[string]int64) []statusView {

@@ -694,3 +694,61 @@ func TestTargetedTestsOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaHasQuestionList(t *testing.T) {
+	var s struct {
+		Properties map[string]struct {
+			Type  string `json:"type"`
+			Items struct {
+				Type string `json:"type"`
+			} `json:"items"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(agents.Schema), &s); err != nil {
+		t.Fatal(err)
+	}
+	if q := s.Properties["questions"]; q.Type != "array" || q.Items.Type != "string" {
+		t.Fatalf("%+v", q)
+	}
+	for _, audit := range []string{agents.AuditSchema, agents.AuditErgonomieSchema, agents.AuditSelectionSchema} {
+		if strings.Contains(audit, `"questions"`) {
+			t.Fatal(audit)
+		}
+	}
+}
+
+// Every agent of the workflow is told to return its independent questions together; those which cannot ask keep their
+// prohibition.
+func TestGroupedQuestionRules(t *testing.T) {
+	for _, name := range agents.Names() {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, want := range []string{"`questions` = la liste de toutes les questions indépendantes", "une par entrée",
+			"Rends ensemble toutes tes questions indépendantes", "dépend de la réponse à une autre se pose ensuite",
+			"dont la réponse ne changerait pas ton travail"} {
+			if !strings.Contains(d.Prompt, want) {
+				t.Errorf("%s : consigne absente : %s", name, want)
+			}
+		}
+		if strings.Contains(d.Prompt, "une seule question précise") {
+			t.Errorf("%s : ancienne règle encore présente", name)
+		}
+	}
+	d, _ := agents.Get("analyste")
+	for _, want := range []string{"relève tous les points flous avant de rendre tes questions", "une ligne chacune"} {
+		if !strings.Contains(d.Prompt, want) {
+			t.Errorf("analyste : consigne absente : %s", want)
+		}
+	}
+	for name, want := range map[string]string{"auditeur": "tu ne poses aucune question", "eclaireur": "Tu ne peux pas poser de question"} {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if !strings.Contains(d.Prompt, want) {
+			t.Errorf("%s : consigne absente : %s", name, want)
+		}
+	}
+}

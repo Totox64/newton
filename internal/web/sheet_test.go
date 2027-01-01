@@ -247,8 +247,8 @@ func TestJournal(t *testing.T) {
 	r1, _ := s.StartRun(tk.ID, sub.ID, "analyste", "fable")
 	s.AskQuestion(tk.ID, r1.ID, "Durée de **15 minutes** ?")
 	s.FinishRun(r1.ID, "question", store.RunOutcome{DurationMS: 65000, InputTokens: 6, CacheReadTokens: 900, CacheCreationTokens: 94, OutputTokens: 234, CostUSD: 0.1234})
-	q, _, _ := s.OpenQuestion(tk.ID)
-	s.AnswerQuestion(q.ID, "Oui, 15 minutes.")
+	q, _ := s.OpenQuestions(tk.ID)
+	s.AnswerQuestion(q[0].ID, "Oui, 15 minutes.")
 	r2, _ := s.StartRun(tk.ID, sub.ID, "architecte", "opus")
 	s.FinishRun(r2.ID, "failed", store.RunOutcome{DurationMS: 5000, InputTokens: 10, OutputTokens: 20, CostUSD: 0.5, Error: "erreur passagère"})
 	s.StartRun(tk.ID, sub.ID, "architecte", "opus") // en cours

@@ -18,7 +18,7 @@ func TestGotoPerDecision(t *testing.T) {
 		"arrete":      {Label: "Ticket arrêté : le relancer", Class: "stop"},
 		"nocommit":    {Label: "Ticket arrêté : relancer ou renvoyer", Class: "stop"},
 	} {
-		got := actionView{Ticket: store.Ticket{ID: 41}, Kind: kind, Question: question}.Goto()
+		got := actionView{Ticket: store.Ticket{ID: 41}, Kind: kind, Questions: []store.Question{*question}}.Goto()
 		want.TicketID = 41
 		if got == nil || *got != want {
 			t.Errorf("%s : %+v, attendu %+v", kind, got, want)

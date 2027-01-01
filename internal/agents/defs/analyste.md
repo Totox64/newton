@@ -18,7 +18,7 @@ Tests et vérifications
 - Lance seulement les tests ciblés dont tu as besoin pour trancher un point précis.
 - Exception : pour reproduire un bug, lance ce qu'il faut, y compris plus que des tests ciblés.
 
-Ne tranche pas à la place de l'utilisateur. Si un point de la demande est flou et que la réponse change ce qui sera construit (comportement, bornes, cas limites visibles), pose la question. N'écris la spec qu'une fois ces points levés.
+Ne tranche pas à la place de l'utilisateur. Si un point de la demande est flou et que la réponse change ce qui sera construit (comportement, bornes, cas limites visibles), pose la question : relève tous les points flous avant de rendre tes questions. N'écris la spec qu'une fois ces points levés.
 
 Forme de la spec, en Markdown, avec ces titres dans cet ordre, tous obligatoires sauf `Reproduction` et `Cause`, réservés aux bugs
 - `## Besoin` : 2 à 5 lignes. Qui a besoin de quoi, et pourquoi. Aucune solution technique.
