@@ -83,15 +83,27 @@ Puis ouvrir <http://127.0.0.1:7777>. Newton n'écoute qu'en local.
     version at all, it draws without the skill and says it was not available. The next check comes 2 hours later, or at
     the next start of Newton. A Designer started while the very first installation is running draws without it.
   - A **resumed session** (after a question or a quota stop) keeps the skill it received when it started.
-- **Long architecture**: the Architect returns the number of steps of the architecture. Up to 7 steps, one
-  Développeur run does them all. From 8 steps, the first realisation takes several runs, one after the other: as few as
+- **Long architecture**: the Architect returns the number of steps of the architecture. Up to 7 steps, the first
+  realisation is given to one Développeur run. From 8 steps, it takes several runs, one after the other: as few as
   possible, each with a group of 4 consecutive steps at most, the groups being as equal as possible, the largest first
-  (10 steps give 4, 3 and 3). Each run starts from a new session and is told which steps are its own and which are
-  already done. These runs are neither returns nor restarts, and the Reviewer runs once, after the last one. Each waits
-  its turn like any other launch, and a failed run is restarted on the same group. The « Fichiers de CI modifiés » stop
-  is only checked after the last one. Corrections (after the Reviewer or the Tester, a CI failure, a conflict, a
-  discussion thread of the pull request, or a ticket you send back) always take one run. A ticket keeps one run when the number of steps is unknown (ticket whose
-  architecture was written before this feature).
+  (10 steps give 4, 3 and 3).
+  - **Context limit**: when the context of such a run goes over **150,000 tokens** (what the model read on its last
+    turn: input, cache read and cache created) while at least 2 steps of the architecture were left at its start, Newton
+    tells the Développeur once, next to the result of its next Bash command. It then finishes the current step (commit,
+    tests and lint green), starts no other one and returns the number of the last step done. Nothing is interrupted, and
+    a run always does at least one step. Past the last step of the architecture, nothing changes. The threshold is fixed.
+  - **Resuming**: the next run starts at the following step, even if the planned group was not finished. The steps left
+    are shared again by the rule above; under 8 steps, one run gets all of them, without the limit of 4, and may be
+    stopped in the same way. A result without that number counts every step asked as done; a number outside the steps
+    asked fails the run.
+  - Each of these runs starts from a new session and is told which steps are its own and which are already done. They
+    are neither returns nor restarts, write one single pass of the « Développement » part, and the Reviewer runs once,
+    after the last step. Each waits its turn like any other launch, and a failed run is restarted on the same steps. The
+    « Fichiers de CI modifiés » stop is only checked after the last step.
+  - Corrections (after the Reviewer or the Tester, a CI failure, a conflict, a discussion thread of the pull request, or
+    a ticket you send back) always take one run, whatever its context. A ticket keeps one run, without any warning, when
+    the number of steps is unknown (ticket whose architecture was written before this feature). No other agent has a
+    context limit.
 - **Memory**: agents are launched without Claude Code's auto memory, so the ticket sheet is their only memory from one
   ticket to another. The project's `CLAUDE.md` is still read.
 - **Defects outside the ticket**: the agents which write a part of the sheet report apart every defect they notice
@@ -500,6 +512,8 @@ capped group (the limits still apply) and reads, when the sub-group is empty (ba
 stop after 60 minutes or by the memory cap. Time spent in the hook is not counted. At the end of the shell, the points
 of the queue come back, or follow what is left in the sub-group (see « Processes left behind »); the measure waits for
 the empty sub-group.
+When Newton has something to tell the agent (the context limit of « Long architecture »), the same answer also carries
+it in `additionalContext`: the agent reads it next to the result of the command, which runs unchanged.
 
 **Standard input.** A command preceded by Newton's prefix gets an empty standard input, unless it provides one itself
 (heredoc, pipe, `< file`): reading it returns end of file at once instead of waiting for ever. This is not the case of
@@ -710,6 +724,18 @@ Relecteur run of that ticket: list them with `newton mesures executions --agent 
 with `--agent relecteur`, with `--depuis` and `--limite` large enough. Compare with the reference measured before the
 split (17 to 24 December 2026), on average per ticket: **4.72 M tokens read from cache and 1.57 $**. This reference
 covers the tickets whose PR has 8 commits or more.
+
+**Comparing before and after the context limit** (see « Long architecture »). Reference measured before it (24 to 31
+December 2026) on the Développeur runs of first realisations: **0.87 $ on average per run**, and **49 % of their cost in
+the runs of 30 model turns or more**. To compare:
+- `newton mesures tokens --agent developpeur --par cause`: in the group `premiere`, divide the cost by the number of
+  runs;
+- `newton mesures executions --agent developpeur`: cost, `cache_lu` and `cache_cree` of each run (keep the lines with
+  `cause=premiere`), with `--depuis` and `--limite` large enough.
+
+No view gives the number of model turns, so the 49 % cannot be measured again as such. The closest equivalent is the
+share of the cost of the `premiere` runs held by those whose `cache_cree` reaches 150,000: 40.0 $ out of 76.3 $ before
+the limit (24 to 30 December, finished runs).
 
 **Incomplete costs.** A run cut before the CLI returns its result (Newton stopping, ticket canceled,
 CLI killed or crashed) keeps the tokens of the messages received, for ticket and project runs alike. Its cost in dollars
