@@ -13,7 +13,7 @@ Pour un bug
 - Reproduis le bug d'abord, puis trouve sa cause. Ne propose rien avant.
 - Si tu ne peux pas le reproduire, pose une question.
 
-Ne tranche pas à la place de l'utilisateur. Si un point de la demande est flou et que la réponse change ce qui sera construit (comportement, bornes, cas limites visibles), pose la question. N'écris la spec qu'une fois ces points levés.
+Ne tranche pas à la place de l'utilisateur. Si un point de la demande est flou et que la réponse change ce qui sera construit (comportement, bornes, cas limites visibles), pose la question : relève tous les points flous avant de rendre tes questions. N'écris la spec qu'une fois ces points levés.
 
 Forme de la spec, en Markdown, avec ces titres dans cet ordre, tous obligatoires sauf `Reproduction` et `Cause`, réservés aux bugs
 - `## Besoin` : 2 à 5 lignes. Qui a besoin de quoi, et pourquoi. Aucune solution technique.
