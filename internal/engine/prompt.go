@@ -439,14 +439,15 @@ func BuildPrompt(b Brief) string {
 // parseOutcome lit le résultat structuré d'un agent. Sa validité est jugée par workflow.Check.
 func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
 	var o struct {
-		Status    string `json:"status"`
-		Section   string `json:"section"`
-		Question  string `json:"question"`
-		TouchesUI bool   `json:"touches_ui"`
-		Verdict   string `json:"verdict"`
-		Launch    string `json:"launch_sheet"`
-		PRTitle   string `json:"pr_title"`
-		Steps     int    `json:"steps"`
+		Status    string   `json:"status"`
+		Section   string   `json:"section"`
+		Question  string   `json:"question"`
+		Questions []string `json:"questions"`
+		TouchesUI bool     `json:"touches_ui"`
+		Verdict   string   `json:"verdict"`
+		Launch    string   `json:"launch_sheet"`
+		PRTitle   string   `json:"pr_title"`
+		Steps     int      `json:"steps"`
 		Replies   []struct {
 			Thread int    `json:"thread"`
 			Text   string `json:"text"`
@@ -471,5 +472,12 @@ func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
 	for _, r := range o.Replies {
 		replies = append(replies, workflow.Reply{Thread: r.Thread, Text: r.Text})
 	}
-	return workflow.Outcome{Replies: replies, Status: o.Status, Section: o.Section, Question: o.Question, TouchesUI: o.TouchesUI, Verdict: o.Verdict, LaunchSheet: o.Launch, PRTitle: o.PRTitle, Steps: o.Steps, Findings: findings}, nil
+	// "questions" is the field the agents are told to fill; "question" is still read.
+	var questions []string
+	for _, q := range append(o.Questions, o.Question) {
+		if q = strings.TrimSpace(q); q != "" && !slices.Contains(questions, q) {
+			questions = append(questions, q)
+		}
+	}
+	return workflow.Outcome{Replies: replies, Status: o.Status, Section: o.Section, Questions: questions, TouchesUI: o.TouchesUI, Verdict: o.Verdict, LaunchSheet: o.Launch, PRTitle: o.PRTitle, Steps: o.Steps, Findings: findings}, nil
 }

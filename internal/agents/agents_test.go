@@ -616,3 +616,25 @@ func TestDesignerSkillPriority(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaHasQuestionList(t *testing.T) {
+	var s struct {
+		Properties map[string]struct {
+			Type  string `json:"type"`
+			Items struct {
+				Type string `json:"type"`
+			} `json:"items"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal([]byte(agents.Schema), &s); err != nil {
+		t.Fatal(err)
+	}
+	if q := s.Properties["questions"]; q.Type != "array" || q.Items.Type != "string" {
+		t.Fatalf("%+v", q)
+	}
+	for _, audit := range []string{agents.AuditSchema, agents.AuditErgonomieSchema, agents.AuditSelectionSchema} {
+		if strings.Contains(audit, `"questions"`) {
+			t.Fatal(audit)
+		}
+	}
+}

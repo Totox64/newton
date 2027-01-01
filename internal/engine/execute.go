@@ -351,7 +351,7 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 		return
 	}
 	if o.Status == "question" {
-		if _, err := st.AskQuestion(ticketID, runID, o.Question); err != nil {
+		if _, err := st.AskQuestions(ticketID, runID, o.Questions); err != nil {
 			finish("failed", err.Error())
 			fail(err.Error())
 			return
