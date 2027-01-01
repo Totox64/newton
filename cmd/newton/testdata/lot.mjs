@@ -109,6 +109,7 @@ async function main(page) {
         const m = await js(`(() => {
           const block = document.querySelector('.found').getBoundingClientRect();
           const out = [...document.querySelectorAll('.found h2, .found .hint, .found li, .found .do, .found button, .found .send, .found .send label, .found .result .msg')]
+            .filter(e => e.getClientRects().length && e.checkVisibility())
             .filter(e => { const r = e.getBoundingClientRect(); return r.left < block.left - 1 || r.right > block.right + 1 || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline'; })
             .map(e => e.tagName + ' ' + e.textContent.trim().slice(0, 40));
           const send = document.querySelector('.found .send');
@@ -137,6 +138,12 @@ async function main(page) {
   await click("label[for=defaut-3-choisir]");
   await is("deux choisis, par le titre aussi", { checked: [1, 3], count: "2 choisis sur 4", button: "Créer 2 tickets" });
   await layout("deux");
+  // « Traiter ici » to be confirmed, unfolded in the middle of a choice.
+  await click("#defaut-2-ici summary");
+  check("confirmation dépliée", await js(`document.querySelector('#defaut-2-ici button').checkVisibility()`));
+  await is("confirmation dépliée : les choix restent", { checked: [1, 3], button: "Créer 2 tickets" });
+  await layout("confirmation");
+  await click("#defaut-2-ici summary");
   await click("#defauts-tout");
   await is("Tout choisir", { checked: [1, 2, 3, 4], all: true, some: false, count: "4 choisis sur 4", button: "Créer 4 tickets" });
   await click("#defauts-tout");

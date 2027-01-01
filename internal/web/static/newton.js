@@ -619,6 +619,15 @@
     if (title) title.setSelectionRange(title.value.length, title.value.length);
   })();
 
+  // A « Traiter ici » refused for lack of a confirmation comes back with that confirmation open: the page goes to its
+  // defect. The focus goes to « Traiter ici », never to the button which sends the ticket back: Enter must not.
+  (function () {
+    var d = document.querySelector("details[data-unconfirmed]");
+    if (!d) return;
+    d.closest("li").scrollIntoView();
+    d.querySelector("summary").focus({ preventScroll: true });
+  })();
+
   document.addEventListener("click", function (e) {
     var el = e.target && e.target.closest ? e.target.closest("a[href], button, summary, [type=submit]") : null;
     // The link to the action block only moves within the page: it is left out of the measures.

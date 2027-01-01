@@ -230,9 +230,11 @@ type sheetState struct {
 	FromBoard bool   // the sheet was opened from the board
 	Typed     typedText
 	Refused   *refusedDefect // refused creation of a ticket from a defect
-	Edit      *refusedEdit   // input of a refused save of the request
-	Gone      *goneEdit      // the ticket left during the input of its request
-	Lot       string         // result of a batch of defects, as the address gives it
+	// Unconfirmed is the defect whose « Traiter ici » was clicked without the confirmation it needs, 0 if none.
+	Unconfirmed int64
+	Edit        *refusedEdit // input of a refused save of the request
+	Gone        *goneEdit    // the ticket left during the input of its request
+	Lot         string       // result of a batch of defects, as the address gives it
 }
 
 func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket, state sheetState) {
@@ -392,10 +394,12 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 		}
 		data.Tabs = append(data.Tabs, tab)
 	}
-	if data.Findings, err = s.findings(t, passes, state.FromBoard, state.Lot); err != nil {
+	if data.Findings, err = s.findings(t, passes, state.FromBoard, state.Unconfirmed, state.Lot); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	// The live update must not take away the confirmation asked for, nor its message.
+	data.Keep = data.Keep || state.Unconfirmed != 0
 	if data.Findings != nil {
 		// The live update reads this address again: the result of a batch stays, with its tickets up to date.
 		if res := data.Findings.Result; res != nil {

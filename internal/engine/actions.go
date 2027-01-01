@@ -102,9 +102,14 @@ func (e *Engine) Validate(ticketID int64) error {
 // ErrTreatRefused is returned when a defect can no longer be fixed in its ticket: too late for it.
 var ErrTreatRefused = errors.New("ce défaut ne peut plus être traité dans ce ticket : il est en intégration, terminé ou annulé")
 
+// ErrTreatUnconfirmed is returned when treating a defect would send its ticket to the Developer at once and the user
+// did not confirm it.
+var ErrTreatUnconfirmed = errors.New("traiter ce défaut renvoie tout de suite le ticket au Développeur : une confirmation est nécessaire")
+
 // TreatFinding has a defect reported by a ticket fixed in that ticket. No run is interrupted: a ticket whose
 // development is over goes back to the Developer at once if nobody works on it, and once its run ends otherwise.
-func (e *Engine) TreatFinding(ticketID, findingID int64) error {
+// Going back at once cannot be undone: without confirmed, nothing is changed then.
+func (e *Engine) TreatFinding(ticketID, findingID int64, confirmed bool) error {
 	sent := false
 	err := e.d.Store.TreatFindingHere(ticketID, findingID, func(t *store.Ticket) error {
 		if !workflow.CanTreatFinding(*t) {
@@ -117,6 +122,9 @@ func (e *Engine) TreatFinding(ticketID, findingID int64) error {
 		if !t.Paused {
 			var next store.Ticket
 			if next, sent = workflow.TakeFindings(*t); sent {
+				if !confirmed {
+					return ErrTreatUnconfirmed // the transaction is rolled back, mark of the defect included
+				}
 				*t = next
 			}
 		}

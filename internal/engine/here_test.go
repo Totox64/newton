@@ -30,7 +30,7 @@ func (b *bench) reportedDefect(t *testing.T, ticketID int64, title, description 
 
 func (b *bench) treat(t *testing.T, ticketID, findingID int64) {
 	t.Helper()
-	if err := b.e.TreatFinding(ticketID, findingID); err != nil {
+	if err := b.e.TreatFinding(ticketID, findingID, true); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -41,7 +41,7 @@ func (b *bench) treatDuring(t *testing.T, agent string, ticketID, findingID int6
 	var once sync.Once
 	b.f.do(agent, func(string) {
 		once.Do(func() {
-			if err := b.e.TreatFinding(ticketID, findingID); err != nil {
+			if err := b.e.TreatFinding(ticketID, findingID, false); err != nil {
 				t.Error(err)
 			}
 		})
@@ -327,7 +327,7 @@ func TestCIFilesAreCheckedAfterTheDefectIsFixed(t *testing.T) {
 	b.f.do("developpeur", func(dir string) {
 		once.Do(func() {
 			commitFile(t, dir, ".github/workflows/ci.yml", "v1\n")
-			if err := b.e.TreatFinding(tk.ID, id); err != nil {
+			if err := b.e.TreatFinding(tk.ID, id, false); err != nil {
 				t.Error(err)
 			}
 		})
@@ -346,7 +346,7 @@ func TestTreatRefused(t *testing.T) {
 	t.Parallel()
 	b, tk, id := atRecette(t)
 	other := b.ticket(t, "feature", "Autre")
-	if err := b.e.TreatFinding(other.ID, id); !errors.Is(err, store.ErrNotFound) {
+	if err := b.e.TreatFinding(other.ID, id, false); !errors.Is(err, store.ErrNotFound) {
 		t.Error("défaut d'un autre ticket :", err)
 	}
 	for name, stop := range map[string]func(*store.Ticket){
@@ -358,7 +358,7 @@ func TestTreatRefused(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := b.e.TreatFinding(tk.ID, id); !errors.Is(err, engine.ErrTreatRefused) || !strings.Contains(err.Error(), "défaut") {
+		if err := b.e.TreatFinding(tk.ID, id, false); !errors.Is(err, engine.ErrTreatRefused) || !strings.Contains(err.Error(), "défaut") {
 			t.Errorf("%s : %v", name, err)
 		}
 		if f := findingsOf(t, b, tk.ID)[0]; f.Here || b.reload(t, tk.ID) != before {
@@ -539,6 +539,69 @@ func TestSplitRealisationReceivesTheDefectInOneGroup(t *testing.T) {
 			}
 			if !slices.Equal(got, want) {
 				t.Fatal(got)
+			}
+		})
+	}
+}
+
+func TestTreatUnconfirmedChangesNothingWhenItWouldSendBack(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		place func(*store.Ticket)
+	}{
+		{"recette à valider", func(x *store.Ticket) { x.ReviewedSHA, x.TestedSHA = "a", "b" }},
+		{"revue dans la file", func(x *store.Ticket) { x.Step, x.Agent, x.State = "revue", "relecteur", "idle" }},
+		{"correctif de CI", func(x *store.Ticket) {
+			x.Step, x.Agent, x.State, x.CIFix, x.FixBase, x.ReviewedSHA, x.TestedSHA = "revue", "relecteur", "idle", true, "HEAD", "a", "b"
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b, tk, id := atRecette(t)
+			before, err := b.s.UpdateTicket(tk.ID, c.place)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := b.e.TreatFinding(tk.ID, id, false); !errors.Is(err, engine.ErrTreatUnconfirmed) {
+				t.Fatal(err)
+			}
+			if got := b.reload(t, tk.ID); got != before {
+				t.Errorf("ticket modifié : %+v", got)
+			}
+			if f := findingsOf(t, b, tk.ID)[0]; f.Here {
+				t.Errorf("défaut marqué : %+v", f)
+			}
+			if n := b.userReturns(t, tk.ID); n != 0 {
+				t.Error("retours enregistrés :", n)
+			}
+		})
+	}
+}
+
+func TestTreatConfirmedWhenNothingIsSentBackAnyMore(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		place func(*store.Ticket)
+	}{
+		{"agent lancé", func(x *store.Ticket) { x.Step, x.Agent, x.State = "revue", "relecteur", "running" }},
+		{"pause", func(x *store.Ticket) { x.Paused = true }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b, tk, id := atRecette(t)
+			before, err := b.s.UpdateTicket(tk.ID, c.place)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.treat(t, tk.ID, id)
+			got := b.reload(t, tk.ID)
+			if got.Step != before.Step || got.Agent != before.Agent || got.State != before.State {
+				t.Errorf("ticket déplacé : %+v", got)
+			}
+			if f := findingsOf(t, b, tk.ID)[0]; !f.Here {
+				t.Errorf("défaut non ajouté : %+v", f)
 			}
 		})
 	}

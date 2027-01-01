@@ -441,7 +441,7 @@ func TestBatchSelectionLeavesDecidedDefectsOut(t *testing.T) {
 				e := item(t, block, open.ID)
 				expect(t, e, pickBox(open), fmt.Sprintf(`id="defaut-%d-creer"`, open.ID), ">Écarter</button>")
 				if step != "termine" {
-					expect(t, e, ">Traiter ici</button>")
+					expect(t, e, "<summary>Traiter ici</summary>") // the ticket would go back at once: confirmed
 				}
 			}
 			if strings.HasSuffix(path, "kanban") {
