@@ -30,7 +30,10 @@ type Spec struct {
 	// Waited returns the time already spent waiting in Newton's queue: it is added to Timeout, which is pushed back
 	// accordingly. nil = no waiting. No effect when Timeout is 0.
 	Waited func() time.Duration
-	Mark   string // marqueur de l'exécution (NEWTON_RUN) : tout ce qui le porte est arrêté à la fin
+	// OnContext receives, while the run goes on, the context of the last turn of the main thread: the tokens the model
+	// read (input, cache read and cache created). nil = nothing to tell.
+	OnContext func(tokens int64)
+	Mark      string // marqueur de l'exécution (NEWTON_RUN) : tout ce qui le porte est arrêté à la fin
 	// Settings : fichier de réglages du CLI (règles d'accès des outils), vide pour aucun.
 	Settings string
 	// Wrap : préfixe de commande placé devant le binaire (lancement dans le groupe plafonné), vide pour aucun.

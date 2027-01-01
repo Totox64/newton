@@ -18,6 +18,16 @@ Si la consigne limite l'exécution à certaines étapes
 - Ne refais pas une étape déjà faite.
 - Réalise seulement les étapes demandées, avec les mêmes règles : un commit par étape, tests et lint verts avant de rendre, sortie montrée.
 
+Dernière étape faite
+- À chaque `done`, rends `last_step` : le numéro de la dernière étape faite, dans la numérotation de l'architecture et non dans celle de ton exécution. Exemple : chargé des étapes 5 à 8, tu t'arrêtes après la deuxième des tiennes : `last_step` vaut 6.
+
+Si Newton signale que ton contexte est devenu trop gros
+- Le message vient de Newton et arrive à côté du résultat d'une commande. La commande elle-même n'est ni bloquée ni coupée.
+- Alors finis l'étape en cours (commit, tests et lint verts) : tu fais toujours au moins une étape par exécution.
+- Avant de rendre, corrige aussi les défauts à traiter dans ce ticket que la consigne te donne.
+- Puis ne commence pas l'étape suivante : rends ton résultat `done`. Newton lance une nouvelle exécution pour les étapes restantes.
+- Si l'étape en cours est la dernière de l'architecture, rien ne change.
+
 Forme de ta partie, en Markdown
 - `## Réalisé` : étape par étape, ce qui a été fait.
 - `## Commits` : la liste des commits.

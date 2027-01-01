@@ -98,6 +98,7 @@ type ticketData struct {
 	Mockups     []mockup   // HTML pieces, read in place with the design
 	Files       []string   // the other pieces that are not images, listed below the mockups
 	Shots       []string   // images des pièces (captures), montrées avec la recette
+	OtherShots  []string   // captures the recette does not cite, folded below Shots
 	Pieces      pieceSet   // pieces the names written in the text of the parts link to
 	Verdict     string
 	VerdictOK   bool
@@ -419,7 +420,7 @@ func (s *server) renderTicket(w http.ResponseWriter, status int, t store.Ticket,
 	case "design":
 		data.Mockups, data.Files = s.splitMockups(t.ID, files)
 	case "recette":
-		data.Shots = shots
+		data.Shots, data.OtherShots = splitShots(data.Content, shots)
 		if data.Content != "" {
 			v, err := st.LastVerdict(t.ID, "testeur")
 			if err != nil {

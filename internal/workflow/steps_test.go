@@ -1,6 +1,7 @@
 package workflow_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -116,5 +117,98 @@ func TestRedoneArchitectureReplacesTheSteps(t *testing.T) {
 				t.Errorf("autonome %v, %d : %d %d", auto, steps, got.StepsTotal, got.StepsDone)
 			}
 		}
+	}
+}
+
+// stopAt is a « done » of the Développeur which gives the last step it did.
+func stopAt(last int) workflow.Outcome {
+	o := done("")
+	o.LastStep = &last
+	return o
+}
+
+// rangeOf writes the steps asked of the next first realisation run, "" for a correction or an unknown count.
+func rangeOf(t store.Ticket) string {
+	first, last, ok := workflow.StepRange(t)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%d-%d", first, last)
+}
+
+func TestStepRange(t *testing.T) {
+	for total, want := range map[int]string{0: "", 1: "1-1", 7: "1-7", 8: "1-4", 12: "1-4"} {
+		if got := rangeOf(devWith(total)); got != want {
+			t.Errorf("%d étapes : %q, attendu %q", total, got, want)
+		}
+	}
+}
+
+func TestEarlyStopSharesTheStepsLeft(t *testing.T) {
+	x := devWith(12)
+	x.PRTitle = "ci: ancien"
+	got := workflow.Done(x, stopAt(2), false)
+	if got.Agent != "developpeur" || got.State != "idle" || got.StepsDone != 2 || got.StepsTotal != 12 || got.PRTitle != "ci: ancien" {
+		t.Fatalf("%+v", got)
+	}
+	if r := rangeOf(got); r != "3-6" {
+		t.Fatal(r)
+	}
+}
+
+// Under SplitFrom, every step left is given to the next run, without the limit of a group.
+func TestEarlyStopOfAShortArchitecture(t *testing.T) {
+	x := workflow.Done(devWith(7), stopAt(2), false)
+	if x.Agent != "developpeur" || x.StepsDone != 2 || rangeOf(x) != "3-7" {
+		t.Fatalf("%+v %s", x, rangeOf(x))
+	}
+	if first, last, ok := workflow.StepGroup(x); !ok || first != 3 || last != 7 {
+		t.Fatal(first, last, ok)
+	}
+	x = workflow.Done(x, stopAt(4), false)
+	if x.Agent != "developpeur" || rangeOf(x) != "5-7" {
+		t.Fatalf("%+v %s", x, rangeOf(x))
+	}
+	x = workflow.Done(x, stopAt(7), false)
+	if x.Agent != "relecteur" || x.StepsTotal != 0 || x.StepsDone != 0 {
+		t.Fatalf("%+v", x)
+	}
+}
+
+func TestLastStep(t *testing.T) {
+	x := devWith(12)
+	x.StepsDone = 4 // the run was asked the steps 5 to 8
+	if n, err := workflow.LastStep(x, done("")); err != nil || n != 8 {
+		t.Fatal(n, err)
+	}
+	for _, n := range []int{5, 8} {
+		if got, err := workflow.LastStep(x, stopAt(n)); err != nil || got != n {
+			t.Error(n, got, err)
+		}
+	}
+	for _, n := range []int{-1, 0, 4, 9, 12} {
+		if _, err := workflow.LastStep(x, stopAt(n)); !errors.Is(err, workflow.ErrBadOutcome) {
+			t.Error(n, err)
+		}
+	}
+}
+
+// A correction and a ticket whose count is unknown take one run, whatever number they return.
+func TestLastStepIsIgnoredOutsideAFirstRealisation(t *testing.T) {
+	x := devWith(0)
+	if _, err := workflow.LastStep(x, stopAt(3)); err != nil {
+		t.Fatal(err)
+	}
+	if got := workflow.Done(x, stopAt(3), false); got.Agent != "relecteur" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+func TestFailureKeepsTheStepsOfAnEarlyStop(t *testing.T) {
+	x := workflow.Done(devWith(7), stopAt(2), false)
+	x = workflow.Failed(workflow.Failed(x, "a"), "b")
+	got, err := workflow.Retry(x)
+	if err != nil || rangeOf(got) != "3-7" {
+		t.Fatalf("%+v %v", got, err)
 	}
 }
