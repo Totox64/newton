@@ -115,3 +115,32 @@ func TestCopyToMasksTokensInCommands(t *testing.T) {
 		t.Fatal("source modified:", got[0].Command)
 	}
 }
+
+func TestCopyToHidesEveryAnswer(t *testing.T) {
+	s := auditStore(t)
+	sub, _ := s.CreateSubscription("perso", "tok")
+	tk, _ := s.CreateTicket(1, "bug", "t", "d")
+	run, _ := s.StartRun(tk.ID, sub.ID, "analyste", "opus")
+	q, err := s.AskQuestions(tk.ID, run.ID, []string{"Un ?", "Deux ?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.AnswerQuestions(tk.ID, []Answer{{q[0].ID, "REPERE-UN-5a1"}, {q[1].ID, "REPERE-DEUX-6b2"}}); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "newton.db")
+	if err := s.CopyTo(path); err != nil {
+		t.Fatal(err)
+	}
+	noTrace(t, dir, "REPERE-UN-5a1", "REPERE-DEUX-6b2")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var masked int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM questions WHERE answer = ?`, CopiedSecret).Scan(&masked); err != nil || masked != 2 {
+		t.Fatal(masked, err)
+	}
+}
