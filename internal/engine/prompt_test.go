@@ -312,6 +312,18 @@ func TestBuildPromptStepGroup(t *testing.T) {
 	}
 }
 
+func TestBuildPromptStepGroupMayStopEarly(t *testing.T) {
+	t.Parallel()
+	b := brief("developpeur")
+	b.Ticket.StepsTotal, b.Ticket.StepsDone = 7, 2
+	p := engine.BuildPrompt(b)
+	for _, s := range []string{"étapes 3 à 7 sur 7", "arrêtes avant l'étape 7", "de l'étape 1 à la dernière faite"} {
+		if !strings.Contains(p, s) {
+			t.Errorf("%q absent :\n%s", s, p)
+		}
+	}
+}
+
 func TestBuildPromptWithoutStepGroup(t *testing.T) {
 	t.Parallel()
 	b := brief("developpeur")

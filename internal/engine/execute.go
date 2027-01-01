@@ -334,11 +334,16 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	}
 	// Après le Développeur : des fichiers de CI modifiés arrêtent le ticket, même en autonome,
 	// tant que l'utilisateur n'a pas autorisé ce contenu précis.
-	// A realisation split into several runs is only checked after the last one, and its runs all write the same pass.
-	_, last, split := workflow.StepGroup(t)
-	split = split && agent == "developpeur"
+	// A first realisation may take several runs: the CI files are only checked once the last step of the architecture
+	// is done, and its runs all write the same pass.
+	_, _, first := workflow.StepRange(t)
+	first = first && agent == "developpeur"
+	lastStep := 0
+	if err == nil && first && o.Status == "done" {
+		lastStep, err = workflow.LastStep(t, o)
+	}
 	var ciHash, ciFiles string
-	if err == nil && agent == "developpeur" && o.Status == "done" && (!split || last == t.StepsTotal) {
+	if err == nil && agent == "developpeur" && o.Status == "done" && (!first || lastStep == t.StepsTotal) {
 		ciHash, ciFiles, err = e.ciCheck(ctx, p, t)
 	}
 	var threads store.ReviewThreads // with the replies of the Developer
@@ -367,7 +372,7 @@ func (e *Engine) applyOutcome(ctx context.Context, p store.Project, t store.Tick
 	if agent == "testeur" && strings.TrimSpace(o.LaunchSheet) != "" {
 		e.logErr("fiche de lancement corrigée par le Testeur", st.CorrectLaunch(p.ID, strings.TrimSpace(o.LaunchSheet)))
 	}
-	if err := st.PutPart(ticketID, workflow.PartOf(agent), o.Section, split, e.cleanFindings(runID, o.Findings)); err != nil {
+	if err := st.PutPart(ticketID, workflow.PartOf(agent), o.Section, first, e.cleanFindings(runID, o.Findings)); err != nil {
 		finish("failed", err.Error())
 		fail(err.Error())
 		return

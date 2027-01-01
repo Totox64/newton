@@ -40,7 +40,11 @@ func devGroups(t *testing.T, b *bench, want ...string) {
 		t.Fatalf("%d exécutions du Développeur, %d attendues", len(calls), len(want))
 	}
 	for i, c := range calls {
-		if c.Resume != "" || !strings.Contains(c.Prompt, "Réalise seulement les étapes "+want[i]) {
+		split := strings.Contains(c.Prompt, "Réalise seulement les étapes "+want[i])
+		if want[i] == "" {
+			split = !strings.Contains(c.Prompt, "Étapes de cette exécution")
+		}
+		if c.Resume != "" || !split {
 			t.Errorf("exécution %d, reprise %q, « %s » attendu :\n%s", i+1, c.Resume, want[i], c.Prompt)
 		}
 	}
@@ -214,5 +218,83 @@ func TestSplitSheetIsOnePass(t *testing.T) {
 	}
 	if p := calls[3].Prompt; !strings.Contains(p, "Ce sera la passe 2 de ta partie") || strings.Contains(p, "Étapes de cette exécution") {
 		t.Fatal(p)
+	}
+}
+
+// Seven steps stopped after the second one: the run which follows gets every step left.
+func TestEarlyStopTakesAnotherRun(t *testing.T) {
+	t.Parallel()
+	b, tk := splitBench(t, 7)
+	b.f.set("developpeur", out(`,"last_step":2`), out(`,"last_step":7,"pr_title":"feat: fin"`))
+	b.devRuns(t, 1)
+	if got, _ := b.s.Ticket(tk.ID); got.Step != "developpement" || got.State != "idle" || got.StepsDone != 2 {
+		t.Fatalf("%+v", got)
+	}
+	b.drain()
+	calls := b.f.callsOf("developpeur")
+	if len(calls) != 2 || calls[1].Resume != "" {
+		t.Fatal("exécutions :", len(calls))
+	}
+	for _, s := range []string{"Réalise seulement les étapes 3 à 7 sur 7", "Étapes déjà faites : étapes 1 à 2"} {
+		if !strings.Contains(calls[1].Prompt, s) {
+			t.Errorf("%q absent :\n%s", s, calls[1].Prompt)
+		}
+	}
+	passes, _ := b.s.Passes(tk.ID)
+	if p := passes["developpement"]; len(p) != 1 {
+		t.Fatalf("%+v", p)
+	}
+	if len(b.f.callsOf("relecteur")) != 1 || len(eventsOf(t, b.s, store.EventRelance)) != 0 {
+		t.Fatal("un seul Relecteur et aucune relance attendus")
+	}
+	if r, _ := b.s.Returns(tk.ID); len(r) != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if got, _ := b.s.Ticket(tk.ID); got.PRTitle != "feat: fin" {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A number outside the steps asked fails the run: the steps done do not move and the restart gets the same ones.
+func TestLastStepOutsideTheStepsAskedFails(t *testing.T) {
+	t.Parallel()
+	b, tk := splitBench(t, 12)
+	b.f.set("developpeur", out(`,"last_step":2`), out(`,"last_step":2`), out(`,"last_step":7`))
+	b.devRuns(t, 3)
+	got, _ := b.s.Ticket(tk.ID)
+	if got.State != "failed" || got.StepsDone != 2 || !strings.Contains(got.Error, "dernière étape 7") {
+		t.Fatalf("%+v", got)
+	}
+	devGroups(t, b, "1 à 4 sur 12", "3 à 6 sur 12", "3 à 6 sur 12")
+}
+
+func TestFailureAfterAnEarlyStopKeepsTheSteps(t *testing.T) {
+	t.Parallel()
+	b, _ := splitBench(t, 7)
+	b.f.set("developpeur", out(`,"last_step":2`), failedRun, out(""))
+	b.drain()
+	devGroups(t, b, "", "3 à 7 sur 7", "3 à 7 sur 7")
+}
+
+func TestCIFilesStopAfterTheLastStepOnly(t *testing.T) {
+	// Not parallel: gitIdentity changes the environment of the process.
+	gitIdentity(t)
+	for _, steps := range []int{7, 12} {
+		b, tk := splitBench(t, steps)
+		b.f.set("developpeur", out(`,"last_step":2`), out(""))
+		runs := 0
+		b.f.do("developpeur", func(dir string) {
+			if runs++; runs == 1 {
+				commitFile(t, dir, ".github/workflows/ci.yml", "v1\n")
+			}
+		})
+		b.devRuns(t, 1)
+		if got, _ := b.s.Ticket(tk.ID); got.State != "idle" || got.StepsDone != 2 {
+			t.Fatalf("%d étapes, après le premier arrêt : %+v", steps, got)
+		}
+		b.drain()
+		if got, _ := b.s.Ticket(tk.ID); got.State != "cifiles" || len(b.f.callsOf("relecteur")) != 0 {
+			t.Fatalf("%d étapes : %+v", steps, got)
+		}
 	}
 }
