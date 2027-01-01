@@ -31,6 +31,8 @@ type findingView struct {
 	TreatPath      string // address which has it fixed in this ticket
 	UnlinkPath     string // address which says the existing ticket is about something else
 	DevPath        string // address of the Development part
+	Tab            string // tab the forms of the actions come back to
+	FromBoard      bool   // the sheet was opened from the board: its forms say so
 }
 
 // findingsView is the block of the defects reported outside the ticket.
@@ -42,7 +44,8 @@ type findingsView struct {
 }
 
 // findings builds the block of a sheet, nil when the ticket has reported nothing.
-func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBoard bool) (*findingsView, error) {
+func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, tab string,
+	fromBoard bool) (*findingsView, error) {
 	found, err := s.d.Store.Findings(t.ID)
 	if err != nil || len(found) == 0 {
 		return nil, err
@@ -65,7 +68,8 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBo
 			UnlinkPath:  findingPath(t.ID, f.ID) + "/rapprochement",
 			PartPath:    ticketPath(t.ID) + "?partie=" + f.Part + origin,
 			DevPath:     ticketPath(t.ID) + "?partie=developpement" + origin,
-			Waiting:     waitingSentence(t)}
+			Waiting:     waitingSentence(t),
+			Tab:         tab, FromBoard: fromBoard}
 		if len(passes[f.Part]) > 1 {
 			item.ShownPass = f.Pass
 		}

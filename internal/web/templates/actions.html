@@ -178,6 +178,20 @@
 {{if .Goto}}</div>{{end}}
 {{end}}
 
+{{/* The defects reported outside a ticket, shared by the sheet and the inbox. The first two show a cancelled ticket,
+     the last one the three actions on a defect. Data: store.Ticket, then findingView. */}}
+{{define "defaut-rapproche-annule"}}<p class="muted">Ticket existant : #{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}
+{{define "defaut-annule"}}<p class="muted">#{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}
+{{define "defaut-actes"}}<div class="acts">
+            <button type="button" id="defaut-{{.ID}}-creer" data-send="{{.Path}}" data-title="{{.Title}}" data-description="{{.Description}}" data-part="{{.PartTitle}}">Créer un ticket</button>
+            {{if .Treatable}}<form method="post" action="{{.TreatPath}}">{{if .FromBoard}}{{template "de-kanban"}}{{end}}
+              <input type="hidden" name="partie" value="{{.Tab}}"><button class="quiet">Traiter ici</button>
+            </form>{{end}}
+            <form method="post" action="{{.DismissPath}}">{{if .FromBoard}}{{template "de-kanban"}}{{end}}
+              <input type="hidden" name="on" value="1"><input type="hidden" name="partie" value="{{.Tab}}"><button class="quiet">Écarter</button>
+            </form>
+          </div>{{end}}
+
 {{define "passes"}}
 <ol class="passes" aria-label="Étapes de l'audit">{{range .}}<li class="{{.Class}}" title="{{.State}}" aria-label="{{.Name}} : {{.State}}">{{.Name}}</li>{{end}}</ol>
 {{end}}

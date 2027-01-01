@@ -129,9 +129,24 @@ type inboxAudit struct {
 	Found         int // candidates found by this audit
 }
 
+// inboxState is what the request says about the inbox to render.
+type inboxState struct {
+	Ticket, Audit int64          // item asked for, 0 for none
+	Error         string         // why an action was refused
+	Refused       *refusedDefect // refused creation of a ticket from a defect
+}
+
 // inbox affiche ce qui bloque sur l'utilisateur : la liste, et le détail d'un élément.
 func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
-	frame, items, err := s.frame("À traiter", "a-traiter", "")
+	q := r.URL.Query()
+	// A name which is not a number names no item.
+	ticket, _ := strconv.ParseInt(q.Get("ticket"), 10, 64)
+	audit, _ := strconv.ParseInt(q.Get("audit"), 10, 64)
+	s.renderInbox(w, http.StatusOK, inboxState{Ticket: ticket, Audit: audit})
+}
+
+func (s *server) renderInbox(w http.ResponseWriter, status int, state inboxState) {
+	frame, items, err := s.frame("À traiter", "a-traiter", state.Error)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -142,10 +157,8 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 	if len(items) > 0 {
 		// L'élément demandé peut ne plus rien attendre : on montre alors le premier.
 		selected := items[0]
-		q := r.URL.Query()
 		for _, it := range items {
-			if (it.Audit != nil && q.Get("audit") == strconv.FormatInt(it.Audit.ID, 10)) ||
-				(it.Audit == nil && q.Get("ticket") == strconv.FormatInt(it.Ticket.ID, 10)) {
+			if (it.Audit != nil && state.Audit == it.Audit.ID) || (it.Audit == nil && state.Ticket == it.Ticket.ID) {
 				selected = it
 			}
 		}
@@ -180,5 +193,5 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 			data.Action = s.actionFor(selected.Ticket, sections, "/a-traiter")
 		}
 	}
-	s.render(w, http.StatusOK, "a-traiter", data)
+	s.render(w, status, "a-traiter", data)
 }

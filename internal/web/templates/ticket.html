@@ -178,15 +178,7 @@
           {{step .Ticket.Step}} · <span class="s {{.Class}}">{{.Status}}</span>{{end}}
           {{else if .Match}}{{template "defaut-rapproche-annule" .Match}}
           {{end}}
-          {{if .Open}}<div class="acts">
-            <button type="button" id="defaut-{{.ID}}-creer" data-send="{{.Path}}" data-title="{{.Title}}" data-description="{{.Description}}" data-part="{{.PartTitle}}">Créer un ticket</button>
-            {{if .Treatable}}<form method="post" action="{{.TreatPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
-              <input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet">Traiter ici</button>
-            </form>{{end}}
-            <form method="post" action="{{.DismissPath}}">{{if $.Action.FromBoard}}{{template "de-kanban"}}{{end}}
-              <input type="hidden" name="on" value="1"><input type="hidden" name="partie" value="{{$.Part}}"><button class="quiet">Écarter</button>
-            </form>
-          </div>{{end}}
+          {{if .Open}}{{template "defaut-actes" .}}{{end}}
         </div>
         {{end}}
       </li>
@@ -257,5 +249,3 @@
   {{end}}
 </article>
 {{end}}
-{{define "defaut-rapproche-annule"}}<p class="muted">Ticket existant : #{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}
-{{define "defaut-annule"}}<p class="muted">#{{.ID}} · {{.Title}} · <span class="s failed">annulé</span></p>{{end}}
