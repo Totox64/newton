@@ -616,3 +616,44 @@ func TestDesignerSkillPriority(t *testing.T) {
 		}
 	}
 }
+
+func TestSchemaHasAnOptionalLastStep(t *testing.T) {
+	var s struct {
+		Properties map[string]struct {
+			Type string `json:"type"`
+		} `json:"properties"`
+		Required []string `json:"required"`
+	}
+	if err := json.Unmarshal([]byte(agents.Schema), &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.Properties["last_step"].Type != "integer" || slices.Contains(s.Required, "last_step") {
+		t.Fatalf("%+v %v", s.Properties["last_step"], s.Required)
+	}
+}
+
+// Only the Developer is told to give its last step and to stop when Newton says its context is too large.
+func TestDeveloperStopsWhenItsContextIsTooLarge(t *testing.T) {
+	rules := []string{"`last_step`", "dans la numérotation de l'architecture", "contexte est devenu trop gros",
+		"finis l'étape en cours", "au moins une étape", "ne commence pas l'étape suivante", "défauts à traiter dans ce ticket",
+		"rien ne change"}
+	for _, name := range append(agents.Names(), "eclaireur", "auditeur") {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range rules[:3] {
+			if strings.Contains(d.Prompt, s) != (name == "developpeur") {
+				t.Errorf("%s : présence de %q", name, s)
+			}
+		}
+		if name != "developpeur" {
+			continue
+		}
+		for _, s := range rules {
+			if !strings.Contains(d.Prompt, s) {
+				t.Errorf("consigne absente : %s", s)
+			}
+		}
+	}
+}
