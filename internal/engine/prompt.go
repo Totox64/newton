@@ -436,6 +436,23 @@ func BuildPrompt(b Brief) string {
 	return s.String()
 }
 
+// answerPrompt is the prompt of a session resumed after its questions: a single answer is given alone, several ones
+// each under their question. It reports false unless there are questions and every one has its answer.
+func answerPrompt(asked []store.Question) (string, bool) {
+	if len(asked) == 0 || slices.ContainsFunc(asked, func(q store.Question) bool { return q.Answer == "" }) {
+		return "", false
+	}
+	if len(asked) == 1 {
+		return asked[0].Answer, true
+	}
+	var s strings.Builder
+	s.WriteString("Voici les réponses de l'utilisateur à tes questions, chacune sous la question qu'elle traite.\n")
+	for i, q := range asked {
+		fmt.Fprintf(&s, "\n# Question %d sur %d\n\n%s\n\nRéponse :\n\n%s\n", i+1, len(asked), quote(q.Text), q.Answer)
+	}
+	return s.String(), true
+}
+
 // parseOutcome lit le résultat structuré d'un agent. Sa validité est jugée par workflow.Check.
 func parseOutcome(raw json.RawMessage) (workflow.Outcome, error) {
 	var o struct {
