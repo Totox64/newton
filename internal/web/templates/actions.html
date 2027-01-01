@@ -247,7 +247,7 @@
 
 {{/* The « Nouveau ticket » window, shared by the board and the sheet. Data: newTicketWindow. */}}
 {{define "nouveau-ticket"}}
-<dialog id="nouveau-ticket" aria-labelledby="nouveau-ticket-titre"{{if .Form.Error}} data-open{{end}}>
+<dialog id="nouveau-ticket" aria-labelledby="nouveau-ticket-titre"{{if .Form.Error}} data-open{{end}}{{with .Defect}}{{if .Reread}} data-relire{{end}}{{end}}>
   <div class="modal-h"><h2 id="nouveau-ticket-titre">Nouveau ticket</h2><button class="quiet" type="button" data-modal-close>✕ Fermer</button></div>
   <form method="post"{{with .Action}} action="{{.}}"{{end}} enctype="multipart/form-data"{{with .Defect}}{{with .Opener}} data-ouvreur="{{.}}"{{end}}{{end}}>
     {{with .Defect}}<p class="from-defect">Depuis un défaut signalé dans <b>#{{.TicketID}}</b> (<span data-defect-part>{{.PartTitle}}</span>). Le ticket créé l'indiquera.</p>

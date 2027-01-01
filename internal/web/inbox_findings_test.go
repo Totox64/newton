@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -340,5 +341,130 @@ func TestDismissOfACancelledTicketElsewhere(t *testing.T) {
 		if rec := do(h, "POST", path, url.Values{"on": {"1"}}); rec.Code != 404 {
 			t.Error(path, rec.Code)
 		}
+	}
+}
+
+// fillable is the recette of a ticket with the defects named, ready to have tickets created from them.
+func fillable(t *testing.T, titles ...string) (http.Handler, *store.Store, store.Ticket, []store.Finding) {
+	t.Helper()
+	h, s := treatApp(t)
+	tk := sheet(t, s)
+	found := reported(t, s, tk.ID, "revue", titles...)
+	toValidate(t, s, tk.ID, "recette")
+	return h, s, tk, found
+}
+
+func TestCreationFromTheInboxComesBackToTheItem(t *testing.T) {
+	t.Parallel()
+	h, s, tk, found := fillable(t, "Un", "Deux")
+	expect(t, window(t, inboxPage(t, h, tk.ID)), "Créer le ticket")
+	rec := postMultipart(h, fromInboxPath(createPath(found[0])), okForm, nil)
+	if rec.Code != 303 || rec.Header().Get("Location") != "/a-traiter?ticket=1#decision" {
+		t.Fatal(rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	f, _ := s.Finding(found[0].ID)
+	source, err := s.SourceTicket(f.Created)
+	if f.Created == 0 || err != nil || source.ID != tk.ID {
+		t.Fatal(f, source, err)
+	}
+	b := inboxPage(t, h, tk.ID)
+	expect(t, b, "<span>1 à décider</span>")
+	expectNone(t, b, "<h3>Un</h3>")
+}
+
+func TestCreationRefusedInTheInbox(t *testing.T) {
+	t.Parallel()
+	h, s, _, found := fillable(t, "Un")
+	// Another item comes first: the refusal stays on the one of the defect.
+	first, _ := s.CreateTicket(1, "bug", "Un arrêté", "d")
+	place(t, s, first.ID, "revue", "failed", "relecteur")
+	f := found[0]
+	rec := postMultipart(h, fromInboxPath(createPath(f)), url.Values{"kind": {"feature"}, "title": {" "}, "description": {"Ma saisie"}}, nil)
+	if rec.Code != 422 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	expect(t, rec.Body.String(), "data-keep", `data-path="/a-traiter?ticket=1"`, `data-ecran="a_traiter"`)
+	w := window(t, html.UnescapeString(main(t, rec.Body.String())))
+	expect(t, w, `aria-labelledby="nouveau-ticket-titre" data-open>`, "Le titre du ticket est obligatoire.", ">Ma saisie</textarea>",
+		`<option value="feature">`, fmt.Sprintf(`action="%s"`, fromInboxPath(createPath(f))),
+		fmt.Sprintf(`data-ouvreur="defaut-%d-creer"`, f.ID), "<span data-defect-part>Revue</span>", "<b>#1</b>")
+	expectNone(t, w, "data-relire")
+	if all, _ := s.TicketsByProject(1); len(all) != 2 {
+		t.Fatal(all)
+	}
+}
+
+func TestOversizedCreationFromTheInbox(t *testing.T) {
+	t.Parallel()
+	h, _, _, found := fillable(t, "Un")
+	req := httptest.NewRequest("POST", fromInboxPath(createPath(found[0])), tooBig{})
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+	req.Host = "127.0.0.1:7777"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 422 {
+		t.Fatal(rec.Code, rec.Body.String())
+	}
+	expect(t, rec.Body.String(), `data-ecran="a_traiter"`)
+	expect(t, window(t, rec.Body.String()), "trop volumineux", fmt.Sprintf(`action="%s"`, fromInboxPath(createPath(found[0]))), "data-open")
+}
+
+func TestCreationOfADecidedDefectFromTheInbox(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		do   func(s *store.Store, f store.Finding)
+		want string
+	}{
+		{func(s *store.Store, f store.Finding) { ticketFrom(t, s, f, "pris") }, "Ce défaut a déjà un ticket : aucun autre n'a été créé."},
+		{func(s *store.Store, f store.Finding) { s.SetFindingDismissed(f.TicketID, f.ID, true) },
+			"Ce défaut a été écarté : rétablissez-le pour créer un ticket."},
+		{func(s *store.Store, f store.Finding) {
+			s.TreatFindingHere(f.TicketID, f.ID, func(*store.Ticket) error { return nil })
+		}, "Ce défaut est déjà traité dans ce ticket : aucun ticket n'a été créé."},
+	} {
+		h, s, _, found := fillable(t, "Un")
+		c.do(s, found[0])
+		before, _ := s.TicketsByProject(1)
+		rec := postMultipart(h, fromInboxPath(createPath(found[0])), okForm, nil)
+		after, _ := s.TicketsByProject(1)
+		if rec.Code != 422 || len(after) != len(before) {
+			t.Fatal(c.want, rec.Code, len(before), len(after))
+		}
+		body := html.UnescapeString(rec.Body.String())
+		expect(t, window(t, body), c.want, ">Voir la capture.</textarea>", "data-open")
+		expectNone(t, body, `class="found`)
+	}
+}
+
+// The ticket has left the inbox meanwhile: the window, filled for its defect, is not kept for the item shown instead.
+func TestCreationRefusedOnATicketWhichLeft(t *testing.T) {
+	t.Parallel()
+	for _, other := range []bool{true, false} {
+		h, s, tk, found := fillable(t, "Un")
+		if other {
+			next, _ := s.CreateTicket(tk.ProjectID, "bug", "Le suivant", "d")
+			toValidate(t, s, next.ID, "spec")
+		}
+		place(t, s, tk.ID, "integration", "ci", "")
+		rec := postMultipart(h, fromInboxPath(createPath(found[0])), url.Values{"kind": {"bug"}, "title": {""}}, nil)
+		if rec.Code != 422 {
+			t.Fatal(rec.Code, rec.Body.String())
+		}
+		expect(t, window(t, html.UnescapeString(rec.Body.String())), " data-relire", "data-open", "<b>#1</b>",
+			"Le titre du ticket est obligatoire.")
+	}
+}
+
+func TestCreationFromTheInboxForACancelledTicket(t *testing.T) {
+	t.Parallel()
+	h, s, tk, found := fillable(t, "Un")
+	s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Archived = true })
+	refusedInInbox(t, h, s, found[0], createPath(found[0]), "Ce ticket est annulé : aucun ticket n'a été créé.")
+	// The only ticket is cancelled, and none was created.
+	if all, _ := s.TicketsByProject(1); len(all) != 0 {
+		t.Fatal(all)
+	}
+	if rec := postMultipart(h, createPath(found[0]), okForm, nil); rec.Code != 404 {
+		t.Fatal(rec.Code)
 	}
 }

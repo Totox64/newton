@@ -197,13 +197,41 @@ func (s *server) renderInbox(w http.ResponseWriter, status int, state inboxState
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			if data.Action.Findings != nil {
-				if data.Window, err = s.defectTicketWindow(selected.Project, selected.Ticket, "", false, nil); err != nil {
-					http.Error(w, err.Error(), http.StatusInternalServerError)
-					return
-				}
-			}
 		}
 	}
+	if data.Window, err = s.inboxWindow(data, state.Refused); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	data.Keep = data.Keep || state.Refused != nil // the refused window keeps what was typed
 	s.render(w, status, "a-traiter", data)
+}
+
+// inboxWindow is the « Nouveau ticket » window of the inbox: that of the item shown when it has defects to decide or,
+// after a refusal, that of the ticket of the defect, which may not be shown any more. nil when the page needs none.
+func (s *server) inboxWindow(data inboxData, refused *refusedDefect) (*newTicketWindow, error) {
+	var t store.Ticket
+	switch {
+	case refused != nil:
+		var err error
+		if t, err = s.d.Store.Ticket(refused.TicketID); err != nil {
+			return nil, err
+		}
+	case data.Action.Findings != nil:
+		t = data.Action.Ticket
+	default:
+		return nil, nil
+	}
+	p, err := s.d.Store.Project(t.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	win, err := s.defectTicketWindow(p, t, "", false, refused)
+	if err != nil || refused == nil {
+		return win, err
+	}
+	win.Action += "?de=" + inboxOrigin
+	// Emptied on closing, the window would serve another item with the number and the parents of this one.
+	win.Defect.Reread = data.Action.Ticket.ID != t.ID
+	return win, nil
 }

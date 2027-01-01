@@ -398,6 +398,10 @@ func (s *server) defectTicketWindow(p store.Project, t store.Ticket, tab string,
 func (s *server) ticketFromFinding(w http.ResponseWriter, r *http.Request) {
 	t, ok := s.loadTicket(r)
 	if !ok {
+		if t, ok = s.cancelledInInbox(r); ok {
+			s.refuseFinding(w, r, t, "Ce ticket est annulé : aucun ticket n'a été créé.")
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -429,11 +433,16 @@ func (s *server) ticketFromFinding(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		s.renderTicket(w, http.StatusUnprocessableEntity, t, sheetState{Part: sentPart(r), FromBoard: fromBoard(r),
-			Refused: &refusedDefect{Finding: now, Form: form}})
+		refused := &refusedDefect{Finding: now, Form: form}
+		if fromInbox(r) {
+			s.renderInbox(w, http.StatusUnprocessableEntity, inboxState{Ticket: t.ID, Refused: refused})
+			return
+		}
+		s.renderTicket(w, http.StatusUnprocessableEntity, t,
+			sheetState{Part: sentPart(r), FromBoard: fromBoard(r), Refused: refused})
 	}
 	if _, ok := s.newTicket(w, r, create, refused); ok {
-		http.Redirect(w, r, backToFinding(r, t.ID, f.ID), http.StatusSeeOther)
+		s.afterFinding(w, r, t.ID, f.ID)
 	}
 }
 
