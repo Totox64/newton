@@ -616,3 +616,40 @@ func TestDesignerSkillPriority(t *testing.T) {
 		}
 	}
 }
+
+// The Relecteur, Architecte and Analyste do not run again what the Développeur runs and the CI runs; no other agent is
+// told so, and the rule names no command of a given project.
+func TestTargetedTestsOnly(t *testing.T) {
+	const ban = "Ne lance pas la suite de tests complète, ni le lint, ni la construction du projet entier"
+	want := map[string][]string{
+		"relecteur": {"le Développeur en a montré la sortie et la CI les rejoue", "trancher une remarque précise",
+			"Si la sortie des tests manque dans la partie du Développeur, signale-le en remarque bloquante",
+			"Ne lance pas la suite à sa place"},
+		"architecte": {"le Développeur les lancera et la CI les rejouera", "trancher un point précis"},
+		"analyste": {"le Développeur les lancera et la CI les rejouera", "trancher un point précis",
+			"pour reproduire un bug, lance ce qu'il faut, y compris plus que des tests ciblés"},
+	}
+	for _, name := range append(agents.Names(), "eclaireur", "auditeur") {
+		d, err := agents.Get(name)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		rules, concerned := want[name]
+		if got := strings.Contains(d.Prompt, ban); got != concerned {
+			t.Errorf("%s : interdiction présente = %v", name, got)
+		}
+		if !concerned {
+			continue
+		}
+		for _, s := range append(rules, "Lance seulement les tests ciblés") {
+			if !strings.Contains(d.Prompt, s) {
+				t.Errorf("%s : consigne absente : %s", name, s)
+			}
+		}
+		for _, command := range []string{"go test", "make check"} {
+			if strings.Contains(d.Prompt, command) {
+				t.Errorf("%s : commande propre à un projet : %s", name, command)
+			}
+		}
+	}
+}
