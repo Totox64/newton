@@ -102,6 +102,13 @@ func (s *server) track(name func(*http.Request) string, screen string, h http.Ha
 		case strings.HasPrefix(r.URL.Path, "/projets/"):
 			u.ProjectID = id
 		}
+		// A batch of defects counts as one creation per ticket, or as a single refused one when it created none.
+		if u.Action == store.ActCreerTicket && u.Result == store.UsageAcceptee {
+			if n, batch := createdByBatch(rec.Header().Get("Location")); batch {
+				s.recordBatch(u, n)
+				return
+			}
+		}
 		// A creation names what it created in the address it redirects to: a new project by its path, a new ticket
 		// by the board that confirms it. A ticket created from a defect goes back to the sheet or the inbox it was asked
 		// on, which name none or the ticket of the defect: the line keeps that ticket.
@@ -120,6 +127,34 @@ func (s *server) track(name func(*http.Request) string, screen string, h http.Ha
 			}
 		}
 		s.recordUsage(u)
+	}
+}
+
+// createdByBatch reads, in the address a batch of defects redirects to, how many tickets it created.
+func createdByBatch(location string) (created int, batch bool) {
+	dest, err := url.Parse(location)
+	if err != nil || !dest.Query().Has("lot") {
+		return 0, false
+	}
+	for _, entry := range strings.Split(dest.Query().Get("lot"), ".") {
+		if strings.HasSuffix(entry, "-"+lotCreated) {
+			created++
+		}
+	}
+	return created, true
+}
+
+// recordBatch records the n creations of a batch sent as u. Only the first line holds the journey, the rank and the
+// clicks: the others have them unknown, since repeating the clicks would distort the averages.
+func (s *server) recordBatch(u store.Usage, n int) {
+	if n == 0 {
+		u.Result = store.UsageRefusee
+		s.recordUsage(u)
+		return
+	}
+	for range n {
+		s.recordUsage(u)
+		u.Journey, u.Rank, u.Clicks = "", store.UsageUnknown, store.UsageUnknown
 	}
 }
 

@@ -57,6 +57,13 @@ func main() {
 			}
 			measure.Hook(os.Stdin, os.Stdout, sock, os.Environ(), measure.Self())
 			os.Exit(0)
+		case "after-hook":
+			sock := ""
+			if len(os.Args) >= 3 {
+				sock = os.Args[2]
+			}
+			measure.AfterHook(os.Stdin, os.Stdout, sock, os.Environ())
+			os.Exit(0)
 		case "lire-mesures", "mesures":
 			// Lecture des mesures par un agent. lire-mesures est appelé par le lanceur « newton » de l'instance
 			// (avec son socket) ; « mesures » seul, lancé directement, n'a aucune instance à lire.

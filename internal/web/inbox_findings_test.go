@@ -59,6 +59,9 @@ func TestInboxShowsOpenDefectsBeforeTheValidation(t *testing.T) {
 		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Paused = c.paused })
 		b := inboxPage(t, h, tk.ID)
 		f := found[len(found)-1]
+		// Creating several tickets in one go stays on the sheet.
+		block := b[strings.Index(b, `<section class="found">`):]
+		expectNone(t, block[:strings.Index(block, "</section>")], `type="checkbox"`, "defauts-lot")
 		inOrder(t, b, `<div id="decision" tabindex="-1">`, `<section class="found">`, "Défauts hors de ce ticket <span>2 à décider</span>",
 			`<p class="hint">`+c.hint+`</p>`, "Test instable", validateButtons[c.kind])
 		e := item(t, b, f.ID)
