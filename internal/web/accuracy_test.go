@@ -273,7 +273,11 @@ func TestWeightsTrend(t *testing.T) {
 		list, _, _ := strings.Cut(rest, "</ol>")
 		return plain(list)
 	}
-	day := func(n int) string { return today.AddDate(0, 0, -n).Format("02/01") }
+	format := "02/01"
+	if today.AddDate(0, 0, -6).Year() != today.Year() {
+		format = "02/01/06" // the page adds the year when the period spans two
+	}
+	day := func(n int) string { return today.AddDate(0, 0, -n).Format(format) }
 	got := trend(body)
 	wantParts(t, got, "50 % "+day(2)+" n = 2 — "+day(1)+" aucune 100 % "+day(0)+" n = 2", "— "+day(6)+" aucune")
 	wantParts(t, body, "<h2>Évolution par jour</h2>")
