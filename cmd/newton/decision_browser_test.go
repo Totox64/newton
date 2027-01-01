@@ -95,7 +95,17 @@ func TestDecisionInBrowser(t *testing.T) {
 		_, err = st.UpdateTicket(id, func(x *store.Ticket) { x.Error = message })
 		must(err)
 	}
+	// The two stops of a ticket with a design.
+	designed := func(title, agent string, sections ...string) int64 {
+		t.Helper()
+		tk := ticket(title, "specification", "validation", sections...)
+		_, err := st.UpdateTicket(tk.ID, func(x *store.Ticket) { x.TouchesUI, x.Agent = true, agent })
+		must(err)
+		return tk.ID
+	}
 	pages := []decisionPage{
+		{"maquette", designed("Maquette", "designer", "spec", "design")},
+		{"architecture", designed("Architecture", "", "spec", "design", "architecture")},
 		{"spec", ticket("Spec", "specification", "validation", "spec", "architecture").ID},
 		{"question", question.ID},
 		{"recette", ticket("Recette", "recette", "validation", "spec", "recette").ID},

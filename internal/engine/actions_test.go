@@ -108,6 +108,7 @@ func TestRequestChangeRedoesDownstream(t *testing.T) {
 	b.f.set("analyste", out(`,"touches_ui":true`))
 	tk := b.ticket(t, "feature", "A")
 	b.drain()
+	b.validate(t, tk.ID) // mockup stop
 	if err := b.e.RequestChange(tk.ID, "recette", "x"); !errors.Is(err, workflow.ErrBadPart) {
 		t.Fatal(err)
 	}
@@ -121,6 +122,7 @@ func TestRequestChangeRedoesDownstream(t *testing.T) {
 		t.Fatalf("parties en aval non effacées : %v", m)
 	}
 	b.drain()
+	b.validate(t, tk.ID)
 	c := b.f.callsOf("analyste")
 	if len(c) != 2 || !strings.Contains(c[1].Prompt, "Ajoute le cas des remises.") || c[1].Resume != "" {
 		t.Fatalf("%d appels", len(c))
@@ -132,8 +134,8 @@ func TestRequestChangeRedoesDownstream(t *testing.T) {
 	if got.State != "validation" || got.Feedback != "" {
 		t.Fatalf("%+v", got)
 	}
-	// Le commentaire suit les agents qui refont les parties en aval (plan 4a, tâche 3).
-	if !strings.Contains(b.f.callsOf("architecte")[1].Prompt, "Ajoute le cas des remises.") {
+	// Le commentaire suit les agents qui refont les parties en aval, jusqu'à l'arrêt maquette où il tombe.
+	if !strings.Contains(b.f.callsOf("designer")[1].Prompt, "Ajoute le cas des remises.") {
 		t.Fatal("le commentaire ne suit pas les parties refaites")
 	}
 }

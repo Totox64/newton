@@ -20,7 +20,7 @@ var typedForms = map[string]struct {
 	shownFor     []string
 }{
 	"repondre":            {"answer", "Répondre", []string{"question"}},
-	"modifier":            {"comment", "Demander une modification", []string{"spec"}},
+	"modifier":            {"comment", "Demander une modification", []string{"maquette", "architecture", "spec"}},
 	"renvoyer":            {"comment", "Renvoyer au développement", []string{"recette", "cifiles", "nocommit"}},
 	"rejeter-proposition": {"reason", "Rejeter la proposition", []string{"proposition"}},
 }

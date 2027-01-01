@@ -129,10 +129,13 @@ Propositions → Backlog → Spécification → ⏸ → Développement → Revue
 2. **Spécification.** Le worktree est créé. Trois agents se suivent : Analyste,
    puis Designer si la spec déclare que le ticket touche l'interface, puis
    Architecte. Pour un bug, il n'y a pas de Designer.
-3. **Premier point d'arrêt.** L'utilisateur valide spec, design et architecture
-   ensemble, ou demande une modification avec un commentaire. La modification
-   renvoie à l'agent de la partie commentée, et les parties suivantes sont
-   refaites. **[choix de rédaction pour le renvoi]**
+3. **First stop.** With a design, there are two stops: after the Designer, the
+   user validates the spec and the mockup, and only then is the Architect run;
+   after the Architect, the user validates the architecture. Without a design,
+   spec and architecture are validated together. At each stop the user may ask
+   for a change with a comment, which goes back to the agent of the commented
+   part, and the following parts are redone. **[drafting choice for the
+   return]**
 4. **Développement**, puis **Revue**, puis **Recette**. Le Relecteur et le
    Testeur renvoient au Développeur s'ils trouvent un problème bloquant.
 5. **Second point d'arrêt.** L'utilisateur valide la recette, ou renvoie au
@@ -145,12 +148,13 @@ Propositions → Backlog → Spécification → ⏸ → Développement → Revue
 
 ### Mode autonome
 
-- Par défaut, les deux points d'arrêt sont actifs.
-- Chaque projet a un mode par défaut, et chaque ticket a un interrupteur qui le
-  surcharge, modifiable à tout moment. Un ticket en attente de validation repart
-  dès qu'il passe en autonome.
-- En autonome, le ticket va jusqu'à la fusion sans validation.
-- Le mode autonome ne saute jamais la CI ni les questions.
+- By default, every stop is active.
+- Each project has a default mode, and each ticket has a switch that overrides
+  it, changeable at any time. A ticket waiting for a validation goes on as soon
+  as it becomes autonomous.
+- In autonomous mode, the ticket goes to the merge without any validation, the
+  mockup stop included.
+- Autonomous mode never skips the CI nor the questions.
 
 ### Loops
 

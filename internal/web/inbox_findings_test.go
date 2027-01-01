@@ -89,6 +89,34 @@ func TestInboxShowsOpenDefectsBeforeTheValidation(t *testing.T) {
 	}
 }
 
+// A ticket with a design stops twice in its specification: each stop shows the defects before its validation.
+func TestInboxShowsOpenDefectsAtTheStopsOfADesign(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"maquette", "architecture"} {
+		h, s := treatApp(t)
+		tk := designStop(t, s, kind)
+		f := reported(t, s, tk.ID, "revue", "Un")[0]
+		b := inboxPage(t, h, tk.ID)
+		button := html.UnescapeString(stopTexts[kind].button)
+		inOrder(t, b, `<section class="found">`, "<h3>Un</h3>", button+"</button>")
+		expect(t, item(t, b, f.ID), `<button class="quiet">Traiter ici</button>`, ">Écarter</button>", "Créer un ticket")
+		expect(t, b, "<p class=\"hint\">"+hintRunning+"</p>")
+		expectNone(t, b, "last-chance")
+
+		// Fixed here, the ticket stays at its stop.
+		before, _ := s.Ticket(tk.ID)
+		rec := do(h, "POST", fromInboxPath(treatPath(f)), url.Values{"partie": {""}})
+		if want := fmt.Sprintf("/a-traiter?ticket=%d#decision", tk.ID); rec.Code != 303 || rec.Header().Get("Location") != want {
+			t.Fatal(kind, rec.Code, rec.Header().Get("Location"), rec.Body.String())
+		}
+		after, _ := s.Ticket(tk.ID)
+		if after.Step != before.Step || after.State != before.State || after.Agent != before.Agent {
+			t.Fatalf("%s : ticket déplacé : %+v", kind, after)
+		}
+		expectNone(t, inboxPage(t, h, tk.ID), `class="found`)
+	}
+}
+
 func TestInboxBlockLeavesSettledDefectsOut(t *testing.T) {
 	t.Parallel()
 	h, s := treatApp(t)

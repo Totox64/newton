@@ -61,7 +61,7 @@ type subView struct{ Label, Class, Title string }
 type pendingItem struct {
 	Ticket  store.Ticket // vide pour un audit
 	Project store.Project
-	Kind    string // "question", "spec", "recette", "cifiles", "arrete", "nocommit", "proposition" ou "audit-arrete"
+	Kind    string // "question", "maquette", "architecture", "spec", "recette", "cifiles", "arrete", "nocommit", "proposition" ou "audit-arrete"
 	Audit   *store.Audit
 }
 
@@ -123,7 +123,7 @@ func pendingKind(t store.Ticket) string {
 	case t.State == "question":
 		return "question"
 	case t.State == "validation" && t.Step == "specification":
-		return "spec"
+		return stopKind(t)
 	case t.State == "validation" && t.Step == "recette":
 		return "recette"
 	case t.State == "cifiles":
@@ -137,6 +137,7 @@ func pendingKind(t store.Ticket) string {
 }
 
 var pendingLabels = map[string]string{
+	"maquette": "Maquette à valider", "architecture": "Architecture à valider",
 	"question": "Question", "spec": "Spec à valider", "recette": "Recette à valider", "arrete": "Arrêté", "nocommit": "Arrêté",
 	"cifiles": "Fichiers de CI modifiés", "proposition": "Proposition", "audit-arrete": "Audit arrêté",
 }
@@ -149,13 +150,15 @@ type gotoLink struct {
 
 // gotoLinks gives the link of each kind of decision. A stalled audit has none: its block is already on top.
 var gotoLinks = map[string]gotoLink{
-	"spec":        {Label: "À toi : valider la spec"},
-	"question":    {Label: "À toi : répondre à la question"},
-	"recette":     {Label: "À toi : valider la recette"},
-	"proposition": {Label: "À toi : valider ou rejeter la proposition", Class: "proposition"},
-	"cifiles":     {Label: "À toi : autoriser les changements de CI"},
-	"arrete":      {Label: "Ticket arrêté : le relancer", Class: "stop"},
-	"nocommit":    {Label: "Ticket arrêté : relancer ou renvoyer", Class: "stop"},
+	"maquette":     {Label: "À toi : valider la maquette"},
+	"architecture": {Label: "À toi : valider l'architecture"},
+	"spec":         {Label: "À toi : valider la spec"},
+	"question":     {Label: "À toi : répondre à la question"},
+	"recette":      {Label: "À toi : valider la recette"},
+	"proposition":  {Label: "À toi : valider ou rejeter la proposition", Class: "proposition"},
+	"cifiles":      {Label: "À toi : autoriser les changements de CI"},
+	"arrete":       {Label: "Ticket arrêté : le relancer", Class: "stop"},
+	"nocommit":     {Label: "Ticket arrêté : relancer ou renvoyer", Class: "stop"},
 }
 
 // pending liste ce qui bloque sur l'utilisateur, tous projets confondus, le plus avancé d'abord.

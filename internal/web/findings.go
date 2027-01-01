@@ -140,8 +140,10 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, tab st
 
 // openFindings is the block of the inbox: the defects of t still to decide, shown before the validation named by kind.
 // It is nil for any other kind of item, and when nothing is left to decide. unconfirmed is as for findings.
+//
+// A validation is one of the stops of the specification, or the recette.
 func (s *server) openFindings(t store.Ticket, kind string, unconfirmed int64) (*findingsView, error) {
-	if kind != "spec" && kind != "recette" {
+	if !isValidation(kind) {
 		return nil, nil
 	}
 	passes, err := s.d.Store.Passes(t.ID)
@@ -170,6 +172,12 @@ func (s *server) openFindings(t store.Ticket, kind string, unconfirmed int64) (*
 		v.LastChance = "Après la validation de la recette, «\u00a0Traiter ici\u00a0» ne sera plus possible."
 	}
 	return v, nil
+}
+
+// isValidation tells whether an item of this kind is validated: a stop of the specification or the recette.
+func isValidation(kind string) bool {
+	_, stop := gates[kind]
+	return stop || kind == "recette"
 }
 
 // treatHint says what « Traiter ici » does before the click: it cannot be undone.
@@ -355,7 +363,7 @@ func (s *server) treatFinding(w http.ResponseWriter, r *http.Request) {
 // comes back with the confirmation of the defect open.
 func (s *server) askConfirmation(w http.ResponseWriter, r *http.Request, t store.Ticket, findingID int64) {
 	// The inbox offers it only on the item of a validation.
-	if kind := pendingKind(t); fromInbox(r) && (t.Archived || (kind != "spec" && kind != "recette")) {
+	if kind := pendingKind(t); fromInbox(r) && (t.Archived || !isValidation(kind)) {
 		s.refuseFinding(w, r, t, fmt.Sprintf("Le ticket #%d a changé d'état depuis l'affichage. Rien n'a été envoyé : une confirmation est maintenant nécessaire, ouvre sa fiche pour traiter ce défaut ici.", t.ID))
 		return
 	}
