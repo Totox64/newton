@@ -68,5 +68,5 @@
   <p class="muted">Aucune question, aucune validation en attente, aucun ticket arrêté.</p>
   <p><a href="/projets">Voir les projets</a></p>
 </div>
-{{end}}
+{{end}}{{with .Window}}{{template "nouveau-ticket" .}}{{end}}
 {{end}}

@@ -41,7 +41,13 @@ type findingsView struct {
 	Summary string // counts of the heading
 	AllDone bool   // nothing left to decide
 	Hint    string // what « Traiter ici » does, "" when no defect offers it
+	// LastChance warns, before a recette is validated, that « Traiter ici » will be gone afterwards.
+	LastChance string
 }
+
+// inboxOrigin is the value of the "de" parameter of the addresses of the actions sent from the inbox. It is in the
+// address and not in a field: nothing of an oversized request can be read.
+const inboxOrigin = "a-traiter"
 
 // findings builds the block of a sheet, nil when the ticket has reported nothing.
 func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, tab string,
@@ -110,6 +116,40 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, tab st
 		v.Items = append(v.Items, item)
 	}
 	v.Summary, v.AllDone = findingsSummary(len(found), open, dismissed, here), open == 0
+	return v, nil
+}
+
+// openFindings is the block of the inbox: the defects of t still to decide, shown before the validation named by kind.
+// It is nil for any other kind of item, and when nothing is left to decide.
+func (s *server) openFindings(t store.Ticket, kind string) (*findingsView, error) {
+	if kind != "spec" && kind != "recette" {
+		return nil, nil
+	}
+	passes, err := s.d.Store.Passes(t.ID)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.findings(t, passes, "", false)
+	if err != nil || v == nil {
+		return nil, err
+	}
+	var open []findingView
+	for _, item := range v.Items {
+		if !item.Open {
+			continue
+		}
+		for _, path := range []*string{&item.Path, &item.DismissPath, &item.TreatPath} {
+			*path += "?de=" + inboxOrigin
+		}
+		open = append(open, item)
+	}
+	if len(open) == 0 {
+		return nil, nil
+	}
+	v.Items, v.Summary = open, fmt.Sprintf("%d à décider", len(open))
+	if kind == "recette" {
+		v.LastChance = "Après la validation de la recette, «\u00a0Traiter ici\u00a0» ne sera plus possible."
+	}
 	return v, nil
 }
 

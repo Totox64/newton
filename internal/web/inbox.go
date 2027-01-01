@@ -19,6 +19,7 @@ type actionView struct {
 	Retour    string // page où revenir après l'action ; vide = la fiche du ticket
 	FromBoard bool   // the sheet was opened from the board: its forms say so
 	Typed     typedText
+	Findings  *findingsView // defects to decide before a validation of the inbox, always nil on the sheet
 }
 
 // actionFor prépare le bloc d'action d'un ticket.
@@ -61,7 +62,8 @@ type inboxData struct {
 	Selected *pendingItem
 	Read     inboxRead
 	Action   actionView
-	Audit    *inboxAudit // détail d'un audit arrêté
+	Audit    *inboxAudit      // détail d'un audit arrêté
+	Window   *newTicketWindow // creation of a ticket from a defect, nil when no defect is shown
 }
 
 // inboxRead est ce qu'on lit avant de décider. Ticket, Mockups, Files, Shots, Verdict et VerdictOK portent les mêmes
@@ -191,6 +193,16 @@ func (s *server) renderInbox(w http.ResponseWriter, status int, state inboxState
 				return
 			}
 			data.Action = s.actionFor(selected.Ticket, sections, "/a-traiter")
+			if data.Action.Findings, err = s.openFindings(selected.Ticket, selected.Kind); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			if data.Action.Findings != nil {
+				if data.Window, err = s.defectTicketWindow(selected.Project, selected.Ticket, "", false, nil); err != nil {
+					http.Error(w, err.Error(), http.StatusInternalServerError)
+					return
+				}
+			}
 		}
 	}
 	s.render(w, status, "a-traiter", data)
