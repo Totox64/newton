@@ -378,3 +378,41 @@ func TestAnswerJournalCountsCIRerunApart(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// A run that asked several questions at once counts each of them.
+func TestAnswerExecutionsCountEveryQuestion(t *testing.T) {
+	s := openStore(t)
+	p, _ := s.CreateProject("p", "u", "main")
+	sub, err := s.CreateSubscription("a", "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk, _ := s.CreateTicket(p.ID, "bug", "t", "d")
+	want := map[int64]int{}
+	for _, texts := range [][]string{{"A ?", "B ?", "C ?"}, {"D ?"}} {
+		r, err := s.StartRun(tk.ID, sub.ID, "analyste", "opus")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AskQuestions(tk.ID, r.ID, texts); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.FinishRun(r.ID, "question", store.RunOutcome{}); err != nil {
+			t.Fatal(err)
+		}
+		want[r.ID] = len(texts)
+	}
+	out, errMsg, code := Answer(s, []string{"executions", "--json"}, Caller{ProjectID: p.ID}, time.Now().Add(time.Second))
+	if code != 0 || errMsg != "" {
+		t.Fatal(errMsg, code)
+	}
+	r := decode(t, out)
+	if len(r.Executions) != len(want) {
+		t.Fatalf("%+v", r.Executions)
+	}
+	for _, x := range r.Executions {
+		if x.Questions != want[x.ID] {
+			t.Errorf("run %d: %d questions, want %d", x.ID, x.Questions, want[x.ID])
+		}
+	}
+}

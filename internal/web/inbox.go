@@ -13,8 +13,8 @@ import (
 // actionView est ce dont un bloc d'action a besoin.
 type actionView struct {
 	Ticket    store.Ticket
-	Kind      string // ce que le ticket attend : "question", "spec", "recette", "arrete" ou rien
-	Question  *store.Question
+	Kind      string           // ce que le ticket attend : "question", "spec", "recette", "arrete" ou rien
+	Questions []store.Question // pending questions, in the order the agent asked them
 	HasDesign bool
 	Retour    string // page où revenir après l'action ; vide = la fiche du ticket
 	FromBoard bool   // the sheet was opened from the board: its forms say so
@@ -25,9 +25,7 @@ type actionView struct {
 func (s *server) actionFor(t store.Ticket, sections map[string]string, retour string) actionView {
 	v := actionView{Ticket: t, Kind: pendingKind(t), HasDesign: sections["design"] != "", Retour: retour}
 	if v.Kind == "question" {
-		if q, open, _ := s.d.Store.OpenQuestion(t.ID); open {
-			v.Question = &q
-		}
+		v.Questions, _ = s.d.Store.OpenQuestions(t.ID)
 	}
 	return v
 }
@@ -36,8 +34,11 @@ func (s *server) actionFor(t store.Ticket, sections map[string]string, retour st
 // depend on it, so that one never exists without the other.
 func (v actionView) Goto() *gotoLink {
 	link, ok := gotoLinks[v.Kind]
-	if !ok || (v.Kind == "question" && v.Question == nil) {
+	if !ok || (v.Kind == "question" && len(v.Questions) == 0) {
 		return nil
+	}
+	if n := v.Ticket.OpenQuestions; v.Kind == "question" && n > 1 {
+		link.Label = "À toi : répondre aux " + severalQuestions(n)
 	}
 	link.TicketID = v.Ticket.ID
 	return &link

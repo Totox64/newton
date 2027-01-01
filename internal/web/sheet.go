@@ -671,7 +671,12 @@ func (s *server) journal(w http.ResponseWriter, r *http.Request) {
 	for _, q := range answered {
 		data.QA = append(data.QA, journalQA{Agent: agentOf[q.RunID], Text: q.Text, Answer: q.Answer})
 	}
-	if q, open, _ := st.OpenQuestion(t.ID); open {
+	open, err := st.OpenQuestions(t.ID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	for _, q := range open {
 		data.QA = append(data.QA, journalQA{Agent: agentOf[q.RunID], Text: q.Text})
 	}
 	s.render(w, http.StatusOK, "journal", data)

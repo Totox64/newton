@@ -2,9 +2,14 @@
 <article id="ticket">
   {{with .Unsent}}
   <section class="callout stop">
-    <h2>Ton texte n'a pas été envoyé</h2>
-    <p class="muted">{{.Label}}. Copie-le si tu veux le réutiliser.</p>
+    {{if .Answers}}<h2>Tes réponses n'ont pas été envoyées</h2>
+    <p class="muted">Copie-les si tu veux les réutiliser.</p>
+    {{range .Answers}}<p class="muted">Réponse à la question {{.Number}}</p>
     <p class="unsent">{{.Text}}</p>
+    {{end}}
+    {{else}}<h2>Ton texte n'a pas été envoyé</h2>
+    <p class="muted">{{.Label}}. Copie-le si tu veux le réutiliser.</p>
+    <p class="unsent">{{.Text}}</p>{{end}}
   </section>
   {{end}}
   {{with .Gone}}

@@ -79,6 +79,8 @@ type Ticket struct {
 	WaitsParent bool
 	// FindingsWaiting is computed on each read: a defect to be fixed in this ticket was given to no Developer run yet.
 	FindingsWaiting bool
+	// OpenQuestions is computed on each read: the questions waiting for an answer, 0 unless the state is "question".
+	OpenQuestions int
 }
 
 // CIRerunCheck is a failed check Newton asked to run again: its link tells the old run from the new one.
@@ -224,7 +226,9 @@ const ticketCols = `id, project_id, kind, title, description, step, state, branc
 	COALESCE((SELECT refusal FROM ticket_pulls WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT ready FROM ticket_pulls WHERE ticket_id = tickets.id), ''),
 	COALESCE((SELECT threads FROM ticket_pulls WHERE ticket_id = tickets.id), ''),
-	EXISTS (SELECT 1 FROM findings WHERE ticket_id = tickets.id AND here = 1 AND sent_run_id IS NULL)`
+	EXISTS (SELECT 1 FROM findings WHERE ticket_id = tickets.id AND here = 1 AND sent_run_id IS NULL),
+	CASE WHEN state = 'question' THEN (SELECT COUNT(*) FROM questions WHERE ticket_id = tickets.id AND answered_at = ''
+		AND run_id = (SELECT run_id FROM questions WHERE ticket_id = tickets.id ORDER BY id DESC LIMIT 1)) ELSE 0 END`
 
 func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 	var (
@@ -235,7 +239,7 @@ func scanTicket(row interface{ Scan(...any) error }) (Ticket, error) {
 		&t.Agent, &auto, &t.Paused, &t.Archived, &t.TouchesUI, &t.Retries, &t.Position, &t.Feedback, &t.FeedbackFrom,
 		&t.PRNumber, &t.PRURL, &t.CISince, &t.CIFix, &t.FixBase, &t.CIPending, &t.CIApproved, &t.PushedSHA, &t.CleanupTries, &t.PortBase, &t.PRTitle, &t.Origin.Audit, &t.Origin.Pass, &t.Capture, &t.MergedAt, &t.Parent, &t.WaitsParent, &t.Prio, &t.ReviewedSHA, &t.CIRerunSHA, &t.CIRerunChecks, &t.TestedSHA, &t.StepsTotal, &t.StepsDone,
 		&t.Cause, &t.Motive, &t.HeldAgent, &t.HeldCause, &t.AutoMergeRefusal, &t.PRReady, &t.Threads,
-		&t.FindingsWaiting)
+		&t.FindingsWaiting, &t.OpenQuestions)
 	if auto.Valid {
 		t.Autonomous = &auto.Bool
 	}
@@ -434,7 +438,7 @@ func updateTicket(tx *sql.Tx, id int64, fn func(*Ticket) error) (Ticket, error) 
 	}
 	t.ID, t.ProjectID, t.Kind, t.Title, t.Description = frozen.ID, frozen.ProjectID, frozen.Kind, frozen.Title, frozen.Description
 	t.Origin, t.Capture, t.Parent = frozen.Origin, frozen.Capture, frozen.Parent
-	t.WaitsParent, t.FindingsWaiting = frozen.WaitsParent, frozen.FindingsWaiting
+	t.WaitsParent, t.FindingsWaiting, t.OpenQuestions = frozen.WaitsParent, frozen.FindingsWaiting, frozen.OpenQuestions
 	var auto any
 	if t.Autonomous != nil {
 		auto = *t.Autonomous

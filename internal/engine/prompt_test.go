@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,7 +87,7 @@ func TestParseOutcome(t *testing.T) {
 		t.Fatalf("%+v %+v %v", a, d, err)
 	}
 	q, err := engine.ParseOutcomeForTest(json.RawMessage(`{"status":"question","question":"15 minutes ?"}`))
-	if err != nil || q.Question != "15 minutes ?" {
+	if err != nil || !slices.Equal(q.Questions, []string{"15 minutes ?"}) {
 		t.Fatalf("%+v %v", q, err)
 	}
 	for _, raw := range []string{``, `pas du json`, `null`} {

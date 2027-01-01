@@ -62,6 +62,7 @@ var funcs = template.FuncMap{
 	"markdown":       markdown,
 	"partMarkdown":   partMarkdown,
 	"agentDe":        agentDe,
+	"number":         number,
 	"articleLe":      articleLe,
 	"when":           when,
 	"mergeDay":       mergeDay,
@@ -101,6 +102,9 @@ func label(m map[string]string, key string) string {
 
 func agentName(key string) string { return label(agentNames, key) }
 
+// number is the rank of the element of a list at index i, counting from 1.
+func number(i int) int { return i + 1 }
+
 // agentDe écrit « de l'Analyste », « du Développeur »…
 func agentDe(key string) string {
 	name := agentName(key)
@@ -124,6 +128,8 @@ func ticketStatus(t store.Ticket) string {
 		return "en cours — " + agentName(t.Agent)
 	case t.Paused && t.Step != "termine":
 		return "en pause"
+	case t.State == "question" && t.OpenQuestions > 1:
+		return severalQuestions(t.OpenQuestions)
 	case t.State == "question":
 		return "question"
 	case t.State == "cifiles":
