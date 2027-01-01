@@ -8,6 +8,7 @@ import (
 	"net"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -424,5 +425,102 @@ func TestHookNotRefusedIsUnchanged(t *testing.T) {
 	_, out := hook(t, sock, input, "NEWTON_RUN=inst-4")
 	if !strings.Contains(out, `"permissionDecision":"allow"`) || !strings.Contains(out, "abc123") || len(h.commands) != 1 {
 		t.Fatalf("%q %v", out, h.commands)
+	}
+}
+
+// noticingHandler is a handler that keeps a notice for the commands it has bound.
+type noticingHandler struct {
+	fakeHandler
+	notice string
+
+	mu    sync.Mutex
+	bound []string // « marker use token »
+	asked []string // « marker use »
+}
+
+func (h *noticingHandler) Bind(marker, use, token string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.bound = append(h.bound, marker+" "+use+" "+token)
+}
+
+func (h *noticingHandler) After(marker, use string) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.asked = append(h.asked, marker+" "+use)
+	return h.notice
+}
+
+func afterHook(t *testing.T, sock, input string, env ...string) (int, string) {
+	t.Helper()
+	var out bytes.Buffer
+	code := measure.AfterHook(strings.NewReader(input), &out, sock, env)
+	return code, out.String()
+}
+
+func TestHookBindsTheToolUseToItsToken(t *testing.T) {
+	h := &noticingHandler{fakeHandler: fakeHandler{token: "abc"}}
+	sock := serve(t, h)
+	hook(t, sock, input, "NEWTON_RUN=inst-4")
+	// Already done when the hook has its answer. Without a tool_use_id, nothing is bound.
+	hook(t, sock, `{"tool_input":{"command":"ls"}}`, "NEWTON_RUN=inst-4")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.bound) != 1 || h.bound[0] != "inst-4 t abc" {
+		t.Fatalf("%q", h.bound)
+	}
+}
+
+func TestHookBindsNothingWithoutAToken(t *testing.T) {
+	h := &noticingHandler{}
+	sock := serve(t, h)
+	hook(t, sock, input, "NEWTON_RUN=inst-4")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.bound) != 0 {
+		t.Fatalf("%q", h.bound)
+	}
+}
+
+func TestAfterHookGivesTheNotice(t *testing.T) {
+	h := &noticingHandler{notice: "Newton : « avis » <a>"}
+	sock := serve(t, h)
+	for _, event := range []string{"PostToolUse", "PostToolUseFailure"} {
+		code, out := afterHook(t, sock, `{"hook_event_name":"`+event+`","tool_name":"Bash","tool_use_id":"u1"}`, "NEWTON_RUN=inst-4")
+		var got struct {
+			H map[string]string `json:"hookSpecificOutput"`
+		}
+		if err := json.Unmarshal([]byte(out), &got); err != nil || code != 0 {
+			t.Fatalf("%d %v %q", code, err, out)
+		}
+		if len(got.H) != 2 || got.H["hookEventName"] != event || got.H["additionalContext"] != h.notice {
+			t.Fatalf("%q", out)
+		}
+	}
+	if len(h.asked) != 2 || h.asked[0] != "inst-4 u1" {
+		t.Fatalf("%q", h.asked)
+	}
+}
+
+func TestAfterHookIsSilent(t *testing.T) {
+	const after = `{"hook_event_name":"PostToolUse","tool_use_id":"u1"}`
+	noNotice := serve(t, &noticingHandler{})
+	noNoticer := serve(t, &fakeHandler{})
+	withNotice := serve(t, &noticingHandler{notice: "avis"})
+	for name, c := range map[string]struct {
+		sock, in string
+		env      []string
+	}{
+		"no notice":           {noNotice, after, []string{"NEWTON_RUN=a-1"}},
+		"handler not Noticer": {noNoticer, after, []string{"NEWTON_RUN=a-1"}},
+		"no tool_use_id":      {withNotice, `{"hook_event_name":"PostToolUse"}`, []string{"NEWTON_RUN=a-1"}},
+		"no event name":       {withNotice, `{"tool_use_id":"u1"}`, []string{"NEWTON_RUN=a-1"}},
+		"unreadable input":    {withNotice, "{not json", []string{"NEWTON_RUN=a-1"}},
+		"no NEWTON_RUN":       {withNotice, after, nil},
+		"unreachable":         {filepath.Join(t.TempDir(), "absent.sock"), after, []string{"NEWTON_RUN=a-1"}},
+	} {
+		if code, out := afterHook(t, c.sock, c.in, c.env...); code != 0 || out != "" {
+			t.Errorf("%s: %d %q", name, code, out)
+		}
 	}
 }

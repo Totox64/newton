@@ -54,6 +54,7 @@ func Hook(stdin io.Reader, stdout io.Writer, sock string, environ []string, self
 	}
 	var ev struct {
 		ToolName  string          `json:"tool_name"`
+		ToolUseID string          `json:"tool_use_id"`
 		ToolInput json.RawMessage `json:"tool_input"`
 	}
 	if json.Unmarshal(in, &ev) != nil || len(ev.ToolInput) == 0 {
@@ -70,7 +71,7 @@ func Hook(stdin io.Reader, stdout io.Writer, sock string, environ []string, self
 	if marker == "" {
 		return 0
 	}
-	resp, err := call(sock, Request{Op: "hook", Marker: marker, Command: *ti.Command,
+	resp, err := call(sock, Request{Op: "hook", Marker: marker, Command: *ti.Command, Use: ev.ToolUseID,
 		Background: ti.RunInBackground != nil && *ti.RunInBackground})
 	if err != nil {
 		return 0
@@ -87,6 +88,35 @@ func Hook(stdin io.Reader, stdout io.Writer, sock string, environ []string, self
 		return 0
 	}
 	decide(stdout, map[string]any{"permissionDecision": "allow", "updatedInput": updated})
+	return 0
+}
+
+// AfterHook is the program the CLI calls after each Bash command, whether it succeeded or failed: it asks Newton
+// whether it has something to tell about this command, and gives it to the agent next to the result. It writes nothing
+// otherwise, and in every case of failure: the output of the command is never changed. It always returns 0.
+func AfterHook(stdin io.Reader, stdout io.Writer, sock string, environ []string) int {
+	in, err := io.ReadAll(io.LimitReader(stdin, 64<<20))
+	if err != nil {
+		return 0
+	}
+	var ev struct {
+		Event     string `json:"hook_event_name"`
+		ToolUseID string `json:"tool_use_id"`
+	}
+	marker := envValue(environ, "NEWTON_RUN")
+	if json.Unmarshal(in, &ev) != nil || ev.Event == "" || ev.ToolUseID == "" || marker == "" {
+		return 0
+	}
+	resp, err := call(sock, Request{Op: "after", Marker: marker, Use: ev.ToolUseID})
+	if err != nil || resp.Notice == "" {
+		return 0
+	}
+	b, err := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName": ev.Event, "additionalContext": resp.Notice}})
+	if err != nil {
+		return 0
+	}
+	stdout.Write(b)
 	return 0
 }
 
