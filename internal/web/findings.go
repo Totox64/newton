@@ -24,6 +24,7 @@ type findingView struct {
 	MatchClass     string
 	ShowMatch      bool   // the existing ticket is not cancelled: it takes the place of everything else
 	Open           bool   // without ticket, not dismissed and not treated here: something is left to decide
+	Pick           bool   // it may be chosen for a batch of tickets
 	Treatable      bool   // it may still be fixed in this ticket
 	Waiting        string // when the Developer will get a defect treated here
 	Path, PartPath string // address a new ticket is sent to; address of the part which reported it
@@ -40,6 +41,9 @@ type findingsView struct {
 	AllDone bool         // nothing left to decide
 	Hint    string       // what « Traiter ici » does, "" when no defect offers it
 	Result  *batchResult // what became of the last batch, nil if the address names none
+	// Batch: at least two defects are left to decide, whose tickets may be created in one go, at BatchPath.
+	Batch     bool
+	BatchPath string
 }
 
 // findings builds the block of a sheet, nil when the ticket has reported nothing.
@@ -106,6 +110,12 @@ func (s *server) findings(t store.Ticket, passes map[string][]store.Pass, fromBo
 			v.Hint = treatHint(t)
 		}
 		v.Items = append(v.Items, item)
+	}
+	if open > 1 {
+		v.Batch, v.BatchPath = true, ticketPath(t.ID)+"/defauts/tickets"
+		for i := range v.Items {
+			v.Items[i].Pick = v.Items[i].Open
+		}
 	}
 	v.Summary, v.AllDone = findingsSummary(len(found), open, dismissed, here), open == 0
 	if v.Result, err = s.batchResult(lot, found); err != nil {

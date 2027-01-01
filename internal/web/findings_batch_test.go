@@ -383,3 +383,70 @@ func TestMixedAndEmptyBatchesInTheMeasures(t *testing.T) {
 		t.Fatalf("%+v", rows)
 	}
 }
+
+func pickBox(f store.Finding) string {
+	return fmt.Sprintf(`<input type="checkbox" id="defaut-%[1]d-choisir" name="defaut" value="%[1]d" form="defauts-lot">`, f.ID)
+}
+
+func TestBatchSelectionNeedsTwoOpenDefects(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{0, 1, 2, 4} {
+		h, s, _, _ := app(t)
+		tk := sheet(t, s)
+		titles := []string{"Décidé", "Un", "Deux", "Trois", "Quatre"}[:n+1]
+		f := reported(t, s, tk.ID, "revue", titles...)
+		s.SetFindingDismissed(tk.ID, f[0].ID, true)
+		block := foundBlock(t, h, "/tickets/1")
+		if n < 2 {
+			expectNone(t, block, `type="checkbox"`, "defauts-lot", "Tout choisir", "<label", `class="batch"`, "Coche des défauts")
+			continue
+		}
+		expect(t, block, `<section class="found">`, `<div class="batch">`, "Coche des défauts",
+			`<form id="defauts-lot" class="send" method="post" action="/tickets/1/defauts/tickets" role="group" aria-label="Créer plusieurs tickets">`,
+			`<input type="checkbox" id="defauts-tout"> Tout choisir`, `role="status">Aucun défaut choisi</p>`,
+			`<button id="defauts-creer" disabled>Créer les tickets</button>`)
+		expectNone(t, block, "checked")
+		for _, open := range f[1:] {
+			e := item(t, block, open.ID)
+			expect(t, e, pickBox(open), fmt.Sprintf(`<label for="defaut-%d-choisir">%s</label>`, open.ID, open.Title))
+		}
+		expectNone(t, item(t, block, f[0].ID), `type="checkbox"`, "<label")
+		if got := strings.Count(block, `name="defaut"`); got != n {
+			t.Error(n, "cases :", got)
+		}
+	}
+}
+
+func TestBatchSelectionLeavesDecidedDefectsOut(t *testing.T) {
+	t.Parallel()
+	h, s, _, _ := app(t)
+	tk := sheet(t, s)
+	s.PutSection(tk.ID, "spec", "Spec")
+	other, _ := s.CreateTicket(1, "bug", "Existant", "d")
+	f := reported(t, s, tk.ID, "revue", "Écarté", "Ici", "Créé", "Annulé", "Libre")
+	m := matched(t, s, tk.ID, other.ID, "Rapproché")
+	s.SetFindingDismissed(tk.ID, f[0].ID, true)
+	s.TreatFindingHere(tk.ID, f[1].ID, func(*store.Ticket) error { return nil })
+	ticketFrom(t, s, f[2], "Déjà là")
+	gone := ticketFrom(t, s, f[3], "Parti")
+	s.UpdateTicket(gone.ID, func(x *store.Ticket) { x.Archived = true })
+	for _, step := range []string{"developpement", "termine"} {
+		s.UpdateTicket(tk.ID, func(x *store.Ticket) { x.Step = step })
+		for _, path := range []string{"/tickets/1", "/tickets/1?partie=spec", "/tickets/1?partie=recette&de=kanban"} {
+			block := foundBlock(t, h, path)
+			for _, decided := range []store.Finding{f[0], f[1], f[2], m} {
+				expectNone(t, item(t, block, decided.ID), `type="checkbox"`, "<label")
+			}
+			for _, open := range []store.Finding{f[3], f[4]} {
+				e := item(t, block, open.ID)
+				expect(t, e, pickBox(open), fmt.Sprintf(`id="defaut-%d-creer"`, open.ID), ">Écarter</button>")
+				if step != "termine" {
+					expect(t, e, ">Traiter ici</button>")
+				}
+			}
+			if strings.HasSuffix(path, "kanban") {
+				expect(t, block, `name="partie" value="recette"`, `name="de" value="kanban"`)
+			}
+		}
+	}
+}
