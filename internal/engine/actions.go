@@ -173,7 +173,8 @@ func (e *Engine) decideProposal(ticketID int64, decide func() (bool, error)) err
 	return nil
 }
 
-// RequestChange demande, au premier point d'arrêt, de refaire une partie de la fiche avec un commentaire.
+// RequestChange demande, à un arrêt de la spécification (maquette ou architecture), de refaire une partie de la fiche
+// avec un commentaire.
 // Les parties en aval sont effacées : elles seront refaites.
 func (e *Engine) RequestChange(ticketID int64, part, comment string) error {
 	t, err := e.activeTicket(ticketID)

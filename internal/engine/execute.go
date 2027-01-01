@@ -150,6 +150,21 @@ func (e *Engine) execute(ctx context.Context, ticketID int64, sub store.Subscrip
 			"NEWTON_PORTS=" + portRange(ports), e.agentPath(),
 			"CLAUDE_CODE_PROMPT_CACHE_TTL=" + agents.CacheTTL(agent)},
 	}
+	// An architecture asked to change at the mockup stop has never been written: its run is a first one, so that the
+	// measures do not count it as redone. StartRun reads the cause in the database.
+	if agent == "architecte" && t.Cause == store.CauseChange {
+		passes, err := st.Passes(t.ID)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
+		if len(passes["architecture"]) == 0 {
+			if t, err = st.UpdateTicket(t.ID, func(x *store.Ticket) { x.Cause = store.CauseFirst }); err != nil {
+				fail(err.Error())
+				return
+			}
+		}
+	}
 	// Une reprise sous un autre abonnement peut être refusée par le CLI : un seul repli, en session neuve.
 	var (
 		run     store.Run
